@@ -674,10 +674,22 @@
       const existing = allThreads.get(detail.root_id)
         || (detail.entry_ids?.reduce((found, id) => found || allThreads.get(allMsgToRoot.get(id)), null))
         || (detail.topic ? [...allThreads.values()].find((th) => th.topicKey && th.topicKey === normalizeTopicKey(detail.topic)) : null);
-      if (detail.has_older != null) {
+      const isSyntheticEmptyDetail = !!(detail.root_id && !/^e\d+$/.test(detail.root_id) && !(detail.entry_ids?.length));
+      if (detail.has_older != null && !(isSyntheticEmptyDetail && existing && /^e\d+$/.test(existing.rootId || ""))) {
         add(detail);
         const paged = allThreads.get(detail.root_id);
         if (paged && existing) {
+          if (existing.rootId && existing.rootId !== detail.root_id) {
+            allThreads.delete(existing.rootId);
+            grouped.delete(existing.rootId);
+            allMsgToRoot.set(existing.rootId, detail.root_id);
+            if (grouped.has(detail.root_id)) msgToRoot.set(existing.rootId, detail.root_id);
+            for (const eid of existing.entryIDs || []) {
+              if (!eid) continue;
+              allMsgToRoot.set(eid, detail.root_id);
+              if (grouped.has(detail.root_id)) msgToRoot.set(eid, detail.root_id);
+            }
+          }
           if (existing.routerBusy) paged.routerBusy = true;
           if (existing.routerBusySince && (!paged.routerBusySince || existing.routerBusySince < paged.routerBusySince)) {
             paged.routerBusySince = existing.routerBusySince;
@@ -699,6 +711,9 @@
           paged.workerLinksTrimmed = false;
         }
       } else if (existing) {
+        if (isSyntheticEmptyDetail && detail.root_id && existing.rootId) {
+          allMsgToRoot.set(detail.root_id, existing.rootId);
+        }
         if (detail.worker_links && typeof detail.worker_links === "object") {
           existing.workerLinks = { ...detail.worker_links, ...(existing.workerLinks || {}) };
         }

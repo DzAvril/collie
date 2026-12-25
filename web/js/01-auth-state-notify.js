@@ -3436,7 +3436,9 @@
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    return !(activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
+    const activeSynTk = (typeof activeThreadRoot === "string" && /^topic:/i.test(activeThreadRoot)) ? normalizeTopicKey(activeThreadRoot.slice(6)) : "";
+    const sameActive = !!(activeThreadRoot && (th?.rootId === activeThreadRoot || (activeSynTk && normalizeTopicKey(topic?.topic || th?.topic || "") === activeSynTk)));
+    return !(sameActive && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
   }
   function markTopicRead(th, entry = null, opts = {}) {
     if (!th) return false;
@@ -3689,7 +3691,9 @@
     const checkItems = [];
     for (let i = 0; i < unreadItems.length; i++) {
       const item = unreadItems[i];
-      if (activeThreadRoot && item.th.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
+      const activeSynTk = (typeof activeThreadRoot === "string" && /^topic:/i.test(activeThreadRoot)) ? normalizeTopicKey(activeThreadRoot.slice(6)) : "";
+      const sameActive = !!(activeThreadRoot && (item.th.rootId === activeThreadRoot || (activeSynTk && normalizeTopicKey(item.th.topic || "") === activeSynTk)));
+      if (sameActive && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
         if (markTopicRead(item.th, item.cand, { entries, threadInfo: info, skipRender: true })) changed = true;
         continue;
       }

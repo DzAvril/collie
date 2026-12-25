@@ -7335,7 +7335,9 @@
   }
   function isTopicVisuallyUnread(th, topic = null) {
     if (!isTopicUnread(th, topic)) return false;
-    return !(activeThreadRoot && th?.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
+    const activeSynTk = (typeof activeThreadRoot === "string" && /^topic:/i.test(activeThreadRoot)) ? normalizeTopicKey(activeThreadRoot.slice(6)) : "";
+    const sameActive = !!(activeThreadRoot && (th?.rootId === activeThreadRoot || (activeSynTk && normalizeTopicKey(topic?.topic || th?.topic || "") === activeSynTk)));
+    return !(sameActive && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive());
   }
   function markTopicRead(th, entry = null, opts = {}) {
     if (!th) return false;
@@ -7588,7 +7590,9 @@
     const checkItems = [];
     for (let i = 0; i < unreadItems.length; i++) {
       const item = unreadItems[i];
-      if (activeThreadRoot && item.th.rootId === activeThreadRoot && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
+      const activeSynTk = (typeof activeThreadRoot === "string" && /^topic:/i.test(activeThreadRoot)) ? normalizeTopicKey(activeThreadRoot.slice(6)) : "";
+      const sameActive = !!(activeThreadRoot && (item.th.rootId === activeThreadRoot || (activeSynTk && normalizeTopicKey(item.th.topic || "") === activeSynTk)));
+      if (sameActive && view === "collie" && !document.hidden && !isWindowUnfocused() && !updateReloadPassiveReadPaused && isUserRecentlyActive()) {
         if (markTopicRead(item.th, item.cand, { entries, threadInfo: info, skipRender: true })) changed = true;
         continue;
       }
@@ -10849,7 +10853,7 @@
         }
       } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
         exitTodayView({ skipHash: true });
-      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
+      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !(typeof isSameActiveTopicTarget === "function" && isSameActiveTopicTarget(collieHashTopic, collieHashTopic)) && !cachePreAuth) {
         if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
         else openTopicByTitle(collieHashTopic, { skipHash: true });
       } else if (next === "collie" && !collieHashTopic && activeThreadRoot && _topicFilterHashSynced) {
@@ -18570,10 +18574,22 @@
       const existing = allThreads.get(detail.root_id)
         || (detail.entry_ids?.reduce((found, id) => found || allThreads.get(allMsgToRoot.get(id)), null))
         || (detail.topic ? [...allThreads.values()].find((th) => th.topicKey && th.topicKey === normalizeTopicKey(detail.topic)) : null);
-      if (detail.has_older != null) {
+      const isSyntheticEmptyDetail = !!(detail.root_id && !/^e\d+$/.test(detail.root_id) && !(detail.entry_ids?.length));
+      if (detail.has_older != null && !(isSyntheticEmptyDetail && existing && /^e\d+$/.test(existing.rootId || ""))) {
         add(detail);
         const paged = allThreads.get(detail.root_id);
         if (paged && existing) {
+          if (existing.rootId && existing.rootId !== detail.root_id) {
+            allThreads.delete(existing.rootId);
+            grouped.delete(existing.rootId);
+            allMsgToRoot.set(existing.rootId, detail.root_id);
+            if (grouped.has(detail.root_id)) msgToRoot.set(existing.rootId, detail.root_id);
+            for (const eid of existing.entryIDs || []) {
+              if (!eid) continue;
+              allMsgToRoot.set(eid, detail.root_id);
+              if (grouped.has(detail.root_id)) msgToRoot.set(eid, detail.root_id);
+            }
+          }
           if (existing.routerBusy) paged.routerBusy = true;
           if (existing.routerBusySince && (!paged.routerBusySince || existing.routerBusySince < paged.routerBusySince)) {
             paged.routerBusySince = existing.routerBusySince;
@@ -18595,6 +18611,9 @@
           paged.workerLinksTrimmed = false;
         }
       } else if (existing) {
+        if (isSyntheticEmptyDetail && detail.root_id && existing.rootId) {
+          allMsgToRoot.set(detail.root_id, existing.rootId);
+        }
         if (detail.worker_links && typeof detail.worker_links === "object") {
           existing.workerLinks = { ...detail.worker_links, ...(existing.workerLinks || {}) };
         }
@@ -48685,10 +48704,12 @@
         groups.some((g) => g && (!g.closed || ren.isActiveTarget) && (g.root_id === renRoot || (Array.isArray(g.entry_ids) && g.entry_ids.includes(renRoot))))
         || entries.some((e) => e && e.id === renRoot && !gone.has(e.id))
       ));
+      const workers = [...(Array.isArray(s.workers) ? s.workers : []), ...(Array.isArray(s.ended_worker_index) ? s.ended_worker_index : [])];
       const topicSurvived = !!(renTk && (
         groups.some((g) => g && (!g.closed || ren.isActiveTarget) && normKey(g.topic || "") === renTk)
         || entries.some((e) => e && !gone.has(e.id) && normKey(e.topic || "") === renTk)
         || pins.some((p) => normKey(pinDisp(p) || "") === renTk)
+        || workers.some((w) => w && (!w.thread || w.thread === "chat:main") && normKey(w.topic || "") === renTk)
       ));
       const survived = renTk ? (topicSurvived && !rootGone) : rootSurvived;
       if (rootGone || (hasDeletes && (!contiguous || !survived)) || (!hasDeletes && !survived)) {
@@ -48763,12 +48784,14 @@
           const hit = groups.find((g) => g && (g.root_id === curAnchor || (Array.isArray(g.entry_ids) && g.entry_ids.includes(curAnchor))));
           if (hit?.root_id) nextRoot = hit.root_id;
         }
-        if (!nextRoot) {
-          const curTopicKey = normKey((typeof _topicFilterFallbackTopic === "string" && _topicFilterFallbackTopic) || (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic?.topic) || "");
-          if (curTopicKey) {
-            const hit = groups.find((g) => g && normKey(g.topic || "") === curTopicKey);
-            if (hit?.root_id) nextRoot = hit.root_id;
-          }
+        const isSyntheticWorkerTopic = /^topic:/i.test(activeThreadRoot || "");
+        const curTopicName = (typeof _topicFilterFallbackTopic === "string" && _topicFilterFallbackTopic)
+          || (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic?.topic)
+          || (isSyntheticWorkerTopic ? activeThreadRoot.slice(6) : "");
+        const curTopicKey = normKey(curTopicName);
+        if (!nextRoot && curTopicKey) {
+          const hit = groups.find((g) => g && normKey(g.topic || "") === curTopicKey);
+          if (hit?.root_id) nextRoot = hit.root_id;
         }
         if (!nextRoot && Array.isArray(s.entries) && s.entries.some((e) => e && e.id === activeThreadRoot)) {
           nextRoot = activeThreadRoot;
@@ -48788,6 +48811,10 @@
             reconcileThreadDrawerAfterTopicRevision(reloadRoot, reloadTopic, s.chat_revision || 0);
           } else {
             activeThreadRoot = reloadRoot;
+          }
+        } else if (isSyntheticWorkerTopic && curTopicName) {
+          if (typeof reconcileThreadDrawerAfterTopicRevision === "function") {
+            reconcileThreadDrawerAfterTopicRevision(activeThreadRoot, curTopicName, s.chat_revision || 0);
           }
         } else {
           closeThreadDrawer({ dismissAll: true });
@@ -57762,9 +57789,13 @@
   var _topicFilterHashSynced = false;
   function syncTopicFilterHash(rootId) {
     if (view !== "collie" || typeof replaceHash !== "function") { _topicFilterHashSynced = false; return; }
-    const target = rootId ? `#/collie?topic=${encodeURIComponent(rootId)}` : "#/collie";
+    const isSyn = typeof rootId === "string" && /^topic:/i.test(rootId);
+    const hashVal = isSyn
+      ? (cleanTopicText((typeof activeThreadTopic === "function" ? activeThreadTopic()?.topic : "") || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "") || rootId.slice(6)) || rootId)
+      : rootId;
+    const target = hashVal ? `#/collie?topic=${encodeURIComponent(hashVal)}` : "#/collie";
     if (location.hash !== target) replaceHash(target);
-    _topicFilterHashSynced = !!rootId && location.hash === target;
+    _topicFilterHashSynced = !!hashVal && location.hash === target;
   }
   const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
   const _hidePop = (el) => { if (!el) return; try { if (el.matches?.(":popover-open")) el.hidePopover?.(); } catch {} el.classList?.remove?.("is-open"); };
@@ -58521,14 +58552,89 @@
     const match = (t) => key && t.topic ? normalizeTopicKey(t.topic) === key : (t.root_id === topic.root_id || t.entry_ids?.includes(topic.latest_id));
     const live = sup.topics?.find(match) || sup.threads?.find(match);
     if (!live || entryIdNum(live.latest_id) <= last) return false;
-    const next = { ...topic, latest_id: live.latest_id, latest_at: live.latest_at, latest_role: live.latest_role, ...(live.preview ? { preview: live.preview } : {}), has_newer: true };
+    const prevRoot = topic.root_id || "";
+    const isSyntheticEmpty = !!(prevRoot && !/^e\d+$/.test(prevRoot) && !(topic.entry_ids?.length) && last === 0);
+    const liveRoot = /^e\d+$/.test(live.root_id || "") ? live.root_id : "";
+    const next = {
+      ...topic,
+      ...(isSyntheticEmpty && liveRoot ? { root_id: liveRoot } : {}),
+      latest_id: live.latest_id,
+      latest_at: live.latest_at,
+      latest_role: live.latest_role,
+      ...(live.preview ? { preview: live.preview } : {}),
+      ...(isSyntheticEmpty && live.topic ? { topic: live.topic } : {}),
+      ...(isSyntheticEmpty && live.title ? { title: live.title } : {}),
+      ...(isSyntheticEmpty && live.full_title ? { full_title: live.full_title } : {}),
+      ...(isSyntheticEmpty && typeof live.closed === "boolean" ? { closed: live.closed } : {}),
+      ...(isSyntheticEmpty && typeof live.stuck === "boolean" ? { stuck: live.stuck } : {}),
+      has_newer: true,
+    };
     const byId = new Map((sup.entries || []).map((e) => [e.id, e]));
-    const liveIds = Array.isArray(live.entry_ids) ? live.entry_ids : [];
-    const lastIdx = liveIds.indexOf(topic.latest_id);
+    const liveIds = Array.isArray(live.entry_ids) && live.entry_ids.length
+      ? live.entry_ids
+      : (isSyntheticEmpty ? [live.root_id, live.latest_id].filter((id) => /^e\d+$/.test(id || "")) : []);
+    const lastIdx = last > 0 ? liveIds.indexOf(topic.latest_id) : -1;
     const ids = liveIds.includes(live.latest_id)
       ? [...new Set(liveIds)].filter((id) => entryIdNum(id) > last).sort((a, b) => entryIdNum(a) - entryIdNum(b))
       : [];
     const allInSup = ids.length > 0 && ids.every((id) => byId.has(id));
+    const migrateSyntheticRoot = (migratedTopic, entriesToCache) => {
+      const migratedRoot = migratedTopic.root_id || "";
+      _threadTopicDetail = { ..._threadTopicDetail, topic: migratedTopic };
+      if (typeof _topicInfoCache !== "undefined") _topicInfoCache = null;
+      if (!isSyntheticEmpty || !migratedRoot || migratedRoot === prevRoot) return;
+      if (typeof tsLRUDel === "function") tsLRUDel(prevRoot, key);
+      else if (typeof _topicSliceLRU !== "undefined" && _topicSliceLRU?.delete) _topicSliceLRU.delete(prevRoot);
+      if (entriesToCache?.length && typeof tsLRUSave === "function") tsLRUSave(_threadTopicDetail, entriesToCache);
+      if (activeThreadRoot === prevRoot) {
+        activeThreadRoot = migratedRoot;
+        if (!activeThreadAnchor || activeThreadAnchor === prevRoot || !/^e\d+$/.test(activeThreadAnchor)) {
+          activeThreadAnchor = migratedTopic.latest_id || migratedRoot;
+        }
+        if (migratedTopic.topic) _topicFilterFallbackTopic = cleanTopicText(migratedTopic.topic);
+        if (typeof syncTopicFilterHash === "function") syncTopicFilterHash(migratedRoot);
+        if (typeof _tsbUiSig !== "undefined") _tsbUiSig = "";
+        if (typeof _lastMarkedRoot !== "undefined" && _lastMarkedRoot === prevRoot) _lastMarkedRoot = null;
+        if (typeof _nbWkExpRoot !== "undefined" && _nbWkExpRoot === prevRoot) _nbWkExpRoot = migratedRoot;
+        if (typeof tsbRenameState !== "undefined" && tsbRenameState && tsbRenameState.rootId === prevRoot) tsbRenameState.rootId = migratedRoot;
+        if (typeof _topicScrollPos !== "undefined" && _topicScrollPos?.has?.(prevRoot)) {
+          const rec = _topicScrollPos.get(prevRoot);
+          _topicScrollPos.delete(prevRoot);
+          _topicScrollPos.set(migratedRoot, { ...rec, rootId: migratedRoot });
+        }
+        if (typeof tdRootFetchTried !== "undefined" && tdRootFetchTried?.size) {
+          for (const tk0 of [...tdRootFetchTried]) if (tk0.startsWith(`${prevRoot}|`)) tdRootFetchTried.delete(tk0);
+        }
+      }
+    };
+    if (isSyntheticEmpty) {
+      if (live.workers?.length) next.workers = [...new Set([...(topic.workers || []), ...live.workers])];
+      if (Array.isArray(live.active_workers)) next.active_workers = live.active_workers;
+      if (live.worker_links && typeof live.worker_links === "object") next.worker_links = { ...(topic.worker_links || {}), ...live.worker_links };
+      if (!topic.has_newer && allInSup) {
+        const total = Math.max(ids.length, typeof live.total_count === "number" ? live.total_count : 0);
+        const hasOlderGap = !!(live.missing_root || total > ids.length || (liveRoot && !ids.includes(liveRoot)));
+        const bridgedEntries = ids.map((id) => byId.get(id));
+        Object.assign(next, {
+          root_id: liveRoot || ids[0] || prevRoot,
+          entry_ids: ids,
+          total_count: total,
+          reply_count: Math.max(0, total - 1),
+          has_older: hasOlderGap,
+          has_newer: false,
+          totalUnknown: false,
+          parent_ids: { ...topic.parent_ids, ...live.parent_ids },
+          worker_reports: { ...topic.worker_reports, ...live.worker_reports },
+        });
+        mergeTdEntries(bridgedEntries, next.entry_ids);
+        if (tdPageError) tdPageError = "";
+        if (tdPageNoProgress) tdPageNoProgress = "";
+        migrateSyntheticRoot(next, bridgedEntries);
+        return true;
+      }
+      migrateSyntheticRoot({ ...next, has_newer: false, totalUnknown: true }, []);
+      return true;
+    }
     const canBridgeTail = !topic.has_newer && allInSup && (
       (lastIdx >= 0 && (ids.length === 1 || lastIdx >= 2))
       || (typeof promotedPendingKeys !== "undefined" && ids.every((id) => promotedPendingKeys.has(id)))
@@ -58573,9 +58679,11 @@
     return curTopic;
   }
   async function fetchThreadTopic(key, value, stillCurrent, direction = "", fetchOpts = null) {
-    if (!value) return null;
+    if (!value || (key === "entry" && !/^e\d+$/.test(value))) return null;
     const revision = sup.chat_revision || 0, ids = activeThreadTopic()?.entry_ids;
-    const page = direction ? `&${direction}=${encodeURIComponent(direction === "before" ? ids?.[0] : ids?.at(-1))}` : "";
+    const cursor = direction ? (direction === "before" ? ids?.[0] : ids?.at(-1)) : "";
+    if (direction && !/^e\d+$/.test(cursor || "")) return null;
+    const page = direction ? `&${direction}=${encodeURIComponent(cursor)}` : "";
     const result = await api(`/api/super/topics/view?${key}=${encodeURIComponent(value)}${page}${!direction && fetchOpts?.tail ? "&tail=1" : ""}`);
     if (!stillCurrent() || revision !== (sup.chat_revision || 0) || !result?.topic?.root_id) return null;
     const topic = mergeThreadPage(direction ? activeThreadTopic() : null, result, direction);
@@ -58594,8 +58702,15 @@
       return ensureTopicSliceLoaded(activeThreadRoot, "", activeThreadAnchor || activeThreadRoot, tdOpenSeq, { defaultBottom: true, forceFetch: true });
     }
     if (tdPageBusy || !hasDir(topic) || (opts.auto && (tdPageError === dir || tdPageNoProgress === dir))) return false;
-    const seq = tdOpenSeq, startRoot = activeThreadRoot, cur = () => seq === tdOpenSeq && !!activeThreadRoot && activeThreadRoot === startRoot && !pendingTopicSwitch, edge = (t) => dir === "before" ? t.entry_ids?.[0] : t.entry_ids?.at(-1);
+    const seq = tdOpenSeq, startRoot = activeThreadRoot, cur = () => seq === tdOpenSeq && !!activeThreadRoot && activeThreadRoot === startRoot && !pendingTopicSwitch, edge = (t) => dir === "before" ? t?.entry_ids?.[0] : t?.entry_ids?.at(-1);
     const prevLen = topic.entry_ids?.length || 0, prevEdge = edge(topic);
+    const entryTarget = [topic.entry_ids?.includes(activeThreadAnchor) ? activeThreadAnchor : "", topic.entry_ids?.[0], activeThreadRoot].find((id) => /^e\d+$/.test(id || "")) || "";
+    if (!/^e\d+$/.test(prevEdge || "") || !entryTarget || /^topic:/i.test(topic.root_id || "") || /^topic:/i.test(activeThreadRoot || "")) {
+      if (/^e\d+$/.test(topic.latest_id || "") && !tdLoadingRoot && !tdPageBusy) {
+        return ensureTopicSliceLoaded(activeThreadRoot, "", topic.latest_id, tdOpenSeq, { defaultBottom: true, forceFetch: !opts.auto });
+      }
+      return false;
+    }
     if (opts.auto) tdPageLastTriggerAt = performance.now();
     else if (tdPageNoProgress === dir) tdPageNoProgress = "";
     const sc = view === "collie" ? viewScroller("collie") : null, snap = sc ? captureColliePos(sc) : null;
@@ -58605,7 +58720,7 @@
     if (view === "collie") renderSuper({ noEnterAnim: true, ...(snap ? { restore: snap, once: true } : {}) });
     let grew = false;
     try {
-      const res = await fetchThreadTopic("entry", topic.entry_ids?.includes(activeThreadAnchor) ? activeThreadAnchor : (topic.entry_ids?.[0] || activeThreadRoot), cur, dir);
+      const res = await fetchThreadTopic("entry", entryTarget, cur, dir);
       if (!cur()) return false;
       if (!res) tdPageError = dir;
       else {
@@ -58681,8 +58796,11 @@
     return true;
   }
   function hasTopicSliceMissing(th, focusMsgId = "") {
-    if (!th || !th.list?.length) return true;
+    if (!th) return true;
     if (th.localOnly) return false;
+    const isPagedEmpty = !!th.paged && !(th.totalCount > 0) && !(th.entryIDs?.length) && !th.hasOlder && !th.hasNewer
+      && !/^e\d+$/.test(th.latest?.id || "") && !/^e\d+$/.test(focusMsgId || "");
+    if (!th.list?.length) return !isPagedEmpty;
     return !!th.missingRoot || !!th.workerLinksTrimmed
       || ((th.totalCount || 0) > th.list.length && !th.paged)
       || (Array.isArray(th.entryIDs) && th.list.length < new Set(th.entryIDs).size)

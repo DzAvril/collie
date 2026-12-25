@@ -1597,10 +1597,12 @@
         groups.some((g) => g && (!g.closed || ren.isActiveTarget) && (g.root_id === renRoot || (Array.isArray(g.entry_ids) && g.entry_ids.includes(renRoot))))
         || entries.some((e) => e && e.id === renRoot && !gone.has(e.id))
       ));
+      const workers = [...(Array.isArray(s.workers) ? s.workers : []), ...(Array.isArray(s.ended_worker_index) ? s.ended_worker_index : [])];
       const topicSurvived = !!(renTk && (
         groups.some((g) => g && (!g.closed || ren.isActiveTarget) && normKey(g.topic || "") === renTk)
         || entries.some((e) => e && !gone.has(e.id) && normKey(e.topic || "") === renTk)
         || pins.some((p) => normKey(pinDisp(p) || "") === renTk)
+        || workers.some((w) => w && (!w.thread || w.thread === "chat:main") && normKey(w.topic || "") === renTk)
       ));
       const survived = renTk ? (topicSurvived && !rootGone) : rootSurvived;
       if (rootGone || (hasDeletes && (!contiguous || !survived)) || (!hasDeletes && !survived)) {
@@ -1675,12 +1677,14 @@
           const hit = groups.find((g) => g && (g.root_id === curAnchor || (Array.isArray(g.entry_ids) && g.entry_ids.includes(curAnchor))));
           if (hit?.root_id) nextRoot = hit.root_id;
         }
-        if (!nextRoot) {
-          const curTopicKey = normKey((typeof _topicFilterFallbackTopic === "string" && _topicFilterFallbackTopic) || (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic?.topic) || "");
-          if (curTopicKey) {
-            const hit = groups.find((g) => g && normKey(g.topic || "") === curTopicKey);
-            if (hit?.root_id) nextRoot = hit.root_id;
-          }
+        const isSyntheticWorkerTopic = /^topic:/i.test(activeThreadRoot || "");
+        const curTopicName = (typeof _topicFilterFallbackTopic === "string" && _topicFilterFallbackTopic)
+          || (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic?.topic)
+          || (isSyntheticWorkerTopic ? activeThreadRoot.slice(6) : "");
+        const curTopicKey = normKey(curTopicName);
+        if (!nextRoot && curTopicKey) {
+          const hit = groups.find((g) => g && normKey(g.topic || "") === curTopicKey);
+          if (hit?.root_id) nextRoot = hit.root_id;
         }
         if (!nextRoot && Array.isArray(s.entries) && s.entries.some((e) => e && e.id === activeThreadRoot)) {
           nextRoot = activeThreadRoot;
@@ -1700,6 +1704,10 @@
             reconcileThreadDrawerAfterTopicRevision(reloadRoot, reloadTopic, s.chat_revision || 0);
           } else {
             activeThreadRoot = reloadRoot;
+          }
+        } else if (isSyntheticWorkerTopic && curTopicName) {
+          if (typeof reconcileThreadDrawerAfterTopicRevision === "function") {
+            reconcileThreadDrawerAfterTopicRevision(activeThreadRoot, curTopicName, s.chat_revision || 0);
           }
         } else {
           closeThreadDrawer({ dismissAll: true });

@@ -66,7 +66,7 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(g.EntryIDs) == 0 {
 		if entryID == "" && topic != "" && before == "" && after == "" {
-			if wg, ok := workerOnlyTopicView(st.Workers, q.Get("topic"), topic); ok {
+			if wg, ok := workerOnlyTopicView(st, q.Get("topic"), topic); ok {
 				writeJSONETag(w, r, topicPage{wg, []*Entry{}, false, false, nil})
 				return
 			}
@@ -155,57 +155,102 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 }
 
 // workerOnlyTopicView synthesizes an empty-history view when a topic name has
-// workers attached in state (for example when their origin entry belongs to a
-// different topic) but zero entries tagged with that topic.
-func workerOnlyTopicView(workers map[string]*Worker, rawTopic, topicKey string) (SuperTopicView, bool) {
-	displayTopic := strings.TrimSpace(rawTopic)
-	var names, active []string
-	links := map[string]topicWorkerLink{}
-	var latestAt time.Time
-	stuck := false
-	for _, w := range workers {
-		if w == nil || normalizeTopicKey(w.Topic) != topicKey {
+// main-thread workers attached in state (for example when their origin entry
+// belongs to a different topic) but zero entries tagged with that topic.
+func workerOnlyTopicView(st *State, rawTopic, topicKey string) (SuperTopicView, bool) {
+	if st == nil || topicKey == "" {
+		return SuperTopicView{}, false
+	}
+	type matchedWorker struct {
+		name      string
+		topic     string
+		mentionAt time.Time
+		active    bool
+		stuck     bool
+	}
+	var matched []matchedWorker
+	for _, w := range st.Workers {
+		if w == nil || normalizeThreadID(w.Thread) != mainThread || normalizeTopicKey(w.Topic) != topicKey {
 			continue
 		}
 		name := strings.TrimSpace(w.Name)
-		if name == "" {
+		if isIgnoredThreadWorkerName(name) {
 			continue
-		}
-		if displayTopic == "" {
-			displayTopic = strings.TrimSpace(w.Topic)
-		}
-		if _, exists := links[name]; !exists {
-			names = append(names, name)
 		}
 		mentionAt := w.CreatedAt
 		if w.ReportAt.After(mentionAt) {
 			mentionAt = w.ReportAt
 		}
-		if mentionAt.After(latestAt) {
-			latestAt = mentionAt
+		var active, stuck bool
+		if !w.Ended && !w.Stopped && !w.Hibernating {
+			switch w.Status {
+			case workerStatusBlocked, workerStatusError:
+				stuck = true
+				active = true
+			case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
+				active = true
+			}
 		}
-		links[name] = topicWorkerLink{
-			MentionAt:  w.CreatedAt,
-			Owns:       true,
-			TopicMatch: true,
+		matched = append(matched, matchedWorker{
+			name:      name,
+			topic:     cleanTopic(w.Topic),
+			mentionAt: mentionAt,
+			active:    active,
+			stuck:     stuck,
+		})
+	}
+	if len(matched) == 0 {
+		return SuperTopicView{}, false
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		a, b := matched[i], matched[j]
+		if !a.mentionAt.Equal(b.mentionAt) {
+			return a.mentionAt.After(b.mentionAt)
 		}
-		switch w.Status {
-		case workerStatusBlocked, workerStatusError:
+		if a.active != b.active {
+			return a.active
+		}
+		return a.name < b.name
+	})
+	displayTopic := ""
+	var names, active []string
+	links := make(map[string]topicWorkerLink, len(matched))
+	var latestAt time.Time
+	stuck := false
+	for _, m := range matched {
+		if displayTopic == "" && m.topic != "" {
+			displayTopic = m.topic
+		}
+		if m.mentionAt.After(latestAt) {
+			latestAt = m.mentionAt
+		}
+		if prev, exists := links[m.name]; !exists {
+			names = append(names, m.name)
+			links[m.name] = topicWorkerLink{
+				MentionAt:  m.mentionAt,
+				Owns:       true,
+				TopicMatch: true,
+			}
+		} else if m.mentionAt.After(prev.MentionAt) {
+			prev.MentionAt = m.mentionAt
+			links[m.name] = prev
+		}
+		if m.active {
+			active = append(active, m.name)
+		}
+		if m.stuck {
 			stuck = true
-			active = append(active, name)
-		case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
-			active = append(active, name)
 		}
 	}
-	if len(names) == 0 {
-		return SuperTopicView{}, false
+	if displayTopic == "" {
+		displayTopic = cleanTopic(rawTopic)
 	}
 	slices.Sort(names)
 	if len(active) > 0 {
 		slices.Sort(active)
 		active = slices.Compact(active)
 	}
-	return SuperTopicView{
+	view := SuperTopicView{
 		RootID:        "topic:" + topicKey,
 		Topic:         displayTopic,
 		Title:         displayTopic,
@@ -216,7 +261,18 @@ func workerOnlyTopicView(workers map[string]*Worker, rawTopic, topicKey string) 
 		ActiveWorkers: active,
 		WorkerLinks:   links,
 		Stuck:         stuck,
-	}, true
+	}
+	if timer, ok := activeWaitingTimersByTopic(st)[topicKey]; ok {
+		view.HasWaitingTimer = true
+		nextRun := timer.NextRun
+		view.WaitingTimerNextRun = &nextRun
+	}
+	pins := normalizePinnedTopics(st.PinnedTopics)
+	view.Pinned = slices.ContainsFunc(pins, func(pin string) bool {
+		return strings.EqualFold(pin, view.RootID) || strings.EqualFold(pin, displayTopic)
+	})
+	view.Closed = isTopicClosed(view, normalizeClosedTopics(st.ClosedTopics))
+	return view, true
 }
 
 // Start with the snapshot's worker and peer links, then extend membership

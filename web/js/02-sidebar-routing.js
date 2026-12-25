@@ -2408,7 +2408,7 @@
         }
       } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
         exitTodayView({ skipHash: true });
-      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
+      } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !(typeof isSameActiveTopicTarget === "function" && isSameActiveTopicTarget(collieHashTopic, collieHashTopic)) && !cachePreAuth) {
         if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
         else openTopicByTitle(collieHashTopic, { skipHash: true });
       } else if (next === "collie" && !collieHashTopic && activeThreadRoot && _topicFilterHashSynced) {
