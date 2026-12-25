@@ -673,6 +673,8 @@ type AgentView struct {
 	Session        string        `json:"session,omitempty"` // id to resume it by
 	IsAgent        bool          `json:"is_agent"`
 	AskSilenced    bool          `json:"ask_silenced,omitempty"`
+	BlockedKind    string        `json:"blocked_kind,omitempty"` // "" (human) | "router" | "quota"
+	ErrorKind      string        `json:"error_kind,omitempty"`   // "" | "quota"
 	Machine        string        `json:"machine"`
 	CreatedAt      *time.Time    `json:"created_at,omitempty"`
 	Model          string        `json:"model,omitempty"`  // launch model ("" = agent default)
@@ -824,6 +826,7 @@ func (s *Server) stateFromSnapshotWithWorkers(ctx context.Context, snap herdrSna
 		if v.IsAgent {
 			if managed {
 				v.Status, v.AskSilenced = wk.status, wk.askSilenced
+				v.BlockedKind, v.ErrorKind = wk.blockedKind, wk.errorKind
 				v.LastError, v.RetryCount = wk.lastError, wk.retryCount
 			} else {
 				v.Status = s.seen.status(p.ID, v.Status)

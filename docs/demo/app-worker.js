@@ -26,7 +26,7 @@ window.__collieRegisterWorker = function(__H) {
     hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker, 
     isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg, 
     isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible, 
-    isMatureLiveWorker, isOverlaySidebarViewport, isWideNotesViewport, isWorker, isWorkerAborted, 
+    isMatureLiveWorker, isOverlaySidebarViewport, isQuotaWorkerState, isWideNotesViewport, isWorker, isWorkerAborted, 
     keepThread, keepThreadEarlier, keepThreadPlan, loadHistory, machineName, 
     mainColWidthChangesForDrawer, markPaneSeen, markProgrammaticScroll, md, mdCache, 
     modelInfoResolved, modelsFor, mountOrPatchAskBox, nearBottom, normModelKind, 
@@ -38,7 +38,7 @@ window.__collieRegisterWorker = function(__H) {
     preStageDesktopDrawer, prefs, promoteSheetWillChange, reconcileMobileViewportAfterReturn, 
     recordStartupLog, releasePopoverClosePin, renderEngineModelBadge, renderPendingBar, 
     renderPlainShellFallback, renderSide, renderStartupPlaceholder, renderWorkerTaskBriefHtml, 
-    resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus, 
+    resetDrawerMotion, resetEarlier, resolveBlockedDialogKind, resolveEffectiveWorkerStatus, 
     resolveStartupLogAlert, resolveThread, resolveThreadLiveContext, resolveWorkerRunTuple, 
     resolvedPostSideW, route, runDesktopDrawerGlide, scheduleStartupFallback, 
     scheduleUnparkSuperRows, scroller, seen, sendMessageToPane, sendToTargetPane, setAppDrawerW, 
@@ -356,21 +356,41 @@ window.__collieRegisterWorker = function(__H) {
     const liveAgent = ctxLiveAgent || (paneMatch?.is_agent ? paneMatch : null);
     const effStatus = resolveEffectiveWorkerStatus(supW, paneMatch);
     const isEnded = !paneMatch || !!supW?.ended || effStatus === "gone" || effStatus === "stopped" || effStatus === "failed" || (!liveAgent && effStatus === "shell");
+    const isQuotaErr = (effStatus === "error" || effStatus === "failed") && isQuotaWorkerState(paneMatch, supW);
     if (isEnded) {
       wdWorkingNoteActive = false;
       wdWorkingNoteTail = "";
+      const endedMsg = isQuotaErr
+        ? tx("worker.peekQuotaEnded", "额度已满 · 任务已暂停，可切换模型继续")
+        : tx("worker.peekEnded", "任务已结束 · 只读记录");
       if (wdPeekNoteEl._mode !== "plain") {
         wdPeekNoteEl._mode = "plain";
-        wdPeekNoteEl.textContent = tx("worker.peekEnded", "任务已结束 · 只读记录");
+        wdPeekNoteEl.textContent = endedMsg;
       } else {
-        setText(wdPeekNoteEl, tx("worker.peekEnded", "任务已结束 · 只读记录"));
+        setText(wdPeekNoteEl, endedMsg);
+      }
+      return;
+    }
+    if (isQuotaErr) {
+      wdWorkingNoteActive = false;
+      const msg = tx("worker.peekQuota", "配额受限 · 等待主路由切换或稍后重试");
+      if (wdPeekNoteEl._mode !== "plain") {
+        wdPeekNoteEl._mode = "plain";
+        wdPeekNoteEl.textContent = msg;
+      } else {
+        setText(wdPeekNoteEl, msg);
       }
       return;
     }
     const liveNotAsking = !!(__S.wdLastLive && __S.wdLastLive.status === "blocked" && (__S.wdLastLive.asking === false || __S.wdLastLive.ask_silenced === true));
     if (effStatus === "blocked" && isAgentPendingAskVisible(paneMatch) && !liveNotAsking) {
       wdWorkingNoteActive = false;
-      const msg = tx("worker.peekBlocked", "等待你确认 · 请在上方审批");
+      const bKind = __S.wdLastLive?.blocked_kind || resolveBlockedDialogKind(paneMatch, supW, __S.wdLastLive?.approval);
+      const msg = bKind === "quota"
+        ? tx("worker.peekQuota", "配额受限 · 等待主路由切换或稍后重试")
+        : bKind === "router"
+          ? tx("worker.peekRouterBlocked", "待主路由处理 · 也可在上方直接操作")
+          : tx("worker.peekBlocked", "等待你确认 · 请在上方审批");
       if (wdPeekNoteEl._mode !== "plain") {
         wdPeekNoteEl._mode = "plain";
         wdPeekNoteEl.textContent = msg;
@@ -1475,7 +1495,8 @@ window.__collieRegisterWorker = function(__H) {
         wdWorkingNoteTail = "";
         const savedRaw = __S.showRaw;
         __S.showRaw = wdShowRaw;
-        const html = askHTML(cachedLive.approval, liveAgent ? title(liveAgent) : (__S.wdWorkerName || "agent"));
+        const bKind = cachedLive.blocked_kind || resolveBlockedDialogKind(liveAgent, supW, cachedLive.approval);
+        const html = askHTML(cachedLive.approval, liveAgent ? title(liveAgent) : (__S.wdWorkerName || "agent"), { blockedKind: bKind });
         __S.showRaw = savedRaw;
         mountOrPatchAskBox(wdLiveEl, html);
         wdLiveEl.hidden = !html;
@@ -1597,7 +1618,8 @@ window.__collieRegisterWorker = function(__H) {
       const v = __S.wdPaneId ? find(__S.wdPaneId) : null;
       const savedRaw = __S.showRaw;
       __S.showRaw = wdShowRaw;
-      html = askHTML(l.approval, v ? title(v) : (__S.wdWorkerName || "agent"));
+      const bKind = l.blocked_kind || resolveBlockedDialogKind(v, supW, l.approval);
+      html = askHTML(l.approval, v ? title(v) : (__S.wdWorkerName || "agent"), { blockedKind: bKind });
       __S.showRaw = savedRaw;
     }
     mountOrPatchAskBox(wdLiveEl, html);
@@ -1704,7 +1726,7 @@ window.__collieRegisterWorker = function(__H) {
       return;
     }
     const { status, lastErr, retryCount } = ctx;
-    const isErrOrRetry = status === "retrying" || status === "error";
+    const isErrOrRetry = status === "retrying" || status === "error" || (status === "failed" && isQuotaWorkerState(ctx.activePane, ctx.supW, null, lastErr));
     const errText = String(lastErr || "").trim();
     const n = Number(retryCount) || 0;
     if (!isErrOrRetry || (!errText && n <= 0)) {
@@ -1712,20 +1734,25 @@ window.__collieRegisterWorker = function(__H) {
       return;
     }
     const isRetrying = status === "retrying";
+    const isQuotaErr = !isRetrying && isQuotaWorkerState(ctx.activePane, ctx.supW, null, lastErr);
     const wantCls = `wd-err-banner ${isRetrying ? "is-retrying" : "is-error"}`;
     if (wdErrBanner.className !== wantCls) wdErrBanner.className = wantCls;
     const headTitle = isRetrying
       ? (n > 0
         ? tx("worker.errBannerRetryingCount", "自动重试中 · 第 {n} 次尝试", { n })
         : tx("worker.errBannerRetrying", "自动重试中"))
-      : (n > 0
-        ? (n === 1
-          ? tx("worker.errBannerExhaustedOne", "自动重试已耗尽 · 共重试 1 次")
-          : tx("worker.errBannerExhaustedMany", "自动重试已耗尽 · 共重试 {n} 次", { n }))
-        : tx("worker.errBannerError", "执行出错"));
+      : isQuotaErr
+        ? tx("worker.errBannerQuota", "额度已满")
+        : (n > 0
+          ? (n === 1
+            ? tx("worker.errBannerExhaustedOne", "自动重试已耗尽 · 共重试 1 次")
+            : tx("worker.errBannerExhaustedMany", "自动重试已耗尽 · 共重试 {n} 次", { n }))
+          : tx("worker.errBannerError", "执行出错"));
     const hintHtml = isRetrying
       ? `<span class="wd-err-hint">${esc(tx("worker.errBannerRetryingHint", "系统自动兜底，无需介入"))}</span>`
-      : "";
+      : isQuotaErr
+        ? `<span class="wd-err-hint">${esc(tx("worker.errBannerQuotaHint", "配额受限 · 可切换模型或等待重置"))}</span>`
+        : "";
     const detailHtml = errText
       ? `<div class="wd-err-detail mono">${esc(errText)}</div>`
       : "";
@@ -1739,11 +1766,18 @@ window.__collieRegisterWorker = function(__H) {
   // summary belongs to the drawer footer bar, so it is never repeated here.
   function syncWdStatusLine(ctx = wdLastStatusCtx) {
     if (!wdStatusEl || !ctx) return;
-    const { status, isLive, lastErr, retryCount, kind } = ctx;
-    const wantCls = "status " + status;
+    const { status, isLive, lastErr, retryCount, kind, supW } = ctx;
+    const bKind = (isLive && status === "blocked")
+      ? (__S.wdLastLive?.blocked_kind || resolveBlockedDialogKind(ctx.activePane, supW, __S.wdLastLive?.approval))
+      : "";
+    const isQuotaErr = (status === "error" || status === "failed") && isQuotaWorkerState(ctx.activePane, ctx.supW, null, lastErr);
+    const modCls = bKind === "router" ? " is-router-handled" : bKind === "quota" ? " is-quota-limit" : "";
+    const wantCls = "status " + status + modCls;
     if (wdStatusEl.className !== wantCls) wdStatusEl.className = wantCls;
-    const stLabel = isLive && status === "blocked" ? blockedWorkerLabel(ctx.activePane)
+    const stLabel = isLive && status === "blocked" ? blockedWorkerLabel(ctx.activePane, undefined, supW, __S.wdLastLive?.approval)
+      : isQuotaErr ? tx("worker.quotaLimit", "额度已满")
       : formatWorkerRetryStatusLabel(status, retryCount, isLive, !!ctx.archived, !!ctx.aborted);
+    const dotCls = `dot ${status}${modCls}`;
     const showErr = !(isLive && status === "working") && !!lastErr;
     const badge = renderEngineModelBadge({
       kind,
@@ -1765,7 +1799,7 @@ window.__collieRegisterWorker = function(__H) {
     }
     const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip, machLabel].filter(Boolean).join(" · ");
     if (wdStatusEl.title !== tip) wdStatusEl.title = tip;
-    setHTML(wdStatusEl, `<span class="dot ${esc(status)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
+    setHTML(wdStatusEl, `<span class="${esc(dotCls)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
     syncWdErrBanner(ctx);
   }
   function syncWorkerDrawerMeta(opts = null) {
@@ -1782,7 +1816,7 @@ window.__collieRegisterWorker = function(__H) {
     if (!liveAgent && (status === "shell" || status === "starting") && __S.wdLastLive?.status && __S.wdLastLive.status !== "shell") {
       status = normalizeAskSilencedStatus(__S.wdLastLive.status, __S.wdLastLive.ask_silenced, supW?.status === "starting" ? "starting" : "working");
     }
-    const lastErr = (status === "error" || status === "retrying") ? effectiveAgentLastError(activePane, supW) : "";
+    const lastErr = (status === "error" || status === "retrying" || status === "failed") ? effectiveAgentLastError(activePane, supW) : "";
     const retryCount = (status === "error" || status === "retrying") ? effectiveAgentRetryCount(activePane, supW) : 0;
     const workerEnded = !!(supW?.ended || status === "gone" || status === "stopped" || status === "failed");
     const aborted = workerEnded && status !== "failed" && status !== "error" && isWorkerAborted(supW, past);
@@ -1848,7 +1882,7 @@ window.__collieRegisterWorker = function(__H) {
     const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "";
     const ms = __S.state.machines || [];
     const machineLabel = wdDrawerMachineLabel(mach, ms);
-    wdLastStatusCtx = { status, isLive, activePane, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };
+    wdLastStatusCtx = { status, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
     const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";

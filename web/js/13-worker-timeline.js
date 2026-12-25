@@ -1675,7 +1675,8 @@
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);
-      html = askHTML(l.approval, v ? title(v) : "agent");
+      const bKind = l.blocked_kind || (typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(v, null, l.approval) : "human");
+      html = askHTML(l.approval, v ? title(v) : "agent", { blockedKind: bKind });
     }
     const htmlChanged = html !== box._html;
     if (htmlChanged) {
@@ -2055,7 +2056,7 @@
 
   // A calm decision sheet: the question as the title, the dialog's text
   // reflowed under it, the choices as a list.
-  function askHTML(a, who) {
+  function askHTML(a, who, opts = null) {
     const { q, blocks } = readDialog(a.question);
     const choices = a.choices || [];
     const isFreeform = !!a.freeform || !choices.length;
@@ -2063,14 +2064,22 @@
     const cardText = [a.question || "", a.screen || "",
       ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     const loginHint = loginAuthHintHTML(cardText);
+    const bKind = opts?.blockedKind || ((typeof isQuotaDialogObj === "function" && isQuotaDialogObj(a)) ? "quota" : "human");
+    const headDotCls = bKind === "quota" ? "dot blocked is-quota-limit" : bKind === "router" ? "dot blocked is-router-handled" : "dot blocked";
+    const headVerb = bKind === "quota"
+      ? tx("collie.askQuotaLimited", "配额受限")
+      : bKind === "router"
+        ? tx("collie.askRouterHandling", "待主路由处理")
+        : tx("collie.askNeedsConfirm", "需要你确认");
+    const askCls = bKind === "quota" ? "ask is-quota-limit" : bKind === "router" ? "ask is-router-handled" : "ask";
     const freeformPh = choices.length
       ? tx("collie.askNotesPlaceholder", "补充说明或自定义回复…")
       : tx("collie.askAnswerPlaceholder", "输入你的回答…");
     const freeformHTML = isFreeform
       ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(freeformPh)}" aria-label="${esc(freeformPh)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("collie.askSend", "发送"))}</button></form>`
       : "";
-    return `<div class="ask">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span>${esc(tx("collie.askNeedsConfirm", "需要你确认"))}</span><span class="spacer"></span>
+    return `<div class="${askCls}">
+      <div class="ask-head"><span class="${headDotCls}"></span><span class="who">${esc(who)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
       <button data-raw>${esc(showRaw ? tx("collie.askHideTerm", "收起终端") : tx("collie.askViewTerm", "查看终端"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${showRaw ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}

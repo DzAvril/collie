@@ -5,12 +5,19 @@
     const cardText = [a.question || "", a.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     const loginHint = loginAuthHintHTML(cardText);
     const isRouterLogin = agent.name === ROUTER && !!loginHint;
+    const bKind = isRouterLogin ? "human" : (typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(agent, null, a) : "human");
     const headWho = isRouterLogin ? `${cliAuthMeta(agent.kind).engine} CLI` : title(agent);
+    const headDotCls = bKind === "quota" ? "dot blocked is-quota-limit" : bKind === "router" ? "dot blocked is-router-handled" : "dot blocked";
     const headVerb = isRouterLogin
       ? tx("collie.askRouterCliSignIn", "底层引擎待登录（非 Collie 本身）")
-      : tx("collie.askNeedsConfirm", "需要你确认");
-    return `<div class="ask" data-pane="${esc(agent.pane_id)}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(headWho)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
+      : bKind === "quota"
+        ? tx("collie.askQuotaLimited", "配额受限")
+        : bKind === "router"
+          ? tx("collie.askRouterHandling", "待主路由处理")
+          : tx("collie.askNeedsConfirm", "需要你确认");
+    const askCls = bKind === "quota" ? "ask is-quota-limit" : bKind === "router" ? "ask is-router-handled" : "ask";
+    return `<div class="${askCls}" data-pane="${esc(agent.pane_id)}">
+      <div class="ask-head"><span class="${headDotCls}"></span><span class="who">${esc(headWho)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
         <a href="#/p/${encodeURIComponent(agent.pane_id)}">${esc(tx("collie.askOpen", "打开 →"))}</a></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${choices.length ? `<div class="choices">${choices.map((c, i) => `<button type="button" class="choice ${c.current ? "current" : ""}" data-choice="${i}">

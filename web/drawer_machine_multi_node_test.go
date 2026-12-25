@@ -15,8 +15,8 @@ func TestDrawerMachineMultiNode(t *testing.T) {
 		t.Fatalf("read 18-worker-drawer.js: %v", err)
 	}
 	workerJS := string(workerJSBytes)
-	if !strings.Contains(workerJS, "wdLastStatusCtx = { status, isLive, activePane, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };") {
-		t.Fatalf("syncWorkerDrawerMeta must pass machineLabel in wdLastStatusCtx")
+	if !strings.Contains(workerJS, "wdLastStatusCtx = { status, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };") {
+		t.Fatalf("syncWorkerDrawerMeta must pass machineLabel and supW in wdLastStatusCtx")
 	}
 
 	tmpDir := t.TempDir()

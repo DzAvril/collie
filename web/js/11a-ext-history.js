@@ -442,14 +442,15 @@
       let stateLabel = tx("search.taskStatusActive");
       let isAttn = false;
       if (effStatus === "blocked") {
+        const bKind = resolveBlockedDialogKind(a, w);
         stateBucket = "blocked";
-        dotCls = "blocked";
-        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked"));
-        isAttn = true;
+        dotCls = bKind === "router" ? "active" : "blocked";
+        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked"), w);
+        isAttn = bKind !== "router";
       } else if (effStatus === "error") {
         stateBucket = "active";
         dotCls = "blocked";
-        stateLabel = STATUS_LABEL[effStatus] || tx("search.taskStatusActive");
+        stateLabel = isQuotaWorkerState(a, w) ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || tx("search.taskStatusActive"));
         isAttn = true;
       } else if (effStatus === "done" || effStatus === "gone" || w?.ended) {
         stateBucket = "ended";
@@ -725,12 +726,14 @@
       const ended = route.ended ?? ["gone", "stopped", "failed"].includes(status);
       const stateBucket = ended || status === "done" ? "ended" : status === "blocked" ? "blocked" : "active";
       const isAborted = status !== "failed" && status !== "error" && (!!route.aborted || isWorkerAborted(null, archive));
+      const liveAgForW = getAgentByName().get(worker);
+      const supWForW = getWorkerLookup().byName.get(worker) || null;
       const stateLabel = status === "failed" ? tx("st.execFailed")
-        : status === "error" ? tx("st.error")
+        : status === "error" ? (isQuotaWorkerState(liveAgForW, supWForW) ? tx("worker.quotaLimit", "额度已满") : tx("st.error"))
         : isAborted ? tx("dispatch.stopped")
         : ended ? tx("search.taskStatusArchived")
         : status === "done" ? tx("st.done")
-        : status === "blocked" ? blockedWorkerLabel(getAgentByName().get(worker), tx("search.taskStatusBlocked"))
+        : status === "blocked" ? blockedWorkerLabel(liveAgForW, tx("search.taskStatusBlocked"), supWForW)
         : tx("search.taskStatusActive");
       const task = known || {
         key: "indexed-worker:" + worker,
@@ -1421,9 +1424,10 @@
       }
     }
     setText($("#live-count"), liveCountText);
+    const attentionBlockedCount = blockedPanes.filter((a) => resolveBlockedDialogKind(a) !== "router").length;
     _mobHomeLastStats = {
       totalLive,
-      errLive: blockedPanes.length + activeErrPanes.length,
+      errLive: attentionBlockedCount + activeErrPanes.length,
       recentTotal: recentTotalCount,
       recentFindOpen: !!recentFindOpen,
     };

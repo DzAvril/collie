@@ -61,7 +61,20 @@
       return { text: el ? tx("notes.workerDoneAt", "", { t: el }) : tx("notes.workerDoneCue"), isStuck: false, isDone: true };
     }
     const st = String(wk.status || ""), el = wk.createdAt ? formatCompactElapsed(wk.createdAt, now) : "";
-    if (isWorkerStuckStatus(wk)) return { text: STATUS_LABEL[st === "blocked" ? "blocked" : "error"] || tx("notes.stuckCue"), isStuck: true, isDone: false };
+    if (isWorkerStuckStatus(wk)) {
+      const liveAg = wk.name ? getAgentByName().get(wk.name) : null;
+      const supW = wk.name ? getWorkerLookup().byName.get(wk.name) : null;
+      if (st === "blocked") {
+        const bKind = resolveBlockedDialogKind(liveAg, supW || wk);
+        return {
+          text: blockedWorkerLabel(liveAg, STATUS_LABEL.blocked, supW || wk),
+          isStuck: bKind !== "router",
+          isDone: false,
+        };
+      }
+      const errTxt = isQuotaWorkerState(liveAg, supW || wk) ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL.error || tx("notes.stuckCue"));
+      return { text: errTxt, isStuck: true, isDone: false };
+    }
     const td = wk.todo;
     if (td?.total > 0) {
       const r = `${td.step > 0 ? Math.min(td.total, td.step) : Math.min(td.total, td.done)}/${td.total}`;

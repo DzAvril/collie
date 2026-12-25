@@ -1212,17 +1212,23 @@
       (w && !w.ended && (wSt === "unknown" || wSt === "shell" || wSt === "" || (justSpawned && wSt !== "done" && wSt !== "gone")))
     );
     const dState = retryingW ? "retrying" : busyW ? "running" : stuck ? "blocked" : (erroredW || endedErr) ? "error" : liveStarting ? "running" : endedStopped ? "stopped" : "done";
+    const blockedKind = dState === "blocked" ? resolveBlockedDialogKind(liveA, w) : "";
+    const isQuotaErr = dState === "error" && isQuotaWorkerState(liveA, w);
+    const dlDotTone = dState === "blocked"
+      ? (blockedKind === "router" ? " is-muted" : blockedKind === "quota" ? " is-danger" : " is-attn")
+      : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done";
     const dlIndHtml = (dState === "running" || dState === "retrying")
       ? `<span class="dl-spin${dState === "retrying" ? " is-attn" : ""}" aria-hidden="true"></span>`
-      : `<span class="dl-dot${dState === "blocked" ? " is-attn" : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done"}" aria-hidden="true"></span>`;
+      : `<span class="dl-dot${dlDotTone}" aria-hidden="true"></span>`;
     const dlStateText = dState === "running" ? tx("dispatch.running", "进行中")
       : dState === "retrying" ? tx("dispatch.retrying", "重试中")
-      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"))
-      : dState === "error" ? tx("dispatch.error", "出错")
+      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"), w)
+      : dState === "error" ? (isQuotaErr ? tx("worker.quotaLimit", "额度已满") : tx("dispatch.error", "出错"))
       : dState === "stopped" ? tx("dispatch.stopped", "已中止")
       : tx("dispatch.done", "已完成");
     const dlStateCls = dState === "running" ? " is-running"
-      : (dState === "blocked" || dState === "retrying") ? " is-attn"
+      : dState === "retrying" ? " is-attn"
+      : dState === "blocked" ? (blockedKind === "router" ? "" : blockedKind === "quota" ? " is-danger" : " is-attn")
       : dState === "error" ? " is-danger"
       : dState === "stopped" ? " is-stopped"
       : "";

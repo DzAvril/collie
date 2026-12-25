@@ -87,11 +87,12 @@
     const linked = isRealAgent ? ((workerThreadMap || computeWorkerThreadMap(null, entries)).get(v.name) || null) : null;
     const effStatus = effectiveAgentStatus(v);
     const isTerminalErr = effStatus === "error";
+    const isQuotaErr = isTerminalErr && isQuotaWorkerState(v, supW);
     const isAutoRetrying = effStatus === "retrying";
     const lastErr = isTerminalErr ? effectiveAgentLastError(v, supW) : "";
     const retryCount = isTerminalErr ? effectiveAgentRetryCount(v, supW) : 0;
     const hasStBadge = isTerminalErr;
-    const stBadgeText = hasStBadge ? (STATUS_LABEL[effStatus] || effStatus) : "";
+    const stBadgeText = hasStBadge ? (isQuotaErr ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || effStatus)) : "";
     const sum = isRealAgent ? agentTaskSummary(v, supW, linked, entries) : null;
     const sumText = sum && sum.short && !isRedundantWithLabel(sum.short, label) ? sum.short : "";
     const sumFull = sumText ? (sum.full || sumText) : "";
@@ -121,10 +122,13 @@
       : queueInfo ? `${baseCardTitle} · ${queueInfo.text}`
       : baseCardTitle;
     const cardTitle = ageTip ? `${baseCardWithState} · ${ageTip}` : timeTip ? `${baseCardWithState} · ${timeTip}` : baseCardWithState;
-    const herdCls = herd ? ` is-${herd}` : "";
+    const blockedKind = herd === "blocked" ? resolveBlockedDialogKind(v, supW) : "";
+    const herdCls = herd === "blocked"
+      ? (blockedKind === "router" ? " is-blocked-router" : blockedKind === "quota" ? " is-error" : " is-blocked")
+      : (herd ? ` is-${herd}` : "");
     let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus === "queued" ? "waiting" : (effStatus || "")}`;
     let statusTitle = isTerminalErr && lastErr
-      ? `${STATUS_LABEL[effStatus] || effStatus}：${lastErr}`
+      ? `${isQuotaErr ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || effStatus)}：${lastErr}`
       : queueInfo ? queueInfo.text
       : (STATUS_LABEL[isAutoRetrying ? "working" : effStatus] || effStatus);
     let hasSub = !isLiveSlim;
@@ -137,11 +141,13 @@
     const engTagHtml = engTag ? `<span class="side-eng">${esc(engTag)}</span>` : "";
     const joinEng = (h) => engTagHtml ? h + engSep + engTagHtml : h;
     if (isTerminalErr) {
-      const errCue = retryCount > 0
-        ? (retryCount === 1
-          ? tx("side.errExhaustedSubOne")
-          : tx("side.errExhaustedSub", "", { n: retryCount }))
-        : tx("side.errInterruptedSub");
+      const errCue = isQuotaErr
+        ? tx("side.errQuotaSub", "配额受限，点开查看")
+        : retryCount > 0
+          ? (retryCount === 1
+            ? tx("side.errExhaustedSubOne")
+            : tx("side.errExhaustedSub", "", { n: retryCount }))
+          : tx("side.errInterruptedSub");
       hasSub = true;
       subCls = "sub";
       subText = engTag ? `${errCue} · ${engTag}` : errCue;
@@ -149,10 +155,13 @@
       subTitle = lastErr || subText;
     } else if (herd === "blocked") {
       hasSub = true;
-      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
+      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"), supW);
+      if (blockedKind === "router") dotCls = "dot blocked is-router-handled";
+      else if (blockedKind === "quota") dotCls = "dot blocked is-quota-limit";
+      const cueCls = blockedKind === "router" ? "sub-muted" : blockedKind === "quota" ? "sub-danger" : "sub-attn";
       const cue = esc(statusTitle);
       const rest = esc((sumText || sub).replace(/^等待确认[：:]\s*/, ""));
-      subHtml = `${joinEng(`<span class="sub-attn">${cue}</span>`)} · ${rest}`;
+      subHtml = `${joinEng(`<span class="${cueCls}">${cue}</span>`)} · ${rest}`;
       subCls = "sub item-sum";
       subText = sumText || sub;
       subTitle = sumFull || tipMeta;
@@ -793,6 +802,7 @@
   function routerErrorHeadState(r) {
     const code = r && r.error ? r.error.code : "";
     if (!code) return null;
+    if (code === "quota") return { dot: "error", human: tx("collie.head.quotaLimited", "配额受限") };
     if (code === "auth" && !r.alive) return { dot: "blocked", human: tx("collie.head.cliAuthNeeded", "底层引擎待登录") };
     if (code === "region") return { dot: "blocked", human: tx("collie.head.regionBlocked", "地区受限") };
     if (code === "network") return { dot: "blocked", human: tx("collie.head.networkError", "网络异常") };

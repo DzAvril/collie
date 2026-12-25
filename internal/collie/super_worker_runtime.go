@@ -1337,6 +1337,9 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				if matched, _ := sp.handleWorkerScreenAuthWall(obs, snapshot.PaneID, screenText, sp.now()); matched {
 					return
 				}
+				if sp.handleWorkerQuotaDialog(ctx, obs, snapshot.PaneID, screenText, "turn") {
+					return
+				}
 			}
 		}
 		if !foundNew && screenText != "" {
@@ -1373,6 +1376,11 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		return
 	}
 	errInfo := sp.detectWorkerAPIError(ctx, &snapshot, summary)
+	if errInfo.Message != "" && isQuotaExhaustedError(errInfo.Message) && hasDetectScreen {
+		if qdlg, qok := detectQuotaExhaustedDialog(detectScreen, sp.workerAuthDetectOptions(&snapshot)); qok {
+			sp.dismissQuotaExhaustedDialog(ctx, snapshot.PaneID, qdlg)
+		}
+	}
 	if errInfo.Message == "" && !errorOnly && !hasBg {
 		hasBg = sp.s.paneHasLocalWork(ctx, snapshot.PaneID, snapshot.Kind)
 	}

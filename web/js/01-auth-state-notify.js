@@ -1899,15 +1899,25 @@
       }, { managed, isAskVisible: isAgentAskVisible });
       if (res.nextNotifiedKind) nextNotifyKind.set(a.pane_id, res.nextNotifiedKind);
       if (res.toastKind === "blocked") {
+        const bKind = typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(a) : "human";
         const toastOpts = {
           key: "blocked:" + (a.pane_id || a.name || ""),
           tag: "blocked",
           paneId: a.pane_id || "",
           worker: a.name || "",
         };
-        ping(tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
+        if (bKind === "quota") {
+          ping(tx("notify.agentQuota", "{name} 额度已满", { name: title(a) }), a, "danger", res.browserNotify, toastOpts);
+        } else if (bKind === "router") {
+          ping(tx("notify.agentRouterHandling", "{name} 待主路由处理", { name: title(a) }), a, "info", null, toastOpts);
+        } else {
+          ping(tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
+        }
       } else if (res.toastKind === "error") {
-        ping(tx("notify.agentError", "{name} 出错了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
+        const errMsg = (typeof isQuotaWorkerState === "function" && isQuotaWorkerState(a))
+          ? tx("notify.agentQuota", "{name} 额度已满", { name: title(a) })
+          : tx("notify.agentError", "{name} 出错了", { name: title(a) });
+        ping(errMsg, a, res.toastSeverity, res.browserNotify);
       } else if (res.toastKind === "done") {
         ping(tx("notify.agentDone", "{name} 完成了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
       }
@@ -4038,6 +4048,68 @@
   function effectiveAgentLastError(v, supW = null) {
     const w = supW || (v && v.is_agent && v.name !== ROUTER ? findWorkerForAgent(v) : null);
     return String(v?.last_error || w?.last_error || "").trim();
+  }
+  const QUOTA_ERR_TEXT_RE = /(?:quota\s+(?:limit|reached|exceeded|exhausted)|exceeded\s+your(?:\s+\w+){0,2}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit|credit\s+balance|out\s+of\s+credits?|额度已?(?:满|用完|耗尽|不足|达到上限)|配额(?:受限|不足|已?(?:满|用完|耗尽))|余额不足)/i;
+  const QUOTA_ERR_NEG_EN_RE = /(?:\b(?:no|not|never|haven'?t|hasn'?t|didn'?t|won'?t|without)\s+(?:yet\s+)?(?:hit|reached|exceeded|exhausted|at|near|over)?\s*(?:your|the|any|a)?\s*(?:[a-z0-9_-]+\s+){0,2}(?:quota|usage\s+limit|spending\s+limit|billing\s+limit|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit|rate[\s-]*limit|limit)\b|\b(?:quota|usage\s+limit|spending\s+limit|billing\s+limit|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit|limit)\s+(?:(?:is|are|was|has|have)(?:\s+(?:not|never)|n't))\s+(?:been\s+)?(?:reached|exceeded|exhausted|hit|full)\b)/i;
+  const QUOTA_ERR_NEG_ZH_RE = /(?:未|没有|没|尚未|还没|并非|不是|不|别|无需|不必|接近|查询|查看|了解|咨询|关于)[^。；！\n]{0,12}(?:额度|用量|配额)?[^。；！\n]{0,6}(?:上限|满|用完|耗尽|不足|受限)/;
+  const QUOTA_ERR_STATUS_EN_RE = /(?:\b(?:remaining|remains?\s+available|available|left|approaching|healthy|plenty)\b|\bat\s+[1-9]\d*(?:\.\d+)?%|\b[1-9]\d*(?:\.\d+)?%\s*(?:remaining|left|available|used|free)\b)/i;
+  const QUOTA_ERR_EXPLICIT_EN_RE = /(?:\b(?:quota|limit)\s+(?:reached|exceeded|exhausted)\b|\bexceeded\s+your(?:\s+[\w-]+){0,3}\s+quota\b|\binsufficient[_\s-]+quota\b|\b(?:you'?ve\s+|you\s+have\s+)?(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit\b|\bcredit\s+balance(?:\s+is)?\s+too\s+low\b|\binsufficient\s+(?:balance|credits?)\b|\bout\s+of\s+credits?\b)/i;
+  const QUOTA_ERR_EXPLICIT_ZH_RE = /(?:额度|用量|配额)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满|不足)/;
+  const QUOTA_TRANSIENT_BURST_RE = /(?:requests?\s+per\s+(?:min(?:ute)?|sec(?:ond)?)|tokens?\s+per\s+(?:min(?:ute)?|sec(?:ond)?)|\b(?:rpm|tpm|qps)\b|try\s+again\s+in\s+\d+\s*s(?:ec(?:ond)?s?)?\b)/i;
+  const QUOTA_DIALOG_META_RE = /(?:^\s*(?:how\s+should|what\s+should|which\s+|should\s+we|do\s+you\s+want|would\s+you\s+like\s+to\s+(?:implement|design|fix|test|handle))\b|\b(?:design\s+choice|implement|refactor|unit\s+test|regression|bug\s+fix|pull\s+request|issue\s+#)\b|(?:如何处理|怎么处理|方案选择|实现思路|测试用例))/i;
+  const QUOTA_DIALOG_PERM_RE = /(?:\brun\s+this\s+command\b|\brequesting\s+permission\s+for\b|\bdo\s+you\s+want\s+to\s+(?:proceed|run)\b|\ballow\s+(?:this\s+command|access\s+to|calling\s+this\s+tool)\b|\bpermission\s+to\s+(?:run|read|write|edit)\b|\btrust\s+(?:this\s+folder|the\s+contents|hooks)\b|\bhooks\s+need\s+review\b|\bcontinue\s+without\s+trusting\b|\breview\s+hooks\b)/i;
+  const QUOTA_DIALOG_PERM_CHOICE_RE = /(?:^yes,\s*(?:run|allow|proceed|trust|and\s+always\s+allow|and\s+don't\s+ask)|\balways\s+allow\b|\ballow\s+once\b|\btrust\s+and\s+continue\b|\bcontinue\s+without\s+trusting\b|\breview\s+hooks\b)/i;
+  const QUOTA_DIALOG_CHOICE_RE = /(?:\badd\s+(?:ai\s+)?credits?\b|\b(?:buy|purchase)\s+(?:ai\s+)?credits?\b|\b(?:add\s+)?extra\s+usage\b|\bupgrade\s+(?:(?:your\s+)?(?:plan|account|subscription|tier)|to\s+(?:pro|max|ultra|plus|team|enterprise|paid|a\s+paid|higher)\b)|\bmanage\s+billing\b|\badd\s+billing\b|\bswitch\s+models?\b|\bchange\s+models?\b|\b(?:try|use|select|choose)\s+another\s+model\b|\b(?:switch|fall\s*back)\s+to\s+(?:another\s+model|a\s+(?:different|smaller|lighter|cheaper|faster|fallback)\s+model|(?:the\s+)?fallback\s+model|model\b|(?:claude|gemini|gpt|chatgpt|o[134]|sonnet|opus|haiku|flash|pro|mini|nano|codex|deepseek|qwen|kimi|glm|minimax|doubao|composer|free\s+tier|lower\s+tier)\b)|\bwait\s+until\s+(?:quota|limit|usage)\s+resets?\b|\bwait\s+for\s+(?:quota|limit|usage)(?:\s+to\s+reset)?\b|\bstop\s+and\s+wait\s+for\s+(?:limit|quota)\b|\bwait\s+until\b[^\n]{0,32}\bresets?\b|购买额度|充值额度|添加额度|升级套餐|切换模型|换个?模型|等待(?:额度|配额|用量)?重置)/i;
+  const QUOTA_DIALOG_DISMISS_RE = /^\s*(?:not\s+now|dismiss|cancel|close|skip|stop|try\s+again\s+later|maybe\s+later|no\s+thanks|exit|暂不(?:处理|切换)?|稍后(?:再说|重试)?|取消|关闭|忽略)(?:\b|$|[\s(（·—\-])/i;
+  function isQuotaErrorText(txt) {
+    const s = String(txt || "").trim();
+    if (!s || !QUOTA_ERR_TEXT_RE.test(s)) return false;
+    if (QUOTA_TRANSIENT_BURST_RE.test(s) || QUOTA_ERR_NEG_EN_RE.test(s)) return false;
+    if (QUOTA_ERR_NEG_ZH_RE.test(s) && !QUOTA_ERR_EXPLICIT_ZH_RE.test(s)) return false;
+    if (QUOTA_ERR_STATUS_EN_RE.test(s) && !QUOTA_ERR_EXPLICIT_EN_RE.test(s)) return false;
+    return true;
+  }
+  function isQuotaDialogObj(askObj) {
+    if (!askObj || typeof askObj !== "object") return false;
+    if (askObj.kind === "quota") return true;
+    const q = String(askObj.question || "");
+    if (!q.trim() || QUOTA_DIALOG_PERM_RE.test(q) || QUOTA_TRANSIENT_BURST_RE.test(q)) return false;
+    const lines = q.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return false;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (/[☐☒]/.test(ln) || /[?？]$/.test(ln) || QUOTA_DIALOG_META_RE.test(ln)) return false;
+    }
+    if (!lines.some((ln) => isQuotaErrorText(ln))) return false;
+    const choices = Array.isArray(askObj.choices) ? askObj.choices : [];
+    if (choices.length < 2) return false;
+    let strongCount = 0, dismissCount = 0;
+    for (let i = 0; i < choices.length; i++) {
+      const c = choices[i] || {};
+      const lbl = String(c.label || "").trim();
+      const full = `${lbl} ${String(c.desc || "").trim()}`.trim();
+      if (QUOTA_DIALOG_PERM_CHOICE_RE.test(lbl)) return false;
+      if (QUOTA_DIALOG_CHOICE_RE.test(full)) { strongCount++; continue; }
+      if (QUOTA_DIALOG_DISMISS_RE.test(lbl)) dismissCount++;
+    }
+    return strongCount >= 1 && (strongCount >= 2 || dismissCount >= 1);
+  }
+  function isQuotaWorkerState(agent = null, supW = null, askObj = null, fallbackErr = "") {
+    const w = supW || (agent && agent.name && agent.name !== ROUTER ? findWorkerForAgent(agent) : null);
+    if (agent?.error_kind === "quota" || w?.error_kind === "quota" || agent?.blocked_kind === "quota" || w?.blocked_kind === "quota") return true;
+    const paneId = String(agent?.pane_id || w?.pane_id || "").trim();
+    const got = paneId && typeof pqAsksMap === "function" ? pqAsksMap().get(paneId) : null;
+    if (got?.blockedKind === "quota" || isQuotaDialogObj(askObj || got?.a)) return true;
+    return isQuotaErrorText(effectiveAgentLastError(agent, w) || String(fallbackErr || "").trim());
+  }
+  function resolveBlockedDialogKind(agent = null, supW = null, askObj = null) {
+    const w = supW || (agent && agent.name && agent.name !== ROUTER ? findWorkerForAgent(agent) : null);
+    const paneId = String(agent?.pane_id || w?.pane_id || "").trim();
+    const got = paneId && typeof pqAsksMap === "function" ? pqAsksMap().get(paneId) : null;
+    const liveAsk = askObj || got?.a || null;
+    if (liveAsk?.kind === "quota" || got?.blockedKind === "quota" || agent?.blocked_kind === "quota" || w?.blocked_kind === "quota" || isQuotaDialogObj(liveAsk)) return "quota";
+    if (got?.blockedKind === "router" || agent?.blocked_kind === "router" || w?.blocked_kind === "router") return "router";
+    return "human";
   }
   function effectiveAgentRetryCount(v, supW = null) {
     const w = supW || (v && v.is_agent && v.name !== ROUTER ? findWorkerForAgent(v) : null);

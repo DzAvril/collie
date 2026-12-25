@@ -47,9 +47,24 @@ func workerMatchesLivePane(w *Worker, a liveAgent, at time.Time) bool {
 		(w.Session == "" || a.Session == "" || w.Session == a.Session)
 }
 
+const (
+	workerBlockedKindRouter = "router"
+	workerBlockedKindQuota  = "quota"
+	workerErrorKindQuota    = "quota"
+)
+
 type workerDisplayStatus struct {
 	status      string
 	askSilenced bool
+	blockedKind string
+	errorKind   string
+}
+
+func workerDisplayErrorKind(status, lastError string) string {
+	if (status == workerStatusError || status == workerStatusFailed) && isQuotaExhaustedError(lastError) {
+		return workerErrorKindQuota
+	}
+	return ""
 }
 
 // resolveWorkerDisplayStatus applies the same precedence to every view of a
@@ -57,7 +72,7 @@ type workerDisplayStatus struct {
 func resolveWorkerDisplayStatus(w *Worker, live string, staleWorking, silenceAsk bool) workerDisplayStatus {
 	status := w.Status
 	if w.Ended || w.Stopped || w.Hibernating || status == workerStatusGone || status == workerStatusFailed {
-		return workerDisplayStatus{status: status}
+		return workerDisplayStatus{status: status, errorKind: workerDisplayErrorKind(status, w.LastError)}
 	}
 	if (status == "" || status == "shell") && isWorkerAgentKind(w.Kind) {
 		status = workerStatusStarting
@@ -72,10 +87,20 @@ func resolveWorkerDisplayStatus(w *Worker, live string, staleWorking, silenceAsk
 		if !sticky && !(status == workerStatusStarting && live == workerStatusUnknown) {
 			status = live
 		}
-	case workerStatusBlocked, workerStatusWaiting:
+	case workerStatusBlocked:
+		// Never let a lingering quota-limit popup override a classified
+		// quota-exhausted error back into an orange blocked prompt.
+		if !(status == workerStatusError && isQuotaExhaustedError(w.LastError)) {
+			status = live
+		}
+	case workerStatusWaiting:
 		status = live
 	}
-	return workerDisplayStatus{status: status, askSilenced: status == workerStatusBlocked && silenceAsk}
+	return workerDisplayStatus{
+		status:      status,
+		askSilenced: status == workerStatusBlocked && silenceAsk,
+		errorKind:   workerDisplayErrorKind(status, w.LastError),
+	}
 }
 
 func isWorkerAgentKind(kind string) bool {
@@ -116,16 +141,41 @@ func (s *Server) workerDisplayLocked(w *Worker, live workerLiveSnapshot, now tim
 
 func (sp *Super) workerDisplayStatusLocked(w *Worker, live string, now time.Time) workerDisplayStatus {
 	if w.Ended || w.Stopped || w.Hibernating || w.Status == workerStatusGone || w.Status == workerStatusFailed {
-		return workerDisplayStatus{status: w.Status}
+		return workerDisplayStatus{status: w.Status, errorKind: workerDisplayErrorKind(w.Status, w.LastError)}
 	}
 	mark := sp.workerStaleWorking[w.Name]
-	return resolveWorkerDisplayStatus(w, live, mark.paneID != "" && mark.paneID == w.PaneID, sp.workerAskSilencedLocked(w, now))
+	display := resolveWorkerDisplayStatus(w, live, mark.paneID != "" && mark.paneID == w.PaneID, sp.workerAskSilencedLocked(w, now))
+	if display.status == workerStatusBlocked && w.Name != "" && w.Name != routerName && sp.st != nil && !sp.st.Settings.AskPermissions {
+		display.blockedKind = workerBlockedKindRouter
+	}
+	return display
+}
+
+func (sp *Super) workerBlockedKindForPane(paneID string) string {
+	if sp == nil || strings.TrimSpace(paneID) == "" {
+		return ""
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.st == nil || sp.st.Settings.AskPermissions {
+		return ""
+	}
+	for _, w := range sp.st.Workers {
+		if w == nil || w.Ended || w.Stopped || w.Name == "" || w.Name == routerName {
+			continue
+		}
+		if w.PaneID == paneID {
+			return workerBlockedKindRouter
+		}
+	}
+	return ""
 }
 
 func cloneWorkerForDisplay(w *Worker, display workerDisplayStatus) *Worker {
 	cp := cloneWorker(w)
 	normalizeWorkerViewMeta(cp)
 	cp.Status, cp.AskSilenced = display.status, display.askSilenced
+	cp.BlockedKind, cp.ErrorKind = display.blockedKind, display.errorKind
 	cp.Aborted = isWorkerAborted(w)
 	return cp
 }

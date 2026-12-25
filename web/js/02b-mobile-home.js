@@ -108,16 +108,28 @@
       if (!p?.id || seen.has(p.id)) continue;
       seen.add(p.id);
       const kind = typeof pendingKindOf === "function" ? pendingKindOf(p) : (p.kind || "check");
-      const isDec = kind === "ask" || kind === "opt";
+      const blockedKind = kind === "ask" ? (p.isRouterLogin ? "human" : (p.blockedKind || "human")) : "";
+      const errorKind = kind === "ask" ? String(p.agent?.error_kind || p.worker?.error_kind || "") : "";
+      const tone = kind === "ask"
+        ? (blockedKind === "quota" ? "quota" : blockedKind === "router" ? "router" : "warn")
+        : (kind === "opt" ? "warn" : "");
+      const isDec = tone === "warn";
       const meta = typeof pendingItemMeta === "function" ? pendingItemMeta(p, entries, null, byId) : { topic: p.topic || "", kind };
       const title = kind === "ask"
         ? buildTitle(p.topic || p.who, p.summary, p.who)
         : buildTitle(meta.topic || p.topic, p.summary, meta.actionLabel);
       const atMs = typeof toValidTs === "function" ? toValidTs(p.at) : (+new Date(p.at || 0) || 0);
-      const cue = atMs ? formatCompactElapsed(atMs, now) : "";
+      const cue = tone === "quota"
+        ? (meta.actionLabel || tx("collie.pendingQuotaTag", "配额受限"))
+        : tone === "router"
+          ? (meta.actionLabel || tx("collie.pendingRouterTag", "待主路由处理"))
+          : (atMs ? formatCompactElapsed(atMs, now) : "");
       out.push({
         id: p.id,
         kind,
+        blockedKind,
+        errorKind,
+        tone,
         isDecision: isDec,
         paneId: p.paneId || "",
         title,
@@ -143,6 +155,9 @@
       out.push({
         id: td.id,
         kind: "todo",
+        blockedKind: "",
+        errorKind: "",
+        tone: "",
         isDecision: false,
         paneId: "",
         title,
@@ -166,6 +181,8 @@
         if (tk) doneTopicKeys.add(tk);
       }
     }
+    const workerByName = typeof getWorkerLookup === "function" ? getWorkerLookup().byName : null;
+    const agentByName = typeof getAgentByName === "function" ? getAgentByName() : null;
     const out = [];
     for (let i = 0; i < activeRows.length; i++) {
       const r = activeRows[i];
@@ -178,10 +195,37 @@
       if (!topicName) continue;
       const focusId = String(r.urgentTargetId || th.latest?.id || rootId);
       const elapsed = r.latestAt ? formatCompactElapsed(r.latestAt, now) : "";
+      let hasHumanBlocked = false, hasQuotaBlocked = false, hasRouterBlocked = false, hasQuotaErr = false;
+      for (const aw of (r.activeWorkers || [])) {
+        const wObj = workerByName && aw?.name ? workerByName.get(aw.name) : null;
+        const aObj = agentByName && aw?.name ? agentByName.get(aw.name) : null;
+        const effSt = aw?.status || (aObj ? effectiveAgentStatus(aObj) : (wObj ? workerStatus(wObj) : ""));
+        if (effSt === "blocked") {
+          const bk = typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(aObj, wObj) : "human";
+          if (bk === "quota") hasQuotaBlocked = true;
+          else if (bk === "router") hasRouterBlocked = true;
+          else hasHumanBlocked = true;
+        } else if ((effSt === "error" || effSt === "failed") && typeof isQuotaWorkerState === "function" && isQuotaWorkerState(aObj, wObj)) {
+          hasQuotaErr = true;
+        }
+      }
+      const blockedKind = hasHumanBlocked ? "human" : hasQuotaBlocked ? "quota" : hasRouterBlocked ? "router" : "";
+      const errorKind = hasQuotaErr ? "quota" : "";
       let state = "calm", ind = "idle", cue = "", cueCls = "", rowCls = "is-calm";
       if (r.hasBlockedWorker) {
-        state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
-        cue = tx("notes.stuckCue", "卡住了");
+        if (hasHumanBlocked) {
+          state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
+          cue = tx("notes.stuckCue", "卡住了");
+        } else if (hasQuotaBlocked || hasQuotaErr) {
+          state = "quota"; ind = "danger"; rowCls = "is-strong"; cueCls = "is-danger";
+          cue = tx("worker.quotaLimit", "额度已满");
+        } else if (hasRouterBlocked) {
+          state = "router"; ind = "muted"; rowCls = "is-calm"; cueCls = "is-muted";
+          cue = tx("collie.pendingRouterTag", "待主路由处理");
+        } else {
+          state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
+          cue = tx("notes.stuckCue", "卡住了");
+        }
       } else if (r.pending) {
         state = "pending"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
         cue = r.pendingKind === "opt" ? tx("collie.needsDecision", "待拍板") : tx("collie.todoCue", "待处理");
@@ -209,7 +253,7 @@
           ? ((now - r.latestAt) < 6 * 3600 * 1000 ? elapsed : (typeof formatHHMM24 === "function" ? formatHHMM24(r.latestAt) : elapsed))
           : "";
       }
-      out.push({ rootId, topicName, focusId, state, ind, cue, cueCls, rowCls });
+      out.push({ rootId, topicName, focusId, state, ind, cue, cueCls, rowCls, blockedKind, errorKind });
     }
     return out;
   }
@@ -283,9 +327,9 @@
     const sig = JSON.stringify([
       curLang(),
       pendingTotal,
-      shownPending.map((p) => [p.id, p.kind, p.title, p.cue]),
+      shownPending.map((p) => [p.id, p.kind, p.blockedKind || "", p.errorKind || "", p.tone || "", p.title, p.cue]),
       topicsTotal,
-      shownTopics.map((t) => [t.rootId, t.topicName, t.state, t.cue]),
+      shownTopics.map((t) => [t.rootId, t.topicName, t.state, t.blockedKind || "", t.errorKind || "", t.cue]),
       liveCount, liveErrCount, recentCount, recFindOn ? 1 : 0, shellCount,
       hasToday ? 1 : 0, todaySum?.text || "", todaySum?.isDone ? 1 : 0, atmoPhase,
     ]);
@@ -302,11 +346,29 @@
         const listEl = $("#mob-pending-list");
         if (listEl) {
           listEl.innerHTML = shownPending.map((p) => {
-            const lead = p.isDecision ? '<span class="mh-dot is-warn" aria-hidden="true"></span>' : "";
-            const rowCls = p.isDecision ? "mh-row is-strong" : "mh-row";
-            const cueCls = p.isDecision ? "mh-cue is-warn" : "mh-cue";
+            const lead = p.tone === "quota"
+              ? '<span class="mh-dot is-danger" aria-hidden="true"></span>'
+              : p.tone === "router"
+                ? '<span class="mh-dot is-muted" aria-hidden="true"></span>'
+                : p.isDecision
+                  ? '<span class="mh-dot is-warn" aria-hidden="true"></span>'
+                  : "";
+            const rowCls = p.tone === "quota"
+              ? "mh-row is-strong is-quota-limit"
+              : p.tone === "router"
+                ? "mh-row is-calm is-router-handled"
+                : p.isDecision
+                  ? "mh-row is-strong"
+                  : "mh-row";
+            const cueCls = p.tone === "quota"
+              ? "mh-cue is-danger"
+              : p.tone === "router"
+                ? "mh-cue is-muted"
+                : p.isDecision
+                  ? "mh-cue is-warn"
+                  : "mh-cue";
             const attrs = p.kind === "ask"
-              ? `data-mob-ask-pane="${esc(p.paneId)}"`
+              ? `data-mob-ask-pane="${esc(p.paneId)}"${p.blockedKind ? ` data-blocked-kind="${esc(p.blockedKind)}"` : ""}`
               : `data-mob-pending-id="${esc(p.id)}"`;
             return `<li class="mh-item"><button type="button" class="${rowCls}" ${attrs}><span class="mh-lead" aria-hidden="true">${lead}</span><span class="mh-title">${esc(p.title)}</span>${p.cue ? `<span class="${cueCls}">${esc(p.cue)}</span>` : ""}</button></li>`;
           }).join("");
@@ -330,7 +392,7 @@
         if (listEl) {
           listEl.innerHTML = shownTopics.map((t) => {
             const hasSpin = t.ind === "spin";
-            const lead = (t.ind === "warn" || t.ind === "ok" || t.ind === "info")
+            const lead = (t.ind === "warn" || t.ind === "ok" || t.ind === "info" || t.ind === "danger" || t.ind === "muted")
               ? `<span class="mh-dot is-${t.ind}" aria-hidden="true"></span>`
               : "";
             const rowCls = t.rowCls ? `mh-row ${t.rowCls}` : "mh-row";

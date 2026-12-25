@@ -805,9 +805,10 @@ type tickPlan struct {
 	staleWorkingChecks    []tickStaleWorkingCheck
 	goneArchives          []tickGoneArchive
 	noAgentChecks         []tickNoAgentCheck
-	trustWorkers          []workerObservation
-	blockedAuthWorkers    []workerObservation
-	blockedSurfaceWorkers []workerObservation
+	trustWorkers             []workerObservation
+	blockedAuthWorkers       []workerObservation
+	blockedSurfaceWorkers    []workerObservation
+	blockedQuotaErrorWorkers []workerObservation
 	reconcile             []gcReconcile
 	pendingAcks           []tickWorkerAckCheck
 	startingChecks        []workerRef
@@ -1477,6 +1478,12 @@ func (sp *Super) reconcileWorkerErrorOrRetryingLocked(w *Worker, a liveAgent, pr
 		}
 		sp.resumeWorkerFromLiveLocked(w, workerStatusWorking, now, plan)
 	case "blocked":
+		if prev == workerStatusError && isQuotaExhaustedError(w.LastError) {
+			// Keep a quota-exhausted worker in "error" instead of letting a
+			// lingering quota popup drag it back into "blocked" + 28s grace.
+			plan.blockedQuotaErrorWorkers = append(plan.blockedQuotaErrorWorkers, sp.observeWorkerLocked(w))
+			return
+		}
 		sp.resumeWorkerFromLiveLocked(w, workerStatusBlocked, now, plan)
 	default:
 		// Keep "error" or "retrying" sticky while herdr reports "idle"/"done"/"unknown"
@@ -1649,11 +1656,11 @@ func (sp *Super) planBlockedWorkerLocked(w *Worker, plan *tickPlan, now time.Tim
 	sp.recordWorkerBlockedAtLocked(w.Name, now)
 	if !plan.askPermissions {
 		plan.trustWorkers = append(plan.trustWorkers, obs)
-		plan.blockedSurfaceWorkers = append(plan.blockedSurfaceWorkers, obs)
-	} else if sp.markWorkerBlockedLocked(w.Name, now, plan.askPermissions) {
-		sp.addEntryLocked("event", w.Thread, w.Name+" 等你确认", w.Name, "blocked")
-		sp.changedLocked()
 	}
+	// Defer surfacing ("等你确认") to Phase 2 after handleWorkerScreenAuthWall
+	// and handleWorkerQuotaDialog inspect the screen, even when AskPermissions
+	// is enabled, so quota/auth popups never leak a transient blocked card.
+	plan.blockedSurfaceWorkers = append(plan.blockedSurfaceWorkers, obs)
 }
 
 func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
@@ -1752,7 +1759,8 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 	routerAuthPending := false
 	if plan.blockedRouterPane != "" {
 		if rr, rerr := sp.s.herdr.Read(ctx, plan.blockedRouterPane, "detection", "text", 0); rerr == nil {
-			if wall, ok := detectCLIAuthWallEx(rr.Text, sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)); ok {
+			opts := sp.routerScreenOptions(ctx, plan.blockedRouterPane, rr.Text)
+			if wall, ok := detectCLIAuthWallEx(rr.Text, opts); ok {
 				if sp.confirmAuthWall(routerName, plan.blockedRouterPane, wall, now) {
 					sp.handleRouterAuthWall(ctx, plan.blockedRouterPane, plan.blockedRouterKind, wall)
 					routerAuthStopped = true
@@ -1762,6 +1770,18 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 				}
 			} else {
 				sp.clearAuthWallPending(routerName)
+				if qdlg, qok := detectQuotaExhaustedDialog(rr.Text, opts); qok {
+					sp.dismissQuotaExhaustedDialog(ctx, plan.blockedRouterPane, qdlg)
+					sp.mu.Lock()
+					curKind, curModel := sp.activeRouterTargetLocked()
+					sp.mu.Unlock()
+					matchMsg := firstNonEmpty(qdlg.Context, qdlg.Reason)
+					if sp.confirmRouterQuotaErrorMatchesActivePool(curKind, curModel, matchMsg) {
+						sp.handleRouterQuotaExhausted(ctx, plan.blockedRouterPane, matchMsg, qdlg.ResetHint)
+						delete(live, routerName)
+					}
+					return
+				}
 			}
 		}
 		if !routerAuthStopped && !routerAuthPending {
@@ -1775,12 +1795,22 @@ func (sp *Super) processBlockedWorkers(ctx context.Context, plan *tickPlan, now 
 		sp.rememberActiveWorkerPane(ref)
 	}
 	authStoppedWorkers := map[string]bool{}
+	for _, obs := range plan.blockedQuotaErrorWorkers {
+		if obs.paneID == "" {
+			continue
+		}
+		if rr, rerr := sp.s.herdr.Read(ctx, obs.paneID, "detection", "text", 0); rerr == nil {
+			sp.handleWorkerQuotaDialog(ctx, obs, obs.paneID, rr.Text, "turn")
+		}
+	}
 	for _, obs := range plan.blockedAuthWorkers {
 		if obs.paneID == "" {
 			continue
 		}
 		if rr, rerr := sp.s.herdr.Read(ctx, obs.paneID, "detection", "text", 0); rerr == nil {
 			if matched, _ := sp.handleWorkerScreenAuthWall(obs, obs.paneID, rr.Text, now); matched {
+				authStoppedWorkers[obs.name] = true
+			} else if sp.handleWorkerQuotaDialog(ctx, obs, obs.paneID, rr.Text, "turn") {
 				authStoppedWorkers[obs.name] = true
 			} else {
 				sp.mu.Lock()

@@ -1530,6 +1530,7 @@ html.is-bg .side.is-plan-a .nav-auto-slim .auto-meta.is-queued::before {
   .side.is-plan-a .item.is-error.active { outline: 1px solid Highlight; }
 }
 .side.is-plan-a .sub-attn { color: var(--attn); font-weight: 500; }
+.side.is-plan-a .sub-muted { color: var(--fg-2); font-weight: 450; }
 .side.is-plan-a .sub-danger { color: var(--danger); font-weight: 500; }
 .side.is-plan-a .sub-todo-ratio { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--fg-2); }
 .side.is-plan-a .sub-queue { color: var(--fg-2); font-weight: 450; }
@@ -2503,6 +2504,8 @@ img.av-bitmap { object-fit: cover; }
   .mh-dot.is-warn { background: var(--sem-warn-dot); }
   .mh-dot.is-ok { background: var(--sem-ok-dot); }
   .mh-dot.is-info { background: var(--sem-info-dot); }
+  .mh-dot.is-danger { background: var(--sem-danger-dot); }
+  .mh-dot.is-muted { background: var(--fg-3); opacity: .55; }
 
   .mh-title {
     min-inline-size: 0;
@@ -2530,6 +2533,8 @@ img.av-bitmap { object-fit: cover; }
   .mh-cue.is-warn { color: color-mix(in oklab, var(--sem-warn-fg) 80%, var(--fg-3)); }
   .mh-cue.is-ok { color: color-mix(in oklab, var(--sem-ok-fg) 80%, var(--fg-3)); }
   .mh-cue.is-info { color: color-mix(in oklab, var(--sem-info-fg) 80%, var(--fg-3)); }
+  .mh-cue.is-danger { color: color-mix(in oklab, var(--sem-danger-fg) 82%, var(--fg-3)); }
+  .mh-cue.is-muted { color: var(--fg-3); }
 
   /* Whisper-quiet 9px right-side activity micro-spinner */
   .mh-cue-spin {
@@ -2838,7 +2843,9 @@ img.av-bitmap { object-fit: cover; }
     }
     .mh-dot.is-warn,
     .mh-dot.is-ok,
-    .mh-dot.is-info {
+    .mh-dot.is-info,
+    .mh-dot.is-danger,
+    .mh-dot.is-muted {
       forced-color-adjust: none;
       border: 1px solid CanvasText;
     }

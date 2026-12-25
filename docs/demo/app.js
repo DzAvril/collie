@@ -5798,15 +5798,25 @@
       }, { managed, isAskVisible: isAgentAskVisible });
       if (res.nextNotifiedKind) nextNotifyKind.set(a.pane_id, res.nextNotifiedKind);
       if (res.toastKind === "blocked") {
+        const bKind = typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(a) : "human";
         const toastOpts = {
           key: "blocked:" + (a.pane_id || a.name || ""),
           tag: "blocked",
           paneId: a.pane_id || "",
           worker: a.name || "",
         };
-        ping(tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
+        if (bKind === "quota") {
+          ping(tx("notify.agentQuota", "{name} 额度已满", { name: title(a) }), a, "danger", res.browserNotify, toastOpts);
+        } else if (bKind === "router") {
+          ping(tx("notify.agentRouterHandling", "{name} 待主路由处理", { name: title(a) }), a, "info", null, toastOpts);
+        } else {
+          ping(tx("notify.agentBlocked", "{name} 需要你确认", { name: title(a) }), a, res.toastSeverity, res.browserNotify, toastOpts);
+        }
       } else if (res.toastKind === "error") {
-        ping(tx("notify.agentError", "{name} 出错了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
+        const errMsg = (typeof isQuotaWorkerState === "function" && isQuotaWorkerState(a))
+          ? tx("notify.agentQuota", "{name} 额度已满", { name: title(a) })
+          : tx("notify.agentError", "{name} 出错了", { name: title(a) });
+        ping(errMsg, a, res.toastSeverity, res.browserNotify);
       } else if (res.toastKind === "done") {
         ping(tx("notify.agentDone", "{name} 完成了", { name: title(a) }), a, res.toastSeverity, res.browserNotify);
       }
@@ -7938,6 +7948,68 @@
     const w = supW || (v && v.is_agent && v.name !== ROUTER ? findWorkerForAgent(v) : null);
     return String(v?.last_error || w?.last_error || "").trim();
   }
+  const QUOTA_ERR_TEXT_RE = /(?:quota\s+(?:limit|reached|exceeded|exhausted)|exceeded\s+your(?:\s+\w+){0,2}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit|credit\s+balance|out\s+of\s+credits?|额度已?(?:满|用完|耗尽|不足|达到上限)|配额(?:受限|不足|已?(?:满|用完|耗尽))|余额不足)/i;
+  const QUOTA_ERR_NEG_EN_RE = /(?:\b(?:no|not|never|haven'?t|hasn'?t|didn'?t|won'?t|without)\s+(?:yet\s+)?(?:hit|reached|exceeded|exhausted|at|near|over)?\s*(?:your|the|any|a)?\s*(?:[a-z0-9_-]+\s+){0,2}(?:quota|usage\s+limit|spending\s+limit|billing\s+limit|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit|rate[\s-]*limit|limit)\b|\b(?:quota|usage\s+limit|spending\s+limit|billing\s+limit|(?:daily|weekly|monthly|5[\s-]*hour)\s+limit|limit)\s+(?:(?:is|are|was|has|have)(?:\s+(?:not|never)|n't))\s+(?:been\s+)?(?:reached|exceeded|exhausted|hit|full)\b)/i;
+  const QUOTA_ERR_NEG_ZH_RE = /(?:未|没有|没|尚未|还没|并非|不是|不|别|无需|不必|接近|查询|查看|了解|咨询|关于)[^。；！\n]{0,12}(?:额度|用量|配额)?[^。；！\n]{0,6}(?:上限|满|用完|耗尽|不足|受限)/;
+  const QUOTA_ERR_STATUS_EN_RE = /(?:\b(?:remaining|remains?\s+available|available|left|approaching|healthy|plenty)\b|\bat\s+[1-9]\d*(?:\.\d+)?%|\b[1-9]\d*(?:\.\d+)?%\s*(?:remaining|left|available|used|free)\b)/i;
+  const QUOTA_ERR_EXPLICIT_EN_RE = /(?:\b(?:quota|limit)\s+(?:reached|exceeded|exhausted)\b|\bexceeded\s+your(?:\s+[\w-]+){0,3}\s+quota\b|\binsufficient[_\s-]+quota\b|\b(?:you'?ve\s+|you\s+have\s+)?(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit\b|\bcredit\s+balance(?:\s+is)?\s+too\s+low\b|\binsufficient\s+(?:balance|credits?)\b|\bout\s+of\s+credits?\b)/i;
+  const QUOTA_ERR_EXPLICIT_ZH_RE = /(?:额度|用量|配额)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满|不足)/;
+  const QUOTA_TRANSIENT_BURST_RE = /(?:requests?\s+per\s+(?:min(?:ute)?|sec(?:ond)?)|tokens?\s+per\s+(?:min(?:ute)?|sec(?:ond)?)|\b(?:rpm|tpm|qps)\b|try\s+again\s+in\s+\d+\s*s(?:ec(?:ond)?s?)?\b)/i;
+  const QUOTA_DIALOG_META_RE = /(?:^\s*(?:how\s+should|what\s+should|which\s+|should\s+we|do\s+you\s+want|would\s+you\s+like\s+to\s+(?:implement|design|fix|test|handle))\b|\b(?:design\s+choice|implement|refactor|unit\s+test|regression|bug\s+fix|pull\s+request|issue\s+#)\b|(?:如何处理|怎么处理|方案选择|实现思路|测试用例))/i;
+  const QUOTA_DIALOG_PERM_RE = /(?:\brun\s+this\s+command\b|\brequesting\s+permission\s+for\b|\bdo\s+you\s+want\s+to\s+(?:proceed|run)\b|\ballow\s+(?:this\s+command|access\s+to|calling\s+this\s+tool)\b|\bpermission\s+to\s+(?:run|read|write|edit)\b|\btrust\s+(?:this\s+folder|the\s+contents|hooks)\b|\bhooks\s+need\s+review\b|\bcontinue\s+without\s+trusting\b|\breview\s+hooks\b)/i;
+  const QUOTA_DIALOG_PERM_CHOICE_RE = /(?:^yes,\s*(?:run|allow|proceed|trust|and\s+always\s+allow|and\s+don't\s+ask)|\balways\s+allow\b|\ballow\s+once\b|\btrust\s+and\s+continue\b|\bcontinue\s+without\s+trusting\b|\breview\s+hooks\b)/i;
+  const QUOTA_DIALOG_CHOICE_RE = /(?:\badd\s+(?:ai\s+)?credits?\b|\b(?:buy|purchase)\s+(?:ai\s+)?credits?\b|\b(?:add\s+)?extra\s+usage\b|\bupgrade\s+(?:(?:your\s+)?(?:plan|account|subscription|tier)|to\s+(?:pro|max|ultra|plus|team|enterprise|paid|a\s+paid|higher)\b)|\bmanage\s+billing\b|\badd\s+billing\b|\bswitch\s+models?\b|\bchange\s+models?\b|\b(?:try|use|select|choose)\s+another\s+model\b|\b(?:switch|fall\s*back)\s+to\s+(?:another\s+model|a\s+(?:different|smaller|lighter|cheaper|faster|fallback)\s+model|(?:the\s+)?fallback\s+model|model\b|(?:claude|gemini|gpt|chatgpt|o[134]|sonnet|opus|haiku|flash|pro|mini|nano|codex|deepseek|qwen|kimi|glm|minimax|doubao|composer|free\s+tier|lower\s+tier)\b)|\bwait\s+until\s+(?:quota|limit|usage)\s+resets?\b|\bwait\s+for\s+(?:quota|limit|usage)(?:\s+to\s+reset)?\b|\bstop\s+and\s+wait\s+for\s+(?:limit|quota)\b|\bwait\s+until\b[^\n]{0,32}\bresets?\b|购买额度|充值额度|添加额度|升级套餐|切换模型|换个?模型|等待(?:额度|配额|用量)?重置)/i;
+  const QUOTA_DIALOG_DISMISS_RE = /^\s*(?:not\s+now|dismiss|cancel|close|skip|stop|try\s+again\s+later|maybe\s+later|no\s+thanks|exit|暂不(?:处理|切换)?|稍后(?:再说|重试)?|取消|关闭|忽略)(?:\b|$|[\s(（·—\-])/i;
+  function isQuotaErrorText(txt) {
+    const s = String(txt || "").trim();
+    if (!s || !QUOTA_ERR_TEXT_RE.test(s)) return false;
+    if (QUOTA_TRANSIENT_BURST_RE.test(s) || QUOTA_ERR_NEG_EN_RE.test(s)) return false;
+    if (QUOTA_ERR_NEG_ZH_RE.test(s) && !QUOTA_ERR_EXPLICIT_ZH_RE.test(s)) return false;
+    if (QUOTA_ERR_STATUS_EN_RE.test(s) && !QUOTA_ERR_EXPLICIT_EN_RE.test(s)) return false;
+    return true;
+  }
+  function isQuotaDialogObj(askObj) {
+    if (!askObj || typeof askObj !== "object") return false;
+    if (askObj.kind === "quota") return true;
+    const q = String(askObj.question || "");
+    if (!q.trim() || QUOTA_DIALOG_PERM_RE.test(q) || QUOTA_TRANSIENT_BURST_RE.test(q)) return false;
+    const lines = q.replace(/\r\n/g, "\n").split("\n").map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return false;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (/[☐☒]/.test(ln) || /[?？]$/.test(ln) || QUOTA_DIALOG_META_RE.test(ln)) return false;
+    }
+    if (!lines.some((ln) => isQuotaErrorText(ln))) return false;
+    const choices = Array.isArray(askObj.choices) ? askObj.choices : [];
+    if (choices.length < 2) return false;
+    let strongCount = 0, dismissCount = 0;
+    for (let i = 0; i < choices.length; i++) {
+      const c = choices[i] || {};
+      const lbl = String(c.label || "").trim();
+      const full = `${lbl} ${String(c.desc || "").trim()}`.trim();
+      if (QUOTA_DIALOG_PERM_CHOICE_RE.test(lbl)) return false;
+      if (QUOTA_DIALOG_CHOICE_RE.test(full)) { strongCount++; continue; }
+      if (QUOTA_DIALOG_DISMISS_RE.test(lbl)) dismissCount++;
+    }
+    return strongCount >= 1 && (strongCount >= 2 || dismissCount >= 1);
+  }
+  function isQuotaWorkerState(agent = null, supW = null, askObj = null, fallbackErr = "") {
+    const w = supW || (agent && agent.name && agent.name !== ROUTER ? findWorkerForAgent(agent) : null);
+    if (agent?.error_kind === "quota" || w?.error_kind === "quota" || agent?.blocked_kind === "quota" || w?.blocked_kind === "quota") return true;
+    const paneId = String(agent?.pane_id || w?.pane_id || "").trim();
+    const got = paneId && typeof pqAsksMap === "function" ? pqAsksMap().get(paneId) : null;
+    if (got?.blockedKind === "quota" || isQuotaDialogObj(askObj || got?.a)) return true;
+    return isQuotaErrorText(effectiveAgentLastError(agent, w) || String(fallbackErr || "").trim());
+  }
+  function resolveBlockedDialogKind(agent = null, supW = null, askObj = null) {
+    const w = supW || (agent && agent.name && agent.name !== ROUTER ? findWorkerForAgent(agent) : null);
+    const paneId = String(agent?.pane_id || w?.pane_id || "").trim();
+    const got = paneId && typeof pqAsksMap === "function" ? pqAsksMap().get(paneId) : null;
+    const liveAsk = askObj || got?.a || null;
+    if (liveAsk?.kind === "quota" || got?.blockedKind === "quota" || agent?.blocked_kind === "quota" || w?.blocked_kind === "quota" || isQuotaDialogObj(liveAsk)) return "quota";
+    if (got?.blockedKind === "router" || agent?.blocked_kind === "router" || w?.blocked_kind === "router") return "router";
+    return "human";
+  }
   function effectiveAgentRetryCount(v, supW = null) {
     const w = supW || (v && v.is_agent && v.name !== ROUTER ? findWorkerForAgent(v) : null);
     const raw = (w && typeof w.retry_count === "number") ? w.retry_count : v?.retry_count;
@@ -8456,11 +8528,12 @@
     const linked = isRealAgent ? ((workerThreadMap || computeWorkerThreadMap(null, entries)).get(v.name) || null) : null;
     const effStatus = effectiveAgentStatus(v);
     const isTerminalErr = effStatus === "error";
+    const isQuotaErr = isTerminalErr && isQuotaWorkerState(v, supW);
     const isAutoRetrying = effStatus === "retrying";
     const lastErr = isTerminalErr ? effectiveAgentLastError(v, supW) : "";
     const retryCount = isTerminalErr ? effectiveAgentRetryCount(v, supW) : 0;
     const hasStBadge = isTerminalErr;
-    const stBadgeText = hasStBadge ? (STATUS_LABEL[effStatus] || effStatus) : "";
+    const stBadgeText = hasStBadge ? (isQuotaErr ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || effStatus)) : "";
     const sum = isRealAgent ? agentTaskSummary(v, supW, linked, entries) : null;
     const sumText = sum && sum.short && !isRedundantWithLabel(sum.short, label) ? sum.short : "";
     const sumFull = sumText ? (sum.full || sumText) : "";
@@ -8490,10 +8563,13 @@
       : queueInfo ? `${baseCardTitle} · ${queueInfo.text}`
       : baseCardTitle;
     const cardTitle = ageTip ? `${baseCardWithState} · ${ageTip}` : timeTip ? `${baseCardWithState} · ${timeTip}` : baseCardWithState;
-    const herdCls = herd ? ` is-${herd}` : "";
+    const blockedKind = herd === "blocked" ? resolveBlockedDialogKind(v, supW) : "";
+    const herdCls = herd === "blocked"
+      ? (blockedKind === "router" ? " is-blocked-router" : blockedKind === "quota" ? " is-error" : " is-blocked")
+      : (herd ? ` is-${herd}` : "");
     let dotCls = isAutoRetrying ? "dot working" : `dot ${effStatus === "queued" ? "waiting" : (effStatus || "")}`;
     let statusTitle = isTerminalErr && lastErr
-      ? `${STATUS_LABEL[effStatus] || effStatus}：${lastErr}`
+      ? `${isQuotaErr ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || effStatus)}：${lastErr}`
       : queueInfo ? queueInfo.text
       : (STATUS_LABEL[isAutoRetrying ? "working" : effStatus] || effStatus);
     let hasSub = !isLiveSlim;
@@ -8506,11 +8582,13 @@
     const engTagHtml = engTag ? `<span class="side-eng">${esc(engTag)}</span>` : "";
     const joinEng = (h) => engTagHtml ? h + engSep + engTagHtml : h;
     if (isTerminalErr) {
-      const errCue = retryCount > 0
-        ? (retryCount === 1
-          ? tx("side.errExhaustedSubOne")
-          : tx("side.errExhaustedSub", "", { n: retryCount }))
-        : tx("side.errInterruptedSub");
+      const errCue = isQuotaErr
+        ? tx("side.errQuotaSub", "配额受限，点开查看")
+        : retryCount > 0
+          ? (retryCount === 1
+            ? tx("side.errExhaustedSubOne")
+            : tx("side.errExhaustedSub", "", { n: retryCount }))
+          : tx("side.errInterruptedSub");
       hasSub = true;
       subCls = "sub";
       subText = engTag ? `${errCue} · ${engTag}` : errCue;
@@ -8518,10 +8596,13 @@
       subTitle = lastErr || subText;
     } else if (herd === "blocked") {
       hasSub = true;
-      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"));
+      statusTitle = blockedWorkerLabel(v, tx("side.herdBlockedCue", "等你确认"), supW);
+      if (blockedKind === "router") dotCls = "dot blocked is-router-handled";
+      else if (blockedKind === "quota") dotCls = "dot blocked is-quota-limit";
+      const cueCls = blockedKind === "router" ? "sub-muted" : blockedKind === "quota" ? "sub-danger" : "sub-attn";
       const cue = esc(statusTitle);
       const rest = esc((sumText || sub).replace(/^等待确认[：:]\s*/, ""));
-      subHtml = `${joinEng(`<span class="sub-attn">${cue}</span>`)} · ${rest}`;
+      subHtml = `${joinEng(`<span class="${cueCls}">${cue}</span>`)} · ${rest}`;
       subCls = "sub item-sum";
       subText = sumText || sub;
       subTitle = sumFull || tipMeta;
@@ -9162,6 +9243,7 @@
   function routerErrorHeadState(r) {
     const code = r && r.error ? r.error.code : "";
     if (!code) return null;
+    if (code === "quota") return { dot: "error", human: tx("collie.head.quotaLimited", "配额受限") };
     if (code === "auth" && !r.alive) return { dot: "blocked", human: tx("collie.head.cliAuthNeeded", "底层引擎待登录") };
     if (code === "region") return { dot: "blocked", human: tx("collie.head.regionBlocked", "地区受限") };
     if (code === "network") return { dot: "blocked", human: tx("collie.head.networkError", "网络异常") };
@@ -11156,16 +11238,28 @@
       if (!p?.id || seen.has(p.id)) continue;
       seen.add(p.id);
       const kind = typeof pendingKindOf === "function" ? pendingKindOf(p) : (p.kind || "check");
-      const isDec = kind === "ask" || kind === "opt";
+      const blockedKind = kind === "ask" ? (p.isRouterLogin ? "human" : (p.blockedKind || "human")) : "";
+      const errorKind = kind === "ask" ? String(p.agent?.error_kind || p.worker?.error_kind || "") : "";
+      const tone = kind === "ask"
+        ? (blockedKind === "quota" ? "quota" : blockedKind === "router" ? "router" : "warn")
+        : (kind === "opt" ? "warn" : "");
+      const isDec = tone === "warn";
       const meta = typeof pendingItemMeta === "function" ? pendingItemMeta(p, entries, null, byId) : { topic: p.topic || "", kind };
       const title = kind === "ask"
         ? buildTitle(p.topic || p.who, p.summary, p.who)
         : buildTitle(meta.topic || p.topic, p.summary, meta.actionLabel);
       const atMs = typeof toValidTs === "function" ? toValidTs(p.at) : (+new Date(p.at || 0) || 0);
-      const cue = atMs ? formatCompactElapsed(atMs, now) : "";
+      const cue = tone === "quota"
+        ? (meta.actionLabel || tx("collie.pendingQuotaTag", "配额受限"))
+        : tone === "router"
+          ? (meta.actionLabel || tx("collie.pendingRouterTag", "待主路由处理"))
+          : (atMs ? formatCompactElapsed(atMs, now) : "");
       out.push({
         id: p.id,
         kind,
+        blockedKind,
+        errorKind,
+        tone,
         isDecision: isDec,
         paneId: p.paneId || "",
         title,
@@ -11191,6 +11285,9 @@
       out.push({
         id: td.id,
         kind: "todo",
+        blockedKind: "",
+        errorKind: "",
+        tone: "",
         isDecision: false,
         paneId: "",
         title,
@@ -11214,6 +11311,8 @@
         if (tk) doneTopicKeys.add(tk);
       }
     }
+    const workerByName = typeof getWorkerLookup === "function" ? getWorkerLookup().byName : null;
+    const agentByName = typeof getAgentByName === "function" ? getAgentByName() : null;
     const out = [];
     for (let i = 0; i < activeRows.length; i++) {
       const r = activeRows[i];
@@ -11226,10 +11325,37 @@
       if (!topicName) continue;
       const focusId = String(r.urgentTargetId || th.latest?.id || rootId);
       const elapsed = r.latestAt ? formatCompactElapsed(r.latestAt, now) : "";
+      let hasHumanBlocked = false, hasQuotaBlocked = false, hasRouterBlocked = false, hasQuotaErr = false;
+      for (const aw of (r.activeWorkers || [])) {
+        const wObj = workerByName && aw?.name ? workerByName.get(aw.name) : null;
+        const aObj = agentByName && aw?.name ? agentByName.get(aw.name) : null;
+        const effSt = aw?.status || (aObj ? effectiveAgentStatus(aObj) : (wObj ? workerStatus(wObj) : ""));
+        if (effSt === "blocked") {
+          const bk = typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(aObj, wObj) : "human";
+          if (bk === "quota") hasQuotaBlocked = true;
+          else if (bk === "router") hasRouterBlocked = true;
+          else hasHumanBlocked = true;
+        } else if ((effSt === "error" || effSt === "failed") && typeof isQuotaWorkerState === "function" && isQuotaWorkerState(aObj, wObj)) {
+          hasQuotaErr = true;
+        }
+      }
+      const blockedKind = hasHumanBlocked ? "human" : hasQuotaBlocked ? "quota" : hasRouterBlocked ? "router" : "";
+      const errorKind = hasQuotaErr ? "quota" : "";
       let state = "calm", ind = "idle", cue = "", cueCls = "", rowCls = "is-calm";
       if (r.hasBlockedWorker) {
-        state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
-        cue = tx("notes.stuckCue", "卡住了");
+        if (hasHumanBlocked) {
+          state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
+          cue = tx("notes.stuckCue", "卡住了");
+        } else if (hasQuotaBlocked || hasQuotaErr) {
+          state = "quota"; ind = "danger"; rowCls = "is-strong"; cueCls = "is-danger";
+          cue = tx("worker.quotaLimit", "额度已满");
+        } else if (hasRouterBlocked) {
+          state = "router"; ind = "muted"; rowCls = "is-calm"; cueCls = "is-muted";
+          cue = tx("collie.pendingRouterTag", "待主路由处理");
+        } else {
+          state = "stuck"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
+          cue = tx("notes.stuckCue", "卡住了");
+        }
       } else if (r.pending) {
         state = "pending"; ind = "warn"; rowCls = "is-strong"; cueCls = "is-warn";
         cue = r.pendingKind === "opt" ? tx("collie.needsDecision", "待拍板") : tx("collie.todoCue", "待处理");
@@ -11257,7 +11383,7 @@
           ? ((now - r.latestAt) < 6 * 3600 * 1000 ? elapsed : (typeof formatHHMM24 === "function" ? formatHHMM24(r.latestAt) : elapsed))
           : "";
       }
-      out.push({ rootId, topicName, focusId, state, ind, cue, cueCls, rowCls });
+      out.push({ rootId, topicName, focusId, state, ind, cue, cueCls, rowCls, blockedKind, errorKind });
     }
     return out;
   }
@@ -11331,9 +11457,9 @@
     const sig = JSON.stringify([
       curLang(),
       pendingTotal,
-      shownPending.map((p) => [p.id, p.kind, p.title, p.cue]),
+      shownPending.map((p) => [p.id, p.kind, p.blockedKind || "", p.errorKind || "", p.tone || "", p.title, p.cue]),
       topicsTotal,
-      shownTopics.map((t) => [t.rootId, t.topicName, t.state, t.cue]),
+      shownTopics.map((t) => [t.rootId, t.topicName, t.state, t.blockedKind || "", t.errorKind || "", t.cue]),
       liveCount, liveErrCount, recentCount, recFindOn ? 1 : 0, shellCount,
       hasToday ? 1 : 0, todaySum?.text || "", todaySum?.isDone ? 1 : 0, atmoPhase,
     ]);
@@ -11350,11 +11476,29 @@
         const listEl = $("#mob-pending-list");
         if (listEl) {
           listEl.innerHTML = shownPending.map((p) => {
-            const lead = p.isDecision ? '<span class="mh-dot is-warn" aria-hidden="true"></span>' : "";
-            const rowCls = p.isDecision ? "mh-row is-strong" : "mh-row";
-            const cueCls = p.isDecision ? "mh-cue is-warn" : "mh-cue";
+            const lead = p.tone === "quota"
+              ? '<span class="mh-dot is-danger" aria-hidden="true"></span>'
+              : p.tone === "router"
+                ? '<span class="mh-dot is-muted" aria-hidden="true"></span>'
+                : p.isDecision
+                  ? '<span class="mh-dot is-warn" aria-hidden="true"></span>'
+                  : "";
+            const rowCls = p.tone === "quota"
+              ? "mh-row is-strong is-quota-limit"
+              : p.tone === "router"
+                ? "mh-row is-calm is-router-handled"
+                : p.isDecision
+                  ? "mh-row is-strong"
+                  : "mh-row";
+            const cueCls = p.tone === "quota"
+              ? "mh-cue is-danger"
+              : p.tone === "router"
+                ? "mh-cue is-muted"
+                : p.isDecision
+                  ? "mh-cue is-warn"
+                  : "mh-cue";
             const attrs = p.kind === "ask"
-              ? `data-mob-ask-pane="${esc(p.paneId)}"`
+              ? `data-mob-ask-pane="${esc(p.paneId)}"${p.blockedKind ? ` data-blocked-kind="${esc(p.blockedKind)}"` : ""}`
               : `data-mob-pending-id="${esc(p.id)}"`;
             return `<li class="mh-item"><button type="button" class="${rowCls}" ${attrs}><span class="mh-lead" aria-hidden="true">${lead}</span><span class="mh-title">${esc(p.title)}</span>${p.cue ? `<span class="${cueCls}">${esc(p.cue)}</span>` : ""}</button></li>`;
           }).join("");
@@ -11378,7 +11522,7 @@
         if (listEl) {
           listEl.innerHTML = shownTopics.map((t) => {
             const hasSpin = t.ind === "spin";
-            const lead = (t.ind === "warn" || t.ind === "ok" || t.ind === "info")
+            const lead = (t.ind === "warn" || t.ind === "ok" || t.ind === "info" || t.ind === "danger" || t.ind === "muted")
               ? `<span class="mh-dot is-${t.ind}" aria-hidden="true"></span>`
               : "";
             const rowCls = t.rowCls ? `mh-row ${t.rowCls}` : "mh-row";
@@ -18137,6 +18281,8 @@
       h = fnvHashStr(h, w.topic || "");
       h = fnvHashStr(h, w.origin_entry || "");
       h = fnvHashStr(h, w.status || "");
+      h = fnvHashStr(h, w.blocked_kind || "");
+      h = fnvHashStr(h, w.error_kind || "");
       h = fnvHashStr(h, w.last_error || "");
       h = Math.imul(h ^ (Number(w.retry_count) || 0), 16777619);
       h = fnvHashStr(h, w.pane_id || "");
@@ -18151,6 +18297,8 @@
       h = fnvHashStr(h, a.name || "");
       h = fnvHashStr(h, a.label || "");
       h = fnvHashStr(h, a.status || "");
+      h = fnvHashStr(h, a.blocked_kind || "");
+      h = fnvHashStr(h, a.error_kind || "");
       h = fnvHashStr(h, a.last_error || "");
       h = Math.imul(h ^ (Number(a.retry_count) || 0), 16777619);
       h = fnvHashStr(h, a.pane_id || "");
@@ -18189,6 +18337,8 @@
       h = fnvHashStr(h, w.name || "");
       h = fnvHashStr(h, w.label || "");
       h = fnvHashStr(h, w.pane_id || "");
+      h = fnvHashStr(h, w.blocked_kind || "");
+      h = fnvHashStr(h, w.error_kind || "");
       h = Math.imul(h ^ flags, 16777619);
     }
     for (let i = 0; i < agents.length; i++) {
@@ -18197,6 +18347,8 @@
       h = fnvHashStr(h, a.name || "");
       h = fnvHashStr(h, a.label || "");
       h = fnvHashStr(h, a.pane_id || "");
+      h = fnvHashStr(h, a.blocked_kind || "");
+      h = fnvHashStr(h, a.error_kind || "");
       h = Math.imul(h ^ (a.status === "blocked" ? (a.ask_silenced ? 5 : 3) : 1), 16777619);
     }
     const lastH = hs.length ? `${hs[0]?.id || hs[hs.length - 1]?.id || ""}:${hs[0]?.reason || ""}` : "";
@@ -27337,17 +27489,23 @@
       (w && !w.ended && (wSt === "unknown" || wSt === "shell" || wSt === "" || (justSpawned && wSt !== "done" && wSt !== "gone")))
     );
     const dState = retryingW ? "retrying" : busyW ? "running" : stuck ? "blocked" : (erroredW || endedErr) ? "error" : liveStarting ? "running" : endedStopped ? "stopped" : "done";
+    const blockedKind = dState === "blocked" ? resolveBlockedDialogKind(liveA, w) : "";
+    const isQuotaErr = dState === "error" && isQuotaWorkerState(liveA, w);
+    const dlDotTone = dState === "blocked"
+      ? (blockedKind === "router" ? " is-muted" : blockedKind === "quota" ? " is-danger" : " is-attn")
+      : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done";
     const dlIndHtml = (dState === "running" || dState === "retrying")
       ? `<span class="dl-spin${dState === "retrying" ? " is-attn" : ""}" aria-hidden="true"></span>`
-      : `<span class="dl-dot${dState === "blocked" ? " is-attn" : dState === "error" ? " is-danger" : dState === "stopped" ? " is-stopped" : " is-done"}" aria-hidden="true"></span>`;
+      : `<span class="dl-dot${dlDotTone}" aria-hidden="true"></span>`;
     const dlStateText = dState === "running" ? tx("dispatch.running", "进行中")
       : dState === "retrying" ? tx("dispatch.retrying", "重试中")
-      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"))
-      : dState === "error" ? tx("dispatch.error", "出错")
+      : dState === "blocked" ? blockedWorkerLabel(liveA, tx("dispatch.blocked", "等你确认"), w)
+      : dState === "error" ? (isQuotaErr ? tx("worker.quotaLimit", "额度已满") : tx("dispatch.error", "出错"))
       : dState === "stopped" ? tx("dispatch.stopped", "已中止")
       : tx("dispatch.done", "已完成");
     const dlStateCls = dState === "running" ? " is-running"
-      : (dState === "blocked" || dState === "retrying") ? " is-attn"
+      : dState === "retrying" ? " is-attn"
+      : dState === "blocked" ? (blockedKind === "router" ? "" : blockedKind === "quota" ? " is-danger" : " is-attn")
       : dState === "error" ? " is-danger"
       : dState === "stopped" ? " is-stopped"
       : "";
@@ -29756,12 +29914,19 @@
     const cardText = [a.question || "", a.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     const loginHint = loginAuthHintHTML(cardText);
     const isRouterLogin = agent.name === ROUTER && !!loginHint;
+    const bKind = isRouterLogin ? "human" : (typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(agent, null, a) : "human");
     const headWho = isRouterLogin ? `${cliAuthMeta(agent.kind).engine} CLI` : title(agent);
+    const headDotCls = bKind === "quota" ? "dot blocked is-quota-limit" : bKind === "router" ? "dot blocked is-router-handled" : "dot blocked";
     const headVerb = isRouterLogin
       ? tx("collie.askRouterCliSignIn", "底层引擎待登录（非 Collie 本身）")
-      : tx("collie.askNeedsConfirm", "需要你确认");
-    return `<div class="ask" data-pane="${esc(agent.pane_id)}">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(headWho)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
+      : bKind === "quota"
+        ? tx("collie.askQuotaLimited", "配额受限")
+        : bKind === "router"
+          ? tx("collie.askRouterHandling", "待主路由处理")
+          : tx("collie.askNeedsConfirm", "需要你确认");
+    const askCls = bKind === "quota" ? "ask is-quota-limit" : bKind === "router" ? "ask is-router-handled" : "ask";
+    return `<div class="${askCls}" data-pane="${esc(agent.pane_id)}">
+      <div class="ask-head"><span class="${headDotCls}"></span><span class="who">${esc(headWho)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
         <a href="#/p/${encodeURIComponent(agent.pane_id)}">${esc(tx("collie.askOpen", "打开 →"))}</a></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${choices.length ? `<div class="choices">${choices.map((c, i) => `<button type="button" class="choice ${c.current ? "current" : ""}" data-choice="${i}">
@@ -32675,13 +32840,15 @@
     }
     return true;
   }
-  function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked) {
-    return isAgentPendingAskVisible(agent) ? confirmation : tx("worker.viewStatus", "待查看");
+  function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked, supW = null, askObj = null) {
+    const k = resolveBlockedDialogKind(agent, supW, askObj);
+    if (k === "quota") return tx("worker.quotaLimit", "额度已满");
+    return !isAgentPendingAskVisible(agent) ? tx("worker.viewStatus", "待查看") : k === "router" ? tx("worker.routerHandling", "待主路由处理") : confirmation;
   }
-  function markSuperAskChanged(before, after) {
+  function markSuperAskChanged(before, after, kindChanged = false) {
     superAsksGen++;
-    // Refresh mounted rows when a menu disappears or returns on a still-blocked pane.
-    if ((before === false) !== (after === false)) {
+    // Refresh mounted rows when a menu appears, disappears, or reclassifies (e.g. quota).
+    if ((before === false) !== (after === false) || kindChanged) {
       scheduleLiveUpdates(LIVE_SIDE | LIVE_HEAD | (superBodyKey ? LIVE_SUPER : 0));
     }
   }
@@ -32712,9 +32879,11 @@
     if (!notAsking) {
       if (st === "blocked" && live.approval && !live.ask_silenced && live.asking !== false) {
         const asks = pqAsksMap(), prev = asks.get(pane);
-        if (!prev?.sending && (prev?.loading || superAskVisibleSig(prev?.a) !== superAskVisibleSig(live.approval))) {
-          asks.set(pane, { at: Date.now(), a: live.approval, asking: true, loading: false, sending: false });
-          markSuperAskChanged(prev?.asking, true);
+        const prevKind = prev?.blockedKind || "";
+        const nextKind = live.blocked_kind || (isQuotaDialogObj(live.approval) ? "quota" : "");
+        if (!prev?.sending && (prev?.loading || superAskVisibleSig(prev?.a) !== superAskVisibleSig(live.approval) || prevKind !== nextKind)) {
+          asks.set(pane, { at: Date.now(), a: live.approval, asking: true, blockedKind: nextKind, loading: false, sending: false });
+          markSuperAskChanged(prev?.asking, true, prevKind !== nextKind);
           if (view === "collie") renderPendingBar({ skipJump: true });
           syncNavPendingBadge();
         }
@@ -32745,36 +32914,29 @@
     const prevAsking = prev ? (prev.asking ?? (prev.a ? true : null)) : null;
     const request = { ...prev, at: Date.now(), loading: true, sending: false };
     asks.set(pane, request);
-    let a = null, nextAsking = prevAsking, fetched = false;
+    let a = null, nextAsking = prevAsking, nextBlockedKind = prev?.blockedKind || "", fetched = false;
     try {
       const r = await api(paneURL(pane, "ask"));
       fetched = true;
-      if (r && r.asking) {
-        a = r.approval || null;
-        nextAsking = true;
-      } else {
-        a = null;
-        nextAsking = false;
-      }
-    } catch {
-      a = prev?.a || null;
-      nextAsking = prevAsking;
-    }
+      if (r && r.asking) { a = r.approval || null; nextAsking = true; nextBlockedKind = r.blocked_kind || (isQuotaDialogObj(a) ? "quota" : ""); }
+      else { a = null; nextAsking = false; nextBlockedKind = ""; }
+    } catch { a = prev?.a || null; nextAsking = prevAsking; nextBlockedKind = prev?.blockedKind || ""; }
     // A newer live event or answer supersedes this request.
     if (asks.get(pane) !== request) return;
-    const changed = superAskVisibleSig(a) !== superAskVisibleSig(prev?.a ?? null) || nextAsking !== prevAsking;
+    const kindChanged = nextBlockedKind !== (prev?.blockedKind || "");
+    const changed = superAskVisibleSig(a) !== superAskVisibleSig(prev?.a ?? null) || nextAsking !== prevAsking || kindChanged;
     const ag = (state.agents || []).find((x) => x && x.pane_id === pane);
     if (fetched && nextAsking === false) {
       dismissBlockedToast(pane, ag?.name || "");
       if (ag && isAgentAskVisible(ag)) {
-        asks.set(pane, { at: Date.now(), a: null, asking: false, loading: false, sending: false });
+        asks.set(pane, { at: Date.now(), a: null, asking: false, blockedKind: "", loading: false, sending: false });
       } else {
         asks.delete(pane);
       }
     } else {
-      asks.set(pane, { at: Date.now(), a, asking: nextAsking, loading: false, sending: false });
+      asks.set(pane, { at: Date.now(), a, asking: nextAsking, blockedKind: nextBlockedKind, loading: false, sending: false });
     }
-    if (changed) markSuperAskChanged(prevAsking, nextAsking);
+    if (changed) markSuperAskChanged(prevAsking, nextAsking, kindChanged);
     if (force || changed) {
       if (view === "collie") renderPendingBar({ skipJump: true });
       syncNavPendingBadge();
@@ -32893,34 +33055,24 @@
       const cardText = askObj ? [askObj.question || "", askObj.screen || "", ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n") : "";
       const loginHint = cardText ? loginAuthHintHTML(cardText) : "";
       const isRouterLogin = a.name === ROUTER && !!loginHint;
+      const blockedKind = isRouterLogin ? "human" : resolveBlockedDialogKind(a, w, askObj);
       const who = isRouterLogin ? `${cliAuthMeta(a.kind).engine} CLI` : title(a);
       const topic = cleanTopicText(w?.topic || a.topic);
       const askBadge = a.name === ROUTER ? null : renderEngineModelBadge({ kind: w?.kind || a.kind || "", run: resolveWorkerRunTuple(a, w, null), machine: a.machine ?? w?.machine ?? "", omitIcon: true });
-      const fallbackSub = isRouterLogin
-        ? tx("collie.askRouterCliSignIn", "底层引擎待登录（非 Collie 本身）")
-        : a.name === ROUTER
-          ? tx("collie.blockedRouterSub", "它停在一个对话框上，处理后才能继续")
-          : [askBadge?.text || askBadge?.engineName || "", a.cwd ? tilde(a.cwd) : ""].filter(Boolean).join(" · ");
+      const fallbackSub = isRouterLogin ? tx("collie.askRouterCliSignIn", "底层引擎待登录（非 Collie 本身）")
+        : blockedKind === "quota" ? tx("collie.pendingQuotaSub", "配额受限 · 可切换模型或等待重置")
+        : blockedKind === "router" ? tx("collie.pendingRouterSub", "bypass 模式已交主路由接管处理")
+        : a.name === ROUTER ? tx("collie.blockedRouterSub", "它停在一个对话框上，处理后才能继续")
+        : [askBadge?.text || askBadge?.engineName || "", a.cwd ? tilde(a.cwd) : ""].filter(Boolean).join(" · ");
       out.push({
-        id: "ask:" + paneId,
-        kind: "ask",
-        paneId,
-        agent: a,
-        worker: w,
-        who,
-        topic,
-        summary: plainLine(dlg?.q || "") || fallbackSub || who,
-        at: a.created_at || w?.created_at || "",
-        asking: askObj,
-        choices,
-        isRouterLogin,
-        loginHint,
-        sending: !!got?.sending,
-        loading: !askObj && !!got?.loading,
+        id: "ask:" + paneId, kind: "ask", blockedKind, paneId, agent: a, worker: w, who, topic,
+        summary: plainLine(dlg?.q || "") || fallbackSub || who, at: a.created_at || w?.created_at || "",
+        asking: askObj, choices, isRouterLogin, loginHint, sending: !!got?.sending, loading: !askObj && !!got?.loading,
       });
     }
     if (out.length > 1) {
-      out.sort((a, b) => ((+new Date(b.at || 0) || 0) - (+new Date(a.at || 0) || 0)) || a.paneId.localeCompare(b.paneId));
+      const rankOf = (it) => (it.blockedKind === "router" ? 2 : it.blockedKind === "quota" ? 1 : 0);
+      out.sort((a, b) => (rankOf(a) - rankOf(b)) || ((+new Date(b.at || 0) || 0) - (+new Date(a.at || 0) || 0)) || a.paneId.localeCompare(b.paneId));
     }
     return out;
   }
@@ -32998,13 +33150,13 @@
   function pendingItemMeta(p, entries = null, threadInfo = null, byId = null) {
     if (!p) return { topic: "", kind: "check", actionLabel: tx("collie.todoCue", "待处理") };
     if (pendingKindOf(p) === "ask") {
-      return {
-        topic: p.who || p.topic || "",
-        kind: "ask",
-        actionLabel: p.isRouterLogin
-          ? tx("collie.head.cliAuthNeeded", "底层引擎待登录")
-          : tx("collie.pendingAskTag", "终端审批"),
-      };
+      const bk = p.isRouterLogin ? "human" : (p.blockedKind || "human");
+      const tone = bk === "quota" ? "quota" : bk === "router" ? "router" : "ask";
+      const actionLabel = p.isRouterLogin ? tx("collie.head.cliAuthNeeded", "底层引擎待登录")
+        : bk === "quota" ? tx("collie.pendingQuotaTag", "配额受限")
+        : bk === "router" ? tx("collie.pendingRouterTag", "待主路由处理")
+        : tx("collie.pendingAskTag", "终端审批");
+      return { topic: p.who || p.topic || "", kind: "ask", tone, actionLabel };
     }
     const e = p.id ? (byId ? (byId.get(p.id) || null) : ((entries || []).find((x) => x?.id === p.id) || null)) : null;
     let topic = cleanTopicText(e?.topic || p.topic);
@@ -33134,7 +33286,7 @@
     wrap.classList.toggle("open", pendingOpen);
 
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
-    const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
+    const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.blockedKind || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
     if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
       syncPendingToggleExpanded(bar, false);
       closePendingMoreMenu();
@@ -33149,14 +33301,15 @@
     const byId = threadInfo.byId || new Map(entries.filter((e) => e?.id).map((e) => [e.id, e]));
     const activeMeta = pendingItemMeta(activeItem, entries, threadInfo, byId);
     const sum = activeItem.summary || "";
-    const barSig = `${fastHeadKey}|${activeMeta.topic}:${activeMeta.kind}:${activeMeta.actionLabel}`;
+    const activeTone = activeMeta.tone || activeMeta.kind;
+    const barSig = `${fastHeadKey}|${activeMeta.topic}:${activeMeta.kind}:${activeTone}:${activeMeta.actionLabel}`;
     if (barSig !== pendingBarSig) {
       pendingBarSig = barSig;
       let mainInner = "", mainTitle = sum;
-      const dotCls = `pending-dot is-${activeMeta.kind}`;
+      const dotCls = `pending-dot is-${activeTone}`;
       if (activeMeta.kind === "ask") {
         mainTitle = activeItem.topic ? `${activeItem.who} · ${activeItem.topic} — ${sum}` : `${activeItem.who} · ${activeMeta.actionLabel} — ${sum}`;
-        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeItem.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeItem.who ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
+        mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeItem.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${activeTone}">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeItem.who ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
       } else if (activeMeta.topic) {
         mainTitle = sum ? `${activeMeta.topic} · ${activeMeta.actionLabel} — ${sum}` : `${activeMeta.topic} · ${activeMeta.actionLabel}`;
         mainInner = `<span class="${dotCls}" aria-hidden="true"></span><span class="pending-topic">${esc(activeMeta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${activeMeta.kind}">${esc(activeMeta.actionLabel)}</span>${sum && sum !== activeMeta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(sum)}</span>` : ""}`;
@@ -33184,8 +33337,8 @@
       const listSig = JSON.stringify([
         curLang(), dismissableCount,
         pend.map((p, i) => [
-          p.id, p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].actionLabel,
-          p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
+          p.id, p.summary, p.at, pendMetaList[i].topic, pendMetaList[i].kind, pendMetaList[i].tone || "", pendMetaList[i].actionLabel,
+          p.blockedKind || "", p.isRouterLogin ? 1 : 0, p.loginHint ? 1 : 0,
           p.sending ? 1 : 0, p.loading ? 1 : 0,
           p.kind === "ask" ? (p.choices || []).map((c) => `${c.label || ""}:${c.current ? 1 : 0}`) : 0,
         ]),
@@ -33198,14 +33351,15 @@
         const headHtml = `<div class="pending-list-head"><span class="pending-list-title">${esc(tx("collie.pendingQueueTitle", "待拍板"))}<span class="pending-sep" aria-hidden="true">·</span><span class="pending-list-n">${total}</span></span><div class="pending-list-acts">${moreMenuHtml}</div></div>`;
         const rows = pend.map((p, i) => {
           const meta = pendMetaList[i];
-          const dotCls = `pending-dot is-${meta.kind}`;
+          const rowTone = meta.tone || meta.kind;
+          const dotCls = `pending-dot is-${rowTone}`;
           const rowTitle = meta.kind === "ask"
             ? tx("collie.openContext", "查看上下文")
             : (meta.topic ? (p.summary ? `${meta.topic} · ${meta.actionLabel} — ${p.summary}` : `${meta.topic} · ${meta.actionLabel}`) : p.summary);
           let bodyHtml = "";
           if (meta.kind === "ask") {
             const subTopic = p.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.topic)}</span>` : "";
-            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(p.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-ask">${esc(meta.actionLabel)}</span>${subTopic}</span>`;
+            bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(p.who)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${rowTone}">${esc(meta.actionLabel)}</span>${subTopic}</span>`;
           } else if (meta.topic) {
             bodyHtml = `<span class="pending-topic-group"><span class="pending-topic">${esc(meta.topic)}</span><span class="pending-sep" aria-hidden="true">·</span><span class="pending-kind is-${meta.kind}">${esc(meta.actionLabel)}</span>${p.summary && p.summary !== meta.topic ? `<span class="pending-sep" aria-hidden="true">·</span><span class="pending-sum">${esc(p.summary)}</span>` : ""}</span>`;
           } else {
@@ -33214,7 +33368,7 @@
           const jumpAttr = meta.kind === "ask" ? `data-pq-open-worker="${esc(p.paneId)}"` : `data-goto-pending="${esc(p.id)}"`;
           const doneBtnHtml = meta.kind === "ask" ? "" : `<button type="button" class="pending-done" data-dismiss="${esc(p.id)}" title="${esc(tx("collie.markHandled", "标为已处理"))}" aria-label="${esc(tx("collie.markHandled", "标为已处理"))}">${ICON_CHECK_BOX}</button>`;
           const askBodyHtml = meta.kind === "ask" ? renderPendingAskActions(p) : "";
-          return `<div class="pending-item is-${meta.kind}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
+          return `<div class="pending-item is-${rowTone}${askBodyHtml ? " has-actions" : ""}" data-pq-id="${esc(p.id)}"><div class="pq-row-head"><button type="button" class="pending-jump" ${jumpAttr} title="${esc(rowTitle)}"><span class="${dotCls}" aria-hidden="true"></span>${bodyHtml}<span class="pending-time">${esc(sepTime(p.at))}</span><span class="pq-chev-go" aria-hidden="true">›</span></button>${doneBtnHtml}</div>${askBodyHtml}</div>`;
         });
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
         syncPendingMorePopoverEvents();
@@ -35435,14 +35589,15 @@
       let stateLabel = tx("search.taskStatusActive");
       let isAttn = false;
       if (effStatus === "blocked") {
+        const bKind = resolveBlockedDialogKind(a, w);
         stateBucket = "blocked";
-        dotCls = "blocked";
-        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked"));
-        isAttn = true;
+        dotCls = bKind === "router" ? "active" : "blocked";
+        stateLabel = blockedWorkerLabel(a, tx("search.taskStatusBlocked"), w);
+        isAttn = bKind !== "router";
       } else if (effStatus === "error") {
         stateBucket = "active";
         dotCls = "blocked";
-        stateLabel = STATUS_LABEL[effStatus] || tx("search.taskStatusActive");
+        stateLabel = isQuotaWorkerState(a, w) ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL[effStatus] || tx("search.taskStatusActive"));
         isAttn = true;
       } else if (effStatus === "done" || effStatus === "gone" || w?.ended) {
         stateBucket = "ended";
@@ -35718,12 +35873,14 @@
       const ended = route.ended ?? ["gone", "stopped", "failed"].includes(status);
       const stateBucket = ended || status === "done" ? "ended" : status === "blocked" ? "blocked" : "active";
       const isAborted = status !== "failed" && status !== "error" && (!!route.aborted || isWorkerAborted(null, archive));
+      const liveAgForW = getAgentByName().get(worker);
+      const supWForW = getWorkerLookup().byName.get(worker) || null;
       const stateLabel = status === "failed" ? tx("st.execFailed")
-        : status === "error" ? tx("st.error")
+        : status === "error" ? (isQuotaWorkerState(liveAgForW, supWForW) ? tx("worker.quotaLimit", "额度已满") : tx("st.error"))
         : isAborted ? tx("dispatch.stopped")
         : ended ? tx("search.taskStatusArchived")
         : status === "done" ? tx("st.done")
-        : status === "blocked" ? blockedWorkerLabel(getAgentByName().get(worker), tx("search.taskStatusBlocked"))
+        : status === "blocked" ? blockedWorkerLabel(liveAgForW, tx("search.taskStatusBlocked"), supWForW)
         : tx("search.taskStatusActive");
       const task = known || {
         key: "indexed-worker:" + worker,
@@ -36414,9 +36571,10 @@
       }
     }
     setText($("#live-count"), liveCountText);
+    const attentionBlockedCount = blockedPanes.filter((a) => resolveBlockedDialogKind(a) !== "router").length;
     _mobHomeLastStats = {
       totalLive,
-      errLive: blockedPanes.length + activeErrPanes.length,
+      errLive: attentionBlockedCount + activeErrPanes.length,
       recentTotal: recentTotalCount,
       recentFindOpen: !!recentFindOpen,
     };
@@ -38034,10 +38192,15 @@
     const stVal = (isKnown && !v.is_agent) ? resolveEffectiveWorkerStatus(curW, v) : effectiveAgentStatus(v);
     const stErr = (stVal === "error" || stVal === "retrying") ? effectiveAgentLastError(v, curW) : "";
     const stRetries = (stVal === "error" || stVal === "retrying") ? effectiveAgentRetryCount(v, curW) : 0;
-    const stText = stVal === "blocked" ? blockedWorkerLabel(v) : formatWorkerRetryStatusLabel(stVal, stRetries, true);
-    st.className = "status " + stVal;
+    const stBKind = stVal === "blocked" ? resolveBlockedDialogKind(v, curW) : "";
+    const stQuotaErr = stVal === "error" && isQuotaWorkerState(v, curW);
+    const stModCls = stBKind === "router" ? " is-router-handled" : stBKind === "quota" ? " is-quota-limit" : "";
+    const stText = stVal === "blocked" ? blockedWorkerLabel(v, undefined, curW)
+      : stQuotaErr ? tx("worker.quotaLimit", "额度已满")
+      : formatWorkerRetryStatusLabel(stVal, stRetries, true);
+    st.className = "status " + stVal + stModCls;
     st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stVal)}" aria-hidden="true"></span>${esc(stText)}`;
+    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}`;
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();
       const th = $("#thread");
@@ -46416,7 +46579,8 @@
     let html = "";
     if (isBlockedAsk) {
       const v = find(current);
-      html = askHTML(l.approval, v ? title(v) : "agent");
+      const bKind = l.blocked_kind || (typeof resolveBlockedDialogKind === "function" ? resolveBlockedDialogKind(v, null, l.approval) : "human");
+      html = askHTML(l.approval, v ? title(v) : "agent", { blockedKind: bKind });
     }
     const htmlChanged = html !== box._html;
     if (htmlChanged) {
@@ -46796,7 +46960,7 @@
 
   // A calm decision sheet: the question as the title, the dialog's text
   // reflowed under it, the choices as a list.
-  function askHTML(a, who) {
+  function askHTML(a, who, opts = null) {
     const { q, blocks } = readDialog(a.question);
     const choices = a.choices || [];
     const isFreeform = !!a.freeform || !choices.length;
@@ -46804,14 +46968,22 @@
     const cardText = [a.question || "", a.screen || "",
       ...choices.map((c) => [c.text, c.label, c.desc].filter(Boolean).join(" "))].join("\n");
     const loginHint = loginAuthHintHTML(cardText);
+    const bKind = opts?.blockedKind || ((typeof isQuotaDialogObj === "function" && isQuotaDialogObj(a)) ? "quota" : "human");
+    const headDotCls = bKind === "quota" ? "dot blocked is-quota-limit" : bKind === "router" ? "dot blocked is-router-handled" : "dot blocked";
+    const headVerb = bKind === "quota"
+      ? tx("collie.askQuotaLimited", "配额受限")
+      : bKind === "router"
+        ? tx("collie.askRouterHandling", "待主路由处理")
+        : tx("collie.askNeedsConfirm", "需要你确认");
+    const askCls = bKind === "quota" ? "ask is-quota-limit" : bKind === "router" ? "ask is-router-handled" : "ask";
     const freeformPh = choices.length
       ? tx("collie.askNotesPlaceholder", "补充说明或自定义回复…")
       : tx("collie.askAnswerPlaceholder", "输入你的回答…");
     const freeformHTML = isFreeform
       ? `<form class="ask-freeform" data-ask-freeform><input type="text" class="ask-freeform-input" placeholder="${esc(freeformPh)}" aria-label="${esc(freeformPh)}" autocomplete="off" enterkeyhint="send"><button type="submit" class="ask-freeform-send" data-ask-send>${esc(tx("collie.askSend", "发送"))}</button></form>`
       : "";
-    return `<div class="ask">
-      <div class="ask-head"><span class="dot blocked"></span><span class="who">${esc(who)}</span><span>${esc(tx("collie.askNeedsConfirm", "需要你确认"))}</span><span class="spacer"></span>
+    return `<div class="${askCls}">
+      <div class="ask-head"><span class="${headDotCls}"></span><span class="who">${esc(who)}</span><span>${esc(headVerb)}</span><span class="spacer"></span>
       <button data-raw>${esc(showRaw ? tx("collie.askHideTerm", "收起终端") : tx("collie.askViewTerm", "查看终端"))}</button></div>
       <div class="ask-q"><div class="q">${esc(q)}</div>${body ? `<div class="ctx">${body}</div>` : ""}</div>
       ${showRaw ? `<pre class="ask-raw">${esc(a.screen)}</pre>` : ""}
@@ -56726,7 +56898,20 @@
       return { text: el ? tx("notes.workerDoneAt", "", { t: el }) : tx("notes.workerDoneCue"), isStuck: false, isDone: true };
     }
     const st = String(wk.status || ""), el = wk.createdAt ? formatCompactElapsed(wk.createdAt, now) : "";
-    if (isWorkerStuckStatus(wk)) return { text: STATUS_LABEL[st === "blocked" ? "blocked" : "error"] || tx("notes.stuckCue"), isStuck: true, isDone: false };
+    if (isWorkerStuckStatus(wk)) {
+      const liveAg = wk.name ? getAgentByName().get(wk.name) : null;
+      const supW = wk.name ? getWorkerLookup().byName.get(wk.name) : null;
+      if (st === "blocked") {
+        const bKind = resolveBlockedDialogKind(liveAg, supW || wk);
+        return {
+          text: blockedWorkerLabel(liveAg, STATUS_LABEL.blocked, supW || wk),
+          isStuck: bKind !== "router",
+          isDone: false,
+        };
+      }
+      const errTxt = isQuotaWorkerState(liveAg, supW || wk) ? tx("worker.quotaLimit", "额度已满") : (STATUS_LABEL.error || tx("notes.stuckCue"));
+      return { text: errTxt, isStuck: true, isDone: false };
+    }
     const td = wk.todo;
     if (td?.total > 0) {
       const r = `${td.step > 0 ? Math.min(td.total, td.step) : Math.min(td.total, td.done)}/${td.total}`;
@@ -70396,7 +70581,7 @@
         hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker,
         isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg,
         isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible,
-        isMatureLiveWorker, isOverlaySidebarViewport, isWideNotesViewport, isWorker,
+        isMatureLiveWorker, isOverlaySidebarViewport, isQuotaWorkerState, isWideNotesViewport, isWorker,
         isWorkerAborted, keepThread, keepThreadEarlier, keepThreadPlan, loadHistory, machineName,
         mainColWidthChangesForDrawer, markPaneSeen, markProgrammaticScroll, md, mdCache,
         modelInfoResolved, modelsFor, mountOrPatchAskBox, nearBottom, normModelKind,
@@ -70408,7 +70593,7 @@
         preStageDesktopDrawer, prefs, promoteSheetWillChange, reconcileMobileViewportAfterReturn,
         recordStartupLog, releasePopoverClosePin, renderEngineModelBadge, renderPendingBar,
         renderPlainShellFallback, renderSide, renderStartupPlaceholder, renderWorkerTaskBriefHtml,
-        resetDrawerMotion, resetEarlier, resolveEffectiveWorkerStatus,
+        resetDrawerMotion, resetEarlier, resolveBlockedDialogKind, resolveEffectiveWorkerStatus,
         resolveStartupLogAlert, resolveThread, resolveThreadLiveContext, resolveWorkerRunTuple,
         resolvedPostSideW, route, runDesktopDrawerGlide, scheduleStartupFallback,
         scheduleUnparkSuperRows, scroller, seen, sendMessageToPane, sendToTargetPane,

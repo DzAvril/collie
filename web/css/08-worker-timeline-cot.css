@@ -785,6 +785,12 @@ button.event.is-dispatch:hover {
   background: var(--danger);
   opacity: 1;
 }
+.dl-dot.is-muted {
+  width: 6px;
+  height: 6px;
+  background: var(--fg-3);
+  opacity: .75;
+}
 .dl-inline {
   display: inline-flex;
   align-items: center;

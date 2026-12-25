@@ -157,6 +157,8 @@ func (f *flushSigHasher) worker(w *Worker) flushSig {
 	f.writeBool(w.LastErrorClipped)
 	f.writeBool(w.NoteClipped)
 	f.writeBool(w.AskSilenced)
+	f.writeString(w.BlockedKind)
+	f.writeString(w.ErrorKind)
 	f.writeTime(w.ReportAt)
 	f.writeTime(w.ReportDoneAt)
 	f.writeBool(w.Ended)

@@ -167,6 +167,7 @@ type Choice struct {
 }
 
 type Approval struct {
+	Kind      string   `json:"kind,omitempty"` // "" (default) | "quota"
 	Title     string   `json:"title"`
 	Question  string   `json:"question"`
 	Choices   []Choice `json:"choices"`

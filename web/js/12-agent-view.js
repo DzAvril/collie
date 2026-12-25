@@ -49,10 +49,15 @@
     const stVal = (isKnown && !v.is_agent) ? resolveEffectiveWorkerStatus(curW, v) : effectiveAgentStatus(v);
     const stErr = (stVal === "error" || stVal === "retrying") ? effectiveAgentLastError(v, curW) : "";
     const stRetries = (stVal === "error" || stVal === "retrying") ? effectiveAgentRetryCount(v, curW) : 0;
-    const stText = stVal === "blocked" ? blockedWorkerLabel(v) : formatWorkerRetryStatusLabel(stVal, stRetries, true);
-    st.className = "status " + stVal;
+    const stBKind = stVal === "blocked" ? resolveBlockedDialogKind(v, curW) : "";
+    const stQuotaErr = stVal === "error" && isQuotaWorkerState(v, curW);
+    const stModCls = stBKind === "router" ? " is-router-handled" : stBKind === "quota" ? " is-quota-limit" : "";
+    const stText = stVal === "blocked" ? blockedWorkerLabel(v, undefined, curW)
+      : stQuotaErr ? tx("worker.quotaLimit", "额度已满")
+      : formatWorkerRetryStatusLabel(stVal, stRetries, true);
+    st.className = "status " + stVal + stModCls;
     st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stVal)}" aria-hidden="true"></span>${esc(stText)}`;
+    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}`;
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();
       const th = $("#thread");

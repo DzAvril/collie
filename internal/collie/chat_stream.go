@@ -531,6 +531,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			var silenced bool
+			var blockedKind, errorKind string
 			if s.sup != nil {
 				obs := liveAgent{Pane: id, Name: deref(info.Agent.Name), Status: status}
 				if session := info.Agent.Session; session != nil {
@@ -538,6 +539,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				}
 				if display, ok := s.sup.workerPaneDisplay(obs, at, s.sup.now()); ok {
 					status, silenced = display.status, display.askSilenced
+					blockedKind, errorKind = display.blockedKind, display.errorKind
 				}
 			}
 			if isStreamChatFastStatus(prevStatus) && !isStreamChatFastStatus(status) && tr != nil {
@@ -665,12 +667,22 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 					live["asking"] = false
 				} else if dt, ok := readDetection(); ok {
 					if screenAsks(dt) {
+						ap := parseApproval(dt)
+						if _, isQuota := detectQuotaExhaustedDialog(dt, cliAuthDetectOptions{}); isQuota {
+							ap.Kind = workerBlockedKindQuota
+							blockedKind = workerBlockedKindQuota
+						}
 						live["asking"] = true
-						live["approval"] = parseApproval(dt)
+						live["approval"] = ap
+						if blockedKind != "" {
+							live["blocked_kind"] = blockedKind
+						}
 					} else {
 						live["asking"] = false
 					}
 				}
+			} else if status == "error" && errorKind != "" {
+				live["error_kind"] = errorKind
 			} else if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
 					live["tail"], live["meta"] = activityLine(dt)
@@ -835,7 +847,8 @@ func (s *Server) lastMessage(w http.ResponseWriter, r *http.Request) {
 // paneAsk: the dialog a pane is showing, if any, so it can be answered from
 // Collie's conversation without opening the pane.
 func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
-	res, err := s.herdr.Read(r.Context(), r.PathValue("id"), "detection", "text", 0)
+	paneID := r.PathValue("id")
+	res, err := s.herdr.Read(r.Context(), paneID, "detection", "text", 0)
 	if err != nil {
 		fail(w, err)
 		return
@@ -844,7 +857,18 @@ func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"asking": false})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"asking": true, "approval": parseApproval(res.Text)})
+	ap := parseApproval(res.Text)
+	resp := map[string]any{"asking": true, "approval": ap}
+	if _, isQuota := detectQuotaExhaustedDialog(res.Text, cliAuthDetectOptions{}); isQuota {
+		ap.Kind = workerBlockedKindQuota
+		resp["approval"] = ap
+		resp["blocked_kind"] = workerBlockedKindQuota
+	} else if s.sup != nil {
+		if bk := s.sup.workerBlockedKindForPane(paneID); bk != "" {
+			resp["blocked_kind"] = bk
+		}
+	}
+	writeJSON(w, 200, resp)
 }
 
 // askOf turns a question to the human into an ask item: Claude's

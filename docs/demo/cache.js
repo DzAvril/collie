@@ -353,6 +353,8 @@
     if (w.ended_at) out.ended_at = w.ended_at;
     if (w.session) out.session = w.session;
     if (w.ask_silenced) out.ask_silenced = true;
+    if (w.blocked_kind) out.blocked_kind = String(w.blocked_kind);
+    if (w.error_kind) out.error_kind = String(w.error_kind);
     if (w.task) out.task = clipChars(w.task, 280);
     if (w.last_report) out.last_report = clipChars(w.last_report, 200);
     if (w.report_at) out.report_at = w.report_at;
@@ -377,6 +379,8 @@
     if (a.title) out.title = clipChars(a.title, 120);
     if (a.topic) out.topic = clipChars(a.topic, 120);
     if (a.ask_silenced) out.ask_silenced = true;
+    if (a.blocked_kind) out.blocked_kind = String(a.blocked_kind);
+    if (a.error_kind) out.error_kind = String(a.error_kind);
     if (a.created_at) out.created_at = a.created_at;
     if (Array.isArray(a.run) && a.run.length) out.run = a.run.slice(0, 2).map((x) => String(x ?? ""));
     return out;
