@@ -1244,7 +1244,7 @@ func cliAnswer(args []string) error {
 	return err
 }
 
-const showUsageLine = "usage: collie show [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|recent|detection|transcript] <trigger-id | entry-id | timer-id | thread | worker> [id ...]"
+const showUsageLine = "usage: collie show [--full] [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|recent|detection|transcript] <trigger-id | entry-id | timer-id | thread | worker> [id ...]"
 
 type showCLIRequest struct {
 	ID   string
@@ -1257,6 +1257,7 @@ func parseShowTargets(args []string, helpOut io.Writer) ([]showCLIRequest, error
 
 func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]showCLIRequest, error) {
 	fs := newCLIFlagSet("show", helpOut, errOut, showUsageLine)
+	full := fs.Bool("full", false, "show full unfolded worker task text")
 	screen := fs.Bool("screen", false, "read live terminal screen of a worker (works for both hub and remote node workers)")
 	withScreen := fs.Bool("with-screen", false, "include live terminal tail screen alongside worker summary")
 	lines := fs.Int("lines", 0, "max lines to read with --screen or --with-screen (default: 80 for --screen, 40 for --with-screen)")
@@ -1264,7 +1265,7 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	reordered := reorderKnownFlagsFirst(
 		args,
 		map[string]bool{"lines": true, "source": true},
-		map[string]bool{"screen": true, "with-screen": true, "h": true, "help": true},
+		map[string]bool{"full": true, "screen": true, "with-screen": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, err
@@ -1284,10 +1285,13 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	}
 	wantScreenOnly := !*withScreen && (*screen || *lines > 0 || normSource != "")
 	var queryStr string
+	q := url.Values{}
 	if wantScreenOnly || *withScreen {
-		q := url.Values{}
 		if *withScreen {
 			q.Set("with_screen", "1")
+			if !*full {
+				q.Set("fold", "1")
+			}
 		} else {
 			q.Set("screen", "1")
 		}
@@ -1297,7 +1301,11 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 		if normSource != "" {
 			q.Set("source", normSource)
 		}
-		queryStr = "?" + q.Encode()
+	} else if !*full {
+		q.Set("fold", "1")
+	}
+	if encoded := q.Encode(); encoded != "" {
+		queryStr = "?" + encoded
 	}
 	reqs := make([]showCLIRequest, 0, fs.NArg())
 	for _, raw := range fs.Args() {
@@ -1391,12 +1399,58 @@ func cliShow(args []string) error {
 	return runShowCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
-func cliList(args []string) error {
-	b, err := cliCall("GET", "/api/super/list", nil)
+const listUsageLine = "usage: collie list [--active | --all]"
+
+func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
+	fs := newCLIFlagSet("list", helpOut, errOut, listUsageLine)
+	active := fs.Bool("active", false, "show only active (non-ended, non-stopped, non-hibernating) workers")
+	all := fs.Bool("all", false, "show all workers including ended workers older than 24h")
+	reordered := reorderKnownFlagsFirst(
+		args,
+		nil,
+		map[string]bool{"active": true, "all": true, "h": true, "help": true},
+	)
+	if err := fs.Parse(reordered); err != nil {
+		return "", err
+	}
+	if fs.NArg() > 0 {
+		return "", errors.New(listUsageLine)
+	}
+	if *active && *all {
+		return "", errors.New("--active and --all are mutually exclusive")
+	}
+	if *active {
+		return "/api/super/list?active=1", nil
+	}
+	if *all {
+		return "/api/super/list?all=1", nil
+	}
+	return "/api/super/list", nil
+}
+
+func runListCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
+	if out == nil {
+		out = os.Stdout
+	}
+	if errOut == nil {
+		errOut = os.Stderr
+	}
+	path, err := parseListPath(args, out, errOut)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	b, err := call("GET", path, nil)
 	if err == nil {
-		os.Stdout.Write(b)
+		_, _ = out.Write(b)
 	}
 	return err
+}
+
+func cliList(args []string) error {
+	return runListCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
 const (

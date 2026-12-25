@@ -80,11 +80,12 @@ var workerResendPromptRe = regexp.MustCompile(`(?i)^\s*[❯›>]\s+resend\s+your
 // as deterministic (non-retryable) quota exhaustion.
 //
 // The verb before "上限" is required (and must be an affirmative exhaustion
-// verb) so less-than / approaching / neutral prose such as "未达到用量上限",
-// "已接近用量上限", or "查询 模型套餐 用量上限" never reads as exhaustion.
+// verb) AND a quota/usage/billing/token/rate noun must qualify "上限" so
+// unrelated domain prose (e.g. "超过 128 核上限", "未达到用量上限",
+// "已接近用量上限", or "查询 模型套餐 用量上限") never reads as exhaustion.
 // The affirmative verb may also precede the noun ("已达到 模型套餐 用量上限")
 // or follow "上限" ("用量上限已达到").
-const workerHardQuotaZh = `(?:额度|用量|配额)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满)|(?:已达到|已达|超出|超过|突破|用满|用尽|用完)(?:了)?[^，。；！\n]{0,24}上限|(?:额度|用量|配额)(?:已|已经)?(?:达到|达|超出|超过|突破|用满|用尽|用完)(?:了)?上限|(?:额度|用量|配额)上限(?:已|已经)?(?:达到|超出|超过|用尽|用完|封顶)`
+const workerHardQuotaZh = `(?:额度|用量|配额)(?:已|已经)?(?:用完|用尽|耗尽|超限|封顶|满)|(?:已达到|已达|超出|超过|突破|用满|用尽|用完)(?:了)?[^，。；！\n]{0,24}(?:额度|用量|配额|积分|余额|次数|请求|调用|频次|速率|套餐|消费|费用|账单|预算|Token|token)[^，。；！\n]{0,8}上限|(?:额度|用量|配额)(?:已|已经)?(?:达到|达|超出|超过|突破|用满|用尽|用完)(?:了)?上限|(?:额度|用量|配额)上限(?:已|已经)?(?:达到|超出|超过|用尽|用完|封顶)`
 
 // workerHardQuotaNegZhRe vetoes an otherwise-matching Chinese limit phrase when
 // it sits behind a negation or neutral verb ("没有超过用量上限", "查询用量上限"),

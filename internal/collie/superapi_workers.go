@@ -1059,7 +1059,8 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if out, ok := s.sup.show(id, owner); ok {
+	foldTask := queryBoolTrue(q.Get("fold")) && !queryBoolTrue(q.Get("full"))
+	if out, ok := s.sup.showWithOptions(id, owner, foldTask); ok {
 		if strings.HasPrefix(out, "thread ") {
 			if older := threadHistory(s.sup.readDB(), id, 1<<62, 40); len(older) > 15 {
 				out += fmt.Sprintf("  … %d older triggers in history (SQLite)\n", len(older)-15)
@@ -1148,8 +1149,15 @@ func (s *Server) superWorker(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) superList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	activeOnly := queryBoolTrue(q.Get("active"))
+	includeAll := queryBoolTrue(q.Get("all"))
+	if activeOnly && includeAll {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "active and all are mutually exclusive"})
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, s.sup.List())
+	io.WriteString(w, s.sup.listWithOptions(listOpts{activeOnly: activeOnly, includeAll: includeAll}))
 }
 
 func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {

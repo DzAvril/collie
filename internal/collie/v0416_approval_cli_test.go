@@ -701,7 +701,7 @@ func TestShowTimerBatchAndWithScreen(t *testing.T) {
 	if err != nil || len(reqs) != 3 {
 		t.Fatalf("parseShowTargets multi = (%+v, %v)", reqs, err)
 	}
-	if reqs[0].Path != "/api/super/show/wk-live?lines=25&with_screen=1" || reqs[2].Path != "/api/super/show/m1?lines=25&with_screen=1" {
+	if reqs[0].Path != "/api/super/show/wk-live?fold=1&lines=25&with_screen=1" || reqs[2].Path != "/api/super/show/m1?fold=1&lines=25&with_screen=1" {
 		t.Fatalf("unexpected multi show paths: %+v", reqs)
 	}
 

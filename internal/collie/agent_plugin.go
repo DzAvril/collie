@@ -843,6 +843,34 @@ func customCommandDetectKind(ov EngineLaunchOverride, fallbackKind string) strin
 	return strings.TrimSpace(fallbackKind)
 }
 
+const claudeDisableAutoMemoryEnv = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
+// isClaudeFamilyLaunch reports whether kind resolves to the Claude CLI family.
+func isClaudeFamilyLaunch(kind string) bool {
+	return canonicalSessionKind(kind) == "claude"
+}
+
+// withClaudeDisableAutoMemoryEnv injects CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 for
+// Collie-managed Claude-family launches unless the override map or host process
+// environment already defines it explicitly (e.g. set to "0" to opt back in).
+func withClaudeDisableAutoMemoryEnv(env map[string]string, kind string) map[string]string {
+	if !isClaudeFamilyLaunch(kind) {
+		return env
+	}
+	if _, ok := env[claudeDisableAutoMemoryEnv]; ok {
+		return env
+	}
+	if _, ok := os.LookupEnv(claudeDisableAutoMemoryEnv); ok {
+		return env
+	}
+	out := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		out[k] = v
+	}
+	out[claudeDisableAutoMemoryEnv] = "1"
+	return out
+}
+
 // buildCustomCommandLine builds the POSIX shell command typed into a fresh Herdr
 // pane for a built-in engine override or custom TUI plugin.
 //
@@ -851,9 +879,11 @@ func customCommandDetectKind(ov EngineLaunchOverride, fallbackKind string) strin
 func buildCustomCommandLine(ov EngineLaunchOverride, defaultDetectAs string, collieArgs []string, home string) string {
 	var tokens []string
 	hasHerdrAgentEnv := false
-	if len(ov.Env) > 0 {
-		keys := make([]string, 0, len(ov.Env))
-		for k := range ov.Env {
+	detectAs := customCommandDetectKind(ov, defaultDetectAs)
+	effectiveEnv := withClaudeDisableAutoMemoryEnv(ov.Env, detectAs)
+	if len(effectiveEnv) > 0 {
+		keys := make([]string, 0, len(effectiveEnv))
+		for k := range effectiveEnv {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
@@ -861,10 +891,9 @@ func buildCustomCommandLine(ov EngineLaunchOverride, defaultDetectAs string, col
 			if k == "HERDR_AGENT" {
 				hasHerdrAgentEnv = true
 			}
-			tokens = append(tokens, k+"="+shellQuote(ov.Env[k]))
+			tokens = append(tokens, k+"="+shellQuote(effectiveEnv[k]))
 		}
 	}
-	detectAs := customCommandDetectKind(ov, defaultDetectAs)
 	if !hasHerdrAgentEnv && detectAs != "" && !strings.EqualFold(detectAs, "none") {
 		tokens = append(tokens, "HERDR_AGENT="+shellQuote(detectAs))
 	}

@@ -21,6 +21,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -1525,6 +1526,17 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		return paneID, wsID, false, ctx.Err()
 	}
 	explicitSess := s.preparePaneLaunch(ctx, machine, herdrKind, paneID, name, cwd, initialPrompt, launchArgs)
+	if isClaudeFamilyLaunch(herdrKind) {
+		if _, explicitlySet := os.LookupEnv(claudeDisableAutoMemoryEnv); !explicitlySet && (machine != "" || runtime.GOOS != "windows") {
+			// Best-effort shell export before `agent.start` so native Claude sessions
+			// disable auto-memory by default without overriding a shell-exported value.
+			_ = s.herdr.Call(ctx, "pane.send_input", map[string]any{
+				"pane_id": paneID,
+				"text":    `export ` + claudeDisableAutoMemoryEnv + `="${` + claudeDisableAutoMemoryEnv + `:-1}"`,
+				"keys":    []string{"Enter"},
+			}, nil)
+		}
+	}
 	// A brand-new shell needs a moment to reach its prompt; retry until herdr
 	// accepts the pane or we run out of patience. Fold names >32 chars at the
 	// Collie -> Herdr boundary while keeping the canonical name in Remember().

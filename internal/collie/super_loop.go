@@ -1535,8 +1535,9 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 	if nextStatus == prev {
 		return
 	}
+	hasQueuedSend := sp.hasQueuedTriggerForWorkerLocked(w.Name)
 	rt, hasPendingReport := sp.workerReportState[w.Name]
-	pendingReportReady := hasPendingReport && !rt.reportAt.IsZero()
+	pendingReportReady := hasPendingReport && !rt.reportAt.IsZero() && !hasQueuedSend
 	if (prev == workerStatusWorking || ((prev == workerStatusStarting || prev == workerStatusIdle) && pendingReportReady)) &&
 		(nextStatus == workerStatusDone || nextStatus == workerStatusIdle) {
 		delete(sp.workerPromptAt, w.Name)
@@ -1557,7 +1558,7 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 		return
 	}
 	errorOnly := false
-	if nextStatus == workerStatusDone {
+	if nextStatus == workerStatusDone && !hasQueuedSend {
 		base, hasBase := sp.workerBaseline[w.Name]
 		errorOnly = !(hasBase && base.resumed && base.deliveredAt.IsZero())
 	}
@@ -1591,16 +1592,19 @@ func (sp *Super) reconcileWorkerSteadyStateLocked(w *Worker, a liveAgent, now ti
 		sp.planBlockedWorkerLocked(w, plan, now)
 	}
 	if a.Status == "idle" || a.Status == "done" {
-		if rt, ok := sp.workerReportState[w.Name]; ok && !rt.reportAt.IsZero() &&
-			(a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay()) {
-			base, hasBase := sp.workerBaseline[w.Name]
-			if !(hasBase && base.resumed && base.deliveredAt.IsZero()) {
-				delete(sp.workerPromptAt, w.Name)
-				delete(sp.workerPendingAck, w.Name)
-				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+		hasQueuedSend := sp.hasQueuedTriggerForWorkerLocked(w.Name)
+		if !hasQueuedSend {
+			if rt, ok := sp.workerReportState[w.Name]; ok && !rt.reportAt.IsZero() &&
+				(a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay()) {
+				base, hasBase := sp.workerBaseline[w.Name]
+				if !(hasBase && base.resumed && base.deliveredAt.IsZero()) {
+					delete(sp.workerPromptAt, w.Name)
+					delete(sp.workerPendingAck, w.Name)
+					plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+				}
+			} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() {
+				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status, errorOnly: true})
 			}
-		} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() {
-			plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status, errorOnly: true})
 		}
 		if ack, ok := sp.workerPendingAck[w.Name]; ok && !plan.paused && sp.agentReadyForAckLocked(w.Name, a) {
 			if sp.workerReportedSinceLocked(w, ack.deliveredAt, now) {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ---------------------------------------------------------------- outbox
@@ -2215,6 +2216,32 @@ func (sp *Super) snapshotEntryMetaLocked(entryID string) (workers []string, memM
 }
 
 func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
+	return sp.showWithOptions(id, includeApprovalToken, false)
+}
+
+const showFoldTaskMaxRunes = 240
+const showFoldTaskMaxLines = 3
+
+func formatFoldedWorkerTask(task, bin, workerName string) string {
+	norm := strings.ReplaceAll(task, "\r\n", "\n")
+	totalRunes := utf8.RuneCountInString(norm)
+	lines := strings.Split(norm, "\n")
+	totalLines := len(lines)
+	if totalRunes <= showFoldTaskMaxRunes && totalLines <= showFoldTaskMaxLines {
+		return task
+	}
+	preview := norm
+	if totalLines > showFoldTaskMaxLines {
+		preview = strings.Join(lines[:showFoldTaskMaxLines], "\n")
+	}
+	if utf8.RuneCountInString(preview) > showFoldTaskMaxRunes {
+		preview = string([]rune(preview)[:showFoldTaskMaxRunes])
+	}
+	preview = strings.TrimRight(preview, " \t\n")
+	return fmt.Sprintf("%s…\n(task folded: %d chars, %d lines — pass `%s show --full %s` for full text)", preview, totalRunes, totalLines, bin, workerName)
+}
+
+func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool) (string, bool) {
 	rawID := strings.TrimSpace(id)
 	cleanID := strings.TrimPrefix(rawID, "#")
 	if rawID == "" {
@@ -2485,7 +2512,11 @@ func (sp *Super) show(id string, includeApprovalToken bool) (string, bool) {
 		if prog := formatShowProgress(todo); prog != "" {
 			fmt.Fprintf(&b, "progress: %s\n", prog)
 		}
-		fmt.Fprintf(&b, "\ntask:\n%s\n", wc.Task)
+		taskText := wc.Task
+		if foldTask {
+			taskText = formatFoldedWorkerTask(wc.Task, sp.cliBin(), wc.Name)
+		}
+		fmt.Fprintf(&b, "\ntask:\n%s\n", taskText)
 		if wc.LastError != "" {
 			fmt.Fprintf(&b, "\nlast error: %s\n", wc.LastError)
 		}
@@ -2639,7 +2670,16 @@ func machineInstalledAgentsList(m Machine) []string {
 	return out
 }
 
+type listOpts struct {
+	activeOnly bool
+	includeAll bool
+}
+
 func (sp *Super) List() string {
+	return sp.listWithOptions(listOpts{})
+}
+
+func (sp *Super) listWithOptions(opts listOpts) string {
 	var machines []Machine
 	if sp.s != nil && sp.s.herdr != nil {
 		machines = sp.s.herdr.Machines()
@@ -2700,7 +2740,11 @@ func (sp *Super) List() string {
 	now := sp.now()
 	for _, n := range names {
 		w := sp.st.Workers[n]
-		if w.Ended && now.Sub(w.CreatedAt) > 24*time.Hour {
+		if opts.activeOnly {
+			if w.Ended || w.Stopped || w.Hibernating {
+				continue
+			}
+		} else if !opts.includeAll && w.Ended && now.Sub(w.CreatedAt) > 24*time.Hour {
 			continue
 		}
 		any = true
