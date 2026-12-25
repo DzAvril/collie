@@ -2030,3 +2030,255 @@ func TestSuperRunShutdownDrainsAsyncMemorySnapshots(t *testing.T) {
 		t.Fatalf("expected async memory snapshot drained on Super.Run shutdown, latest commit = %q", subj)
 	}
 }
+
+// TestOverlappedRouterRenamePreservesPaneBindingsAndTranscriptClaims verifies R2-P1-1:
+//   - renameLaunchedRouterToCanonical syncs observedNames to routerName so the
+//     first tick's recordLiveSessionIDs -> observePaneName never misclassifies
+//     the collie-next-<n> -> collie promotion as a reused pane.
+//   - Even if observePaneName races ahead of renameLaunchedRouterToCanonical's
+//     local map update, transitioning between managed router names skips
+//     markStarted(), preserving paneSessions (--session-id), paneKinds,
+//     customCommandPanes, and transcript claims without polluting excludedSessions.
+//   - Genuine pane reuse by a different agent name (e.g. a worker) still runs
+//     markStarted() and retires the prior session claim.
+func TestOverlappedRouterRenamePreservesPaneBindingsAndTranscriptClaims(t *testing.T) {
+	t.Parallel()
+
+	seedPane := func(t *testing.T, sp *Super, paneID, tempName, sessID string) string {
+		t.Helper()
+		home := sp.s.home
+		routerDir := sp.routerDir()
+		logPath := filepath.Join(home, ".claude", "projects", claudeProjectSlug(routerDir), sessID+".jsonl")
+		writeClaudeRouterLogLines(t, logPath, []string{
+			`{"type":"user","timestamp":"2026-12-26T10:00:00Z","message":{"role":"user","content":"hello"}}`,
+		})
+		sp.s.herdr.Remember(paneID, tempName)
+		gotSess := sp.s.preparePaneLaunch(context.Background(), "", "claude", paneID, tempName, routerDir, "", []string{"--session-id", sessID})
+		if gotSess != sessID {
+			t.Fatalf("preparePaneLaunch explicitSess = %q, want %q", gotSess, sessID)
+		}
+		sp.s.markCustomCommandPane(paneID)
+		return logPath
+	}
+
+	assertPreserved := func(t *testing.T, s *Server, paneID, sessID, logPath, wantObserved string) {
+		t.Helper()
+		if got := s.boundSessionFor("claude", paneID); got != sessID {
+			t.Fatalf("paneSessions wiped for %s: got %q, want %q", paneID, got, sessID)
+		}
+		s.startMu.Lock()
+		gotKind := s.paneKinds[paneID]
+		gotObs := s.observedNames[paneID]
+		excluded := s.excludedSessions[sessionExcludeKey("claude", sessID)]
+		s.startMu.Unlock()
+		if gotKind != "claude" {
+			t.Fatalf("paneKinds wiped for %s: got %q, want claude", paneID, gotKind)
+		}
+		if gotObs != wantObserved {
+			t.Fatalf("observedNames[%s] = %q, want %q", paneID, gotObs, wantObserved)
+		}
+		if !s.isCustomCommandPane(paneID) {
+			t.Fatalf("customCommandPanes wiped for %s", paneID)
+		}
+		if excluded {
+			t.Fatalf("active router session %s polluted into excludedSessions", sessID)
+		}
+		claimed.Lock()
+		owner := claimed.m[logPath]
+		claimed.Unlock()
+		if owner != paneID {
+			t.Fatalf("transcript claim for %s = %q, want %q", logPath, owner, paneID)
+		}
+	}
+
+	t.Run("rename updates observedNames and first tick recordLiveSessionIDs preserves all pane bindings", func(t *testing.T) {
+		t.Parallel()
+		sp, _ := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+			return map[string]any{}, nil, false
+		})
+		sp.s.home = t.TempDir()
+		sp.dir = sp.s.home
+		sp.ensureMemory()
+
+		const paneID = "w-r2-1:p1"
+		const sessID = "11111111-2222-4333-8444-555555555551"
+		logPath := seedPane(t, sp, paneID, routerName+"-next-1", sessID)
+
+		if err := sp.renameLaunchedRouterToCanonical(context.Background(), paneID, "w-r2-1", routerName+"-next-1"); err != nil {
+			t.Fatalf("renameLaunchedRouterToCanonical: %v", err)
+		}
+		// Simulate first tickRouter calling recordLiveSessionIDs with canonical name "collie".
+		canonName := routerName
+		claudeKind := "claude"
+		sp.s.recordLiveSessionIDs([]Agent{{
+			PaneID:      paneID,
+			WorkspaceID: "w-r2-1",
+			Name:        &canonName,
+			Agent:       &claudeKind,
+			AgentStatus: "idle",
+		}}, true)
+
+		assertPreserved(t, sp.s, paneID, sessID, logPath, routerName)
+	})
+
+	t.Run("observePaneName race before rename local update still skips reused reset for managed router promotion", func(t *testing.T) {
+		t.Parallel()
+		sp, _ := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+			return map[string]any{}, nil, false
+		})
+		sp.s.home = t.TempDir()
+		sp.dir = sp.s.home
+		sp.ensureMemory()
+
+		const paneID = "w-r2-2:p1"
+		const sessID = "11111111-2222-4333-8444-555555555552"
+		logPath := seedPane(t, sp, paneID, routerName+"-next-7", sessID)
+
+		// Do NOT call renameLaunchedRouterToCanonical: directly simulate a tick
+		// observing "collie" while observedNames/herdr still say "collie-next-7".
+		sp.s.observePaneName(paneID, routerName)
+		assertPreserved(t, sp.s, paneID, sessID, logPath, routerName)
+
+		// Negative control: a genuinely different agent name reusing the same pane
+		// MUST still trigger markStarted() and retire the old session claim.
+		sp.s.observePaneName(paneID, "wk-different")
+		if got := sp.s.boundSessionFor("claude", paneID); got != "" {
+			t.Fatalf("expected non-router pane reuse to clear paneSessions, got %q", got)
+		}
+		sp.s.startMu.Lock()
+		excluded := sp.s.excludedSessions[sessionExcludeKey("claude", sessID)]
+		sp.s.startMu.Unlock()
+		if !excluded {
+			t.Fatalf("expected non-router pane reuse to exclude prior session %s", sessID)
+		}
+	})
+}
+
+// TestStandaloneACPHandoverSettlesAt5sAndProtectsRunningTool verifies R2-P1-2:
+//   - Standalone ACP plugin routers use trFormat="acp", and acp_bridge.go does
+//     not emit "turn_end"/"result" JSONL lines.
+//   - While an ACP tool call is still running (hasRunningTool=true), wait>5s
+//     MUST NOT kill the handing-over router (even at 15s/45s).
+//   - Once all ACP tools complete cleanly without any turn_end/result line,
+//     handover settles promptly at wait>5s instead of hanging until the 5m ceiling.
+func TestStandaloneACPHandoverSettlesAt5sAndProtectsRunningTool(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	now := time.Date(2026, 12, 26, 11, 0, 0, 0, time.UTC)
+
+	var closedMu sync.Mutex
+	var closedWS []string
+	var startedCount atomic.Int32
+
+	sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		switch method {
+		case "pane.get":
+			paneID, _ := params["pane_id"].(string)
+			return map[string]any{"pane": map[string]any{"pane_id": paneID, "workspace_id": "w-acp-old"}}, nil, false
+		case "workspace.list":
+			return map[string]any{"workspaces": []map[string]any{{"workspace_id": "w-acp-old", "label": routerLabel}}}, nil, false
+		case "workspace.close":
+			wsID, _ := params["workspace_id"].(string)
+			closedMu.Lock()
+			closedWS = append(closedWS, wsID)
+			closedMu.Unlock()
+			return map[string]any{}, nil, false
+		case "workspace.create":
+			return map[string]any{
+				"workspace": map[string]any{"workspace_id": "w-acp-new"},
+				"root_pane": map[string]any{"pane_id": "w-acp-new:p1"},
+			}, nil, false
+		case "agent.start":
+			startedCount.Add(1)
+			return map[string]any{}, nil, false
+		default:
+			return map[string]any{}, nil, false
+		}
+	})
+	t.Cleanup(func() { waitRouterLaunchDone(t, sp) })
+	sp.dir = home
+	sp.s.dataDir = home
+	sp.s.home = home
+	sp.st.Settings.RouterKind = "demo-acp"
+	sp.nowFn = func() time.Time { return now }
+	herdr.Remember("w-acp-old:p1", routerName)
+	sp.ensureMemory()
+
+	const sessID = "sess-acp-handover-1"
+	logPath := filepath.Join(sp.s.bridgeTranscriptDir("demo-acp"), sessID+".jsonl")
+	preUser := fmt.Sprintf(`{"type":"user","text":"prior turn","ts":%d}`, now.Add(-time.Minute).UnixMilli())
+	preReply := fmt.Sprintf(`{"type":"assistant","id":"m0","text":"prior reply","ts":%d}`, now.Add(-55*time.Second).UnixMilli())
+	hoUser := fmt.Sprintf(`{"type":"user","text":"[collie] Handover. Context is 80%% full.","ts":%d}`, now.Add(time.Second).UnixMilli())
+	hoToolRunning := fmt.Sprintf(`{"type":"tool","id":"tc1","title":"Write","status":"in_progress","ts":%d}`, now.Add(2*time.Second).UnixMilli())
+	writeClaudeRouterLogLines(t, logPath, []string{preUser, preReply, hoUser, hoToolRunning})
+
+	// Confirm findTranscript resolves demo-acp to format="acp".
+	gotPath, gotFmt := sp.s.findTranscript("demo-acp", "id", sessID, "w-acp-old:p1", sp.routerDir())
+	if gotPath != logPath || gotFmt != "acp" {
+		t.Fatalf("findTranscript(demo-acp) = (%q, %q), want (%q, \"acp\")", gotPath, gotFmt, logPath)
+	}
+
+	h := &handover{
+		at:         now,
+		kind:       "demo-acp",
+		session:    sessID,
+		pane:       "w-acp-old:p1",
+		pct:        80,
+		preUserCnt: 1,
+	}
+	sp.mu.Lock()
+	sp.handover = h
+	sp.mu.Unlock()
+
+	liveIdle := map[string]liveAgent{
+		routerName: {Name: routerName, Pane: "w-acp-old:p1", Kind: "demo-acp", Status: "idle", Session: sessID},
+	}
+
+	// 1) Active ACP tool call in progress -> even at wait=15s and 45s (>5s), MUST NOT kill handover!
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(15*time.Second))
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(45*time.Second))
+	sp.mu.Lock()
+	if sp.handover == nil {
+		sp.mu.Unlock()
+		t.Fatal("ACP handover prematurely finished while tool call was still running!")
+	}
+	if !sp.handover.worked {
+		sp.mu.Unlock()
+		t.Fatal("expected h.worked=true once ACP handover user message appeared in transcript")
+	}
+	sp.mu.Unlock()
+
+	// 2) Tool finishes cleanly + assistant text written (NO turn_end/result line, matching acp_bridge.go).
+	//    At wait=4s (<=5s) stays open; at wait=6s (>5s, far below 5m ceiling) settles cleanly!
+	hoToolDone := fmt.Sprintf(`{"type":"tool","id":"tc1","title":"Write","status":"completed","output":"ok","ts":%d}`, now.Add(3*time.Second).UnixMilli())
+	hoReply := fmt.Sprintf(`{"type":"assistant","id":"m1","text":"Handover complete.","ts":%d}`, now.Add(4*time.Second).UnixMilli())
+	writeClaudeRouterLogLines(t, logPath, []string{preUser, preReply, hoUser, hoToolRunning, hoToolDone, hoReply})
+
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(4*time.Second))
+	sp.mu.Lock()
+	if sp.handover == nil {
+		sp.mu.Unlock()
+		t.Fatal("ACP handover without explicit turn_end should wait past 5s settle guard")
+	}
+	sp.mu.Unlock()
+
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(6*time.Second))
+	waitRouterLaunchDone(t, sp)
+
+	sp.mu.Lock()
+	stillHandingOver := sp.handover != nil
+	sp.mu.Unlock()
+	if stillHandingOver {
+		t.Fatal("clean ACP handover without turn_end/result stalled instead of settling at wait>5s!")
+	}
+	if startedCount.Load() != 1 {
+		t.Fatalf("expected 1 fresh router start after ACP handover, got %d", startedCount.Load())
+	}
+	closedMu.Lock()
+	gotClosed := append([]string(nil), closedWS...)
+	closedMu.Unlock()
+	if len(gotClosed) == 0 || gotClosed[0] != "w-acp-old" {
+		t.Fatalf("expected old ACP workspace w-acp-old closed, got %v", gotClosed)
+	}
+}

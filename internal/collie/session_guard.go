@@ -409,7 +409,11 @@ func (s *Server) observePaneName(pane, name string) {
 	if prev == "" {
 		prev = herdrPrev
 	}
-	reused := prev != "" && prev != name
+	// Promoting an overlapped replacement router pane between temporary
+	// collie-next-<n> and canonical "collie" is the same logical router
+	// process, never a recycled pane; never wipe paneSessions/paneKinds/
+	// customCommandPanes or exclude its active transcript.
+	reused := prev != "" && prev != name && !(isManagedRouterName(prev) && isManagedRouterName(name))
 	s.observedNames[local] = name
 	if pane != local {
 		s.observedNames[pane] = name

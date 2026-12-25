@@ -594,7 +594,7 @@ type handoverTranscriptState struct {
 
 func transcriptFormatHasExplicitTurnEnd(format string) bool {
 	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "claude", "codex", "agy", "cursor-transcript", "acp":
+	case "claude", "codex", "agy", "cursor-transcript":
 		return true
 	default:
 		return false

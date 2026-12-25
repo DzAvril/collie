@@ -255,6 +255,7 @@ func (sp *Super) renameLaunchedRouterToCanonical(ctx context.Context, paneID, ws
 		if err == nil {
 			sp.s.herdr.ForgetName(tempName)
 			sp.s.herdr.Remember(paneID, routerName)
+			sp.s.setObservedPaneName(paneID, routerName)
 			return nil
 		}
 		lastErr = err
