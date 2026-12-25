@@ -196,10 +196,10 @@
           ? (elapsed ? tx("side.mobTopicDelivered", "刚完工 · {t}", { t: elapsed }) : tx("side.mobTopicDeliveredNow", "刚完工"))
           : (elapsed ? tx("side.mobTopicUnread", "新进展 · {t}", { t: elapsed }) : tx("side.mobTopicUnreadNow", "新进展"));
       } else if (r.hasActiveWorker) {
-        state = "running"; ind = "spin"; rowCls = ""; cueCls = "is-info";
+        state = "running"; ind = "spin"; rowCls = ""; cueCls = "";
         cue = tx("side.mobTopicRunning", "{n} 个在跑", { n: r.activeWorkers.length });
       } else if (r.hasCollieBusy) {
-        state = "busy"; ind = "spin"; rowCls = ""; cueCls = "is-info";
+        state = "busy"; ind = "spin"; rowCls = ""; cueCls = "";
         cue = tx("collie.st.working", "在想…");
       } else if (r.hasWaitingTimer) {
         state = "waiting"; ind = "idle"; rowCls = "is-calm"; cueCls = "";

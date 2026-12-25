@@ -69,11 +69,8 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 		for _, want := range []string{
 			"@media (min-width: 760.02px)",
 			".mob-home-only { display: none; }",
-			"border-radius: 15px;",
-			".mob-home-card {",
-			"border: 1px solid var(--mh-card-border);",
-			"background: var(--mh-card-bg);",
-			".mob-home-stream {",
+			"background: var(--st-tint-strong);",
+			".mob-home-sec {",
 			"background: transparent;",
 			"box-shadow: none;",
 			".mh-cue-spin {",
@@ -89,16 +86,17 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 				t.Fatalf("%s missing required mobile home CSS contract %q", label, want)
 			}
 		}
-		// R4 editorial guardrail: no colored card boxes, no left-column hollow todo circles,
-		// and no 4-col grid leaving a trailing gap when #mob-live-err is hidden.
+		// Collie native light/flat guardrail: zero floating cards, zero row dividers,
+		// no left-column hollow todo circles, and no 4-col grid leaving a trailing gap.
 		for _, forbid := range []string{
-			".mob-home-card.is-pending",
-			".mob-home-card.is-topics",
+			".mob-home-card",
+			".mh-item + .mh-item::before",
 			".mh-todo-ring",
+			"--mh-card-shadow",
 			"grid-template-columns: minmax(0, 1fr) auto auto auto;",
 		} {
 			if strings.Contains(css, forbid) {
-				t.Fatalf("%s must preserve frameless editorial hierarchy (forbidden CSS %q)", label, forbid)
+				t.Fatalf("%s must preserve Collie native flat/light DNA (forbidden CSS %q)", label, forbid)
 			}
 		}
 	}
