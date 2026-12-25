@@ -75,6 +75,7 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 			"box-shadow: none;",
 			".mh-cue-spin {",
 			"flex: 1 1 auto;",
+			".side #shell-group > summary.shell-head .group-add-btn",
 			"--sem-warn-dot",
 			"--sem-info-dot",
 			"--sem-ok-dot",
@@ -199,7 +200,7 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     "#mob-topics", "#mob-topics-cnt", "#mob-topics-list", "#mob-topics-more",
     "#mob-live-err", "#mob-home-quiet", "#mob-home-dock", "#mob-today-entry",
     "#mob-today-ico", "#mob-today-sub", "#nav-collie-sub", "#nav-collie-dot", "#nav-pending",
-    "#live-group", "#live-list", "#live-count", "#recent-group", "#recent-list", "#shell-group", "#shells", "#shell-count",
+    "#live-group", "#live-list", "#live-count", "#recent-group", "#recent-list", "#shell-group", "#shells", "#shell-count", "#shell-add-btn",
   ]) {
     const el = getEl(id);
     if (id.startsWith("#mob-")) el.hidden = true;
@@ -352,7 +353,9 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.getEl("#mob-home-quiet").hidden, false, label + ": empty mobile shows calm quiet hint");
     assert.equal(E.getEl("#live-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #live-group empty");
     assert.equal(E.getEl("#recent-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #recent-group empty");
-    assert.equal(E.getEl("#shell-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #shell-group empty");
+    assert.equal(E.getEl("#shell-group").classList.contains("is-mob-empty"), false, label + ": 0-shell mobile keeps #shell-group visible (never hides create-terminal entry)");
+    assert.equal(E.getEl("#shell-group").hidden, false, label + ": 0-shell mobile keeps #shell-group unhidden");
+    assert.equal(E.getEl("#shell-add-btn").hidden, false, label + ": 0-shell mobile keeps #shell-add-btn visible");
     assert.equal(E.getEl("#mob-home-dock").hidden, true, label + ": mobile hides #mob-home-dock when Today View is absent");
     assert.equal(E.getEl("#nav-collie-sub").textContent, "随时可聊", label + ": empty mobile shows calm Ready subtitle");
     // Graceful fallback when Today entry is triggered without Today View present:
@@ -451,6 +454,9 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.ok(E.getEl("#nav-collie-sub").textContent.includes("确认缓存策略变更") || E.getEl("#nav-collie-sub").textContent.includes("PR #48"), label + ": #nav-collie-sub shows latest reply snippet");
     assert.ok(E.getEl("#mob-pending-list").innerHTML.includes("PR #48"), label + ": pending snippet preserves # inside PR #48");
     assert.equal(E.getEl("#live-group").open, false, label + ": full mobile keeps #live-group collapsed by default");
+    assert.equal(E.getEl("#shell-group").classList.contains("is-mob-empty"), false, label + ": full mobile keeps #shell-group visible at 0 shells");
+    assert.equal(E.getEl("#shell-group").hidden, false, label + ": full mobile keeps #shell-group unhidden at 0 shells");
+    assert.equal(E.getEl("#shell-add-btn").hidden, false, label + ": full mobile keeps #shell-add-btn visible at 0 shells");
     assert.equal(E.getEl("#mob-live-err").hidden, false, label + ": blocked worker shows silent error badge in collapsed Working summary");
     assert.equal(E.getEl("#mob-live-err").textContent, "1 异常", label + ": error badge reports 1");
 

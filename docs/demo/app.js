@@ -11368,7 +11368,8 @@
       setText(liveErrEl, liveErrCount > 0 ? tx("side.mobLiveErr", "{n} 异常", { n: liveErrCount }) : "");
     }
     recGrp?.classList?.toggle?.("is-mob-empty", recentCount === 0 && !recFindOn);
-    shGrp?.classList?.toggle?.("is-mob-empty", shellCount === 0);
+    // Keep Terminals (#shell-group) always visible on mobile so the "+" create entry stays reachable at 0 shells.
+    shGrp?.classList?.remove?.("is-mob-empty");
 
     // Calm empty whisper when nothing pending, active, running, or stray
     if (quietEl) quietEl.hidden = !isAllEmpty;

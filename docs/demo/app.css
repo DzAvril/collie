@@ -26699,6 +26699,16 @@ img.av-bitmap { object-fit: cover; }
     text-transform: none;
     color: var(--fg-3);
   }
+  .side #shell-group > summary.shell-head .group-add-btn {
+    opacity: .68;
+    pointer-events: auto;
+  }
+  #mob-pending:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group,
+  #mob-topics:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group {
+    margin-top: 16px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+  }
 
   /* Quiet empty-state whisper (zero box, zero illustration) */
   .mob-home-quiet {
