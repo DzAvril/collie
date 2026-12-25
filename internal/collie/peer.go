@@ -202,21 +202,24 @@ type PeerBlockEntry struct {
 }
 
 type PeerMessage struct {
-	MsgID     string    `json:"msg_id"`
-	PeerID    string    `json:"peer_id"`
-	TopicID   string    `json:"topic_id"`
-	Thread    string    `json:"thread"`
-	Direction string    `json:"direction"` // in | out
-	Kind      string    `json:"kind"`      // ask | assist | handoff | fyi | reply | ack
-	Subject   string    `json:"subject,omitempty"`
-	Title     string    `json:"title,omitempty"` // cleaned human-readable title (no #slug / peer:id / ms)
-	Body      string    `json:"body,omitempty"`  // cleaned human-readable body
-	InReplyTo string    `json:"in_reply_to,omitempty"`
-	TriggerID string    `json:"trigger_id,omitempty"`
-	EntryID   string    `json:"entry_id,omitempty"`
-	Status    string    `json:"status"` // received | delivered | queued | expired | failed
-	Hop       int       `json:"hop"`
-	CreatedAt time.Time `json:"created_at"`
+	MsgID       string             `json:"msg_id"`
+	PeerID      string             `json:"peer_id"`
+	TopicID     string             `json:"topic_id"`
+	Thread      string             `json:"thread"`
+	Direction   string             `json:"direction"` // in | out
+	Kind        string             `json:"kind"`      // ask | assist | handoff | fyi | reply | ack
+	Subject     string             `json:"subject,omitempty"`
+	Title       string             `json:"title,omitempty"` // cleaned human-readable title (no #slug / peer:id / ms)
+	Body        string             `json:"body,omitempty"`  // cleaned human-readable body
+	InReplyTo   string             `json:"in_reply_to,omitempty"`
+	TriggerID   string             `json:"trigger_id,omitempty"`
+	EntryID     string             `json:"entry_id,omitempty"`
+	Status      string             `json:"status"` // received | delivered | queued | expired | failed
+	Hop         int                `json:"hop"`
+	BroadcastID string             `json:"broadcast_id,omitempty"`
+	MetaJSON    string             `json:"-"`
+	Broadcast   *PeerBroadcastView `json:"broadcast,omitempty"`
+	CreatedAt   time.Time          `json:"created_at"`
 }
 
 // PeerMessagesQuery configures paginated per-peer correspondence listing.
@@ -336,15 +339,16 @@ type peerPairActivateResp struct {
 }
 
 type PeerInboxPayload struct {
-	MsgID     string `json:"msg_id"`
-	TopicID   string `json:"topic_id"`
-	Kind      string `json:"kind"` // ask | assist | handoff | fyi | reply | ack
-	InReplyTo string `json:"in_reply_to,omitempty"`
-	Hop       int    `json:"hop"`
-	Subject   string `json:"subject,omitempty"`
-	Body      string `json:"body"`
-	SentAt    string `json:"sent_at"`
-	Avatar    string `json:"avatar,omitempty"` // sender's current assistant avatar snapshot
+	MsgID     string             `json:"msg_id"`
+	TopicID   string             `json:"topic_id"`
+	Kind      string             `json:"kind"` // ask | assist | handoff | fyi | reply | ack
+	InReplyTo string             `json:"in_reply_to,omitempty"`
+	Hop       int                `json:"hop"`
+	Subject   string             `json:"subject,omitempty"`
+	Body      string             `json:"body"`
+	SentAt    string             `json:"sent_at"`
+	Avatar    string             `json:"avatar,omitempty"`    // sender's current assistant avatar snapshot
+	Broadcast *PeerBroadcastMeta `json:"broadcast,omitempty"` // optional Pal Circle broadcast metadata (strictly additive)
 }
 
 type PeerSendRequest struct {
@@ -436,10 +440,13 @@ type PeerManager struct {
 	allowLoopbackInvite bool
 	invites             map[string]*peerInviteRecord
 	pendingTokens       map[string]peerPendingToken // sha256(tok) -> pending handshake token
-	peerBuckets         map[string]*tokenBucket
-	autoSendLimiters    map[string]*peerAutoSendLimiter
-	autoSendWindow      time.Duration
-	autoSendMax         int
+	peerBuckets            map[string]*tokenBucket
+	autoSendLimiters       map[string]*peerAutoSendLimiter
+	circleAutoSendLimiters map[string]*peerAutoSendLimiter
+	broadcastClarifyOnce   map[string]time.Time
+	circlesMu              sync.Mutex
+	autoSendWindow         time.Duration
+	autoSendMax            int
 	globalBucket        *tokenBucket
 	pairAcceptBucket    *tokenBucket
 	peerRatePerMin      float64
@@ -834,11 +841,33 @@ func formatPeerOutboundReceiptWithOptions(kind, peerName, subject string, queued
 	}
 }
 
-// degradePeerPayloadForV1 downgrades v2-only kinds ("assist", "fyi") to v1
-// wire payloads so a v2 Hub can talk to an un-upgraded v1 Hub transparently.
+// degradePeerPayloadForV1 downgrades v2-only kinds ("assist", "fyi") and
+// optional Pal Circle broadcast metadata so an older v1 Hub receives a clean,
+// readable 1v1 message transparently.
 func degradePeerPayloadForV1(env PeerInboxPayload) (PeerInboxPayload, bool) {
 	out := env
-	switch strings.ToLower(strings.TrimSpace(env.Kind)) {
+	changed := false
+	if out.Broadcast != nil {
+		cname := strings.TrimSpace(out.Broadcast.CircleName)
+		out.Broadcast = nil
+		changed = true
+		if cname != "" {
+			prefix := "[" + cname + "]"
+			sub := strings.TrimSpace(out.Subject)
+			if !strings.HasPrefix(sub, prefix) {
+				if sub == "" {
+					sub = prefix
+				} else {
+					sub = prefix + " " + sub
+				}
+				if r := []rune(sub); len(r) > 200 {
+					sub = string(r[:200])
+				}
+				out.Subject = sub
+			}
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(out.Kind)) {
 	case "assist":
 		out.Kind = "handoff"
 		return out, true
@@ -859,7 +888,7 @@ func degradePeerPayloadForV1(env PeerInboxPayload) (PeerInboxPayload, bool) {
 		out.Subject = sub
 		return out, true
 	default:
-		return env, false
+		return out, changed
 	}
 }
 
@@ -1926,10 +1955,10 @@ func (pm *PeerManager) writePeerMessage(db sqlExecer, m PeerMessage) (sql.Result
 	if m.CreatedAt.IsZero() {
 		m.CreatedAt = pm.now()
 	}
-	return db.Exec(`INSERT INTO peer_messages(msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(msg_id) DO NOTHING`,
+	return db.Exec(`INSERT INTO peer_messages(msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, broadcast_id, meta_json, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(msg_id) DO NOTHING`,
 		m.MsgID, m.PeerID, m.TopicID, m.Thread, m.Direction, m.Kind, m.Subject,
-		m.Body, m.InReplyTo, m.TriggerID, m.EntryID, m.Status, m.Hop, m.CreatedAt.Unix())
+		m.Body, m.InReplyTo, m.TriggerID, m.EntryID, m.Status, m.Hop, m.BroadcastID, m.MetaJSON, m.CreatedAt.Unix())
 }
 
 func (pm *PeerManager) hasPeerMessage(msgID string) bool {
@@ -1947,10 +1976,10 @@ func (pm *PeerManager) findPeerMessage(msgID string) (*PeerMessage, error) {
 	var m PeerMessage
 	var ts int64
 	err := pm.db.QueryRow(`
-		SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at
+		SELECT msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, broadcast_id, meta_json, created_at
 		FROM peer_messages WHERE msg_id = ?`, strings.TrimSpace(msgID)).Scan(
 		&m.MsgID, &m.PeerID, &m.TopicID, &m.Thread, &m.Direction, &m.Kind, &m.Subject, &m.Body,
-		&m.InReplyTo, &m.TriggerID, &m.EntryID, &m.Status, &m.Hop, &ts)
+		&m.InReplyTo, &m.TriggerID, &m.EntryID, &m.Status, &m.Hop, &m.BroadcastID, &m.MetaJSON, &ts)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -2074,7 +2103,7 @@ func scanPeerMessageRows(rows *sql.Rows) ([]PeerMessage, error) {
 		var m PeerMessage
 		var ts int64
 		if err := rows.Scan(&m.MsgID, &m.PeerID, &m.TopicID, &m.Thread, &m.Direction, &m.Kind, &m.Subject, &m.Body,
-			&m.InReplyTo, &m.TriggerID, &m.EntryID, &m.Status, &m.Hop, &ts); err != nil {
+			&m.InReplyTo, &m.TriggerID, &m.EntryID, &m.Status, &m.Hop, &m.BroadcastID, &m.MetaJSON, &ts); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = time.Unix(ts, 0)
@@ -2220,6 +2249,9 @@ func (pm *PeerManager) hydratePeerMessageBodies(peerID string, msgs []PeerMessag
 		if m.Body == "" && m.Title != "" {
 			m.Body = m.Title
 		}
+		if m.BroadcastID != "" || m.MetaJSON != "" {
+			m.Broadcast = pm.hydratePeerMessageBroadcastView(m)
+		}
 	}
 }
 
@@ -2238,7 +2270,7 @@ func (pm *PeerManager) ListPeerMessagesPage(peerID string, opts PeerMessagesQuer
 	}
 	_ = pm.db.QueryRow(`SELECT COUNT(*) FROM peer_messages WHERE peer_id = ?`, peerID).Scan(&page.Total)
 
-	const cols = `msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at`
+	const cols = `msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, broadcast_id, meta_json, created_at`
 	before := strings.TrimSpace(opts.Before)
 	entryID := strings.TrimSpace(opts.EntryID)
 	topicID := strings.TrimSpace(opts.TopicID)
@@ -3457,6 +3489,7 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 	if pm.secrets != nil {
 		_ = pm.secrets.Delete("peer:" + p.ID)
 	}
+	pm.prunePeerFromCircles(p.ID)
 	pm.mu.Lock()
 	delete(pm.peerBuckets, p.ID)
 	delete(pm.autoSendLimiters, p.ID)
@@ -3713,6 +3746,7 @@ func (pm *PeerManager) RevokePeer(ctx context.Context, id string, block bool) (b
 	if pm.secrets != nil {
 		_ = pm.secrets.Delete("peer:" + p.ID)
 	}
+	pm.prunePeerFromCircles(p.ID)
 	pm.mu.Lock()
 	delete(pm.peerBuckets, p.ID)
 	delete(pm.autoSendLimiters, p.ID)
@@ -4096,6 +4130,9 @@ func buildPeerGuardTextWithOptions(bin string, p *Peer, msg PeerInboxPayload, th
 	if subject == "" {
 		subject = clip(oneLine(msg.Body), 80)
 	}
+	if msg.Broadcast != nil {
+		return buildPeerBroadcastGuardText(bin, p, msg, kind, modeShort, subject)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s来自 %s(%s) · 会话 %s · 类型：%s · 模式：%s]\n",
 		peerGuardTagPrefix, p.Name, p.ID, thread, peerKindLabel(kind), modeShort)
@@ -4182,6 +4219,13 @@ func (pm *PeerManager) handleInboundWithOpts(p *Peer, msg PeerInboxPayload, opts
 	}
 	if r := []rune(msg.Subject); len(r) > 200 {
 		msg.Subject = string(r[:200])
+	}
+	if msg.Broadcast != nil {
+		cleanBC, errMsg := validateAndSanitizeInboundBroadcast(msg)
+		if errMsg != "" {
+			return map[string]any{"error": errMsg}, http.StatusBadRequest
+		}
+		msg.Broadcast = cleanBC
 	}
 
 	now := pm.now()
@@ -4319,11 +4363,17 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 
 	topicID := strings.TrimSpace(req.TopicID)
 	inReplyTo := strings.TrimSpace(req.InReplyTo)
-	if topicID == "" && inReplyTo != "" {
-		if prev, _ := pm.findPeerMessage(inReplyTo); prev != nil && prev.TopicID != "" {
-			topicID = prev.TopicID
-			if subject == "" {
-				subject = prev.Subject
+	var replyBroadcastID string
+	if inReplyTo != "" {
+		if prev, _ := pm.findPeerMessage(inReplyTo); prev != nil {
+			if topicID == "" && prev.TopicID != "" {
+				topicID = prev.TopicID
+				if subject == "" {
+					subject = prev.Subject
+				}
+			}
+			if prev.Direction == "in" && prev.BroadcastID != "" {
+				replyBroadcastID = prev.BroadcastID
 			}
 		}
 	}
@@ -4375,6 +4425,15 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			return PeerSendResult{}, approvalHTTPStatus(leaseErr), leaseErr
 		}
 	} else if autoApproved {
+		if replyBroadcastID != "" {
+			if !pm.allowBroadcastClarifyAutoSend(p.ID, replyBroadcastID, now) {
+				return PeerSendResult{}, http.StatusTooManyRequests, &peerAutoSendRateLimitError{
+					code:          peerErrCodeAutoSendRateLimited,
+					retryAfterSec: 60,
+					msg:           fmt.Sprintf("防风暴保护：针对同一条狗友圈广播（%s），免确认模式下最多允许向发起人 %s 发起 1 次 1v1 澄清；如需继续沟通请通过审批卡由主人确认", replyBroadcastID, p.Name),
+				}
+			}
+		}
 		allowed, retryAfter, shouldAlert, maxCount, win := pm.allowAutoSend(p.ID, now)
 		if !allowed {
 			retrySec := int((retryAfter + time.Second - 1) / time.Second)

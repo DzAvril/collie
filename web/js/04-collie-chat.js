@@ -5,7 +5,7 @@
   const INTERNAL_MAINT_EVENT = /^(?:Collie\s+(?:睡一会儿|醒了|的上下文|换了一个新会话|卡住了\s+\d+\s+分钟|新模型配置已保存)|Hub\s+重启后已自动清理上次未完成的整理记忆工作区|Collie\s+(?:switched to a new session|is handing over|is dreaming|woke up|context))/i;
   const isPeerEventRef = (ref) => {
     const r = String(ref || "");
-    return r.startsWith("peer:") || r.startsWith("peer-req:");
+    return r.startsWith("peer:") || r.startsWith("peer-req:") || r.startsWith("peer-bc:");
   };
   // Lightweight inline original-body disclosure state for main-chat inbound peer
   // gray bars (.event.is-peer-chat); fetches on demand via GET /api/super/peers/{id}/messages.
@@ -26,8 +26,8 @@
     const normBody = body.replace(/\s+/g, " ").trim();
     return !normBody.startsWith(normTitle);
   }
-  const PEER_EV_HEAD_ZH_RE = /^([^：\n]+?(?:发来(?:协查|协助|交接|知会|回信|回执)(?:（仅留便签）)?|回执)|(?:已发协查给|已发协助给|已发知会给|已回信给|已发回执给|已发回给|已发给)\s*[^：\n]+?(?:（(?:免确认直发(?:\s*·\s*已暂存，待上线送达)?|已暂存，待上线送达)）)?)[：:]\s*[\s\S]*$/;
-  const PEER_EV_HEAD_EN_RE = /^((?:(?!:\s).)+?\s+sent\s+(?:an\s+ask|an\s+assist\s+request|an\s+FYI|a\s+reply|an\s+ack|a\s+message)(?:\s*\(note only\))?|(?:Sent\s+(?:ask|assist|FYI|ack)\s+to|Replied\s+to|Sent\s+to)\s+(?:(?!:\s).)+?(?:\s*\((?:auto-sent(?:\s*·\s*queued until online)?|queued until online)\))?):\s*[\s\S]*$/;
+  const PEER_EV_HEAD_ZH_RE = /^((?:已向狗友圈「[^」\n]+」广播(?:知会|协查)(?:（[^）\n]*）)?|狗友圈「[^」\n]+」\s*·\s*[^：\n]+?)|[^：\n]+?(?:发来(?:协查|协助|交接|知会|回信|回执)(?:（仅留便签）)?|回执)|(?:已发协查给|已发协助给|已发知会给|已回信给|已发回执给|已发回给|已发给)\s*[^：\n]+?(?:（(?:免确认直发(?:\s*·\s*已暂存，待上线送达)?|已暂存，待上线送达)）)?)[：:]\s*[\s\S]*$/;
+  const PEER_EV_HEAD_EN_RE = /^((?:(?!:\s).)+?\s+sent\s+(?:an\s+ask|an\s+assist\s+request|an\s+FYI|a\s+reply|an\s+ack|a\s+message)(?:\s*\(note only\))?|(?:Sent\s+(?:ask|assist|FYI|ack)\s+to|Replied\s+to|Sent\s+to|Broadcast\s+(?:FYI|ask)\s+to)\s+(?:(?!:\s).)+?(?:\s*\([^)]*\))?):\s*[\s\S]*$/;
   function peerEventExpandedLabel(displayText) {
     const s = String(displayText || "").trim();
     if (!s) return "";
@@ -38,9 +38,12 @@
     if (!evEl) return false;
     const entryId = String(evEl.dataset?.id || "").trim();
     const parsed = parsePeerRef(evEl.dataset?.ref || "");
-    if (!parsed?.peerId) return false;
+    if (!parsed?.peerId && !parsed?.broadcastId) return false;
     if (!entryId) {
-      return searchPeerInChat(parsed.peerId, { fallbackText: evEl.querySelector?.(".ev-text")?.textContent || "" });
+      if (parsed.peerId) {
+        return searchPeerInChat(parsed.peerId, { fallbackText: evEl.querySelector?.(".ev-text")?.textContent || "" });
+      }
+      return false;
     }
     if (!opts.forceRetry && peerEventExpandedIds.has(entryId)) {
       peerEventExpandedIds.delete(entryId);
@@ -56,10 +59,19 @@
       return true;
     }
     const seq = ++peerEventBodySeq;
-    peerEventBodyCache.set(entryId, { state: "loading", msg: null, err: "", seq });
+    peerEventBodyCache.set(entryId, { state: "loading", msg: null, broadcast: null, retrying: false, err: "", seq });
     peerEventBodyRev++;
     renderSuper();
     try {
+      if (parsed.broadcastId) {
+        const res = await api(`/api/super/peer-broadcasts/${encodeURIComponent(parsed.broadcastId)}`);
+        if (peerEventBodyCache.get(entryId)?.seq !== seq) return false;
+        const bc = res?.broadcast || null;
+        peerEventBodyCache.set(entryId, { state: bc ? "ready" : "empty", msg: null, broadcast: bc, retrying: false, err: "", seq });
+        peerEventBodyRev++;
+        renderSuper();
+        return true;
+      }
       const qs = new URLSearchParams({ entry_id: entryId, limit: "5" });
       if (parsed.topicId) qs.set("topic_id", parsed.topicId);
       const res = await api(`/api/super/peers/${encodeURIComponent(parsed.peerId)}/messages?${qs.toString()}`);
@@ -71,15 +83,56 @@
         || (parsed.topicId && msgs.find((m) => m?.topic_id === parsed.topicId && m?.direction === "in"))
         || msgs[0]
         || null;
-      peerEventBodyCache.set(entryId, { state: msg ? "ready" : "empty", msg, err: "", seq });
+      peerEventBodyCache.set(entryId, { state: msg ? "ready" : "empty", msg, broadcast: null, retrying: false, err: "", seq });
       peerEventBodyRev++;
       renderSuper();
       return true;
     } catch (err) {
       if (peerEventBodyCache.get(entryId)?.seq !== seq) return false;
-      peerEventBodyCache.set(entryId, { state: "error", msg: null, err: err?.message || "", seq });
+      peerEventBodyCache.set(entryId, { state: "error", msg: null, broadcast: null, retrying: false, err: err?.message || "", seq });
       peerEventBodyRev++;
       renderSuper();
+      return false;
+    }
+  }
+  async function retryPeerBroadcast(bcId, entryId) {
+    const id = String(bcId || "").trim();
+    if (!id) return false;
+    const prev = entryId ? peerEventBodyCache.get(entryId) : null;
+    if (prev?.retrying) return false;
+    if (entryId && prev) {
+      peerEventBodyCache.set(entryId, { ...prev, retrying: true });
+      peerEventBodyRev++;
+      renderSuper();
+    }
+    try {
+      const res = await api(`/api/super/peer-broadcasts/${encodeURIComponent(id)}/retry`, { method: "POST" });
+      const fresh = await api(`/api/super/peer-broadcasts/${encodeURIComponent(id)}`);
+      if (entryId) {
+        peerEventBodyCache.set(entryId, {
+          state: fresh?.broadcast ? "ready" : "empty",
+          msg: null,
+          broadcast: fresh?.broadcast || null,
+          retrying: false,
+          err: "",
+          seq: ++peerEventBodySeq,
+        });
+        peerEventBodyRev++;
+        renderSuper();
+      }
+      if ((res?.failed_count || 0) > 0) {
+        toast(tx("collie.evPeerBcRetriedPartialToast", "局部重试完成，仍有 {f} 位未送达", { f: res.failed_count }), "attn");
+      } else {
+        toast(tx("collie.evPeerBcRetriedToast", "已重试失败成员：送达 {d} · 暂存 {q}", { d: res?.delivered_count || 0, q: res?.queued_count || 0 }));
+      }
+      return true;
+    } catch (err) {
+      if (entryId && prev) {
+        peerEventBodyCache.set(entryId, { ...prev, retrying: false });
+        peerEventBodyRev++;
+        renderSuper();
+      }
+      toast(err?.message || tx("collie.evPeerBodyErr", "来信原文加载失败"), "attn");
       return false;
     }
   }

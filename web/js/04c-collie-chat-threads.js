@@ -458,10 +458,15 @@
     return stripFencedBlocks(String(text || ""), " ").replace(/\]\([^)\n]+\)/g, "]").replace(/https?:\/\/\S+/gi, " ");
   }
   function isPeerRef(raw) {
-    return typeof raw === "string" && (raw.startsWith("peer:") || raw.startsWith("peer-req:"));
+    return typeof raw === "string" && (raw.startsWith("peer:") || raw.startsWith("peer-req:") || raw.startsWith("peer-bc:"));
   }
   function parsePeerRef(raw) {
-    if (typeof raw !== "string" || !raw.startsWith("peer:")) return null;
+    if (typeof raw !== "string") return null;
+    if (raw.startsWith("peer-bc:")) {
+      const broadcastId = raw.slice(8).trim();
+      return broadcastId ? { broadcastId } : null;
+    }
+    if (!raw.startsWith("peer:")) return null;
     const rest = raw.slice(5);
     if (!rest) return null;
     const idx = rest.indexOf(":");

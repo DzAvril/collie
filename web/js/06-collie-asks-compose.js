@@ -139,15 +139,24 @@
       }
       return;
     }
+    const peerBcRetryBtn = e.target.closest?.("[data-peer-bc-retry]");
+    if (peerBcRetryBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const bcId = peerBcRetryBtn.dataset.peerBcRetry || "";
+      const entryId = peerBcRetryBtn.dataset.peerBcEntry || peerBcRetryBtn.closest?.(".event.is-peer-chat")?.dataset?.id || "";
+      if (bcId) retryPeerBroadcast(bcId, entryId);
+      return;
+    }
     const peerEvRetryBtn = e.target.closest?.("[data-peer-ev-retry]");
     if (peerEvRetryBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const peerChatEv = peerEvRetryBtn.closest?.('.event.is-peer-chat, .event[data-ref^="peer:"]');
+      const peerChatEv = peerEvRetryBtn.closest?.('.event.is-peer-chat, .event[data-ref^="peer:"], .event[data-ref^="peer-bc:"]');
       if (peerChatEv) togglePeerEventBody(peerChatEv, { forceRetry: true });
       return;
     }
-    const peerChatEv = e.target.closest('.event.is-peer-chat, .event[data-ref^="peer:"]');
+    const peerChatEv = e.target.closest('.event.is-peer-chat, .event[data-ref^="peer:"], .event[data-ref^="peer-bc:"]');
     if (peerChatEv) {
       if (e.target.closest?.(".ev-peer-detail")) return;
       togglePeerEventBody(peerChatEv);

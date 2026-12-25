@@ -5709,12 +5709,18 @@
       const key = "circle:" + (id || name).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
+      const topic = String(c.topic || "").replace(/^#+/, "").trim();
+      const memberCount = Number(c.member_count) || (Array.isArray(c.member_ids) ? c.member_ids.length : 0);
+      const explicitNote = String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      const metaParts = [];
+      if (topic) metaParts.push(`#${topic}`);
+      if (memberCount > 0) metaParts.push(tx("collie.atCircleMeta", "{n} 位成员", { n: memberCount }));
       out.push({
         kind: "circle",
         id: id || name,
         name,
         label: name,
-        note: String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim(),
+        note: metaParts.length ? metaParts.join(" · ") : explicitNote,
         status: "active",
         lastActiveMs: typeof toValidTs === "function" ? toValidTs(c.updated_at || c.created_at) : 0,
       });

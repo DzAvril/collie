@@ -402,6 +402,56 @@
     },
   ];
   const demoPeerBlocklist = [];
+  const demoCircles = [
+    {
+      id: "release-sync",
+      name: "Release Sync",
+      topic: "orders-index-window",
+      member_ids: ["sam", "lin"],
+      created_at: ago(60 * 24),
+      updated_at: ago(15),
+    },
+  ];
+  function buildDemoCircleViews() {
+    return demoCircles.map((c) => {
+      const members = (c.member_ids || []).map((mid) => {
+        const p = demoPeers.find((x) => x.id === mid);
+        return p
+          ? { id: p.id, hub_id: p.hub_id, name: p.name, status: p.status, link_mode: p.link_mode || "direct", pull_online: !!p.pull_online, auto_approve_send: !!p.auto_approve_send }
+          : { id: mid, name: mid, status: "missing" };
+      });
+      const activeCount = members.filter((m) => m.status === "active").length;
+      return {
+        ...c,
+        note: [c.topic ? `#${c.topic}` : "", `${members.length} 位成员`].filter(Boolean).join(" · "),
+        members,
+        member_count: members.length,
+        active_count: activeCount,
+      };
+    });
+  }
+  const demoBroadcasts = {
+    bc_demo_orders_v2: {
+      broadcast_id: "bc_demo_orders_v2",
+      circle_id: "release-sync",
+      circle_name: "Release Sync",
+      topic_id: "orders-index-window",
+      kind: "fyi",
+      subject: "订单分页复合索引今晚 23:00 切流",
+      body: "orders 表复合索引 (created_at, id) 今晚 23:00 上线，旧单列索引保留 3 天；接口字段无破坏性变更。",
+      reply_policy: "sender_only",
+      audience_count: 2,
+      delivered_count: 1,
+      queued_count: 0,
+      failed_count: 1,
+      retryable: true,
+      created_at: ago(10),
+      recipients: [
+        { peer_id: "sam", hub_id: "hub_9f2a4c8e1d7b", peer_name: "Sam 的 Collie", msg_id: "pm_bc_sam_1", status: "delivered", link_mode: "direct" },
+        { peer_id: "lin", hub_id: "hub_3b7e1d5c8a20", peer_name: "Lin 的 Collie", msg_id: "pm_bc_lin_1", status: "failed", link_mode: "direct", error: "连接超时" },
+      ],
+    },
+  };
   // Newest-first correspondence records per demo pal (mirrors GET /api/super/peers/{id}/messages).
   const demoPeerMessages = {
     sam: [
@@ -2799,10 +2849,63 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
         enabled: demoPeersEnabled,
         addrs: ["http://192.168.1.20:7788", "http://100.64.0.18:7788"],
         peers: demoPeers,
+        circles: buildDemoCircleViews(),
         blocklist: demoPeerBlocklist,
         blocked_count: demoPeerBlocklist.length,
         summary: sup().peers_summary,
       });
+    }
+    if (p === "/api/super/peers/circles" && method === "GET") {
+      return json({ ok: true, circles: buildDemoCircleViews() });
+    }
+    if (p === "/api/super/peers/circles" && method === "POST") {
+      const name = String(body.name || "").trim();
+      const mids = Array.isArray(body.member_ids) ? [...new Set(body.member_ids.map((x) => String(x || "").trim()).filter(Boolean))] : [];
+      if (!name || !mids.length) return json({ error: "圈子名称与成员不能为空" }, 400);
+      const id = String(body.id || "").trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || ("circle-" + (demoCircles.length + 1));
+      const nowIso = new Date().toISOString();
+      demoCircles.push({ id, name, topic: String(body.topic || "").trim().replace(/^#+/, ""), member_ids: mids, created_at: nowIso, updated_at: nowIso });
+      pushAll();
+      return json({ ok: true, circle: buildDemoCircleViews().find((c) => c.id === id) });
+    }
+    const circleOneM = /^\/api\/super\/peers\/circles\/([^/]+)$/.exec(p);
+    if (circleOneM) {
+      const cid = decodeURIComponent(circleOneM[1]);
+      const idx = demoCircles.findIndex((c) => c.id === cid);
+      if (idx < 0) return json({ error: "not found" }, 404);
+      if (method === "PATCH") {
+        if (typeof body.name === "string" && body.name.trim()) demoCircles[idx].name = body.name.trim();
+        if (typeof body.topic === "string") demoCircles[idx].topic = body.topic.trim().replace(/^#+/, "");
+        if (Array.isArray(body.member_ids)) demoCircles[idx].member_ids = [...new Set(body.member_ids.map((x) => String(x || "").trim()).filter(Boolean))];
+        demoCircles[idx].updated_at = new Date().toISOString();
+        pushAll();
+        return json({ ok: true, circle: buildDemoCircleViews()[idx] });
+      }
+      if (method === "DELETE") {
+        demoCircles.splice(idx, 1);
+        pushAll();
+        return json({ ok: true });
+      }
+    }
+    const bcRetryM = /^\/api\/super\/peer-broadcasts\/([^/]+)\/retry$/.exec(p);
+    if (bcRetryM && method === "POST") {
+      const bc = demoBroadcasts[decodeURIComponent(bcRetryM[1])];
+      if (!bc) return json({ error: "not found" }, 404);
+      let retried = 0;
+      for (const r of bc.recipients) {
+        if (r.status === "failed") { r.status = "delivered"; r.error = ""; retried++; }
+      }
+      bc.delivered_count = bc.recipients.filter((r) => r.status === "delivered").length;
+      bc.queued_count = bc.recipients.filter((r) => r.status === "queued").length;
+      bc.failed_count = bc.recipients.filter((r) => r.status === "failed").length;
+      bc.retryable = bc.failed_count > 0;
+      return json({ ok: true, broadcast_id: bc.broadcast_id, retried_count: retried, delivered_count: bc.delivered_count, queued_count: bc.queued_count, failed_count: bc.failed_count, recipients: bc.recipients });
+    }
+    const bcGetM = /^\/api\/super\/peer-broadcasts\/([^/]+)$/.exec(p);
+    if (bcGetM && method === "GET") {
+      const bc = demoBroadcasts[decodeURIComponent(bcGetM[1])];
+      if (!bc) return json({ error: "not found" }, 404);
+      return json({ ok: true, broadcast: bc });
     }
     if (p === "/api/super/peers/settings" && method === "POST") {
       if (typeof body.enabled === "boolean") demoPeersEnabled = body.enabled;

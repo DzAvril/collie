@@ -1,0 +1,320 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPalCirclesFrontendRegression(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	panelsJSPath := filepath.Join(tmpDir, "app-panels.js")
+	appCSSPath := filepath.Join(tmpDir, "app.css")
+	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+	if err := os.WriteFile(panelsJSPath, AppPanelsJS(), 0o600); err != nil {
+		t.Fatalf("write app-panels.js: %v", err)
+	}
+	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
+		t.Fatalf("write app.css: %v", err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const appSrc = fs.readFileSync(process.argv[1], "utf8");
+const panelsSrc = fs.readFileSync(process.argv[2], "utf8");
+const cssSrc = fs.readFileSync(process.argv[3], "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const demoPanelsSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app-panels.js"), "utf8");
+const demoJsSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
+const demoCssSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.css"), "utf8");
+
+// 1. Static parity, CSS tokens, i18n dual-locale keys, and zero cut-feature leakage.
+const reqKeys = [
+  "collie.evPeerBcExpand",
+  "collie.evPeerBcCollapse",
+  "collie.evPeerBcRetryBtn",
+  "collie.evPeerBcRetrying",
+  "collie.evPeerBcRetriedToast",
+  "collie.evPeerBcRetriedPartialToast",
+  "collie.evPeerBcAudience",
+  "collie.evPeerBcStatusDelivered",
+  "collie.evPeerBcStatusQueued",
+  "collie.evPeerBcStatusFailed",
+  "collie.atCircleMeta",
+  "peer.circleSection",
+  "peer.circleSectionCount",
+  "peer.circleNewBtn",
+  "peer.circleSendBtn",
+  "peer.circleEditBtn",
+  "peer.circleDeleteBtn",
+  "peer.circleSaveBtn",
+  "peer.circleNameRequired",
+  "peer.circleMembersRequired",
+  "peer.circleComposePrefill",
+  "peer.friendsSectionCount",
+];
+for (const k of reqKeys) {
+  const hits = i18nSrc.split('"' + k + '"').length - 1;
+  assert.equal(hits >= 2, true, "i18n.js must declare both zh and en for " + k);
+}
+for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
+  for (const sel of [".pm-circles-sec", ".pm-circle-form", ".pm-circle-pick.is-picked", ".ev-peer-bc-foot", ".ev-peer-bc-rec", ".pm-circle-mems-compact"]) {
+    assert.equal(src.includes(sel), true, name + " missing selector " + sel);
+  }
+}
+assert.equal(demoPanelsSrc.includes("renderPeerCirclesSection"), true, "docs/demo/app-panels.js must include renderPeerCirclesSection");
+assert.equal(demoJsSrc.includes("retryPeerBroadcast"), true, "docs/demo/app.js must include retryPeerBroadcast");
+for (const cut of ["audience_mode", "count_only", "unpaired_members", "recv_policy"]) {
+  assert.equal(panelsSrc.includes(cut), false, "app-panels.js must not reintroduce cut field " + cut);
+  assert.equal(appSrc.includes(cut), false, "app.js must not reintroduce cut field " + cut);
+}
+
+// 2. Verify pure helper functions from app.js (parsePeerRef, isPeerRef, peerEventExpandedLabel, collectPairedPalCandidates, rankPalCandidates).
+function extractFn(src, name) {
+  const sig = "function " + name + "(";
+  let idx = src.indexOf(sig);
+  assert.notEqual(idx, -1, "missing function " + name);
+  if (idx >= 6 && src.slice(idx - 6, idx) === "async ") idx -= 6;
+  let depth = 0, started = false, end = -1;
+  for (let i = idx; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "{") { depth++; started = true; }
+    else if (ch === "}") { depth--; if (started && depth === 0) { end = i + 1; break; } }
+  }
+  assert.notEqual(end, -1, "unterminated function " + name);
+  return src.slice(idx, end);
+}
+
+const i18nCtx = {
+  window: null,
+  globalThis: null,
+  localStorage: { getItem: () => null, setItem() {} },
+  navigator: { language: "zh-CN", languages: ["zh-CN"] },
+};
+i18nCtx.window = i18nCtx;
+i18nCtx.globalThis = i18nCtx;
+vm.createContext(i18nCtx);
+vm.runInContext(i18nSrc, i18nCtx);
+const tx = (k, zh, vars) => i18nCtx.CollieI18n.t(k, vars, zh);
+
+const helperCode = [
+  "const PEER_EV_HEAD_ZH_RE = " + appSrc.match(/const PEER_EV_HEAD_ZH_RE = (\/.*?\/;)/)[1],
+  "const PEER_EV_HEAD_EN_RE = " + appSrc.match(/const PEER_EV_HEAD_EN_RE = (\/.*?\/[a-z]*;)/)[1],
+  "const AT_PAL_MAX_ITEMS = 8;",
+  extractFn(appSrc, "isPeerRef"),
+  extractFn(appSrc, "parsePeerRef"),
+  extractFn(appSrc, "peerEventExpandedLabel"),
+  extractFn(appSrc, "collectPairedPalCandidates"),
+  extractFn(appSrc, "rankPalCandidates"),
+  "({ isPeerRef, parsePeerRef, peerEventExpandedLabel, collectPairedPalCandidates, rankPalCandidates })",
+].join("\n");
+
+const sandbox = {
+  tx,
+  toValidTs: (v) => (v ? Date.parse(v) || 0 : 0),
+  superPeersCache: {
+    peers: [
+      { id: "alice", name: "Alice", note: "Backend", status: "active", updated_at: "2026-12-25T10:00:00Z" },
+      { id: "bob", name: "Bob", note: "QA", status: "active", updated_at: "2026-12-25T09:00:00Z" },
+    ],
+    circles: [
+      { id: "pipeline-core", name: "Pipeline Core", topic: "pipeline-v2", member_ids: ["alice", "bob"], member_count: 2, updated_at: "2026-12-25T11:00:00Z" },
+    ],
+  },
+  peersPayload: null,
+  autoCache: null,
+  sup: null,
+};
+vm.createContext(sandbox);
+const H = vm.runInContext(helperCode, sandbox);
+
+// 2a. peer-bc: ref parsing & expanded header trimming
+assert.equal(H.isPeerRef("peer-bc:bc_0123456789abcdef"), true);
+assert.equal(JSON.stringify(H.parsePeerRef("peer-bc:bc_0123456789abcdef")), JSON.stringify({ broadcastId: "bc_0123456789abcdef" }));
+assert.equal(JSON.stringify(H.parsePeerRef("peer:alice:pipeline-v2")), JSON.stringify({ peerId: "alice", topicId: "pipeline-v2" }));
+assert.equal(
+  H.peerEventExpandedLabel("已向狗友圈「Pipeline Core」广播知会（送达 2 · 暂存 1）：Schema v2 冻结"),
+  "已向狗友圈「Pipeline Core」广播知会（送达 2 · 暂存 1）"
+);
+assert.equal(
+  H.peerEventExpandedLabel("狗友圈「Pipeline Core」· Alice 发来知会：Schema v2 冻结"),
+  "狗友圈「Pipeline Core」· Alice 发来知会"
+);
+
+// 2b. @ pal & circle candidate collection + ranking (ZH & EN)
+const zhCands = H.collectPairedPalCandidates();
+const zhCircle = zhCands.find((c) => c.kind === "circle");
+assert.ok(zhCircle, "expected circle in @ candidates");
+assert.equal(zhCircle.id, "pipeline-core");
+assert.equal(zhCircle.note, "#pipeline-v2 · 2 位成员");
+const ranked = H.rankPalCandidates(zhCands, "pipe", { limit: 8 });
+assert.equal(ranked.length, 1);
+assert.equal(ranked[0].kind, "circle");
+assert.equal(ranked[0].id, "pipeline-core");
+
+i18nCtx.CollieI18n.setLang("en", { persist: false });
+const enCands = H.collectPairedPalCandidates();
+const enCircle = enCands.find((c) => c.kind === "circle");
+assert.equal(enCircle.note, "#pipeline-v2 · 2 pals");
+i18nCtx.CollieI18n.setLang("zh", { persist: false });
+
+// 3. Verify renderPeerCirclesSection & peerDataSig inside 08-peers.js (panels bundle).
+const panelsHelperCode = [
+  "const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;');",
+  extractFn(panelsSrc, "peerDataSig"),
+  extractFn(panelsSrc, "renderPeerCirclesSection"),
+  "({ peerDataSig, renderPeerCirclesSection })",
+].join("\n");
+const pSandbox = { tx, curLang: () => i18nCtx.CollieI18n.getLang() };
+vm.createContext(pSandbox);
+const PH = vm.runInContext(panelsHelperCode, pSandbox);
+
+// 3a. peerDataSig changes when circles change
+const basePr = { hub_id: "h1", hub_name: "Me", peers: [{ id: "alice" }], circles: [] };
+const withCirclePr = { ...basePr, circles: [{ id: "c1", name: "Core", member_ids: ["alice"] }] };
+assert.notEqual(PH.peerDataSig(basePr), PH.peerDataSig(withCirclePr), "peerDataSig must include circles");
+
+// 3b. Hidden when 0 circles and <2 selectable peers
+assert.equal(
+  PH.renderPeerCirclesSection({ circles: [] }, [{ id: "alice", name: "Alice", status: "active" }], { circleEditor: null }),
+  ""
+);
+
+// 3c. Renders frameless list with circles, topic badge, member status dots, and actions
+const listHTML = PH.renderPeerCirclesSection(
+  {
+    circles: [{
+      id: "pipeline-core",
+      name: "Pipeline Core",
+      topic: "pipeline-v2",
+      member_ids: ["alice", "bob", "carol"],
+      members: [
+        { id: "alice", name: "Alice", status: "active", link_mode: "direct" },
+        { id: "bob", name: "Bob", status: "active", link_mode: "pull_server", pull_online: false },
+        { id: "carol", name: "Carol", status: "paused", link_mode: "direct" },
+      ],
+    }],
+  },
+  [
+    { id: "alice", name: "Alice", status: "active" },
+    { id: "bob", name: "Bob", status: "active" },
+    { id: "carol", name: "Carol", status: "paused" },
+  ],
+  { circleEditor: null, confirmDeleteCircleId: "", busyCircleId: "" }
+);
+assert.equal(listHTML.includes("pm-circles-sec"), true);
+assert.equal(listHTML.includes("Pipeline Core"), true);
+assert.equal(listHTML.includes("#pipeline-v2"), true);
+assert.equal(listHTML.includes("Bob(暂存)"), true);
+assert.equal(listHTML.includes("Carol(暂停)"), true);
+assert.equal(listHTML.includes('data-circle-compose="pipeline-core"'), true);
+assert.equal(listHTML.includes('data-circle-edit="pipeline-core"'), true);
+assert.equal(listHTML.includes('data-circle-ask-del="pipeline-core"'), true);
+
+// 3d. Renders accessible inline form with <label>, <fieldset>/<legend>, .visually-hidden checkboxes, and aria-invalid on error
+const formHTML = PH.renderPeerCirclesSection(
+  { circles: [] },
+  [
+    { id: "alice", name: "Alice", status: "active" },
+    { id: "bob", name: "Bob", status: "active" },
+  ],
+  {
+    circleEditor: {
+      mode: "create",
+      id: "",
+      name: "",
+      topic: "pipeline-v2",
+      memberIds: ["alice"],
+      err: "请填写圈子名称",
+      errField: "name",
+      busy: false,
+    },
+  }
+);
+assert.equal(formHTML.includes('<form class="pm-circle-form"'), true);
+assert.equal(formHTML.includes('<label for="pm-circle-name">'), true);
+assert.equal(formHTML.includes('<fieldset class="pm-circle-members-fs"'), true);
+assert.equal(formHTML.includes('<legend>'), true);
+assert.equal(formHTML.includes('class="visually-hidden" name="members"'), true);
+assert.equal(formHTML.includes('aria-invalid="true"'), true);
+assert.equal(formHTML.includes('role="alert"'), true);
+assert.equal(formHTML.includes('type="submit"'), true);
+assert.equal(formHTML.includes('type="button" class="pm-text-act" data-circle-cancel'), true);
+
+// 4. Verify retryPeerBroadcast flow & API contract
+const apiCalls = [];
+const toasts = [];
+let renders = 0;
+let bcState = {
+  broadcast_id: "bc_demo_1",
+  delivered_count: 1,
+  queued_count: 0,
+  failed_count: 1,
+  retryable: true,
+  recipients: [
+    { peer_id: "alice", peer_name: "Alice", status: "delivered" },
+    { peer_id: "bob", peer_name: "Bob", status: "failed", error: "timeout" },
+  ],
+};
+const retrySandbox = {
+  tx,
+  peerEventExpandedIds: new Set(["e10"]),
+  peerEventBodyCache: new Map([["e10", { state: "ready", msg: null, broadcast: bcState, retrying: false, err: "", seq: 1 }]]),
+  peerEventBodySeq: 1,
+  peerEventBodyRev: 0,
+  renderSuper: () => { renders++; },
+  toast: (msg, tone) => { toasts.push({ msg, tone }); },
+  api: async (url, opts) => {
+    apiCalls.push({ url, method: opts?.method || "GET" });
+    if (url === "/api/super/peer-broadcasts/bc_demo_1/retry" && opts?.method === "POST") {
+      bcState = {
+        ...bcState,
+        delivered_count: 2,
+        failed_count: 0,
+        retryable: false,
+        recipients: [
+          { peer_id: "alice", peer_name: "Alice", status: "delivered" },
+          { peer_id: "bob", peer_name: "Bob", status: "delivered" },
+        ],
+      };
+      return { ok: true, delivered_count: 2, queued_count: 0, failed_count: 0, retried_count: 1 };
+    }
+    if (url === "/api/super/peer-broadcasts/bc_demo_1") {
+      return { ok: true, broadcast: bcState };
+    }
+    throw new Error("unexpected api call: " + url);
+  },
+};
+vm.createContext(retrySandbox);
+const retryFn = vm.runInContext(extractFn(appSrc, "retryPeerBroadcast") + "\nretryPeerBroadcast;", retrySandbox);
+retryFn("bc_demo_1", "e10").then((ok) => {
+  assert.equal(ok, true);
+  assert.deepEqual(apiCalls, [
+    { url: "/api/super/peer-broadcasts/bc_demo_1/retry", method: "POST" },
+    { url: "/api/super/peer-broadcasts/bc_demo_1", method: "GET" },
+  ]);
+  const updated = retrySandbox.peerEventBodyCache.get("e10");
+  assert.equal(updated.broadcast.failed_count, 0);
+  assert.equal(updated.broadcast.delivered_count, 2);
+  assert.equal(updated.broadcast.retryable, false);
+  assert.equal(renders >= 2, true);
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].msg.includes("送达 2"), true);
+}).catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	if out, err := runNodeScript(t, "", script, appJSPath, panelsJSPath, appCSSPath); err != nil {
+		t.Fatalf("pal circles frontend regression failed: %v\n%s", err, string(out))
+	}
+}

@@ -49,6 +49,13 @@ func (s *Server) peerRoutes(mux *http.ServeMux) {
 	api("POST /api/super/peers/{id}/send", s.superPeersSend)
 	api("GET /api/super/peers/{id}/messages", s.superPeersMessages)
 	api("DELETE /api/super/peers/blocklist/{hub_id}", s.superPeersUnblock)
+	api("GET /api/super/peers/circles", s.superPeersCirclesList)
+	api("POST /api/super/peers/circles", s.superPeersCirclesCreate)
+	api("PATCH /api/super/peers/circles/{id}", s.superPeersCirclesUpdate)
+	api("DELETE /api/super/peers/circles/{id}", s.superPeersCirclesDelete)
+	api("POST /api/super/peers/circles/{id}/send", s.superPeersCirclesSend)
+	api("GET /api/super/peer-broadcasts/{broadcast_id}", s.superPeersBroadcastGet)
+	api("POST /api/super/peer-broadcasts/{broadcast_id}/retry", s.superPeersBroadcastRetry)
 }
 
 // peerAuth strictly validates `Authorization: Bearer clp_...` against the
@@ -260,6 +267,10 @@ func (s *Server) superPeersList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		blocked = []PeerBlockEntry{}
 	}
+	circles, err := pm.ListCircleViews()
+	if err != nil {
+		circles = []PeerCircleView{}
+	}
 	writeJSONETag(w, r, map[string]any{
 		"hub_id":        hubID,
 		"hub_name":      hubName,
@@ -270,6 +281,7 @@ func (s *Server) superPeersList(w http.ResponseWriter, r *http.Request) {
 		"default_mode":  pm.DefaultMode(),
 		"addrs":         s.peerAddrs(r),
 		"peers":         peers,
+		"circles":       circles,
 		"blocklist":     blocked,
 		"blocked_count": len(blocked),
 		"summary":       pm.Summary(),
@@ -673,4 +685,172 @@ func (s *Server) superPeersUnblock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---------------------------------------------------------------- Pal Circles & broadcast handlers
+
+func (s *Server) superPeersCirclesList(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	circles, err := pm.ListCircleViews()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "circles": circles})
+}
+
+func (s *Server) superPeersCirclesCreate(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	var body struct {
+		ID        string   `json:"id"`
+		Name      string   `json:"name"`
+		Topic     string   `json:"topic"`
+		MemberIDs []string `json:"member_ids"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	v, code, err := pm.CreateCircle(body.Name, body.ID, body.Topic, body.MemberIDs)
+	if err != nil {
+		writePeerErrorJSON(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "circle": v})
+}
+
+func (s *Server) superPeersCirclesUpdate(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	var body struct {
+		Name          *string   `json:"name"`
+		Topic         *string   `json:"topic"`
+		MemberIDs     *[]string `json:"member_ids"`
+		AddMembers    []string  `json:"add_members"`
+		RemoveMembers []string  `json:"remove_members"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	v, code, err := pm.UpdateCircle(r.PathValue("id"), body.Name, body.Topic, body.MemberIDs, body.AddMembers, body.RemoveMembers)
+	if err != nil {
+		writePeerErrorJSON(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "circle": v})
+}
+
+func (s *Server) superPeersCirclesDelete(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	code, err := pm.DeleteCircle(r.PathValue("id"))
+	if err != nil {
+		writePeerErrorJSON(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) superPeersCirclesSend(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	var rawReq struct {
+		TopicID       string       `json:"topic_id,omitempty"`
+		Topic         string       `json:"topic,omitempty"`
+		Kind          string       `json:"kind,omitempty"`
+		Subject       string       `json:"subject,omitempty"`
+		Body          string       `json:"body"`
+		Hop           int          `json:"hop,omitempty"`
+		InReplyTo     string       `json:"in_reply_to,omitempty"`
+		Confirm       confirmParam `json:"confirm"`
+		ApprovalToken string       `json:"approval_token,omitempty"`
+		Preview       bool         `json:"preview,omitempty"`
+	}
+	if !decode(w, r, &rawReq) {
+		return
+	}
+	confirmed, tok := resolveConfirmToken(rawReq.Confirm, rawReq.ApprovalToken)
+	topicID := strings.TrimSpace(rawReq.TopicID)
+	if topicID == "" {
+		topicID = strings.TrimSpace(rawReq.Topic)
+	}
+	req := PeerCircleSendRequest{
+		TopicID:       topicID,
+		Kind:          rawReq.Kind,
+		Subject:       rawReq.Subject,
+		Body:          rawReq.Body,
+		Hop:           rawReq.Hop,
+		InReplyTo:     rawReq.InReplyTo,
+		Confirm:       confirmed,
+		ApprovalToken: tok,
+		Preview:       rawReq.Preview,
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	res, code, err := pm.SendToCircle(ctx, r.PathValue("id"), req, s.token)
+	if err != nil {
+		msg := s.sup.redactSecret(err.Error())
+		resp := map[string]any{"error": msg}
+		if ac := approvalErrCode(err); ac != "" {
+			resp["code"] = ac
+		} else if pc := peerErrorCode(err); pc != "" {
+			resp["code"] = pc
+		}
+		if retrySec := peerRetryAfterSeconds(err); retrySec > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			resp["retry_after"] = retrySec
+		}
+		if len(res.Recipients) > 0 {
+			resp["recipients"] = res.Recipients
+		}
+		writeJSON(w, peerUpstreamHTTPStatus(code), resp)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) superPeersBroadcastGet(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	v, code, err := pm.GetBroadcastView(r.PathValue("broadcast_id"))
+	if err != nil {
+		writePeerErrorJSON(w, code, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "broadcast": v})
+}
+
+func (s *Server) superPeersBroadcastRetry(w http.ResponseWriter, r *http.Request) {
+	pm := s.sup.peerManager()
+	if pm == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "peer manager not ready"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	res, code, err := pm.RetryBroadcast(ctx, r.PathValue("broadcast_id"), s.token)
+	if err != nil {
+		writePeerErrorJSON(w, peerUpstreamHTTPStatus(code), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -389,10 +389,12 @@ func (pm *PeerManager) enqueueOutboxInbox(peerID, msgID string, payload []byte, 
 		return err
 	}
 	if _, err := tx.Exec(`
-		INSERT OR IGNORE INTO peer_messages(msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		INSERT INTO peer_messages(msg_id, peer_id, topic_id, thread, direction, kind, subject, body, in_reply_to, trigger_id, entry_id, status, hop, broadcast_id, meta_json, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(msg_id) DO UPDATE SET status=excluded.status, meta_json=excluded.meta_json
+		WHERE peer_messages.status = 'failed'`,
 		msg.MsgID, msg.PeerID, msg.TopicID, msg.Thread, msg.Direction, msg.Kind, msg.Subject, msg.Body,
-		msg.InReplyTo, msg.TriggerID, msg.EntryID, msg.Status, msg.Hop, ts,
+		msg.InReplyTo, msg.TriggerID, msg.EntryID, msg.Status, msg.Hop, msg.BroadcastID, msg.MetaJSON, ts,
 	); err != nil {
 		return err
 	}

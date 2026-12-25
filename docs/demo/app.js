@@ -13639,7 +13639,7 @@
   const INTERNAL_MAINT_EVENT = /^(?:Collie\s+(?:睡一会儿|醒了|的上下文|换了一个新会话|卡住了\s+\d+\s+分钟|新模型配置已保存)|Hub\s+重启后已自动清理上次未完成的整理记忆工作区|Collie\s+(?:switched to a new session|is handing over|is dreaming|woke up|context))/i;
   const isPeerEventRef = (ref) => {
     const r = String(ref || "");
-    return r.startsWith("peer:") || r.startsWith("peer-req:");
+    return r.startsWith("peer:") || r.startsWith("peer-req:") || r.startsWith("peer-bc:");
   };
   // Lightweight inline original-body disclosure state for main-chat inbound peer
   // gray bars (.event.is-peer-chat); fetches on demand via GET /api/super/peers/{id}/messages.
@@ -13660,8 +13660,8 @@
     const normBody = body.replace(/\s+/g, " ").trim();
     return !normBody.startsWith(normTitle);
   }
-  const PEER_EV_HEAD_ZH_RE = /^([^：\n]+?(?:发来(?:协查|协助|交接|知会|回信|回执)(?:（仅留便签）)?|回执)|(?:已发协查给|已发协助给|已发知会给|已回信给|已发回执给|已发回给|已发给)\s*[^：\n]+?(?:（(?:免确认直发(?:\s*·\s*已暂存，待上线送达)?|已暂存，待上线送达)）)?)[：:]\s*[\s\S]*$/;
-  const PEER_EV_HEAD_EN_RE = /^((?:(?!:\s).)+?\s+sent\s+(?:an\s+ask|an\s+assist\s+request|an\s+FYI|a\s+reply|an\s+ack|a\s+message)(?:\s*\(note only\))?|(?:Sent\s+(?:ask|assist|FYI|ack)\s+to|Replied\s+to|Sent\s+to)\s+(?:(?!:\s).)+?(?:\s*\((?:auto-sent(?:\s*·\s*queued until online)?|queued until online)\))?):\s*[\s\S]*$/;
+  const PEER_EV_HEAD_ZH_RE = /^((?:已向狗友圈「[^」\n]+」广播(?:知会|协查)(?:（[^）\n]*）)?|狗友圈「[^」\n]+」\s*·\s*[^：\n]+?)|[^：\n]+?(?:发来(?:协查|协助|交接|知会|回信|回执)(?:（仅留便签）)?|回执)|(?:已发协查给|已发协助给|已发知会给|已回信给|已发回执给|已发回给|已发给)\s*[^：\n]+?(?:（(?:免确认直发(?:\s*·\s*已暂存，待上线送达)?|已暂存，待上线送达)）)?)[：:]\s*[\s\S]*$/;
+  const PEER_EV_HEAD_EN_RE = /^((?:(?!:\s).)+?\s+sent\s+(?:an\s+ask|an\s+assist\s+request|an\s+FYI|a\s+reply|an\s+ack|a\s+message)(?:\s*\(note only\))?|(?:Sent\s+(?:ask|assist|FYI|ack)\s+to|Replied\s+to|Sent\s+to|Broadcast\s+(?:FYI|ask)\s+to)\s+(?:(?!:\s).)+?(?:\s*\([^)]*\))?):\s*[\s\S]*$/;
   function peerEventExpandedLabel(displayText) {
     const s = String(displayText || "").trim();
     if (!s) return "";
@@ -13672,9 +13672,12 @@
     if (!evEl) return false;
     const entryId = String(evEl.dataset?.id || "").trim();
     const parsed = parsePeerRef(evEl.dataset?.ref || "");
-    if (!parsed?.peerId) return false;
+    if (!parsed?.peerId && !parsed?.broadcastId) return false;
     if (!entryId) {
-      return searchPeerInChat(parsed.peerId, { fallbackText: evEl.querySelector?.(".ev-text")?.textContent || "" });
+      if (parsed.peerId) {
+        return searchPeerInChat(parsed.peerId, { fallbackText: evEl.querySelector?.(".ev-text")?.textContent || "" });
+      }
+      return false;
     }
     if (!opts.forceRetry && peerEventExpandedIds.has(entryId)) {
       peerEventExpandedIds.delete(entryId);
@@ -13690,10 +13693,19 @@
       return true;
     }
     const seq = ++peerEventBodySeq;
-    peerEventBodyCache.set(entryId, { state: "loading", msg: null, err: "", seq });
+    peerEventBodyCache.set(entryId, { state: "loading", msg: null, broadcast: null, retrying: false, err: "", seq });
     peerEventBodyRev++;
     renderSuper();
     try {
+      if (parsed.broadcastId) {
+        const res = await api(`/api/super/peer-broadcasts/${encodeURIComponent(parsed.broadcastId)}`);
+        if (peerEventBodyCache.get(entryId)?.seq !== seq) return false;
+        const bc = res?.broadcast || null;
+        peerEventBodyCache.set(entryId, { state: bc ? "ready" : "empty", msg: null, broadcast: bc, retrying: false, err: "", seq });
+        peerEventBodyRev++;
+        renderSuper();
+        return true;
+      }
       const qs = new URLSearchParams({ entry_id: entryId, limit: "5" });
       if (parsed.topicId) qs.set("topic_id", parsed.topicId);
       const res = await api(`/api/super/peers/${encodeURIComponent(parsed.peerId)}/messages?${qs.toString()}`);
@@ -13705,15 +13717,56 @@
         || (parsed.topicId && msgs.find((m) => m?.topic_id === parsed.topicId && m?.direction === "in"))
         || msgs[0]
         || null;
-      peerEventBodyCache.set(entryId, { state: msg ? "ready" : "empty", msg, err: "", seq });
+      peerEventBodyCache.set(entryId, { state: msg ? "ready" : "empty", msg, broadcast: null, retrying: false, err: "", seq });
       peerEventBodyRev++;
       renderSuper();
       return true;
     } catch (err) {
       if (peerEventBodyCache.get(entryId)?.seq !== seq) return false;
-      peerEventBodyCache.set(entryId, { state: "error", msg: null, err: err?.message || "", seq });
+      peerEventBodyCache.set(entryId, { state: "error", msg: null, broadcast: null, retrying: false, err: err?.message || "", seq });
       peerEventBodyRev++;
       renderSuper();
+      return false;
+    }
+  }
+  async function retryPeerBroadcast(bcId, entryId) {
+    const id = String(bcId || "").trim();
+    if (!id) return false;
+    const prev = entryId ? peerEventBodyCache.get(entryId) : null;
+    if (prev?.retrying) return false;
+    if (entryId && prev) {
+      peerEventBodyCache.set(entryId, { ...prev, retrying: true });
+      peerEventBodyRev++;
+      renderSuper();
+    }
+    try {
+      const res = await api(`/api/super/peer-broadcasts/${encodeURIComponent(id)}/retry`, { method: "POST" });
+      const fresh = await api(`/api/super/peer-broadcasts/${encodeURIComponent(id)}`);
+      if (entryId) {
+        peerEventBodyCache.set(entryId, {
+          state: fresh?.broadcast ? "ready" : "empty",
+          msg: null,
+          broadcast: fresh?.broadcast || null,
+          retrying: false,
+          err: "",
+          seq: ++peerEventBodySeq,
+        });
+        peerEventBodyRev++;
+        renderSuper();
+      }
+      if ((res?.failed_count || 0) > 0) {
+        toast(tx("collie.evPeerBcRetriedPartialToast", "局部重试完成，仍有 {f} 位未送达", { f: res.failed_count }), "attn");
+      } else {
+        toast(tx("collie.evPeerBcRetriedToast", "已重试失败成员：送达 {d} · 暂存 {q}", { d: res?.delivered_count || 0, q: res?.queued_count || 0 }));
+      }
+      return true;
+    } catch (err) {
+      if (entryId && prev) {
+        peerEventBodyCache.set(entryId, { ...prev, retrying: false });
+        peerEventBodyRev++;
+        renderSuper();
+      }
+      toast(err?.message || tx("collie.evPeerBodyErr", "来信原文加载失败"), "attn");
       return false;
     }
   }
@@ -18157,10 +18210,15 @@
     return stripFencedBlocks(String(text || ""), " ").replace(/\]\([^)\n]+\)/g, "]").replace(/https?:\/\/\S+/gi, " ");
   }
   function isPeerRef(raw) {
-    return typeof raw === "string" && (raw.startsWith("peer:") || raw.startsWith("peer-req:"));
+    return typeof raw === "string" && (raw.startsWith("peer:") || raw.startsWith("peer-req:") || raw.startsWith("peer-bc:"));
   }
   function parsePeerRef(raw) {
-    if (typeof raw !== "string" || !raw.startsWith("peer:")) return null;
+    if (typeof raw !== "string") return null;
+    if (raw.startsWith("peer-bc:")) {
+      const broadcastId = raw.slice(8).trim();
+      return broadcastId ? { broadcastId } : null;
+    }
+    if (!raw.startsWith("peer:")) return null;
     const rest = raw.slice(5);
     if (!rest) return null;
     const idx = rest.indexOf(":");
@@ -27799,15 +27857,17 @@
     const cls = `event${e.tone === "error" ? " error" : ""}${isPeerReq ? " is-peer-req" : ""}${isPeerChatEv ? " is-peer-chat" : ""}${isWorkerReportEv ? " is-report" : ""}${hasEvChev ? " has-chev" : ""}`;
     const evDisplayText = locEv(e.text);
     if (isPeerChatEv) {
+      const isBcEv = !!peerEvInfo.broadcastId;
       const expanded = !!(e.id && peerEventExpandedIds.has(e.id));
       const cache = e.id ? (peerEventBodyCache.get(e.id) || null) : null;
       const detailId = e.id ? `peer-ev-body-${e.id}` : "";
-      const toggleTitle = expanded
-        ? tx("collie.evPeerCollapse")
-        : tx("collie.evPeerExpand");
+      const toggleTitle = isBcEv
+        ? (expanded ? tx("collie.evPeerBcCollapse", "收起广播详情") : tx("collie.evPeerBcExpand", "点击展开广播正文与送达状态"))
+        : (expanded ? tx("collie.evPeerCollapse") : tx("collie.evPeerExpand"));
       const searchTitle = tx("collie.evPeerSearch");
       const peerCls = `event${e.tone === "error" ? " error" : ""} is-peer-chat has-chev${expanded ? " is-expanded" : ""}`;
-      const cacheSig = cache ? `${cache.state}:${cache.msg?.msg_id || ""}:${(cache.msg?.body || "").length}:${cache.err || ""}` : "";
+      const bcSig = cache?.broadcast ? `${cache.broadcast.broadcast_id}:${cache.broadcast.delivered_count}:${cache.broadcast.queued_count}:${cache.broadcast.failed_count}:${cache.retrying ? 1 : 0}` : "";
+      const cacheSig = cache ? `${cache.state}:${cache.msg?.msg_id || ""}:${(cache.msg?.body || "").length}:${bcSig}:${cache.err || ""}` : "";
       const peerMsgSig = `evp|${curLang()}|${e.id || ""}|${e.ref || ""}|${e.tone || ""}|${whenStr}|${evDisplayText}`;
       const peerSig = `${peerMsgSig}|exp:${expanded ? 1 : 0}|c:${cacheSig}`;
       return {
@@ -27826,7 +27886,10 @@
           const idAttr = e.id ? ` data-id="${esc(e.id)}"` : "";
           const refAttr = e.ref ? ` data-ref="${esc(e.ref)}"` : "";
           const controlsAttr = detailId ? ` aria-controls="${esc(detailId)}"` : "";
-          const hasDetailBody = !!(cache && cache.state === "ready" && (String(cache.msg?.body || "").trim() || String(cache.msg?.title || cache.msg?.subject || "").trim()));
+          const hasDetailBody = !!(cache && cache.state === "ready" && (
+            String(cache.msg?.body || "").trim() || String(cache.msg?.title || cache.msg?.subject || "").trim() ||
+            String(cache.broadcast?.body || "").trim() || String(cache.broadcast?.subject || "").trim()
+          ));
           const headText = expanded && (!cache || cache.state === "loading" || hasDetailBody)
             ? peerEventExpandedLabel(evDisplayText)
             : evDisplayText;
@@ -27839,6 +27902,28 @@
               if (cache.state === "error") {
                 return `<div class="ev-peer-detail-status is-err"><span>${esc(tx("collie.evPeerBodyErr"))}</span><button type="button" class="ev-peer-retry" data-peer-ev-retry="${esc(e.id || "")}">${esc(tx("common.retry", "重试"))}</button></div>`;
               }
+              if (isBcEv && cache.broadcast) {
+                const bc = cache.broadcast;
+                const rawBody = String(bc.body || "").trim();
+                const rawTitle = String(bc.subject || "").trim();
+                const showSubj = shouldShowPeerSubject(rawTitle, rawBody);
+                const bodyHtml = rawBody ? md(rawBody, { untrustedBasic: true }) : `<p>${esc(rawTitle || tx("collie.evPeerBodyEmpty"))}</p>`;
+                const recRows = (Array.isArray(bc.recipients) ? bc.recipients : []).map((r) => {
+                  const st = String(r.status || "").toLowerCase();
+                  const stCls = st === "delivered" ? "is-ok" : st === "queued" ? "is-wait" : "is-err";
+                  const stLbl = st === "delivered"
+                    ? tx("collie.evPeerBcStatusDelivered", "已送达")
+                    : st === "queued"
+                      ? tx("collie.evPeerBcStatusQueued", "已暂存")
+                      : tx("collie.evPeerBcStatusFailed", "失败");
+                  const errTxt = st === "failed" && r.error ? ` · ${r.error}` : "";
+                  return `<span class="ev-peer-bc-rec ${stCls}"><span class="ev-peer-bc-dot" aria-hidden="true"></span><span>${esc(r.peer_name || r.peer_id)}</span><span class="ev-peer-bc-st">${esc(stLbl + errTxt)}</span></span>`;
+                }).join("");
+                const retryBtn = bc.retryable && (bc.failed_count || 0) > 0
+                  ? `<button type="button" class="ev-peer-retry" data-peer-bc-retry="${esc(bc.broadcast_id)}" data-peer-bc-entry="${esc(e.id || "")}" ${cache.retrying ? "disabled" : ""}>${esc(cache.retrying ? tx("collie.evPeerBcRetrying", "重试中…") : tx("collie.evPeerBcRetryBtn", "重试失败项 ({n})", { n: bc.failed_count }))}</button>`
+                  : "";
+                return `${showSubj ? `<div class="ev-peer-detail-subj">${esc(rawTitle)}</div>` : ""}<div class="ev-peer-detail-body">${bodyHtml}</div><div class="ev-peer-bc-foot"><div class="ev-peer-bc-list">${recRows}</div>${retryBtn}</div>`;
+              }
               const msg = cache.msg;
               const rawBody = String(msg?.body || "").trim();
               const rawTitle = String(msg?.title || msg?.subject || "").trim();
@@ -27846,13 +27931,23 @@
               const bodyText = rawBody || rawTitle || tx("collie.evPeerBodyEmpty");
               const showSubj = shouldShowPeerSubject(rawTitle, rawBody);
               const bodyHtml = hasBody ? md(bodyText, { untrustedBasic: true }) : `<p>${esc(bodyText)}</p>`;
-              return `${showSubj ? `<div class="ev-peer-detail-subj">${esc(rawTitle)}</div>` : ""}<div class="ev-peer-detail-body">${bodyHtml}</div>`;
+              let bcMetaHtml = "";
+              if (msg?.broadcast) {
+                const audNames = (Array.isArray(msg.broadcast.audience) ? msg.broadcast.audience : [])
+                  .map((a) => String(a?.name || "").trim())
+                  .filter(Boolean);
+                const audText = audNames.length ? `${tx("collie.evPeerBcAudience", "同步范围：")}${audNames.join(" · ")}` : "";
+                if (audText) bcMetaHtml = `<div class="ev-peer-bc-meta">${esc(audText)}</div>`;
+              }
+              return `${bcMetaHtml}${showSubj ? `<div class="ev-peer-detail-subj">${esc(rawTitle)}</div>` : ""}<div class="ev-peer-detail-body">${bodyHtml}</div>`;
             })();
             detailHtml = `<div class="ev-peer-detail"${detailId ? ` id="${esc(detailId)}"` : ""}>${inner}</div>`;
           }
-          const headSearchBtn = expanded
-            ? `<button type="button" class="ev-peer-head-act" data-peer-ev-search="${esc(peerEvInfo.peerId)}" title="${esc(searchTitle)}">${ICON_PEER_EV_SEARCH}<span>${esc(tx("collie.evPeerSearchShort", "搜往来"))}</span></button>`
-            : `<button type="button" class="ev-peer-search-btn" data-peer-ev-search="${esc(peerEvInfo.peerId)}" title="${esc(searchTitle)}" aria-label="${esc(searchTitle)}">${ICON_PEER_EV_SEARCH}</button>`;
+          const headSearchBtn = isBcEv
+            ? ""
+            : (expanded
+              ? `<button type="button" class="ev-peer-head-act" data-peer-ev-search="${esc(peerEvInfo.peerId)}" title="${esc(searchTitle)}">${ICON_PEER_EV_SEARCH}<span>${esc(tx("collie.evPeerSearchShort", "搜往来"))}</span></button>`
+              : `<button type="button" class="ev-peer-search-btn" data-peer-ev-search="${esc(peerEvInfo.peerId)}" title="${esc(searchTitle)}" aria-label="${esc(searchTitle)}">${ICON_PEER_EV_SEARCH}</button>`);
           return `<div class="${peerCls}"${idAttr}${refAttr}><div class="ev-peer-head"><button type="button" class="ev-peer-toggle" aria-expanded="${expanded ? "true" : "false"}"${controlsAttr} title="${esc(toggleTitle)}"><span class="dot ${tone}"></span><span class="when">${whenStr}</span><span class="ev-text">${esc(headText)}</span><span class="ev-chev" aria-hidden="true">›</span></button>${headSearchBtn}</div>${detailHtml}</div>`;
         },
       };
@@ -29795,15 +29890,24 @@
       }
       return;
     }
+    const peerBcRetryBtn = e.target.closest?.("[data-peer-bc-retry]");
+    if (peerBcRetryBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const bcId = peerBcRetryBtn.dataset.peerBcRetry || "";
+      const entryId = peerBcRetryBtn.dataset.peerBcEntry || peerBcRetryBtn.closest?.(".event.is-peer-chat")?.dataset?.id || "";
+      if (bcId) retryPeerBroadcast(bcId, entryId);
+      return;
+    }
     const peerEvRetryBtn = e.target.closest?.("[data-peer-ev-retry]");
     if (peerEvRetryBtn) {
       e.preventDefault();
       e.stopPropagation();
-      const peerChatEv = peerEvRetryBtn.closest?.('.event.is-peer-chat, .event[data-ref^="peer:"]');
+      const peerChatEv = peerEvRetryBtn.closest?.('.event.is-peer-chat, .event[data-ref^="peer:"], .event[data-ref^="peer-bc:"]');
       if (peerChatEv) togglePeerEventBody(peerChatEv, { forceRetry: true });
       return;
     }
-    const peerChatEv = e.target.closest('.event.is-peer-chat, .event[data-ref^="peer:"]');
+    const peerChatEv = e.target.closest('.event.is-peer-chat, .event[data-ref^="peer:"], .event[data-ref^="peer-bc:"]');
     if (peerChatEv) {
       if (e.target.closest?.(".ev-peer-detail")) return;
       togglePeerEventBody(peerChatEv);
@@ -71537,12 +71641,18 @@
       const key = "circle:" + (id || name).toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
+      const topic = String(c.topic || "").replace(/^#+/, "").trim();
+      const memberCount = Number(c.member_count) || (Array.isArray(c.member_ids) ? c.member_ids.length : 0);
+      const explicitNote = String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      const metaParts = [];
+      if (topic) metaParts.push(`#${topic}`);
+      if (memberCount > 0) metaParts.push(tx("collie.atCircleMeta", "{n} 位成员", { n: memberCount }));
       out.push({
         kind: "circle",
         id: id || name,
         name,
         label: name,
-        note: String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim(),
+        note: metaParts.length ? metaParts.join(" · ") : explicitNote,
         status: "active",
         lastActiveMs: typeof toValidTs === "function" ? toValidTs(c.updated_at || c.created_at) : 0,
       });

@@ -2139,6 +2139,11 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	if peerRef == "" && peerThreadFallback {
 		peerRef = rawThread
 	}
+	if sm.Label == "" {
+		if circleLabel := sp.peerBroadcastSourceLabelLocked(effReID, re); circleLabel != "" {
+			sm.Label = circleLabel
+		}
+	}
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
@@ -2606,6 +2611,54 @@ func (sp *Super) peerReplyMetaLocked(reID string, re *Quote) (peerRef string, su
 		}
 	}
 	return peerRef, suppressMention
+}
+
+func (sp *Super) peerBroadcastSourceLabelLocked(reID string, re *Quote) string {
+	formatLabel := func(name string) string {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return ""
+		}
+		return cleanSourceLabel("狗友圈 · " + name)
+	}
+	if tid := strings.TrimPrefix(strings.TrimSpace(reID), "#"); tid != "" {
+		if trig := sp.findTriggerLocked(tid); trig != nil && strings.HasPrefix(trig.Source, "peer:") {
+			if lbl := formatLabel(trig.Meta[triggerMetaCircleName]); lbl != "" {
+				return lbl
+			}
+		}
+	}
+	if re != nil && re.Entry != "" {
+		for i := len(sp.st.Triggers) - 1; i >= 0; i-- {
+			trig := sp.st.Triggers[i]
+			if trig != nil && trig.Entry == re.Entry && strings.HasPrefix(trig.Source, "peer:") {
+				if lbl := formatLabel(trig.Meta[triggerMetaCircleName]); lbl != "" {
+					return lbl
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// isExternalUntrustedTurnActive reports whether the router is currently
+// processing an untrusted external turn (such as an inbound peer/broadcast
+// message or webhook), so unattended auto-broadcasts fail closed.
+func (sp *Super) isExternalUntrustedTurnActive() bool {
+	if sp == nil {
+		return false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if sp.routerInstructionsGuard != nil {
+		return true
+	}
+	for _, tid := range sp.routerTurnTriggers {
+		if t := sp.findTriggerLocked(tid); t != nil && isExternalUntrustedTrigger(t) {
+			return true
+		}
+	}
+	return false
 }
 
 func (sp *Super) isPeerFYIEntry(entryID string) bool {

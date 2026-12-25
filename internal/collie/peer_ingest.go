@@ -82,12 +82,21 @@ func (pm *PeerManager) commitInbound(p *Peer, msg PeerInboxPayload, now time.Tim
 		return map[string]any{"error": "global peer inbox rate limited", "retry_after": 15}, http.StatusTooManyRequests
 	}
 
+	var broadcastID, metaJSON, contentSHA string
+	if msg.Broadcast != nil {
+		broadcastID = msg.Broadcast.ID
+		contentSHA = peerBroadcastContentSHA256(msg.Broadcast.CircleID, msg.TopicID, msg.Body)
+		metaJSON = encodePeerBroadcastMetaJSON(msg.Broadcast, contentSHA, "")
+		if pm.hasRecentInboundBroadcastContent(ctx, p.ID, contentSHA, now) {
+			return duplicateResponse, http.StatusOK
+		}
+	}
 	rec := PeerMessage{
 		MsgID: msg.MsgID, PeerID: p.ID, TopicID: msg.TopicID, Thread: thread, Direction: "in",
 		Kind: msg.Kind, Subject: subject, Body: msg.Body, InReplyTo: msg.InReplyTo,
-		Status: "received", Hop: msg.Hop, CreatedAt: now,
+		Status: "received", Hop: msg.Hop, BroadcastID: broadcastID, MetaJSON: metaJSON, CreatedAt: now,
 	}
-	received, err := pm.saveInboundLocked(ctx, p, source, rec, msg.Subject, avatar)
+	received, err := pm.saveInboundWithBroadcastLocked(ctx, p, source, rec, msg.Subject, avatar, msg.Broadcast)
 	if err != nil {
 		return fail(err)
 	}
@@ -136,16 +145,21 @@ func priorInbound(row *sql.Row, thread string, now time.Time) (recorded, duplica
 
 // The caller holds flushMu and sp.mu, in that order.
 func (pm *PeerManager) saveInboundLocked(ctx context.Context, p *Peer, source string, rec PeerMessage, rawSubject, avatar string) (peerReceipt, error) {
+	return pm.saveInboundWithBroadcastLocked(ctx, p, source, rec, rawSubject, avatar, nil)
+}
+
+// The caller holds flushMu and sp.mu, in that order.
+func (pm *PeerManager) saveInboundWithBroadcastLocked(ctx context.Context, p *Peer, source string, rec PeerMessage, rawSubject, avatar string, bc *PeerBroadcastMeta) (peerReceipt, error) {
 	var received peerReceipt
 	_, err := withSQLiteWrite(ctx, pm.db, peerInboxSaveTimeout, func(tx sqlExecer) (bool, error) {
 		var err error
-		received, err = pm.writeInboundLocked(tx, p, source, rec, rawSubject, avatar)
+		received, err = pm.writeInboundLocked(tx, p, source, rec, rawSubject, avatar, bc)
 		return err == nil && received.trigger != nil, err
 	})
 	return received, err
 }
 
-func (pm *PeerManager) writeInboundLocked(tx sqlExecer, p *Peer, source string, rec PeerMessage, rawSubject, avatar string) (peerReceipt, error) {
+func (pm *PeerManager) writeInboundLocked(tx sqlExecer, p *Peer, source string, rec PeerMessage, rawSubject, avatar string, bc *PeerBroadcastMeta) (peerReceipt, error) {
 	// Outbound writers do not hold flushMu. Recheck under SQLite's writer
 	// lock before modifying any rows.
 	recorded, duplicate, err := priorInbound(
@@ -155,6 +169,13 @@ func (pm *PeerManager) writeInboundLocked(tx sqlExecer, p *Peer, source string, 
 	}
 	if duplicate {
 		return peerReceipt{}, nil
+	}
+	if bc != nil && rec.MetaJSON != "" {
+		if meta := decodePeerBroadcastMetaJSON(rec.MetaJSON); meta != nil && meta.ContentSHA256 != "" {
+			if hasRecentInboundBroadcastContentTx(tx, rec.PeerID, meta.ContentSHA256, rec.CreatedAt) {
+				return peerReceipt{}, nil
+			}
+		}
 	}
 	sp := pm.sp
 	previous, err := legacyPeerTrigger(tx, source, rec, recorded)
@@ -174,7 +195,7 @@ func (pm *PeerManager) writeInboundLocked(tx sqlExecer, p *Peer, source string, 
 		if err != nil {
 			return peerReceipt{}, err
 		}
-		received = sp.preparePeerReceiptLocked(p, source, rec, rawSubject, th, previous)
+		received = sp.preparePeerReceiptLocked(p, source, rec, rawSubject, th, previous, bc)
 		if err := received.saveState(tx); err != nil {
 			return peerReceipt{}, err
 		}
@@ -239,11 +260,11 @@ func legacyPeerTrigger(tx sqlExecer, source string, rec PeerMessage, recorded bo
 	return &t, nil
 }
 
-func (sp *Super) preparePeerReceiptLocked(p *Peer, source string, rec PeerMessage, rawSubject string, th Thread, previous *Trigger) peerReceipt {
+func (sp *Super) preparePeerReceiptLocked(p *Peer, source string, rec PeerMessage, rawSubject string, th Thread, previous *Trigger, bc *PeerBroadcastMeta) peerReceipt {
 	thread, subject := rec.Thread, rec.Subject
 	r := peerReceipt{delivery: p.Mode}
 
-	msg := PeerInboxPayload{MsgID: rec.MsgID, Kind: rec.Kind, Subject: rawSubject, Body: rec.Body}
+	msg := PeerInboxPayload{MsgID: rec.MsgID, TopicID: rec.TopicID, Kind: rec.Kind, Subject: rawSubject, Body: rec.Body, Broadcast: bc}
 	autoApprove := sp.isPeerAutoApproved(p.ID, p)
 	guardedText := buildPeerGuardTextWithOptions(sp.cliBin(), p, msg, thread, autoApprove)
 	key := source + ":" + msg.MsgID
@@ -261,24 +282,42 @@ func (sp *Super) preparePeerReceiptLocked(p *Peer, source string, rec PeerMessag
 		prior := *previous
 		t = &prior
 		r.existingTrigger = true
-		e.Text = formatPeerInboundSummary(p.Name, msg.Kind, subject)
+		if bc != nil {
+			e.Text = formatPeerBroadcastInboundSummary(bc.CircleName, p.Name, msg.Kind, subject)
+		} else {
+			e.Text = formatPeerInboundSummary(p.Name, msg.Kind, subject)
+		}
 	case msg.Kind == "ack":
 		r.delivery = "ack"
 		e.Text = formatPeerAckSummary(p.Name, subject)
 	case p.Mode == "notify":
 		e.Role, e.Tone = "collie", "peer-note"
-		e.Text, r.notifySummary = buildPeerNotifyNote(p, rec.Kind, rec.TopicID, rawSubject, rec.Body)
+		if bc != nil {
+			e.Text, r.notifySummary = buildPeerBroadcastNotifyNote(p, bc, rec.Kind, rec.TopicID, rawSubject, rec.Body)
+		} else {
+			e.Text, r.notifySummary = buildPeerNotifyNote(p, rec.Kind, rec.TopicID, rawSubject, rec.Body)
+		}
 	default:
 		// Preserve integration routing, including the policy's existing
 		// target and wake behavior before the explicit action override.
 		t = sp.newTriggerLocked(source, thread, p.Name, guardedText, key, routerName, thread)
 		r.wakeRouter = t.Status == "queued"
 		t.Action, t.Status = "respond", "queued"
-		e.Text = formatPeerInboundSummary(p.Name, msg.Kind, subject)
+		if bc != nil {
+			e.Text = formatPeerBroadcastInboundSummary(bc.CircleName, p.Name, msg.Kind, subject)
+		} else {
+			e.Text = formatPeerInboundSummary(p.Name, msg.Kind, subject)
+		}
 		e.At = time.Now()
 	}
 	if !r.existingTrigger {
-		t.Meta = map[string]string{triggerMetaKind: msg.Kind, triggerMetaSubject: subject}
+		meta := map[string]string{triggerMetaKind: msg.Kind, triggerMetaSubject: subject}
+		if bc != nil {
+			meta[triggerMetaBroadcastID] = bc.ID
+			meta[triggerMetaCircleID] = bc.CircleID
+			meta[triggerMetaCircleName] = bc.CircleName
+		}
+		t.Meta = meta
 		t.ID = seq.nextID("t")
 		th.LastAt = t.At
 		th.Triggers = append(slices.Clone(th.Triggers), t.ID)

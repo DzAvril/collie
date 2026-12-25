@@ -27,10 +27,11 @@ const (
 	approvalStatusUsed     = "used"
 	approvalStatusRevoked  = "revoked"
 
-	approvalActionAny          = ""
-	approvalActionFeishuReply  = "feishu_reply"
-	approvalActionForgeComment = "forge_comment"
-	approvalActionPeerSend     = "peer_send"
+	approvalActionAny           = ""
+	approvalActionFeishuReply   = "feishu_reply"
+	approvalActionForgeComment  = "forge_comment"
+	approvalActionPeerSend      = "peer_send"
+	approvalActionPeerBroadcast = "peer_broadcast"
 
 	// Opt-in server-side unattended external-send allowlists. Read solely from
 	// Hub startup environment variables; empty by default (strict interactive
@@ -188,7 +189,7 @@ func (f *confirmFlag) Set(v string) error {
 const (
 	approvalTokenSelectCols = `token, entry_id, thread, action, target, payload_sha256, options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at, used_at, used_action, used_target`
 
-	supportedApprovalActionsDesc = "feishu_reply | forge_comment | peer_send | plugin:<id>:<verb>"
+	supportedApprovalActionsDesc = "feishu_reply | forge_comment | peer_send | peer_broadcast | plugin:<id>:<verb>"
 )
 
 var approvalPluginActionRe = regexp.MustCompile(`^plugin:[a-z0-9][a-z0-9_-]{0,31}:[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -233,6 +234,8 @@ func normalizeApprovalAction(raw string) (string, bool) {
 		return approvalActionForgeComment, true
 	case "peer", "peer_send", "peer-send":
 		return approvalActionPeerSend, true
+	case "peer_broadcast", "peer-broadcast":
+		return approvalActionPeerBroadcast, true
 	default:
 		if approvalPluginActionRe.MatchString(s) {
 			return s, true
@@ -427,6 +430,14 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 		return approvalScope{}, errors.New("invalid approval_payload_sha256: must be 64 lowercase hex characters")
 	}
 	scope := approvalScope{action: normAction, target: strings.TrimSpace(target), payloadSHA256: normPayload, label: normAction}
+	if scope.action == approvalActionPeerBroadcast {
+		if !strings.HasPrefix(scope.target, "circle:") || strings.TrimSpace(strings.TrimPrefix(scope.target, "circle:")) == "" {
+			return approvalScope{}, errors.New("peer_broadcast approval scope requires --approval-target circle:<circle_id>")
+		}
+		if scope.payloadSHA256 == "" {
+			return approvalScope{}, errors.New("peer_broadcast approval scope requires --approval-payload-sha256")
+		}
+	}
 	if scope.label == "" && (strings.TrimSpace(action) != "" || scope.target != "" || normPayload != "" || len(approveOpts) > 0) {
 		scope.label = "external"
 	}
@@ -772,6 +783,31 @@ func (sp *Super) validateApprovalTokenLocked(rawToken, action, target, payloadSH
 			Status:  http.StatusForbidden,
 			Message: "审批令牌状态异常，已拒绝外发",
 		}
+	}
+	if action == approvalActionPeerBroadcast {
+		if rec.Action != approvalActionPeerBroadcast {
+			return nil, &ApprovalError{
+				Code:    "approval_scope_mismatch",
+				Status:  http.StatusForbidden,
+				Message: "狗友圈广播必须使用专门绑定 peer_broadcast 的批量审批令牌",
+			}
+		}
+		if strings.TrimSpace(rec.Target) == "" || !strings.EqualFold(strings.TrimSpace(rec.Target), strings.TrimSpace(target)) {
+			return nil, &ApprovalError{
+				Code:    "approval_target_mismatch",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("广播审批令牌绑定的目标（%s）与当前目标（%s）不一致", rec.Target, target),
+			}
+		}
+		psha := strings.TrimSpace(payloadSHA)
+		if rec.PayloadSHA256 == "" || psha == "" || subtle.ConstantTimeCompare([]byte(rec.PayloadSHA256), []byte(psha)) != 1 {
+			return nil, &ApprovalError{
+				Code:    "approval_payload_mismatch",
+				Status:  http.StatusForbidden,
+				Message: "广播审批令牌锁定的成员名单或正文哈希（payload_sha256）与当前广播不一致，请重新呈报批审卡确认",
+			}
+		}
+		return rec, nil
 	}
 	if rec.Action != "" && action != "" && rec.Action != action {
 		return nil, &ApprovalError{

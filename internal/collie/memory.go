@@ -1627,6 +1627,29 @@ func (sp *Super) activePalsStartContext() string {
 	if extra := len(active) - shown; extra > 0 {
 		fmt.Fprintf(&b, "- ... (+%d more; run `%s peer ls`)\n", extra, sp.cliBin())
 	}
+	if circles, cerr := sp.peers.ListCircles(); cerr == nil && len(circles) > 0 {
+		const maxStartCircles = 8
+		b.WriteString("Pal circles (id | name | topic | members):\n")
+		cShown := len(circles)
+		if cShown > maxStartCircles {
+			cShown = maxStartCircles
+		}
+		for i := 0; i < cShown; i++ {
+			c := circles[i]
+			cname := collapseAndClipRunes(c.Name, sessionStartPalNameRunes)
+			if cname == "" {
+				cname = c.ID
+			}
+			topicCol := "-"
+			if c.Topic != "" {
+				topicCol = "#" + c.Topic
+			}
+			fmt.Fprintf(&b, "- %s | %s | %s | %s\n", c.ID, cname, topicCol, strings.Join(c.MemberIDs, ","))
+		}
+		if extra := len(circles) - cShown; extra > 0 {
+			fmt.Fprintf(&b, "- ... (+%d more; run `%s peer circle ls`)\n", extra, sp.cliBin())
+		}
+	}
 	return b.String()
 }
 

@@ -135,11 +135,13 @@ CREATE TABLE IF NOT EXISTS peer_messages (
     entry_id        TEXT NOT NULL DEFAULT '',
     status          TEXT NOT NULL,
     hop             INTEGER NOT NULL DEFAULT 0,
+    broadcast_id    TEXT NOT NULL DEFAULT '',
+    meta_json       TEXT NOT NULL DEFAULT '',
     created_at      INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS peer_messages_thread ON peer_messages(thread, created_at);
-CREATE INDEX IF NOT EXISTS peer_messages_peer   ON peer_messages(peer_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS peer_messages_entry  ON peer_messages(peer_id, entry_id) WHERE entry_id != '';
+CREATE INDEX IF NOT EXISTS peer_messages_thread    ON peer_messages(thread, created_at);
+CREATE INDEX IF NOT EXISTS peer_messages_peer      ON peer_messages(peer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS peer_messages_entry     ON peer_messages(peer_id, entry_id) WHERE entry_id != '';
 CREATE TABLE IF NOT EXISTS peer_blocklist (
     hub_id          TEXT PRIMARY KEY,
     name            TEXT NOT NULL DEFAULT '',
@@ -392,7 +394,28 @@ func migrateDB(db *sql.DB) error {
 			return err
 		}
 	}
+	hasPeerMsgBroadcastID, err := tableHasColumn(db, "peer_messages", "broadcast_id")
+	if err != nil {
+		return err
+	}
+	if !hasPeerMsgBroadcastID {
+		if _, err := db.Exec(`ALTER TABLE peer_messages ADD COLUMN broadcast_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	hasPeerMsgMetaJSON, err := tableHasColumn(db, "peer_messages", "meta_json")
+	if err != nil {
+		return err
+	}
+	if !hasPeerMsgMetaJSON {
+		if _, err := db.Exec(`ALTER TABLE peer_messages ADD COLUMN meta_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS peer_messages_entry ON peer_messages(peer_id, entry_id) WHERE entry_id != ''`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS peer_messages_broadcast ON peer_messages(broadcast_id) WHERE broadcast_id != ''`); err != nil {
 		return err
 	}
 	hasApprovalPayloadSHA, err := tableHasColumn(db, "approval_tokens", "payload_sha256")

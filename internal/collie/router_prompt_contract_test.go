@@ -360,7 +360,7 @@ func TestSSOTReplyHelpAndBlockedRuntimeHooksContract(t *testing.T) {
 	for _, want := range []string{
 		"svg (viewBox, --collie-*)",
 		"html-card",
-		"--approval-action (feishu_reply|forge_comment|peer_send|plugin:<id>:<verb>)",
+		"--approval-action (feishu_reply|forge_comment|peer_send|peer_broadcast|plugin:<id>:<verb>)",
 		"--approval-target <id>",
 		"--approval-payload-sha256",
 		"--approve-opt <label|1-based-index>",

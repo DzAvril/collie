@@ -55,6 +55,7 @@ type PeerBackupBundle struct {
 	CardMode      string                `json:"card_mode,omitempty"`
 	Peers         []PeerBackupRecord    `json:"peers,omitempty"`
 	Blocklist     []PeerBlocklistBackup `json:"blocklist,omitempty"`
+	Circles       []PeerCircle          `json:"circles,omitempty"`
 }
 
 type PeerBackupRecord struct {
@@ -186,10 +187,17 @@ func exportPeerBackupBundle(db *sql.DB, secrets *SecretStore) (*PeerBackupBundle
 		}
 	}
 
+	if rawCircles, ok := kvStr(peerCirclesKVKey); ok && rawCircles != "" {
+		var circles []PeerCircle
+		if json.Unmarshal([]byte(rawCircles), &circles) == nil && len(circles) > 0 {
+			b.Circles = circles
+		}
+	}
+
 	// Only bundle peers-config.json when the hub actually has peers, blocklist
-	// entries, or user-customized peer profile settings so fresh/peerless hubs
+	// entries, circles, or user-customized peer profile settings so fresh/peerless hubs
 	// emit pure .md archives.
-	if len(b.Peers) == 0 && len(b.Blocklist) == 0 && !b.HubNameConf && b.HubBio == "" {
+	if len(b.Peers) == 0 && len(b.Blocklist) == 0 && len(b.Circles) == 0 && !b.HubNameConf && b.HubBio == "" {
 		return nil, nil
 	}
 	if b.HubID == "" {
@@ -528,6 +536,43 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法拉黑令牌摘要"}
 		}
 	}
+	if len(b.Circles) > peerCircleMaxCount {
+		return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含过多狗友圈"}
+	}
+	seenCircleIDs := make(map[string]bool, len(b.Circles))
+	for i := range b.Circles {
+		c := &b.Circles[i]
+		c.ID = strings.ToLower(strings.TrimSpace(c.ID))
+		if !peerCircleIDRe.MatchString(c.ID) {
+			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法狗友圈标识"}
+		}
+		if seenCircleIDs[c.ID] {
+			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含重复狗友圈标识"}
+		}
+		seenCircleIDs[c.ID] = true
+		c.Name = normalizeOneLineText(c.Name, peerCircleNameMaxRunes)
+		if c.Name == "" {
+			c.Name = c.ID
+		}
+		c.Topic = strings.ToLower(strings.TrimSpace(c.Topic))
+		if c.Topic != "" && !peerTopicRe.MatchString(c.Topic) {
+			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法狗友圈话题锚点"}
+		}
+		dedupMembers := make([]string, 0, len(c.MemberIDs))
+		seenM := map[string]bool{}
+		for _, mid := range c.MemberIDs {
+			mid = strings.TrimSpace(mid)
+			if mid == "" || !isValidPeerBackupID(mid) || seenM[mid] {
+				continue
+			}
+			seenM[mid] = true
+			dedupMembers = append(dedupMembers, mid)
+			if len(dedupMembers) >= peerCircleMaxMembers {
+				break
+			}
+		}
+		c.MemberIDs = dedupMembers
+	}
 	return &b, nil
 }
 
@@ -669,6 +714,48 @@ func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackup
 				blocked_at=excluded.blocked_at,
 				token_hash=excluded.token_hash
 		`, bl.HubID, bl.Name, blockedAt, bl.TokenHash); err != nil {
+			return 0, err
+		}
+	}
+
+	if mode == "replace" {
+		if len(bundle.Circles) > 0 {
+			raw, _ := json.Marshal(bundle.Circles)
+			if _, err := tx.Exec(`INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, peerCirclesKVKey, string(raw)); err != nil {
+				return 0, err
+			}
+		} else {
+			if _, err := tx.Exec(`DELETE FROM kv WHERE k = ?`, peerCirclesKVKey); err != nil {
+				return 0, err
+			}
+		}
+	} else if len(bundle.Circles) > 0 {
+		var existingRaw string
+		_ = tx.QueryRow(`SELECT v FROM kv WHERE k = ?`, peerCirclesKVKey).Scan(&existingRaw)
+		var merged []PeerCircle
+		if strings.TrimSpace(existingRaw) != "" {
+			_ = json.Unmarshal([]byte(existingRaw), &merged)
+		}
+		byID := make(map[string]int, len(merged))
+		for i, c := range merged {
+			byID[c.ID] = i
+		}
+		for _, c := range bundle.Circles {
+			if c.CreatedAt <= 0 {
+				c.CreatedAt = nowUnix
+			}
+			if c.UpdatedAt <= 0 {
+				c.UpdatedAt = nowUnix
+			}
+			if idx, ok := byID[c.ID]; ok {
+				merged[idx] = c
+			} else if len(merged) < peerCircleMaxCount {
+				byID[c.ID] = len(merged)
+				merged = append(merged, c)
+			}
+		}
+		raw, _ := json.Marshal(merged)
+		if _, err := tx.Exec(`INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, peerCirclesKVKey, string(raw)); err != nil {
 			return 0, err
 		}
 	}
