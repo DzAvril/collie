@@ -38,6 +38,7 @@ const lbSrc = fs.readFileSync("js/14-files-lightbox.js", "utf8");
 const fns = [
   extractFn(nbSrc, "function clearPendingTopicSwitch("),
   extractFn(nbSrc, "function armPendingTopicSwitch("),
+  extractFn(nbSrc, "function resetTopicPaging("),
   extractFn(nbSrc, "function applyFetchedTopicResult("),
   extractFn(nbSrc, "async function fetchThreadTopic("),
   extractFn(nbSrc, "function commitStagedTopic("),
@@ -45,6 +46,9 @@ const fns = [
   extractFn(nbSrc, "function hasTopicSliceMissing("),
   extractFn(lbSrc, "function reconcileChatDeletion("),
 ].join("\n\n");
+
+assert.ok(nbSrc.includes("!tdLoadingRoot && !tdPageBusy && !th?.hasNewer &&"), "resolveFilteredSuperEntries must guard missId with !th?.hasNewer");
+assert.equal(nbSrc.includes("keepTried"), false, "keepTried workaround must be removed");
 
 function makeHarness() {
   const apiCalls = [];
@@ -83,6 +87,8 @@ function makeHarness() {
     tdPageBusy: "",
     tdPageError: "",
     tdPageNoProgress: "",
+    tdPageLastTriggerAt: 0,
+    _topicHiddenHead: 0,
     tdRootFetchTried: new Set(),
     pendingTopicSwitch: null,
     pendingOlderCommit: null,
@@ -171,7 +177,11 @@ function makeHarness() {
       ctx.tdEntries = [...m.values()].sort((a, b) => ctx.entryIdNum(a.id) - ctx.entryIdNum(b.id));
     },
     syncThreadTopicTail: () => false,
-    tsLRUSaveActive: () => {},
+    tsLRUSaveActive: () => {
+      if (ctx._threadTopicDetail?.topic?.root_id) {
+        ctx.tsLRUSave(ctx._threadTopicDetail, ctx.tdEntries);
+      }
+    },
     tsLRUSave: (detail, entries) => {
       if (detail?.topic?.root_id) {
         savedLRU.set(detail.topic.root_id, {
@@ -191,7 +201,6 @@ function makeHarness() {
       return null;
     },
     clearTopicSliceLRU: () => { savedLRU.clear(); lruCleared++; },
-    resetTopicPaging: () => { ctx.tdLoadingRoot = false; ctx.tdPageBusy = ctx.tdPageError = ctx.tdPageNoProgress = ""; },
     commitTopicFilter: (canonRoot, focusMsgId, effAnchor, opts, info, prev) => {
       ctx.activeThreadRoot = canonRoot;
       ctx.activeThreadAnchor = effAnchor || "";
@@ -230,7 +239,7 @@ function makeHarness() {
     getLruCleared: () => lruCleared,
     setApiHandler: (fn) => { apiHandler = fn; },
     flushMicrotasks: async () => {
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      for (let i = 0; i < 40; i++) await Promise.resolve();
     },
   };
 }
@@ -266,7 +275,8 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
 }
 
 (async () => {
-  // Scenario 1: In-flight cold fetch + duplicate click on same pill reuses pending request.
+  // Scenario 1: In-flight cold fetch + duplicate click on same pill reuses pending request;
+  // P2: position override or skipHash mismatch does NOT silently reuse the in-flight request.
   {
     const h = makeHarness();
     const d1 = makeDeferred();
@@ -276,7 +286,7 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(h.apiCalls.length, 1, "first click triggers cold fetch");
     assert.ok(h.ctx.pendingTopicSwitch, "pendingTopicSwitch must be armed");
 
-    // Second click on same pill (same near-window rootId / fallbackTopic)
+    // Second click on same pill (same near-window rootId / fallbackTopic / skipHash)
     h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
     h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "topic a" });
     assert.equal(h.apiCalls.length, 1, "duplicate click must reuse in-flight request");
@@ -288,6 +298,33 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(h.commits[0].canonRoot, "e1", "commits server true root_id");
     assert.equal(h.commits[0].resolved.list.length, 60, "commits full 60 entries");
     assert.equal(h.commits[0].resolved.hasOlder, true, "preserves hasOlder=true");
+
+    // P2: ignoreSavedPos or skipHash mismatch must start a new request instead of reusing.
+    const h2 = makeHarness();
+    const p1 = makeDeferred();
+    const p2 = makeDeferred();
+    h2.setApiHandler((_, n) => (n === 1 ? p1.promise : p2.promise));
+    h2.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A", skipHash: false });
+    assert.equal(h2.apiCalls.length, 1);
+    h2.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A", skipHash: true });
+    assert.equal(h2.apiCalls.length, 2, "skipHash mismatch must not silently reuse pendingTopicSwitch");
+    p1.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+    p2.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+    await h2.flushMicrotasks();
+    assert.equal(h2.commits.length, 1);
+
+    const h3 = makeHarness();
+    const q1 = makeDeferred();
+    const q2 = makeDeferred();
+    h3.setApiHandler((_, n) => (n === 1 ? q1.promise : q2.promise));
+    h3.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    assert.equal(h3.apiCalls.length, 1);
+    h3.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A", ignoreSavedPos: true });
+    assert.equal(h3.apiCalls.length, 2, "ignoreSavedPos override must not silently reuse pendingTopicSwitch");
+    q1.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+    q2.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+    await h3.flushMicrotasks();
+    assert.equal(h3.commits.length, 1);
   }
 
   // Scenario 2: Cold fetch canceled -> re-enter topic still cold-fetches full history (no triedKey poisoning).
@@ -347,15 +384,16 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(h.ctx.tdRootFetchTried.size, 0, "reconcileChatDeletion must clear tdRootFetchTried");
   }
 
-  // Scenario 4a: fetchThreadTopic returns null on chat_revision race -> retries once safely, never locks _loaded:true on fallback.
+  // Scenario 4a: fetchThreadTopic returns null on multiple chat_revision races -> retries while rev changes (up to 3),
+  // never locks _loaded:true on fallback, and sets tdPageError="before" when falling back to truncated slice.
   {
     const h = makeHarness();
     let call = 0;
     h.setApiHandler(() => {
       call++;
-      if (call === 1) {
-        // Simulate in-flight chat_revision bump so fetchThreadTopic returns null.
-        h.ctx.sup.chat_revision = 2;
+      if (call <= 2) {
+        // Two consecutive in-flight chat_revision bumps.
+        h.ctx.sup.chat_revision = call + 1;
         return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
       }
       return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
@@ -363,20 +401,36 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
 
     h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
     await h.flushMicrotasks();
-    assert.equal(h.apiCalls.length, 2, "chat_revision race must trigger one safe retry");
+    assert.equal(h.apiCalls.length, 3, "two chat_revision races retry until succeeding on attempt 3");
     assert.equal(h.commits.length, 1, "retry commits full topic");
     assert.equal(h.commits[0].canonRoot, "e1");
     assert.equal(h.commits[0].resolved.list.length, 60);
+    assert.equal(h.ctx.tdPageError, "", "successful retry clears tdPageError");
 
-    // If both initial attempt and retry return null (persistent empty/race), fallback must NOT set _loaded:true.
+    // Exhaust retry budget with continuous chat_revision bumps -> fallback must NOT set _loaded:true and MUST expose tdPageError="before".
+    const hCap = makeHarness();
+    hCap.setApiHandler(() => {
+      hCap.ctx.sup.chat_revision += 1;
+      return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+    });
+    hCap.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    await hCap.flushMicrotasks();
+    assert.equal(hCap.apiCalls.length, 4, "1 initial + max 3 rev retries = 4 calls");
+    assert.equal(hCap.commits.length, 1, "falls back after retry cap");
+    assert.equal(hCap.commits[0]._loaded, false, "fallback after rev race cap must NOT lock with _loaded:true");
+    assert.equal(hCap.ctx.tdRootFetchTried.size, 0, "fallback must leave triedKey clear");
+    assert.equal(hCap.ctx.tdPageError, "before", "fallback on missing slice must expose tdPageError='before' retry banner");
+
+    // When chat_revision did NOT change and server returned null -> no retry spin, fallback exposes tdPageError="before".
     const h2 = makeHarness();
     h2.setApiHandler(() => Promise.resolve(null));
     h2.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
     await h2.flushMicrotasks();
-    assert.equal(h2.apiCalls.length, 2, "retries at most once to avoid infinite loop");
-    assert.equal(h2.commits.length, 1, "falls back after retry");
+    assert.equal(h2.apiCalls.length, 1, "non-revision null response must not retry spin");
+    assert.equal(h2.commits.length, 1, "falls back immediately");
     assert.equal(h2.commits[0]._loaded, false, "fallback after null must NOT lock topic with _loaded:true");
     assert.equal(h2.ctx.tdRootFetchTried.size, 0, "fallback after null must leave triedKey clear");
+    assert.equal(h2.ctx.tdPageError, "before", "fallback on missing slice exposes tdPageError='before'");
   }
 
   // Scenario 4b: LRU hit resolves using lruRec.rootId ("e1") instead of downgrading to sup.topics near-window ("e10").
@@ -397,6 +451,41 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(h.commits[0].canonRoot, "e1", "LRU hit must keep server true rootId");
     assert.equal(h.commits[0].resolved.list.length, 60, "LRU hit must keep full 60 entries");
     assert.equal(h.commits[0].resolved.hasOlder, true, "LRU hit must preserve hasOlder=true (not downgrade to sup.topics near-window false)");
+  }
+
+  // Scenario 5 (P0): A(60) -> cold switch B(40) -> LRU switch back to A -> LRU switch back to B must NOT overwrite B's 40-entry LRU with empty tdEntries!
+  {
+    const h = makeHarness();
+    h.setApiHandler((url) => {
+      if (url.includes("e11")) return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+      return Promise.resolve(fullTopicPayload("e2", "Topic B", 40, true));
+    });
+
+    // 1) Cold enter Topic A (60 entries)
+    h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    await h.flushMicrotasks();
+    assert.equal(h.ctx.activeThreadRoot, "e1");
+    assert.equal(h.savedLRU.get("e1")?.entries?.length, 60);
+
+    // 2) Cold enter Topic B (40 entries)
+    h.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h.flushMicrotasks();
+    assert.equal(h.ctx.activeThreadRoot, "e2");
+    assert.equal(h.savedLRU.get("e2")?.entries?.length, 40);
+
+    // 3) LRU switch back to Topic A -> MUST preserve Topic B's full 40 entries in LRU!
+    h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    await h.flushMicrotasks();
+    assert.equal(h.ctx.activeThreadRoot, "e1");
+    assert.equal(h.savedLRU.get("e2")?.entries?.length, 40, "switching to A via LRU must NOT overwrite B's 40-entry LRU with empty tdEntries");
+
+    // 4) LRU switch back to Topic B -> MUST still render all 40 entries!
+    h.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h.flushMicrotasks();
+    assert.equal(h.ctx.activeThreadRoot, "e2");
+    assert.equal(h.commits.at(-1).resolved.list.length, 40, "returning to B via LRU must keep all 40 entries");
+    assert.equal(h.commits.at(-1).resolved.hasOlder, true, "returning to B via LRU must keep hasOlder=true");
+    assert.equal(h.savedLRU.get("e1")?.entries?.length, 60, "returning to B via LRU must preserve A's 60-entry LRU");
   }
 })().catch((err) => {
   console.error(err);
