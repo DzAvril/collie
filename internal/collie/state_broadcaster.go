@@ -391,6 +391,29 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 			ph.Write([]byte{0})
 		}
 	}
+	if len(sp.st.TopicMeta) > 0 {
+		ph.Write([]byte{4})
+		mkeys := make([]string, 0, len(sp.st.TopicMeta))
+		for k := range sp.st.TopicMeta {
+			mkeys = append(mkeys, k)
+		}
+		sort.Strings(mkeys)
+		for _, k := range mkeys {
+			m := sp.st.TopicMeta[k]
+			ph.Write([]byte(k))
+			ph.Write([]byte{0})
+			ph.Write([]byte(m.Summary))
+			ph.Write([]byte{0})
+			if !m.UpdatedAt.IsZero() {
+				ph.Write([]byte(m.UpdatedAt.UTC().Format(time.RFC3339Nano)))
+			}
+			ph.Write([]byte{0})
+			if !m.ClosedAt.IsZero() {
+				ph.Write([]byte(m.ClosedAt.UTC().Format(time.RFC3339Nano)))
+			}
+			ph.Write([]byte{0})
+		}
+	}
 	if sp.st.TopicReadFloor != "" || len(sp.st.TopicReadCursors) > 0 {
 		ph.Write([]byte{3})
 		ph.Write([]byte(sp.st.TopicReadFloor))

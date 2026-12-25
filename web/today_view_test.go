@@ -1,0 +1,599 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestTodayViewContractsAndRuntime verifies the KISS Today view across
+// web/ and docs/demo/: light text topbar toggle (no heavy dark capsule, zero
+// vertical/horizontal jump), mobile collapsed entry, empty-section auto-hide,
+// zero message count, row click to topic, quote-into-composer, Copy Brief,
+// yesterday navigation with no "tomorrow" button on today, and monochrome paw
+// footer when wrapped up.
+func TestTodayViewContractsAndRuntime(t *testing.T) {
+	t.Parallel()
+
+	appJS := string(AppJS())
+	appCSS := string(AppCSS())
+	htmlBytes, err := os.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	htmlSrc := string(htmlBytes)
+	i18nBytes, err := os.ReadFile("i18n.js")
+	if err != nil {
+		t.Fatalf("read web/i18n.js: %v", err)
+	}
+	i18nSrc := string(i18nBytes)
+
+	demoDir := filepath.Join("..", "docs", "demo")
+	demoHTMLBytes, err := os.ReadFile(filepath.Join(demoDir, "index.html"))
+	if err != nil {
+		t.Fatalf("read docs/demo/index.html: %v", err)
+	}
+	demoCSSBytes, err := os.ReadFile(filepath.Join(demoDir, "app.css"))
+	if err != nil {
+		t.Fatalf("read docs/demo/app.css: %v", err)
+	}
+	demoJSBytes, err := os.ReadFile(filepath.Join(demoDir, "app.js"))
+	if err != nil {
+		t.Fatalf("read docs/demo/app.js: %v", err)
+	}
+	demoMockBytes, err := os.ReadFile(filepath.Join(demoDir, "demo.js"))
+	if err != nil {
+		t.Fatalf("read docs/demo/demo.js: %v", err)
+	}
+
+	// 1. Static HTML & i18n & demo contracts
+	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
+		label, src := pair[0], pair[1]
+		for _, want := range []string{
+			`id="tc-today-btn"`,
+			`data-tc-today="1"`,
+			`id="today-mob-bar"`,
+			`id="today-pane"`,
+			`id="td-date-title"`,
+			`id="td-prev-btn"`,
+			`id="td-next-btn"`,
+			`id="td-copy-btn"`,
+			`id="td-copy-tip"`,
+			`id="td-sec-recent"`,
+			`id="td-sec-done"`,
+			`id="td-sec-timers"`,
+			`id="td-empty"`,
+			`id="td-paw-foot"`,
+		} {
+			if !strings.Contains(src, want) {
+				t.Fatalf("%s missing Today view markup %q", label, want)
+			}
+		}
+		mainIdx := strings.Index(src, `id="tc-main-btn"`)
+		todayIdx := strings.Index(src, `id="tc-today-btn"`)
+		sepIdx := strings.Index(src, `id="tc-main-sep"`)
+		if mainIdx < 0 || todayIdx <= mainIdx || sepIdx <= todayIdx {
+			t.Fatalf("%s must order #tc-main-btn -> #tc-today-btn -> #tc-main-sep", label)
+		}
+	}
+	for _, want := range []string{
+		`"today.tab": "今日"`,
+		`"today.tab": "Today"`,
+		`"today.copyBrief": "复制今日简报"`,
+		`"today.secRecent": "刚发生"`,
+		`"today.secDone": "今日已落袋"`,
+		`"today.secRemaining": "今天还剩"`,
+	} {
+		if !strings.Contains(i18nSrc, want) {
+			t.Fatalf("web/i18n.js missing %q", want)
+		}
+	}
+	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
+		label, src := pair[0], pair[1]
+		for _, want := range []string{
+			".tc-today-item.is-selected {",
+			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
+			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
+			".today-mob-bar {",
+			".td-art-chip {",
+			".td-paw-foot {",
+			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
+		} {
+			if !strings.Contains(src, want) {
+				t.Fatalf("%s missing Today CSS rule %q", label, want)
+			}
+		}
+		kfIdx := strings.Index(src, "@keyframes today-fade-in")
+		if kfIdx >= 0 {
+			end := strings.IndexByte(src[kfIdx:], '\n')
+			line := src[kfIdx:]
+			if end > 0 {
+				line = src[kfIdx : kfIdx+end]
+			}
+			if strings.Contains(line, "translate") || strings.Contains(line, "transform") {
+				t.Fatalf("%s @keyframes today-fade-in must use pure opacity without translate/transform: %s", label, line)
+			}
+		}
+	}
+	if !strings.Contains(string(demoJSBytes), "enterTodayView") {
+		t.Fatalf("docs/demo/app.js must include enterTodayView (run sh scripts/demo.sh)")
+	}
+	if !strings.Contains(string(demoMockBytes), `"/api/super/today"`) {
+		t.Fatalf("docs/demo/demo.js must answer /api/super/today")
+	}
+
+	// 2. Runtime VM verification: switch zero-jump, empty section hide, click-to-topic, copy brief, yesterday nav, mobile bar
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const appSrc = fs.readFileSync(process.argv[1], "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
+
+function makeClassList(el) {
+  const set = new Set();
+  const sync = () => { el._className = [...set].join(" "); };
+  return {
+    _setFromString(s) { set.clear(); for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c); sync(); },
+    add: (...cs) => { for (const c of cs) if (c) set.add(c); sync(); },
+    remove: (...cs) => { for (const c of cs) if (c) set.delete(c); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); sync(); return on; },
+    contains: (c) => set.has(c),
+    toString: () => [...set].join(" "),
+  };
+}
+
+function makeEl(id = "", tag = "DIV") {
+  const listeners = new Map();
+  const styleProps = new Map();
+  const el = {
+    id, tagName: tag, hidden: false, _className: "", _html: "", textContent: "", value: "",
+    title: "", placeholder: "", disabled: false, inert: false, tabIndex: 0, isContentEditable: false,
+    scrollTop: 0, scrollLeft: 0, scrollHeight: 1200, scrollWidth: 320, clientHeight: 640, clientWidth: 760,
+    offsetWidth: 80, offsetHeight: 28, offsetLeft: 0, isConnected: true, dataset: {}, attrs: {}, children: [],
+    style: {
+      setProperty(k, v) { styleProps.set(k, String(v)); },
+      removeProperty(k) { styleProps.delete(k); },
+      getPropertyValue(k) { return styleProps.get(k) || ""; },
+    },
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") this.classList._setFromString(v);
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[dk] = String(v);
+      }
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    removeEventListener(t, fn) { const l = listeners.get(t); if (!l) return; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    dispatchEvent(ev) {
+      const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: this, currentTarget: this, ...ev };
+      let cur = this;
+      while (cur) {
+        e.currentTarget = cur;
+        for (const fn of [...(cur._listeners?.get(e.type) || [])]) fn(e);
+        if (ev.bubbles === false) break;
+        cur = cur.parentNode || null;
+      }
+      return e;
+    },
+    _listeners: listeners,
+    matches(sel) {
+      for (const part of String(sel || "").split(",").map((s) => s.trim())) {
+        if (!part) continue;
+        if (part.startsWith("#") && this.id === part.slice(1)) return true;
+        if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
+        if (part === ".td-row[data-td-open]" && this.classList.contains("td-row") && this.dataset.tdOpen) return true;
+        if (part === "[data-td-quote]" && this.dataset.tdQuote) return true;
+        if (part === "[data-td-file]" && this.dataset.tdFile) return true;
+        if (part === "[data-td-go-date]" && this.dataset.tdGoDate) return true;
+        if (part === ".tc-seg-item.is-selected" && this.classList.contains("tc-seg-item") && this.classList.contains("is-selected")) return true;
+      }
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    },
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      for (const c of this.children) if (c.contains && c.contains(node)) return true;
+      return false;
+    },
+    append(...cs) { for (const c of cs) this.appendChild(c); },
+    appendChild(c) {
+      if (c && typeof c === "object") {
+        if (c.parentNode) c.parentNode.removeChild(c);
+        c.parentNode = this;
+        this.children.push(c);
+      }
+      return c;
+    },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); if (c) c.parentNode = null; return c; },
+    insertBefore(c, ref) {
+      if (!c || typeof c !== "object") return c;
+      if (c.parentNode) c.parentNode.removeChild(c);
+      c.parentNode = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, c);
+      else this.children.push(c);
+      return c;
+    },
+    remove() { this.parentNode?.removeChild?.(this); },
+    focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
+    getAnimations() { return []; },
+    querySelector(sel) {
+      const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+      if (m) return getEl(m[1]);
+      for (const c of this.children) {
+        if (c.matches?.(sel)) return c;
+        const hit = c.querySelector?.(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children || []) {
+          if (c.matches?.(sel)) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    getBoundingClientRect() { return { top: 0, left: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight }; },
+    get parentElement() { return this.parentNode || null; },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
+  el.classList = makeClassList(el);
+  Object.defineProperty(el, "className", { get() { return this._className; }, set(v) { this.classList._setFromString(v); } });
+  Object.defineProperty(el, "innerHTML", { get() { return this._html; }, set(v) { this._html = String(v || ""); } });
+  return el;
+}
+
+const byId = new Map();
+const getEl = (id, tag = "DIV") => {
+  if (!byId.has(id)) byId.set(id, makeEl(id, tag));
+  return byId.get(id);
+};
+
+// Build exact #v-collie header + #today-pane DOM matching web/index.html
+const appEl = getEl("app");
+const vCollie = getEl("v-collie", "SECTION");
+const viewerEl = makeEl("", "DIV");
+viewerEl.className = "viewer chatbg";
+const superThread = getEl("super-thread", "DIV");
+const superWorking = getEl("super-working", "DIV");
+superWorking.hidden = true;
+
+const todayPane = getEl("today-pane", "SECTION");
+todayPane.className = "today-pane";
+todayPane.hidden = true;
+const tdDateTitle = getEl("td-date-title", "H2");
+const tdPrevBtn = getEl("td-prev-btn", "BUTTON");
+const tdNextBtn = getEl("td-next-btn", "BUTTON");
+tdNextBtn.hidden = true;
+const tdCopyBtn = getEl("td-copy-btn", "BUTTON");
+const tdCopyLbl = getEl("td-copy-lbl", "SPAN");
+const tdCopyTip = getEl("td-copy-tip", "SPAN");
+const tdSecRecent = getEl("td-sec-recent", "SECTION");
+const tdListRecent = getEl("td-list-recent", "UL");
+const tdSecDone = getEl("td-sec-done", "SECTION");
+const tdListDone = getEl("td-list-done", "UL");
+const tdSecTimers = getEl("td-sec-timers", "SECTION");
+const tdListTimers = getEl("td-list-timers", "UL");
+const tdEmpty = getEl("td-empty", "DIV");
+const tdPawFoot = getEl("td-paw-foot", "FOOTER");
+todayPane.append(tdDateTitle, tdPrevBtn, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdListRecent, tdSecDone, tdListDone, tdSecTimers, tdListTimers, tdEmpty, tdPawFoot);
+viewerEl.append(superThread, superWorking, todayPane);
+
+const collieTop = makeEl("", "DIV");
+collieTop.className = "collie-top";
+const tsbMobBack = getEl("tsb-mob-back", "BUTTON");
+tsbMobBack.hidden = true;
+const topicCrumb = getEl("topic-crumb", "DIV");
+topicCrumb.hidden = true;
+const tcTrack = getEl("tc-track", "DIV");
+tcTrack.className = "tc-track";
+const tcThumb = getEl("tc-thumb", "SPAN");
+tcThumb.hidden = true;
+const tcMainBtn = getEl("tc-main-btn", "BUTTON");
+tcMainBtn.className = "tc-seg-item tc-main-item is-selected";
+const tcMainLbl = makeEl("", "SPAN"); tcMainLbl.className = "tc-pin-lbl";
+const tcMainTxt = makeEl("", "SPAN"); tcMainTxt.className = "tc-pin-txt"; tcMainTxt.textContent = "主对话";
+tcMainLbl.appendChild(tcMainTxt); tcMainBtn.appendChild(tcMainLbl);
+const tcTodayBtn = getEl("tc-today-btn", "BUTTON");
+tcTodayBtn.className = "tc-seg-item tc-today-item";
+const tcTodayLbl = makeEl("", "SPAN"); tcTodayLbl.className = "tc-pin-lbl";
+const tcTodayTxt = makeEl("", "SPAN"); tcTodayTxt.className = "tc-pin-txt"; tcTodayTxt.textContent = "今日";
+tcTodayLbl.appendChild(tcTodayTxt); tcTodayBtn.appendChild(tcTodayLbl);
+const tcMainSep = getEl("tc-main-sep", "SPAN");
+tcMainSep.className = "tc-sep";
+tcTrack.append(tcThumb, tcMainBtn, tcTodayBtn, tcMainSep);
+topicCrumb.append(tcTrack, getEl("tsb-rename-form", "FORM"));
+const todayMobBar = getEl("today-mob-bar", "BUTTON");
+todayMobBar.className = "today-mob-bar";
+const todayMobDot = getEl("today-mob-dot", "SPAN");
+const todayMobTxt = getEl("today-mob-txt", "SPAN");
+todayMobBar.append(todayMobDot, todayMobTxt);
+collieTop.append(tsbMobBack, topicCrumb, todayMobBar);
+vCollie.append(collieTop, viewerEl, getEl("super-composer", "FORM"));
+appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
+getEl("file-view").hidden = true;
+
+const docListeners = new Map();
+const docSubBySel = new Map();
+const doc = {
+  documentElement: makeEl("html", "HTML"),
+  body: makeEl("body", "BODY"),
+  hidden: false, visibilityState: "visible", activeElement: null,
+  createElement(tag) { return makeEl("", String(tag || "DIV").toUpperCase()); },
+  createTextNode(t) { return { nodeType: 3, textContent: String(t || "") }; },
+  createDocumentFragment() { return makeEl("", "#FRAGMENT"); },
+  getElementById(id) { return getEl(id); },
+  querySelector(sel) {
+    if (sel === "#v-collie > .viewer.chatbg" || sel === "#v-collie .viewer.chatbg") return viewerEl;
+    if (sel === "#v-collie .collie-top") return collieTop;
+    if (sel === "dialog[open]") return null;
+    if (sel.includes(":focus") || sel.includes(".flash") || sel.includes("[data-id=")) return null;
+    const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+    if (m) return getEl(m[1]);
+    if (!docSubBySel.has(sel)) docSubBySel.set(sel, makeEl("", "DIV"));
+    return docSubBySel.get(sel);
+  },
+  querySelectorAll() { return []; },
+  addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener() {},
+  dispatchEvent(ev) {
+    const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: doc.body, ...ev };
+    for (const fn of [...(docListeners.get(e.type) || [])]) fn(e);
+    return e;
+  },
+};
+
+const pad2 = (n) => String(n).padStart(2, "0");
+const nowD = new Date();
+const fmtYMD = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+const todayStr = fmtYMD(nowD);
+const ydayStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 1));
+const prev2Str = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 2));
+
+const todayPayload = {
+  date: todayStr,
+  is_today: true,
+  prev_date: ydayStr,
+  recent: [
+    { topic: "Query Planner", title: "Query Planner", root_id: "e10", latest_id: "e11", latest_at: nowD.toISOString(), time: "14:10", summary: "Composite index cut p99 latency to 24ms.", status: "unread", unread: true },
+  ],
+  done: [
+    { topic: "Release Audit", title: "Release Audit", root_id: "e20", latest_id: "e21", latest_at: nowD.toISOString(), time: "11:15", summary: "Audit bundle compiled and verified.", status: "done", closed: true, done_reason: "closed", artifacts: [{ kind: "file", path: "/tmp/audit.md", name: "audit.md", title: "Audit", ext: "md" }] },
+  ],
+  remaining_timers: [
+    { id: "tm2", time: "18:00", next_run: nowD.toISOString(), title: "Cut v0.5.1 release candidate", topic: "Release Audit", root_id: "e20" },
+  ],
+  stats: { recent_count: 1, done_count: 1, artifact_count: 1, remaining_timer_count: 1, open_pending_count: 0, active_worker_count: 0, wrapped_up: true },
+};
+const ydayPayload = {
+  date: ydayStr,
+  is_today: false,
+  prev_date: prev2Str,
+  next_date: todayStr,
+  recent: [],
+  done: [],
+  remaining_timers: [],
+  stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+};
+
+const apiCalls = [];
+let copiedText = "";
+const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
+  requestAnimationFrame: (fn) => { fn(0); return 1; }, cancelAnimationFrame() {},
+  URL, URLSearchParams, Intl, Date, Math, JSON, Map, Set, Array, Object, Promise, Error, RegExp, Number, String, Boolean,
+  document: doc, location: loc,
+  history: { state: {}, replaceState(_s, _t, u) { const i = String(u).indexOf("#"); if (i >= 0) loc.hash = String(u).slice(i); }, pushState() {} },
+  navigator: { clipboard: { writeText: async (t) => { copiedText = t; } }, userAgent: "Mozilla/5.0" },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  ResizeObserver: class { observe() {} disconnect() {} },
+  MutationObserver: class { observe() {} disconnect() {} },
+  IntersectionObserver: class { observe() {} disconnect() {} },
+  EventSource: class { close() {} },
+  HTMLElement: class {},
+  CSS: { supports: () => false, escape: (s) => String(s) },
+  innerWidth: 1440, innerHeight: 900,
+  performance: { now: () => Date.now() },
+  Event: class { constructor(t) { this.type = t; } },
+  CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+  addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+  fetch: async (url) => {
+    const u = String(url);
+    apiCalls.push(u);
+    if (u.startsWith("/api/super/today")) {
+      const data = u.includes("date=" + ydayStr) ? ydayPayload : todayPayload;
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
+    }
+    if (u.startsWith("/api/super/topics/view")) {
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ revision: 1, topic: { root_id: "e10", latest_id: "e11", topic: "Query Planner", entry_ids: ["e10", "e11"] }, entries: [{ id: "e10", role: "user", text: "hi", topic: "Query Planner", at: nowD.toISOString() }, { id: "e11", role: "collie", text: "Composite index cut p99 latency to 24ms.", topic: "Query Planner", re: { entry: "e10" }, at: nowD.toISOString() }] }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => "{}", json: async () => ({}) };
+  },
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+
+const marker = "boot();";
+const idx = appSrc.lastIndexOf(marker);
+assert.ok(idx > 0, "boot() marker not found in app.js");
+const hookSrc = [
+  "window.__TODAY_TEST = {",
+  "  initMain(entries) {",
+  "    view = 'collie';",
+  "    cachePreAuth = false;",
+  "    sup.entries = entries;",
+  "    sup.topics = [",
+  "      { root_id: 'e10', topic: 'Query Planner', title: 'Query Planner', latest_id: 'e11', latest_at: entries[1].at, total_count: 2, entry_ids: ['e10', 'e11'] },",
+  "      { root_id: 'e20', topic: 'Release Audit', title: 'Release Audit', latest_id: 'e21', latest_at: entries[3].at, total_count: 2, entry_ids: ['e20', 'e21'], closed: true },",
+  "    ];",
+  "    syncTopicStageUI();",
+  "  },",
+  "  getState: () => ({ todayViewActive, todayViewDate, activeThreadRoot, hash: location.hash, replyTo }),",
+  "  enterTodayView,",
+  "  exitTodayView,",
+  "  copyTodayBrief,",
+  "  formatTodayPlainBrief,",
+  "  openRow(item) {",
+  "    const row = document.createElement('div');",
+  "    row.className = 'td-row';",
+  "    row.dataset.tdOpen = '1';",
+  "    row.dataset.tdRoot = item.root_id;",
+  "    row.dataset.tdLatest = item.latest_id;",
+  "    row.dataset.tdTopic = item.topic;",
+  "    row.dataset.tdTitle = item.title;",
+  "    row.dataset.tdSummary = item.summary;",
+  "    activateTodayRow(row);",
+  "  },",
+  "  quoteRow(item) {",
+  "    const entryObj = (typeof findChatEntryById === 'function' && findChatEntryById(item.latest_id)) || { id: item.latest_id, role: 'collie', text: item.summary, topic: item.topic };",
+  "    setReply(entryObj, { mode: 'quote', topic: item.topic, excerptText: item.summary });",
+  "  },",
+  "};",
+].join("\n");
+const instrumented = appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.length);
+
+vm.runInNewContext(i18nSrc, sandbox, { filename: "i18n.js" });
+vm.runInNewContext(cacheSrc, sandbox, { filename: "cache.js" });
+vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
+
+(async () => {
+  sandbox.CollieI18n.setLang("zh");
+  const T = sandbox.__TODAY_TEST;
+  T.initMain([
+    { id: "e10", role: "user", text: "Check slow scan", topic: "Query Planner", at: nowD.toISOString() },
+    { id: "e11", role: "collie", text: "Composite index cut p99 latency to 24ms.", topic: "Query Planner", re: { entry: "e10" }, at: nowD.toISOString() },
+    { id: "e20", role: "user", text: "Audit release", topic: "Release Audit", at: nowD.toISOString() },
+    { id: "e21", role: "collie", text: "Audit bundle compiled and verified.", topic: "Release Audit", re: { entry: "e20" }, at: nowD.toISOString() },
+  ]);
+
+  // 1. Desktop topbar keeps #topic-crumb visible with 主对话 | 今日 even with 0 pins
+  assert.equal(topicCrumb.hidden, false, "#topic-crumb stays visible when #tc-today-btn is mounted");
+  assert.equal(tcMainBtn.classList.contains("is-selected"), true);
+  assert.equal(tcTodayBtn.classList.contains("is-selected"), false);
+  assert.equal(todayPane.hidden, true);
+  assert.equal(todayMobBar.hidden, false, "mobile bar is unhidden in main view");
+  assert.equal(todayMobTxt.textContent, "今日已落袋 · 1 项");
+
+  // 2. Click 今日 -> enters Today view with pure opacity class, zero jump, hides mobile bar, no next button
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(vCollie.classList.contains("is-today-view"), true);
+  assert.equal(todayPane.hidden, false);
+  assert.equal(todayPane.classList.contains("is-today-in"), true);
+  assert.equal(tcTodayBtn.classList.contains("is-selected"), true);
+  assert.equal(tcMainBtn.classList.contains("is-selected"), false);
+  assert.equal(todayMobBar.hidden, true);
+  assert.equal(tdNextBtn.hidden, true, "today view must hide tomorrow/next button");
+  assert.equal(tdPrevBtn.hidden, false);
+  assert.ok(tdPrevBtn.textContent.includes("昨天"));
+  assert.equal(tdSecRecent.hidden, false);
+  assert.equal(tdSecDone.hidden, false);
+  assert.equal(tdSecTimers.hidden, false);
+  assert.equal(tdEmpty.hidden, true);
+  assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display monochrome paw footer");
+  assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico"), "paw footer uses monochrome SVG icon");
+  assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
+  assert.ok(tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done row renders 1px artifact capsule");
+
+  // 3. Copy Today Brief -> formats plain text cleanly, never disables button, updates role=status tip
+  tdCopyBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(copiedText.includes("刚发生") && copiedText.includes("Query Planner"));
+  assert.ok(copiedText.includes("今日已落袋") && copiedText.includes("audit.md"));
+  assert.ok(copiedText.includes("今天还剩") && copiedText.includes("18:00"));
+  assert.equal(tdCopyBtn.disabled, false, "copy button must never be disabled during feedback");
+  assert.equal(tdCopyBtn.hasAttribute("data-copied"), true);
+  assert.equal(tdCopyTip.textContent.trim(), "已复制");
+
+  // 4. Navigate ‹ 昨天 -> empty day hides all 3 sections and shows empty state + 今天 › button
+  tdPrevBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewDate, ydayStr);
+  assert.equal(tdSecRecent.hidden, true, "empty recent section must auto-hide");
+  assert.equal(tdSecDone.hidden, true, "empty done section must auto-hide");
+  assert.equal(tdSecTimers.hidden, true, "empty timers section must auto-hide");
+  assert.equal(tdEmpty.hidden, false, "all-empty day shows quiet empty state");
+  assert.equal(tdPawFoot.hidden, true, "empty day hides wrapped-up paw footer");
+  assert.equal(tdNextBtn.hidden, false, "yesterday shows next/today nav button");
+  assert.ok(tdNextBtn.textContent.includes("今天"));
+
+  // Return to today via 今天 ›
+  tdNextBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tdNextBtn.hidden, true);
+  assert.equal(tdSecRecent.hidden, false);
+
+  // 5. Quoting a Today row populates composer reply context without leaving Today view; clicking row jumps into topic
+  T.quoteRow(todayPayload.recent[0]);
+  assert.equal(T.getState().todayViewActive, true, "quoting a row keeps Today view open");
+  assert.equal(T.getState().replyTo?.entry, "e11", "quote sets reply anchor entry");
+  assert.equal(T.getState().replyTo?.topic, "Query Planner", "quote preserves topic context");
+
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().todayViewActive, false, "clicking a row exits Today view");
+  assert.equal(T.getState().activeThreadRoot, "e10", "clicking a row opens the topic");
+  assert.equal(todayPane.hidden, true);
+
+  // 6. Click 今日 again, then click 主对话 -> returns cleanly to Main
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(T.getState().activeThreadRoot, null);
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(vCollie.classList.contains("is-today-view"), false);
+  assert.equal(tcMainBtn.classList.contains("is-selected"), true);
+  assert.equal(todayMobBar.hidden, false);
+
+  // 7. Mobile bar opens Today view too
+  todayMobBar.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(tsbMobBack.hidden, false, "mobile back button shown in Today view");
+  tsbMobBack.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	if out, err := runNodeScript(t, ".", script, appJSPath); err != nil {
+		t.Fatalf("Today view runtime test failed: %v\n%s", err, string(out))
+	}
+}

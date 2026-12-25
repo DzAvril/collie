@@ -1458,6 +1458,18 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 			}
 		}
 	}
+	if tmv, hasTopicMeta := kv["topic_meta"]; hasTopicMeta {
+		var meta map[string]TopicMeta
+		if json.Unmarshal([]byte(tmv), &meta) == nil {
+			cleaned := normalizeTopicMeta(meta)
+			st.TopicMeta = cleaned
+			if !topicMetaEqual(meta, cleaned) {
+				if b, err := json.Marshal(cleaned); err == nil {
+					_, _ = db.Exec(`INSERT INTO kv(k,v) VALUES('topic_meta',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(b))
+				}
+			}
+		}
+	}
 	trv, hasTopicReadCursors := kv["topic_read_cursors"]
 	if hasTopicReadCursors {
 		var cursors map[string]string
@@ -1978,6 +1990,8 @@ func saveStateWithChatDelete(db *sql.DB, st *State, deletedTimers []string, cach
 	putKV("pinned_topics", js(pinnedTopics))
 	closedTopics := normalizeClosedTopics(st.ClosedTopics)
 	putKV("closed_topics", js(closedTopics))
+	topicMeta := normalizeTopicMeta(st.TopicMeta)
+	putKV("topic_meta", js(topicMeta))
 	pendingIDs := st.PendingIDs
 	if pendingIDs == nil {
 		pendingIDs = []string{}

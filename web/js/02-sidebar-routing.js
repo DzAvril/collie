@@ -2314,7 +2314,7 @@
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "", collieHashToday = false, collieHashDate = "";
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -2333,7 +2333,12 @@
     else if (h === "#/collie" || h.startsWith("#/collie?")) {
       next = "collie";
       if (h.startsWith("#/collie?")) {
-        try { collieHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+        try {
+          const sp = new URLSearchParams(h.slice(9));
+          collieHashTopic = String(sp.get("topic") || "").trim();
+          collieHashToday = String(sp.get("view") || "").trim() === "today";
+          collieHashDate = String(sp.get("date") || "").trim();
+        } catch {}
       }
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
@@ -2379,6 +2384,10 @@
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "collie" && collieHashToday && !cachePreAuth && typeof enterTodayView === "function") {
+        enterTodayView(collieHashDate, { skipHash: true });
+      } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ skipHash: true });
       } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
         if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
         else openTopicByTitle(collieHashTopic, { skipHash: true });
@@ -2561,6 +2570,8 @@
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
         }
+      } else if (collieHashToday && !cachePreAuth && typeof enterTodayView === "function") {
+        enterTodayView(collieHashDate, { skipHash: true, immediate: true });
       } else if (collieHashTopic) {
         if (cachePreAuth) {
           pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };

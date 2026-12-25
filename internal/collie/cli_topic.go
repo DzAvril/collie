@@ -16,8 +16,9 @@ import (
 )
 
 const topicUsage = `usage: collie topic ls [--live] [--limit N] [--json]
-       collie topic close <topic> [--json]
+       collie topic close <topic> [--summary "..."] [--json]
        collie topic reopen <topic> [--json]
+       collie topic update <topic> --summary "..." [--json]
        collie topic mv <from> <to> [--force] [--dry-run] [--json]
        collie topic set <to> [--entry ID]... [--worker NAME]... [--timer ID]... [--force] [--dry-run] [--json]
 
@@ -27,7 +28,9 @@ Commands:
                    pinned topics, and open memory/tasks/*.md).
   close <topic>    Archive a finished topic (auto-reopens on new messages, active workers,
                    or waiting timers; refuses topics with live workers/timers; never edits tasks/).
+                   Optionally pass --summary "..." to record a 1-line closing summary.
   reopen <topic>   Remove a topic from closed_topics so it returns to active views.
+  update <topic>   Update optional topic metadata such as --summary "..." (pass "" to clear).
   mv <from> <to>   Rename or merge topics across history, workers, timers, pins, and closed state
                    (requires --force to overwrite existing topics).
   set <to> ...     Assign untagged entries, workers, or timers into a topic (requires --force
@@ -56,6 +59,8 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	limit := defaultTopicLimit
 	liveOnly := false
 	force := false
+	summaryVal := ""
+	summarySet := false
 	positionalCount := 0
 	switch cmd {
 	case "ls":
@@ -65,6 +70,22 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		boolFlags["live"] = true
 	case "close", "reopen":
 		positionalCount = 1
+		if cmd == "close" {
+			fs.Func("summary", "optional 1-line progress summary for Today view", func(v string) error {
+				summaryVal = v
+				summarySet = true
+				return nil
+			})
+			valueFlags["summary"] = true
+		}
+	case "update":
+		positionalCount = 1
+		fs.Func("summary", "1-line progress summary for Today view (pass \"\" to clear)", func(v string) error {
+			summaryVal = v
+			summarySet = true
+			return nil
+		})
+		valueFlags["summary"] = true
 	case "mv", "set":
 		positionalCount = 2
 		fs.BoolVar(&req.DryRun, "dry-run", false, "preview changes")
@@ -82,7 +103,7 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 			}
 		}
 	default:
-		return fmt.Errorf("unknown topic command %q (supported: ls, close, reopen, mv, set)", cmd)
+		return fmt.Errorf("unknown topic command %q (supported: ls, close, reopen, update, mv, set)", cmd)
 	}
 	args = args[1:]
 	var literal []string
@@ -132,12 +153,41 @@ func runTopicCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		}
 		return printTopicList(out, result.Topics)
 	}
+	if cmd == "update" {
+		if !summarySet {
+			return errors.New("specify --summary \"...\" (or --summary \"\" to clear)")
+		}
+		raw, err := call(http.MethodPost, topicUpdatePath, topicUpdateRequest{
+			Topic:   positional[0],
+			Summary: &summaryVal,
+		})
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return writeCLIJSONLine(out, raw)
+		}
+		var result topicUpdateResult
+		if err := json.Unmarshal(raw, &result); err != nil {
+			return fmt.Errorf("decode topic update response: %w", err)
+		}
+		if result.Summary == "" {
+			_, err = fmt.Fprintf(out, "Cleared summary for topic %q\n", result.Topic)
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Updated summary for topic %q: %s\n", result.Topic, result.Summary)
+		return err
+	}
 	if cmd == "close" || cmd == "reopen" {
 		wantClosed := cmd == "close"
-		raw, err := call(http.MethodPost, topicClosePath, topicCloseRequest{
+		closeReq := topicCloseRequest{
 			Topic:  positional[0],
 			Closed: &wantClosed,
-		})
+		}
+		if wantClosed && summarySet {
+			closeReq.Summary = summaryVal
+		}
+		raw, err := call(http.MethodPost, topicClosePath, closeReq)
 		if err != nil {
 			return err
 		}

@@ -684,6 +684,7 @@
   const [tsbEl, tcTrackRawEl, tcThumbEl, tcMainBtn, tcMainSep, tcHeadActsEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
     "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
+  var tcTodayBtn = $("#tc-today-btn");
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename"), tcCtxSep = $("#tc-ctx-sep"), tcCtxCloseBtn = $("#tc-ctx-close");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
@@ -1250,6 +1251,14 @@
       nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
       _setTcLabel(tcMainBtn, mainLbl);
     }
+    const todaySelected = !!opts?.todaySelected;
+    if (tcTodayBtn && tcTodayBtn.parentNode === tcTrackEl) {
+      const todayLbl = tx("today.tab");
+      nbSetCls(tcTodayBtn, "is-selected", todaySelected);
+      nbSetAttr(tcTodayBtn, "aria-pressed", todaySelected ? "true" : "false");
+      nbSetProp(tcTodayBtn, "title", todayLbl);
+      _setTcLabel(tcTodayBtn, todayLbl);
+    }
     const prevSepHidden = tcMainSep ? !!tcMainSep.hidden : false;
     if (tcMainSep) tcMainSep.hidden = items.length === 0;
     const sepChanged = tcMainSep ? (!!tcMainSep.hidden !== prevSepHidden) : false;
@@ -1262,7 +1271,7 @@
       }
     }
     const used = new Set(), entered = [];
-    let nextSel = mainSelected ? tcMainBtn : null, renamingBtn = null;
+    let nextSel = todaySelected ? tcTodayBtn : (mainSelected ? tcMainBtn : null), renamingBtn = null;
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
       if (!btn) {
@@ -1438,15 +1447,20 @@
         isSelected: true,
       });
     }
+    const todayActive = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const hasTodayAnchor = !!(tcTodayBtn && tcTrackEl && tcTodayBtn.parentNode === tcTrackEl);
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
-    const showCrumb = active || topPins.length > 0 || editing;
+    const showCrumb = active || todayActive || topPins.length > 0 || editing || hasTodayAnchor;
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${renValid ? 1 : 0}` : "";
     const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${itemsSig}`
-      : `0|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${itemsSig}`;
-    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) return;
+      : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${itemsSig}`;
+    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
+      if (typeof syncTodayMobBar === "function") syncTodayMobBar();
+      return;
+    }
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
     syncSideActive();
@@ -1457,17 +1471,17 @@
     const wasHidden = !!tsbEl?.hidden;
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
-      for (const [c, v] of [["is-active", active], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
-      nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : "topic.pinnedStripAria"));
+      for (const [c, v] of [["is-active", active || todayActive], ["is-today-active", todayActive], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
+      nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : (todayActive ? "today.tab" : "topic.pinnedStripAria")));
       if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
       else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
     }
-    if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
+    if (tsbMobBackBtn) tsbMobBackBtn.hidden = !(active || todayActive);
     const skipGlide = _justExitedStageRename;
     _justExitedStageRename = false;
     if (editing) {
       if (tcTrackRawEl) {
-        syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb, skipGlide: true });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide: true, todaySelected: todayActive });
         const targetBtn = _findStageRenameBtn(tsbRenameState);
         const mountedInSlot = _mountStageRenameFormInSlot(targetBtn);
         if (mountedInSlot) {
@@ -1522,18 +1536,19 @@
       if (hideAnims.length) {
         _stopTcThumbGlide();
         _stopTcItemAnims();
-        const gen = _tcHideGen, snapItems = segItems, snapMain = !active;
+        const gen = _tcHideGen, snapItems = segItems, snapMain = !active && !todayActive, snapToday = todayActive;
         const finishHide = () => {
           if (_tcHideGen !== gen) return;
           if (_tcHideTimer) { clearTimeout(_tcHideTimer); _tcHideTimer = 0; }
-          if (tsbEl?.hidden) syncTopbarPinnedDom(snapItems, snapMain, { wasVisible: false, skipGlide: true });
+          if (tsbEl?.hidden) syncTopbarPinnedDom(snapItems, snapMain, { wasVisible: false, skipGlide: true, todaySelected: snapToday });
         };
         _tcHideTimer = setTimeout(finishHide, 220);
         Promise.allSettled(hideAnims.map(_nbAnimDone)).then(finishHide);
       } else {
-        syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb, skipGlide });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, todaySelected: todayActive });
       }
     }
+    if (typeof syncTodayMobBar === "function") syncTodayMobBar();
     if (!active) {
       if (!editing) clearStageTransient();
       else closeTsbMoreMenu();
@@ -2696,14 +2711,33 @@
   let _tcCtxRightDown = false, _tcCtxPending = null;
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
-  tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbMobBackBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView();
+      return;
+    }
+    exitTopicFilter();
+  });
   tsbEl?.addEventListener("click", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
     if (_tcNoClick && performance.now() < _tcNoClick) { stopEv(e); return; }
     const mainHit = e.target?.closest?.(".tc-main-item");
     if (mainHit) {
       stopEv(e); closeTcCtxMenu();
+      if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView();
+        return;
+      }
       if (activeThreadRoot) exitTopicFilter();
+      return;
+    }
+    const todayHit = e.target?.closest?.(".tc-today-item");
+    if (todayHit) {
+      stopEv(e); closeTcCtxMenu();
+      if (typeof enterTodayView === "function" && !(typeof todayViewActive !== "undefined" && todayViewActive)) {
+        enterTodayView();
+      }
       return;
     }
     const pinBtn = e.target?.closest?.(".tc-pin-item");
@@ -2758,7 +2792,7 @@
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
     if (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches) return;
-    if (e.target?.closest?.(".tc-main-item")) return;
+    if (e.target?.closest?.(".tc-main-item, .tc-today-item")) return;
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (!pinBtn) return;
     const target = _buildTcCtxTarget(pinBtn);

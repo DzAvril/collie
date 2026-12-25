@@ -2450,6 +2450,7 @@
     updateSuperJump({ dist: 0 });
     const set = scroller.scrollTop;
     if (!ScrollController.scheduleSuperRAF(() => {
+      if (typeof todayViewActive !== "undefined" && todayViewActive) return;
       const sh = scroller.scrollHeight;
       const dist = sh - scroller.scrollTop - scroller.clientHeight;
       let finalDist = dist;
@@ -2475,6 +2476,7 @@
   }
 
   function reconcileSuperScroll(scroller, box, ctx) {
+    if (typeof todayViewActive !== "undefined" && todayViewActive) return;
     if (ctx.shouldApplyUnreadAnchor) {
       applySuperUnreadAnchorScroll(scroller, box, ctx.allEntries, ctx.forceBottom);
       return;
@@ -2750,6 +2752,7 @@
         sup.tasks_sig || "",
       ].join("|");
       scheduleNotebookRefresh(nbSig);
+      if (typeof scheduleTodayRefresh === "function") scheduleTodayRefresh(nbSig);
     }
 
     const sgCtx = { entries: allEntries, knownEntries, activeTopicTh, onbActiveNow };

@@ -1719,6 +1719,85 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
     if (p === "/api/state") return json(state());
     if (p === "/api/super") return json(sup());
     if (p === "/api/super/notebook") return json(demoNotebook());
+    if (p === "/api/super/today") {
+      const nowD = new Date();
+      const pad2 = (n) => String(n).padStart(2, "0");
+      const fmtYMD = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      const todayYMD = fmtYMD(nowD);
+      const reqDate = String(q.get("date") || "").trim() || todayYMD;
+      const dt = /^\d{4}-\d{2}-\d{2}$/.test(reqDate)
+        ? new Date(Number(reqDate.slice(0, 4)), Number(reqDate.slice(5, 7)) - 1, Number(reqDate.slice(8, 10)))
+        : new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate());
+      const prevD = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() - 1);
+      const nextD = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + 1);
+      const isToday = reqDate === todayYMD;
+      const en = isEn();
+      if (isToday) {
+        const nb = demoNotebook();
+        const doneArts = (nb.artifacts || []).slice(0, 2).map((a) => ({
+          kind: a.kind || "file", path: a.path || "", url: a.url || "",
+          name: a.name || a.title || "", title: a.title || a.name || "", ext: a.ext || "", at: a.at || nowD.toISOString(),
+        }));
+        const remTimers = (nb.timers || []).slice(0, 2).map((tm) => {
+          const td = new Date(tm.next_run || Date.now() + 3600000);
+          return {
+            id: tm.id, time: `${pad2(td.getHours())}:${pad2(td.getMinutes())}`,
+            next_run: td.toISOString(), title: tm.text || tm.topic || "", spec: tm.spec || "", topic: tm.topic || "",
+          };
+        });
+        return json({
+          date: todayYMD,
+          is_today: true,
+          prev_date: fmtYMD(prevD),
+          recent: [
+            {
+              topic: en ? "Orders pagination" : "订单分页修复",
+              title: en ? "Orders pagination" : "订单分页修复",
+              root_id: eOrderAsk?.id || "e1",
+              latest_id: eOrderAsk?.id || "e1",
+              latest_at: new Date(Date.now() - 8 * 60000).toISOString(),
+              time: `${pad2(nowD.getHours())}:${pad2(Math.max(0, nowD.getMinutes() - 8))}`,
+              summary: en ? "Composite cursor tie-break passed 200 race runs; awaiting PR approval." : "复合游标排序已通过 200 轮竞态压测，等待确认开 PR。",
+              summary_source: "explicit",
+              status: "attn",
+              unread: true,
+            },
+          ],
+          done: [
+            {
+              topic: en ? "v1.4 release notes" : "v1.4 发布复盘",
+              title: en ? "v1.4 release notes" : "v1.4 发布复盘",
+              root_id: eExtReviewAsk?.id || "e2",
+              latest_id: eExtReviewAsk?.id || "e2",
+              latest_at: new Date(Date.now() - 55 * 60000).toISOString(),
+              time: `${pad2(Math.max(0, nowD.getHours() - 1))}:15`,
+              summary: en ? "Benchmark report and rollout checklist compiled and archived." : "压测对比报告与灰度检查单已整理落盘。",
+              summary_source: "explicit",
+              status: "done",
+              closed: true,
+              done_reason: "closed",
+              artifacts: doneArts,
+            },
+          ],
+          remaining_timers: remTimers,
+          stats: {
+            recent_count: 1, done_count: 1, artifact_count: doneArts.length,
+            remaining_timer_count: remTimers.length, open_pending_count: 1, active_worker_count: 1, wrapped_up: false,
+          },
+        });
+      }
+      const nextStr = fmtYMD(nextD);
+      return json({
+        date: reqDate,
+        is_today: false,
+        prev_date: fmtYMD(prevD),
+        next_date: nextStr <= todayYMD ? nextStr : "",
+        recent: [],
+        done: [],
+        remaining_timers: [],
+        stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+      });
+    }
     if (p === "/api/super/settings") {
       if (method === "POST" || method === "PATCH") {
         if (body.settings) settings.settings = { ...settings.settings, ...body.settings };

@@ -1023,6 +1023,7 @@ func cloneStateForFlushFiltered(st *State, cache *flushCache, workerStops map[st
 		Pinned:           slices.Clone(st.Pinned),
 		PinnedTopics:     slices.Clone(st.PinnedTopics),
 		ClosedTopics:     cloneStringMap(st.ClosedTopics),
+		TopicMeta:        cloneTopicMeta(st.TopicMeta),
 		PendingIDs:       slices.Clone(st.PendingIDs),
 		LastReadEntryID:  st.LastReadEntryID,
 		TopicReadFloor:   st.TopicReadFloor,
@@ -1150,6 +1151,7 @@ func cloneStateForFlush(st *State) *State {
 		Pinned:           slices.Clone(st.Pinned),
 		PinnedTopics:     slices.Clone(st.PinnedTopics),
 		ClosedTopics:     cloneStringMap(st.ClosedTopics),
+		TopicMeta:        cloneTopicMeta(st.TopicMeta),
 		PendingIDs:       slices.Clone(st.PendingIDs),
 		LastReadEntryID:  st.LastReadEntryID,
 		TopicReadFloor:   st.TopicReadFloor,
@@ -1280,6 +1282,7 @@ func stateSilentlyChangedSinceSnapshot(snap, cur *State, saved *flushCache) bool
 		len(cur.Pinned) != len(snap.Pinned) ||
 		!slices.Equal(cur.PinnedTopics, snap.PinnedTopics) ||
 		!maps.Equal(cur.ClosedTopics, snap.ClosedTopics) ||
+		!topicMetaEqual(cur.TopicMeta, snap.TopicMeta) ||
 		len(cur.PendingIDs) != len(snap.PendingIDs) ||
 		len(cur.Dismissed) != len(snap.Dismissed) {
 		return true
@@ -2045,6 +2048,10 @@ func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker 
 }
 
 func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+	return sp.postReplyWithRemindAndSummary(thread, text, reID, worker, opts, check, files, src, copyOpen, noCopyOpen, topic, "", supersedes, remindSpec, suggest, scan, scope)
+}
+
+func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, summary string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2251,6 +2258,27 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	}
 	if backbindID == "" && strings.TrimSpace(reID) == "" && effectiveTopic != "" && re != nil {
 		backbindID = sp.replyTurnOriginLocked(thread, effectiveTopic)
+	}
+	if sumClean := cleanTopicSummary(summary); sumClean != "" {
+		metaKey := cleanTopicMetaKey(effectiveTopic)
+		if metaKey == "" {
+			if backbindID != "" {
+				metaKey = cleanTopicMetaKey(backbindID)
+			} else if e.ID != "" {
+				metaKey = cleanTopicMetaKey(e.ID)
+			}
+		}
+		if metaKey != "" {
+			if sp.st.TopicMeta == nil {
+				sp.st.TopicMeta = map[string]TopicMeta{}
+			}
+			cur := sp.st.TopicMeta[metaKey]
+			cur.Summary = sumClean
+			cur.UpdatedAt = now.UTC()
+			sp.st.TopicMeta[metaKey] = cur
+			sp.st.TopicMeta = normalizeTopicMeta(sp.st.TopicMeta)
+			sp.changedLocked()
+		}
 	}
 	backfilledWorkerTopic := false
 	if peerRef == "" && normalizeThreadID(thread) == mainThread && (effectiveTopic != "" || backbindID != "") {

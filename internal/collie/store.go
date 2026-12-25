@@ -1099,23 +1099,24 @@ type State struct {
 	offWindowAcks map[string]bool       // pending SilentAck changes on entries outside the working set
 	flushDelta    *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
 
-	ChatRevision     int                `json:"chat_revision,omitempty"`
-	Seq              int                `json:"seq"`
-	Triggers         []*Trigger         `json:"triggers"`
-	Threads          map[string]*Thread `json:"threads"`
-	Workers          map[string]*Worker `json:"workers"`
-	Entries          []*Entry           `json:"entries"`
-	Dismissed        map[string]bool    `json:"dismissed,omitempty"`
-	Pinned           []string           `json:"pinned,omitempty"`
-	PinnedTopics     []string           `json:"pinned_topics,omitempty"`
-	ClosedTopics     map[string]string  `json:"closed_topics,omitempty"`
-	PendingIDs       []string           `json:"pending_ids,omitempty"`
-	LastReadEntryID  string             `json:"last_read_entry_id,omitempty"`
-	TopicReadFloor   string             `json:"topic_read_floor,omitempty"`
-	TopicReadCursors map[string]string  `json:"topic_read_cursors,omitempty"`
-	Timers           []*Timer           `json:"timers"`
-	BuiltinTimers    map[string]*Timer  `json:"builtin_timers,omitempty"`
-	Settings         Settings           `json:"settings"`
+	ChatRevision     int                  `json:"chat_revision,omitempty"`
+	Seq              int                  `json:"seq"`
+	Triggers         []*Trigger           `json:"triggers"`
+	Threads          map[string]*Thread   `json:"threads"`
+	Workers          map[string]*Worker   `json:"workers"`
+	Entries          []*Entry             `json:"entries"`
+	Dismissed        map[string]bool      `json:"dismissed,omitempty"`
+	Pinned           []string             `json:"pinned,omitempty"`
+	PinnedTopics     []string             `json:"pinned_topics,omitempty"`
+	ClosedTopics     map[string]string    `json:"closed_topics,omitempty"`
+	TopicMeta        map[string]TopicMeta `json:"topic_meta,omitempty"`
+	PendingIDs       []string             `json:"pending_ids,omitempty"`
+	LastReadEntryID  string               `json:"last_read_entry_id,omitempty"`
+	TopicReadFloor   string               `json:"topic_read_floor,omitempty"`
+	TopicReadCursors map[string]string    `json:"topic_read_cursors,omitempty"`
+	Timers           []*Timer             `json:"timers"`
+	BuiltinTimers    map[string]*Timer    `json:"builtin_timers,omitempty"`
+	Settings         Settings             `json:"settings"`
 }
 
 const (
@@ -1220,6 +1221,8 @@ const (
 	maxPinned             = 200
 	maxPinnedTopics       = 50
 	maxClosedTopics       = 500
+	maxTopicMeta          = 500
+	topicSummaryMaxRunes  = 140
 	maxTopicReadCursors   = 200
 	topicReadCursorMaxAge = 7 * 24 * time.Hour
 	maxTrackedPending     = 200
@@ -1493,6 +1496,148 @@ func normalizeClosedTopics(raw map[string]string) map[string]string {
 	return out
 }
 
+// TopicMeta stores optional lightweight per-topic metadata persisted in
+// kv.topic_meta: a one-line progress summary for Today view and timestamps.
+type TopicMeta struct {
+	Summary   string    `json:"summary,omitempty"`
+	UpdatedAt time.Time `json:"updated_at,omitempty"`
+	ClosedAt  time.Time `json:"closed_at,omitempty"`
+}
+
+func (m TopicMeta) isEmpty() bool {
+	return strings.TrimSpace(m.Summary) == "" && m.ClosedAt.IsZero()
+}
+
+func (m TopicMeta) sortTime() time.Time {
+	if !m.UpdatedAt.IsZero() && (m.ClosedAt.IsZero() || m.UpdatedAt.After(m.ClosedAt)) {
+		return m.UpdatedAt
+	}
+	return m.ClosedAt
+}
+
+// cleanTopicSummary normalizes an optional one-line progress summary:
+// strips control characters and newlines, collapses whitespace, and caps runes.
+func cleanTopicSummary(s string) string {
+	if s == "" {
+		return ""
+	}
+	s = strings.ToValidUTF8(s, "\ufffd")
+	s = strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	if len(s) <= topicSummaryMaxRunes || utf8.RuneCountInString(s) <= topicSummaryMaxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == topicSummaryMaxRunes {
+			return strings.TrimSpace(s[:i])
+		}
+		n++
+	}
+	return s
+}
+
+func cleanTopicMetaKey(raw string) string {
+	return cleanClosedTopicKey(raw)
+}
+
+func normalizeTopicMeta(raw map[string]TopicMeta) map[string]TopicMeta {
+	if len(raw) == 0 {
+		return map[string]TopicMeta{}
+	}
+	out := make(map[string]TopicMeta, min(len(raw), maxTopicMeta))
+	for k, v := range raw {
+		ck := cleanTopicMetaKey(k)
+		if ck == "" {
+			continue
+		}
+		norm := TopicMeta{
+			Summary:   cleanTopicSummary(v.Summary),
+			UpdatedAt: v.UpdatedAt.UTC(),
+			ClosedAt:  v.ClosedAt.UTC(),
+		}
+		if v.UpdatedAt.IsZero() {
+			norm.UpdatedAt = time.Time{}
+		}
+		if v.ClosedAt.IsZero() {
+			norm.ClosedAt = time.Time{}
+		}
+		if norm.isEmpty() {
+			continue
+		}
+		if prev, exists := out[ck]; exists {
+			if norm.Summary == "" {
+				norm.Summary = prev.Summary
+				norm.UpdatedAt = prev.UpdatedAt
+			} else if prev.Summary != "" && prev.UpdatedAt.After(norm.UpdatedAt) {
+				norm.Summary = prev.Summary
+				norm.UpdatedAt = prev.UpdatedAt
+			}
+			if norm.ClosedAt.IsZero() || prev.ClosedAt.After(norm.ClosedAt) {
+				norm.ClosedAt = prev.ClosedAt
+			}
+		}
+		out[ck] = norm
+	}
+	if len(out) > maxTopicMeta {
+		keys := make([]string, 0, len(out))
+		for k := range out {
+			keys = append(keys, k)
+		}
+		slices.SortFunc(keys, func(a, b string) int {
+			ta, tb := out[a].sortTime(), out[b].sortTime()
+			if !ta.Equal(tb) {
+				if ta.After(tb) {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a, b)
+		})
+		trimmed := make(map[string]TopicMeta, maxTopicMeta)
+		for _, k := range keys[:maxTopicMeta] {
+			trimmed[k] = out[k]
+		}
+		out = trimmed
+	}
+	return out
+}
+
+func cloneTopicMeta(src map[string]TopicMeta) map[string]TopicMeta {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]TopicMeta, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func topicMetaEqual(a, b map[string]TopicMeta) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || va.Summary != vb.Summary || !va.UpdatedAt.Equal(vb.UpdatedAt) || !va.ClosedAt.Equal(vb.ClosedAt) {
+			return false
+		}
+	}
+	return true
+}
+
 func (st *State) trim() {
 	const keepTriggers, keepEntries = 600, 600
 	if n := len(st.Triggers); n > keepTriggers {
@@ -1518,6 +1663,9 @@ func (st *State) trim() {
 	}
 	if len(st.ClosedTopics) > 0 {
 		st.ClosedTopics = normalizeClosedTopics(st.ClosedTopics)
+	}
+	if len(st.TopicMeta) > 0 {
+		st.TopicMeta = normalizeTopicMeta(st.TopicMeta)
 	}
 	if len(st.TopicReadCursors) > 0 {
 		st.TopicReadCursors = pruneTopicReadCursorsMap(st.TopicReadCursors, st.ClosedTopics, st.TopicReadFloor, 0)

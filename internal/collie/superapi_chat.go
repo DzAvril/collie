@@ -466,6 +466,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Re                    string   `json:"re"`
 		Worker                string   `json:"worker"`
 		Topic                 string   `json:"topic"`
+		Summary               string   `json:"summary"`
 		Options               []string `json:"options"`
 		Files                 []string `json:"files"`
 		Supersedes            []string `json:"supersedes"`
@@ -521,11 +522,12 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scan := s.sup.scanRouterTurnGrounding(r.Context())
-	e, explicitSuperseded, timerID, warn, err := s.sup.postReplyWithRemind(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
+	summary := cleanTopicSummary(body.Summary)
+	e, explicitSuperseded, timerID, warn, err := s.sup.postReplyWithRemindAndSummary(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,
-	}, body.CopyOpen, body.NoCopyOpen, topic, supersedes, remindSpec, body.Suggest, scan, scope)
+	}, body.CopyOpen, body.NoCopyOpen, topic, summary, supersedes, remindSpec, body.Suggest, scan, scope)
 	if err != nil {
 		log.Printf("super reply: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -539,6 +541,9 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.Topic != "" {
 		res["topic"] = e.Topic
+	}
+	if summary != "" {
+		res["summary"] = summary
 	}
 	if timerID != "" {
 		res["timer_id"] = timerID

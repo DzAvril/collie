@@ -1274,6 +1274,9 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
+    if (!isPick && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true });
+    }
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
     const excerptText = re?.excerpt ? cleanSelectionQuoteText(re.text || "") : "";

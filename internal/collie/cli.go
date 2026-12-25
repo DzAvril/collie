@@ -474,6 +474,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	re := fs.String("re", "", "the event (t123) this answers, shown to the human as a quote")
 	worker := fs.String("worker", "", "optional worker name this reply reports on when --re is omitted")
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this thread")
+	summary := fs.String("summary", "", "optional 1-line progress summary recorded on topic metadata for Today view")
 	var opts flagList
 	fs.Var(&opts, "opt", "quick-reply choice button for the human (repeatable)")
 	var files flagList
@@ -495,7 +496,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
-			"thread": true, "re": true, "worker": true, "topic": true, "opt": true, "file": true, "supersedes": true, "suggest": true, "remind": true,
+			"thread": true, "re": true, "worker": true, "topic": true, "summary": true, "opt": true, "file": true, "supersedes": true, "suggest": true, "remind": true,
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
 		},
@@ -535,6 +536,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if tp != "" {
 		body["topic"] = tp
+	}
+	if sum := cleanTopicSummary(*summary); sum != "" {
+		body["summary"] = sum
 	}
 	if len(opts) > 0 {
 		body["options"] = []string(opts)

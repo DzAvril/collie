@@ -12,7 +12,7 @@
 
     const rememberUserPosition = () => {
       collieResizeAnchorTimer = 0;
-      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return;
+      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0 || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (ScrollController.readingPosition && !collieScrolling) return;
       ScrollController.rememberReadingPosition(sc);
     };
@@ -28,7 +28,7 @@
       el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap") || el.classList.contains("is-tf-pending")
     ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
-      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;
+      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0 || (typeof todayViewActive !== "undefined" && todayViewActive)) return false;
       if (isLayoutGliding() || isKbFlipActive() || _inRenderSuper || _collieStreamAnchorDepth > 0) return false;
       if (collieInitialAnchor || activeJump || collieLayoutLock || ScrollController.smoothScrolling || sc._foldRevealDriving) return false;
       if (!viewportChanged && isTopicStageAnimating(box)) return false;
@@ -110,7 +110,7 @@
     };
     reanchorCollieOnViewportChange = reconcileCollieGeometry;
     syncCollieResizeBaseline = () => {
-      if (!sc || sc.clientHeight <= 0 || view !== "collie") return;
+      if (!sc || sc.clientHeight <= 0 || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (collieResizeRestoreRAF) {
         cancelAnimationFrame(collieResizeRestoreRAF);
         collieResizeRestoreRAF = 0;
