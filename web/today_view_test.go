@@ -73,6 +73,9 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`id="td-cnt-timers"`,
 			`id="td-more-timers"`,
 			`id="td-empty"`,
+			`id="td-quiet"`,
+			`id="td-quiet-btn"`,
+			`id="td-quiet-list"`,
 			`id="td-paw-foot"`,
 		} {
 			if !strings.Contains(src, want) {
@@ -102,6 +105,12 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.showLess": "收起"`,
 		`"today.cadenceOnce": "单次"`,
 		`"today.cadenceRepeat": "例行"`,
+		`"today.quietToggle": "另有 {n} 项静默巡检无事发生"`,
+		`"today.quietToggle": "{n} more with nothing to report"`,
+		`"today.err.rate_limit": "请求过于频繁，稍后会自动重试"`,
+		`"today.err.rate_limit": "Rate limited — retrying shortly"`,
+		`"today.quietReason.check_cmd": "检查脚本无新增输出"`,
+		`"today.quietReason.check_cmd": "check_cmd clean (no output)"`,
 	} {
 		if !strings.Contains(i18nSrc, want) {
 			t.Fatalf("web/i18n.js missing %q", want)
@@ -126,6 +135,10 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-sched-ribbon {",
 			".td-sched-bar {",
 			".td-more-btn {",
+			".td-quiet {",
+			".td-quiet-btn {",
+			".td-quiet-list {",
+			".td-summary.is-err {",
 			".td-paw-foot {",
 			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
 			"-webkit-line-clamp: 2;",
@@ -142,8 +155,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		todayBlockIdx := strings.Index(src, "/* ─── Today view")
 		if todayBlockIdx >= 0 {
 			todayCSS := src[todayBlockIdx:]
-			if endIdx := strings.Index(todayCSS, ".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item { border-color: CanvasText; }\n}"); endIdx > 0 {
-				todayCSS = todayCSS[:endIdx+len(".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item { border-color: CanvasText; }\n}")]
+			if endIdx := strings.Index(todayCSS, ".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item, .td-quiet-list { border-color: CanvasText; }\n}"); endIdx > 0 {
+				todayCSS = todayCSS[:endIdx+len(".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item, .td-quiet-list { border-color: CanvasText; }\n}")]
 			}
 			for _, forbidden := range []string{"--font-serif", "Songti", "Georgia", "#fafaf7", "#171614", "#121214", "#e6e3dc"} {
 				if strings.Contains(todayCSS, forbidden) {
@@ -245,6 +258,7 @@ function makeEl(id = "", tag = "DIV") {
         if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
         if (part === ".td-row[data-td-open]" && this.classList.contains("td-row") && this.dataset.tdOpen) return true;
         if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
+        if (part === "[data-td-toggle-quiet]" && this.dataset.tdToggleQuiet) return true;
         if (part === "[data-td-quote]" && this.dataset.tdQuote) return true;
         if (part === "[data-td-file]" && this.dataset.tdFile) return true;
         if (part === "[data-td-go-date]" && this.dataset.tdGoDate) return true;
@@ -367,8 +381,16 @@ const tdMoreTimers = getEl("td-more-timers", "BUTTON");
 tdMoreTimers.setAttribute("data-td-toggle-sec", "timers");
 tdMoreTimers.hidden = true;
 const tdEmpty = getEl("td-empty", "DIV");
+const tdQuiet = getEl("td-quiet", "DIV");
+tdQuiet.hidden = true;
+const tdQuietBtn = getEl("td-quiet-btn", "BUTTON");
+tdQuietBtn.setAttribute("data-td-toggle-quiet", "1");
+tdQuietBtn.setAttribute("aria-expanded", "false");
+const tdQuietList = getEl("td-quiet-list", "UL");
+tdQuietList.hidden = true;
+tdQuiet.append(tdQuietBtn, tdQuietList);
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdEmpty, tdPawFoot);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdEmpty, tdQuiet, tdPawFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -504,6 +526,23 @@ const busyPayload = {
   })),
   stats: { recent_count: 6, done_count: 6, artifact_count: 6, remaining_timer_count: 5, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
 };
+const quietDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 6));
+const quietPayload = {
+  date: quietDateStr,
+  is_today: false,
+  prev_date: fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 7)),
+  next_date: fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 5)),
+  recent: [
+    { topic: "Rate Sync", title: "Rate Sync", root_id: "eq1", latest_id: "eq1", latest_at: nowD.toISOString(), time: "14:20", summary: "请求过于频繁，稍后会自动重试", summary_source: "error", error_kind: "rate_limit", status: "attn" },
+  ],
+  done: [],
+  remaining_timers: [],
+  quiet: [
+    { id: "tm-q1", kind: "custom", title: "Dependency drift check", time: "13:00", fired_at: nowD.toISOString(), status: "silent", reason_kind: "check_cmd", reason: "检查脚本无新增输出" },
+    { id: "builtin:stale_follow", kind: "stale_follow", title: "滞留事项轻提醒", time: "09:30", fired_at: nowD.toISOString(), status: "skipped", reason_kind: "no_signals", reason: "未检测到需汇报事项" },
+  ],
+  stats: { recent_count: 1, done_count: 0, artifact_count: 0, remaining_timer_count: 0, quiet_count: 2, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+};
 const ydayPayload = {
   date: ydayStr,
   is_today: false,
@@ -512,7 +551,8 @@ const ydayPayload = {
   recent: [],
   done: [],
   remaining_timers: [],
-  stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+  quiet: [],
+  stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, quiet_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
 };
 
 const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 3));
@@ -522,6 +562,7 @@ let failNextTodayDate = "";
 let serverTzAheadMode = false;
 const lsMap = new Map();
 const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
+const winListeners = new Map();
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
   requestAnimationFrame: (fn) => { fn(0); return 1; }, cancelAnimationFrame() {},
@@ -550,7 +591,9 @@ const sandbox = {
   performance: { now: () => Date.now() },
   Event: class { constructor(t) { this.type = t; } },
   CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
-  addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+  addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener() {},
+  dispatchEvent(ev) { for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev); return true; },
   fetch: async (url) => {
     const u = String(url);
     apiCalls.push(u);
@@ -564,7 +607,7 @@ const sandbox = {
       } else {
         data = u.includes("date=" + ydayStr)
           ? ydayPayload
-          : (u.includes("date=" + busyDateStr) ? busyPayload : todayPayload);
+          : (u.includes("date=" + busyDateStr) ? busyPayload : (u.includes("date=" + quietDateStr) ? quietPayload : todayPayload));
       }
       return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
     }
@@ -1043,6 +1086,59 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
 
   notesPaneEl.classList.remove = origRemove;
   notesPaneEl.classList.toggle = origToggle;
+
+  // 16. Quiet fold (N===0 hidden/zero-placeholder vs N>0 single-line collapsed -> expand) + bilingual error_kind localization
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  // todayPayload has no quiet items -> #td-quiet must stay hidden & empty with zero placeholder
+  assert.equal(tdQuiet.hidden, true, "N===0 must hide #td-quiet completely");
+  assert.equal(tdQuietBtn.innerHTML, "", "N===0 must leave #td-quiet-btn empty");
+  assert.equal(tdQuietList.hidden, true, "N===0 must keep #td-quiet-list hidden");
+  copiedText = "";
+  await T.copyTodayBrief();
+  assert.ok(!copiedText.includes("静默巡检"), "Copy Brief omits quiet note when N===0");
+
+  // Load quietPayload (2 quiet runs + 1 error_kind=rate_limit item) in zh mode
+  await T.loadTodayView(quietDateStr);
+  assert.equal(tdQuiet.hidden, false, "N>0 shows single-line #td-quiet toggle");
+  assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false", "quiet fold defaults to collapsed");
+  assert.ok(tdQuietBtn.innerHTML.includes("另有 2 项静默巡检无事发生"), "zh quiet toggle copy matches spec");
+  assert.equal(tdQuietList.hidden, true, "collapsed quiet list is hidden");
+  assert.equal(tdQuietList.innerHTML, "", "collapsed quiet list renders zero items");
+  assert.ok(tdListRecent.innerHTML.includes("td-summary is-err") && tdListRecent.innerHTML.includes("请求过于频繁，稍后会自动重试"), "zh localized friendly error renders with is-err class");
+
+  // Click to expand in-place -> 2 rows with time + name + localized reason
+  tdQuietBtn.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "true", "clicking quiet toggle sets aria-expanded=true");
+  assert.equal(tdQuietList.hidden, false, "expanded quiet list is visible");
+  assert.equal(countMatches(tdQuietList.innerHTML, "td-quiet-item"), 2, "expanded quiet list renders 2 items");
+  assert.ok(tdQuietList.innerHTML.includes("13:00") && tdQuietList.innerHTML.includes("Dependency drift check") && tdQuietList.innerHTML.includes("检查脚本无新增输出"), "custom check_cmd quiet row renders time, name, reason");
+  assert.ok(tdQuietList.innerHTML.includes("09:30") && tdQuietList.innerHTML.includes("滞留事项轻提醒") && tdQuietList.innerHTML.includes("未检测到需汇报事项"), "builtin quiet row renders localized name and reason");
+
+  // Copy Brief includes light quiet footer note & friendly error
+  copiedText = "";
+  await T.copyTodayBrief();
+  assert.ok(copiedText.includes("请求过于频繁，稍后会自动重试"), "Copy Brief uses localized friendly error");
+  assert.ok(copiedText.includes("另有 2 项静默巡检无事发生"), "Copy Brief includes subtle quiet footer note");
+
+  // Switch to English -> friendly error, quiet toggle, builtin title, and reasons all localize
+  sandbox.CollieI18n.setLang("en");
+  sandbox.dispatchEvent({ type: "collie:lang" });
+  assert.ok(tdQuietBtn.innerHTML.includes("2 more with nothing to report"), "en quiet toggle copy matches spec");
+  assert.ok(tdQuietList.innerHTML.includes("Stale item nudge") && tdQuietList.innerHTML.includes("check_cmd clean (no output)") && tdQuietList.innerHTML.includes("No signals to report"), "en quiet rows localize builtin title and reasons");
+  assert.ok(tdListRecent.innerHTML.includes("Rate limited — retrying shortly"), "en friendly error localizes error_kind");
+  copiedText = "";
+  await T.copyTodayBrief();
+  assert.ok(copiedText.includes("Rate limited — retrying shortly") && copiedText.includes("2 more with nothing to report"), "en Copy Brief localizes error and quiet note");
+
+  // Switching date resets quiet expansion to collapsed
+  sandbox.CollieI18n.setLang("zh");
+  await T.loadTodayView(ydayStr);
+  assert.equal(tdQuiet.hidden, true);
+  await T.loadTodayView(quietDateStr);
+  assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false", "switching dates resets quiet fold to collapsed");
+  assert.equal(tdQuietList.hidden, true);
+  T.exitTodayView({ immediate: true });
 })().catch((err) => {
   console.error(err);
   process.exit(1);

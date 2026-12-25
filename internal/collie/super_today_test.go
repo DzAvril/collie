@@ -739,6 +739,23 @@ func TestStateBroadcasterDetectsTimerChanges(t *testing.T) {
 	sp.st.Timers[0].Text = "Updated check"
 	rev3 := srv.computeSuperUrgentDigestLocked(now)
 	stateRev3 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+
+	// Recording a new silent run on a timer or built-in timer must also invalidate the hash.
+	end := now
+	sp.st.Timers[0].Runs = prependTimerRun(sp.st.Timers[0].Runs, TimerRun{
+		FiredAt: now, EndedAt: &end, Status: timerRunStatusSilent, Summary: "check_cmd 静默通过（退出码 0，无输出）",
+	})
+	rev4 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev4 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+	if sp.st.BuiltinTimers == nil {
+		sp.st.BuiltinTimers = map[string]*Timer{}
+	}
+	sp.st.BuiltinTimers[routineStaleFollow] = &Timer{
+		ID: builtinTimerID(routineStaleFollow), Builtin: true, Kind: routineStaleFollow,
+		Runs: []TimerRun{{FiredAt: now, EndedAt: &end, Status: timerRunStatusSkipped}},
+	}
+	rev5 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev5 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
 	sp.mu.Unlock()
 
 	if rev1.timersHash == rev2.timersHash || stateRev1.timersHash == stateRev2.timersHash {
@@ -746,5 +763,273 @@ func TestStateBroadcasterDetectsTimerChanges(t *testing.T) {
 	}
 	if rev2.timersHash == rev3.timersHash || stateRev2.timersHash == stateRev3.timersHash {
 		t.Fatalf("changing enabled timer Text must invalidate broadcaster/state timer hash")
+	}
+	if rev3.timersHash == rev4.timersHash || stateRev3.timersHash == stateRev4.timersHash {
+		t.Fatalf("appending silent TimerRun must invalidate broadcaster/state timer hash")
+	}
+	if rev4.timersHash == rev5.timersHash || stateRev4.timersHash == stateRev5.timersHash {
+		t.Fatalf("appending built-in timer skipped run must invalidate broadcaster/state timer hash")
+	}
+}
+
+func TestTodayGistPleasantriesMarkdownAndFallbackGuard(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "zh_haode", in: "好的，缓存命中率已提升到 94%。", want: "缓存命中率已提升到 94%。"},
+		{name: "zh_shoudao", in: "收到，复合游标排序已通过 200 轮竞态压测。", want: "复合游标排序已通过 200 轮竞态压测。"},
+		{name: "zh_youtiaoxinde", in: "有条新的：PR #42 已通过全部 CI 检查。", want: "PR #42 已通过全部 CI 检查。"},
+		{name: "zh_gangchale", in: "刚查了一下，昨天 3 个遗留告警都已自愈。", want: "昨天 3 个遗留告警都已自愈。"},
+		{name: "zh_wolaibangni", in: "我来帮你把数据库连接池泄漏修复好了。", want: "把数据库连接池泄漏修复好了。"},
+		{name: "zh_chained", in: "好的，刚查了一下，延迟已回落到 24ms。", want: "延迟已回落到 24ms。"},
+		{name: "zh_multiline_lead", in: "收到！\n\n已补齐单测并提交 PR。", want: "已补齐单测并提交 PR。"},
+		{name: "zh_label_newline", in: "有条新的：\n发布检查单已更新。", want: "发布检查单已更新。"},
+		{name: "en_heads_up", in: "Heads up: staging deploy passed 12/12 checks.", want: "Staging deploy passed 12/12 checks."},
+		{name: "en_heads_up_bang", in: "Heads up! API latency spiked to 800ms. Investigating now.", want: "API latency spiked to 800ms."},
+		{name: "en_sure", in: "Sure, I updated the cache config.", want: "I updated the cache config."},
+		{name: "en_got_it", in: "Got it, composite index cut p99 to 24ms.", want: "Composite index cut p99 to 24ms."},
+		{name: "en_preserve_token_case", in: "Sure, p99 latency dropped to 24ms.", want: "p99 latency dropped to 24ms."},
+		{name: "en_clause", in: "I've gone ahead and merged PR #42 after CI passed.", want: "Merged PR #42 after CI passed."},
+		{name: "md_residual_shells", in: "好的，详见 [Design Doc][ref1] 与 <https://docs.example.com/v2> 的 _fast_ 路径和 snake_case_var。", want: "详见 Design Doc 与 https://docs.example.com/v2 的 fast 路径和 snake_case_var。"},
+		// Safe fallback guard: never wipe valid short replies into empty or tiny fragments.
+		{name: "guard_zh_short", in: "好的，看", want: "好的，看"},
+		{name: "guard_zh_action_short", in: "我来帮你看看", want: "我来帮你看看"},
+		{name: "guard_zh_receipt", in: "好的，马上看。", want: "好的，马上看。"},
+		{name: "guard_en_short", in: "Sure, ok.", want: "Sure, ok."},
+		{name: "guard_zh_only_lead", in: "收到！", want: "收到！"},
+		{name: "guard_en_only_lead", in: "Got it.", want: "Got it."},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := todayGist(tc.in, todayFallbackMaxRunes); got != tc.want {
+				t.Fatalf("todayGist(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTodayFriendlyErrorMappingAndProseProtection(t *testing.T) {
+	t.Parallel()
+
+	errCases := []struct {
+		name     string
+		raw      string
+		wantKind string
+	}{
+		{name: "rate_limit_429", raw: `API Error: 429 {"error":{"type":"rate_limit_error","message":"Rate limit reached"}}`, wantKind: "rate_limit"},
+		{name: "quota_over_429", raw: `API Error: 429 {"error":{"type":"insufficient_quota","message":"You exceeded your current quota"}}`, wantKind: "quota"},
+		{name: "budget_exhausted", raw: "Error: workspace budget exhausted for this billing cycle", wantKind: "quota"},
+		{name: "auth_401", raw: "HTTP 401 Unauthorized: invalid_api_key provided", wantKind: "auth"},
+		{name: "auth_403", raw: "status=403 Forbidden: permission_denied", wantKind: "auth"},
+		{name: "timeout_deadline", raw: "rpc error: code = DeadlineExceeded desc = context deadline exceeded", wantKind: "timeout"},
+		{name: "timeout_504", raw: "upstream 504 Gateway Timeout after 30s", wantKind: "timeout"},
+		{name: "network_refused", raw: `Post "https://api.example.com/v1": dial tcp 10.0.0.1:443: connect: connection refused`, wantKind: "network"},
+		{name: "network_dns", raw: "Error: lookup api.example.com: no such host", wantKind: "network"},
+		{name: "context_length", raw: `{"error":{"code":"context_length_exceeded","message":"maximum context length exceeded"}}`, wantKind: "context_length"},
+		{name: "overloaded_529", raw: `API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, wantKind: "overloaded"},
+		{name: "server_502", raw: "HTTP error 502 Bad Gateway from upstream proxy", wantKind: "server_error"},
+		{name: "region", raw: "FAILED_PRECONDITION: User location is not supported for the API use.", wantKind: "region"},
+		{name: "model_invalid", raw: "API Error: 404 model not found", wantKind: "model_invalid"},
+		{name: "raw_panic_stack", raw: "panic: runtime error: invalid memory address\ngoroutine 1 [running]:\nmain.run()", wantKind: "unknown"},
+		{name: "raw_json_unknown", raw: `{"error":{"code":999,"message":"unexpected internal glitch"}}`, wantKind: "unknown"},
+	}
+	for _, tc := range errCases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			kind, summary := todayFriendlyError(tc.raw)
+			if kind != tc.wantKind {
+				t.Fatalf("todayFriendlyError(%q) kind = %q, want %q", tc.raw, kind, tc.wantKind)
+			}
+			if summary == "" || strings.Contains(summary, "{") || strings.Contains(summary, "goroutine") {
+				t.Fatalf("todayFriendlyError(%q) returned noisy/empty summary: %q", tc.raw, summary)
+			}
+		})
+	}
+
+	// Strict detector must NOT false-positive on normal engineering prose discussing errors.
+	for _, prose := range []string{
+		"Fixed the 429 rate limit bug in auth middleware and added unit tests.",
+		"Reproduced timeout on CI and replaced wall-clock sleep with channel barrier.",
+		"已修复 401 鉴权超时问题，回归全绿。",
+		"Added retry backoff for 503 service unavailable responses.",
+	} {
+		if ek, sum := todayFriendlyErrorStrict(prose); ek != "" || sum != "" {
+			t.Fatalf("todayFriendlyErrorStrict falsely flagged normal prose %q as (%q, %q)", prose, ek, sum)
+		}
+	}
+
+	// End-to-end /api/super/today integration: blocked worker error, error event, and recovered topic.
+	sp, _, call := newPendingTestEnv(t)
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 26, 14, 0, 0, 0, loc)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return fixedNow }
+	sp.st.Seq = 20
+	sp.st.Entries = append(sp.st.Entries,
+		// Topic 1: live errored worker with raw 429 JSON in LastError.
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Rate Sync", Text: "Run batch sync", At: fixedNow.Add(-20 * time.Minute)},
+		// Topic 2: error event with raw deadline exceeded.
+		&Entry{ID: "e2", Role: "user", Thread: mainThread, Topic: "Export Job", Text: "Export CSV", At: fixedNow.Add(-30 * time.Minute)},
+		&Entry{ID: "e3", Role: "event", Tone: "error", Thread: mainThread, Topic: "Export Job", Re: &Quote{Entry: "e2"}, Text: "rpc error: code = DeadlineExceeded desc = context deadline exceeded", At: fixedNow.Add(-25 * time.Minute)},
+		// Topic 3: earlier error event superseded by healthy Collie reply with opening pleasantry.
+		&Entry{ID: "e4", Role: "user", Thread: mainThread, Topic: "Cache Warmup", Text: "Warm cache", At: fixedNow.Add(-45 * time.Minute)},
+		&Entry{ID: "e5", Role: "event", Tone: "error", Thread: mainThread, Topic: "Cache Warmup", Re: &Quote{Entry: "e4"}, Text: "API Error: 503 Service Unavailable", At: fixedNow.Add(-40 * time.Minute)},
+		&Entry{ID: "e6", Role: "collie", Thread: mainThread, Topic: "Cache Warmup", Re: &Quote{Entry: "e4"}, Text: "好的，刚查了一下，缓存预热已恢复并达到 96% 命中率。", At: fixedNow.Add(-10 * time.Minute)},
+	)
+	sp.st.Workers["wk-rate"] = &Worker{
+		Name: "wk-rate", Kind: "claude", Status: "error", Topic: "Rate Sync", OriginEntry: "e1",
+		LastError: `API Error: 429 {"error":{"type":"rate_limit_error","message":"Too many requests"}}`,
+		CreatedAt: fixedNow.Add(-18 * time.Minute), ReportAt: fixedNow.Add(-15 * time.Minute),
+	}
+	sp.mu.Unlock()
+
+	rec := call(http.MethodGet, "/api/super/today", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/today = %d: %s", rec.Code, rec.Body.String())
+	}
+	var tv todayView
+	if err := json.Unmarshal(rec.Body.Bytes(), &tv); err != nil {
+		t.Fatalf("unmarshal todayView: %v", err)
+	}
+	byTopic := map[string]todayTopicItem{}
+	for _, it := range tv.Recent {
+		byTopic[it.Topic] = it
+	}
+	if rs := byTopic["Rate Sync"]; rs.ErrorKind != "rate_limit" || rs.Status != "attn" || strings.Contains(rs.Summary, "{") {
+		t.Fatalf("Rate Sync should map worker 429 JSON to friendly rate_limit: %+v", rs)
+	}
+	if ej := byTopic["Export Job"]; ej.ErrorKind != "timeout" || ej.Status != "attn" || strings.Contains(ej.Summary, "rpc error") {
+		t.Fatalf("Export Job should map deadline exceeded event to friendly timeout: %+v", ej)
+	}
+	if cw := byTopic["Cache Warmup"]; cw.ErrorKind != "" || cw.Summary != "缓存预热已恢复并达到 96% 命中率。" {
+		t.Fatalf("Cache Warmup should recover cleanly with pleasantry stripped: %+v", cw)
+	}
+}
+
+func TestSuperTodayQuietBucketAggregationAndDateBoundaries(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 26, 15, 0, 0, 0, loc)
+	ydayLate := time.Date(2026, 12, 25, 23, 55, 0, 0, loc)
+	today08 := time.Date(2026, 12, 26, 8, 30, 0, 0, loc)
+	today09 := time.Date(2026, 12, 26, 9, 0, 0, 0, loc)
+	today11 := time.Date(2026, 12, 26, 11, 15, 0, 0, loc)
+	today13 := time.Date(2026, 12, 26, 13, 40, 0, 0, loc)
+	endOf := func(ts time.Time) *time.Time { x := ts.Add(2 * time.Second); return &x }
+
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return fixedNow }
+	sp.st.Seq = 10
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Ship v0.5.2", Text: "Tag release", At: today09},
+		&Entry{ID: "e2", Role: "collie", Thread: mainThread, Topic: "Ship v0.5.2", Re: &Quote{Entry: "e1"}, Text: "Tagged and verified.", At: today09.Add(10 * time.Minute)},
+	)
+	sp.st.ClosedTopics = map[string]string{"ship v0.5.2": "e2"}
+	sp.st.TopicMeta = map[string]TopicMeta{
+		"ship v0.5.2": {Summary: "Tagged v0.5.2 release", UpdatedAt: today09.Add(15 * time.Minute).UTC(), ClosedAt: today09.Add(15 * time.Minute).UTC()},
+	}
+	sp.st.Timers = []*Timer{
+		{
+			ID: "tm-check", Spec: "every 2h", Text: "好的，检查 **依赖漂移** 状态", Enabled: true,
+			NextRun: fixedNow.Add(24 * time.Hour), // tomorrow so remaining_timers stays 0
+			Runs: []TimerRun{
+				{FiredAt: today13, EndedAt: endOf(today13), Status: timerRunStatusSilent, Summary: "check_cmd 静默通过（退出码 0，无输出）"},
+				{FiredAt: today11, EndedAt: endOf(today11), Status: timerRunStatusReplied, EntryID: "e2", Summary: "Reported drift"},
+				{FiredAt: ydayLate, EndedAt: endOf(ydayLate), Status: timerRunStatusSilent, Summary: "check_cmd 静默通过（退出码 0，无输出）"},
+			},
+		},
+		{
+			ID: "tm-silent-noop", Spec: "daily 11:15", Text: "Service health probe", Enabled: false,
+			Runs: []TimerRun{
+				{FiredAt: today11, EndedAt: endOf(today11), Status: timerRunStatusSilent},
+				// Custom skipped (canceled worker) must NOT enter quiet bucket.
+				{FiredAt: today11.Add(-5 * time.Minute), EndedAt: endOf(today11), Status: timerRunStatusSkipped, Summary: "queued message canceled"},
+			},
+		},
+		{
+			// Card-linked reminder timer -> must NOT enter quiet bucket.
+			ID: "tm-card", Spec: "in 1h", Text: "Remind card", For: "e2", Enabled: false,
+			Runs: []TimerRun{{FiredAt: today11, EndedAt: endOf(today11), Status: timerRunStatusSilent, Summary: "linked card closed"}},
+		},
+		{
+			// Non-main-thread timer -> must NOT enter quiet bucket.
+			ID: "tm-peer", Spec: "every 1h", Text: "Peer probe", Thread: "peer:alice", Enabled: true,
+			Runs: []TimerRun{{FiredAt: today11, EndedAt: endOf(today11), Status: timerRunStatusSilent}},
+		},
+	}
+	sp.st.BuiltinTimers = map[string]*Timer{
+		routineStaleFollow: {
+			ID: builtinTimerID(routineStaleFollow), Builtin: true, Kind: routineStaleFollow,
+			Runs: []TimerRun{{FiredAt: today09, EndedAt: endOf(today09), Status: timerRunStatusSkipped}},
+		},
+		routineDream: {
+			ID: builtinTimerID(routineDream), Builtin: true, Kind: routineDream,
+			Runs: []TimerRun{{FiredAt: today08, EndedAt: endOf(today08), Status: timerRunStatusSkipped}},
+		},
+		// Legacy migrated builtin timer (empty Runs, LastDate + LastOutcome == "skipped").
+		routineMorningBrief: {
+			ID: builtinTimerID(routineMorningBrief), Builtin: true, Kind: routineMorningBrief,
+			LastDate: "2026-12-26", LastOutcome: "skipped", LastRun: &today09,
+		},
+	}
+	sp.mu.Unlock()
+
+	// 1. Today (2026-12-26): 5 quiet items sorted newest-first, zero noise/non-main/replied/yesterday leakage.
+	rec := call(http.MethodGet, "/api/super/today", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/today = %d: %s", rec.Code, rec.Body.String())
+	}
+	var tv todayView
+	if err := json.Unmarshal(rec.Body.Bytes(), &tv); err != nil {
+		t.Fatalf("unmarshal todayView: %v", err)
+	}
+	if len(tv.Quiet) != 5 || tv.Stats.QuietCount != 5 {
+		t.Fatalf("today quiet count = %d (stats=%d), want 5: %+v", len(tv.Quiet), tv.Stats.QuietCount, tv.Quiet)
+	}
+	if tv.Quiet[0].ID != "tm-check" || tv.Quiet[0].Time != "13:40" || tv.Quiet[0].ReasonKind != "check_cmd" || tv.Quiet[0].Title != "检查 依赖漂移 状态" {
+		t.Fatalf("first quiet item mismatch: %+v", tv.Quiet[0])
+	}
+	if tv.Quiet[1].ID != "tm-silent-noop" || tv.Quiet[1].Time != "11:15" || tv.Quiet[1].ReasonKind != "silent_run" {
+		t.Fatalf("second quiet item mismatch: %+v", tv.Quiet[1])
+	}
+	// Builtin items at 09:00 and 08:30.
+	if tv.Quiet[4].Kind != routineDream || tv.Quiet[4].ReasonKind != "dream_skipped" || tv.Quiet[4].Time != "08:30" {
+		t.Fatalf("oldest quiet item should be dream_skipped at 08:30: %+v", tv.Quiet[4])
+	}
+	// Quiet runs must NOT prevent wrapped_up=true when day is otherwise wrapped up.
+	if !tv.Stats.WrappedUp {
+		t.Fatalf("quiet runs must not block wrapped_up=true: %+v", tv.Stats)
+	}
+
+	// 2. Yesterday (2026-12-25): ONLY the 23:55 silent run from Dec 25 appears.
+	recY := call(http.MethodGet, "/api/super/today?date=2026-12-25", nil)
+	if recY.Code != http.StatusOK {
+		t.Fatalf("GET yesterday = %d: %s", recY.Code, recY.Body.String())
+	}
+	var tvY todayView
+	if err := json.Unmarshal(recY.Body.Bytes(), &tvY); err != nil {
+		t.Fatalf("unmarshal yesterday: %v", err)
+	}
+	if len(tvY.Quiet) != 1 || tvY.Stats.QuietCount != 1 || tvY.Quiet[0].ID != "tm-check" || tvY.Quiet[0].Time != "23:55" {
+		t.Fatalf("yesterday quiet date boundary mismatch: %+v", tvY.Quiet)
+	}
+
+	// 3. Earlier day (2026-12-20): empty non-nil quiet slice.
+	recE := call(http.MethodGet, "/api/super/today?date=2026-12-20", nil)
+	var tvE todayView
+	if err := json.Unmarshal(recE.Body.Bytes(), &tvE); err != nil {
+		t.Fatalf("unmarshal empty day: %v", err)
+	}
+	if tvE.Quiet == nil || len(tvE.Quiet) != 0 || tvE.Stats.QuietCount != 0 {
+		t.Fatalf("empty day quiet must be empty non-nil slice: %+v", tvE.Quiet)
 	}
 }

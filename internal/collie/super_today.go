@@ -34,7 +34,8 @@ type todayTopicItem struct {
 	LatestAt      time.Time           `json:"latest_at"`
 	Time          string              `json:"time"`
 	Summary       string              `json:"summary"`
-	SummarySource string              `json:"summary_source,omitempty"` // "explicit" | "fallback"
+	SummarySource string              `json:"summary_source,omitempty"` // "explicit" | "fallback" | "error"
+	ErrorKind     string              `json:"error_kind,omitempty"`     // structured error kind localized by web UI
 	Status        string              `json:"status,omitempty"`         // "attn" | "running" | "unread" | "active" | "done"
 	Unread        bool                `json:"unread,omitempty"`
 	Closed        bool                `json:"closed,omitempty"`
@@ -52,11 +53,24 @@ type todayTimerItem struct {
 	RootID  string    `json:"root_id,omitempty"`
 }
 
+type todayQuietItem struct {
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind,omitempty"` // "custom" | builtin routine kind
+	Title      string    `json:"title"`
+	Time       string    `json:"time"`
+	FiredAt    time.Time `json:"fired_at"`
+	Status     string    `json:"status"`                // "silent" | "skipped"
+	ReasonKind string    `json:"reason_kind,omitempty"` // "check_cmd" | "no_signals" | "silent_run" | "dream_skipped"
+	Reason     string    `json:"reason,omitempty"`
+	Topic      string    `json:"topic,omitempty"`
+}
+
 type todayStats struct {
 	RecentCount         int  `json:"recent_count"`
 	DoneCount           int  `json:"done_count"`
 	ArtifactCount       int  `json:"artifact_count"`
 	RemainingTimerCount int  `json:"remaining_timer_count"`
+	QuietCount          int  `json:"quiet_count"`
 	OpenPendingCount    int  `json:"open_pending_count"`
 	ActiveWorkerCount   int  `json:"active_worker_count"`
 	WrappedUp           bool `json:"wrapped_up"`
@@ -70,6 +84,7 @@ type todayView struct {
 	Recent          []todayTopicItem `json:"recent"`
 	Done            []todayTopicItem `json:"done"`
 	RemainingTimers []todayTimerItem `json:"remaining_timers"`
+	Quiet           []todayQuietItem `json:"quiet"`
 	Stats           todayStats       `json:"stats"`
 }
 
@@ -79,19 +94,43 @@ const (
 )
 
 var (
-	todayDetailsBlockRe = regexp.MustCompile(`(?is)<details\b[^>]*>.*?</details>`)
-	todaySVGBlockRe     = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
-	todayHTMLBreakRe    = regexp.MustCompile(`(?i)</?(?:br|p|div|li|tr|td|th|h[1-6])(?:\s[^<>]*)?/?>`)
-	todayHTMLTagRe      = regexp.MustCompile(`</?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?/?>`)
-	todayRichBadgeRe    = regexp.MustCompile(`\[!(?:ok|warn|danger|info):([^\]]+)\]`)
-	todayHighlightRe    = regexp.MustCompile(`==([^=\n]+)==`)
-	todayHeadingRe      = regexp.MustCompile(`^\s*#{1,6}\s+`)
-	todayQuoteRe        = regexp.MustCompile(`^\s*>\s*`)
-	todayListPrefixRe   = regexp.MustCompile(`^\s*(?:[-*+•]\s*(?:\[[ xX~/!]\]\s*)?|\d+[.)]\s+)`)
-	todayCalloutRe      = regexp.MustCompile(`(?i)^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$`)
-	todayHRuleRe        = regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$`)
-	todayTableSepRe     = regexp.MustCompile(`^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$`)
-	todayEmphStripper   = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
+	todayDetailsBlockRe   = regexp.MustCompile(`(?is)<details\b[^>]*>.*?</details>`)
+	todaySVGBlockRe       = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
+	todayHTMLBreakRe      = regexp.MustCompile(`(?i)</?(?:br|p|div|li|tr|td|th|h[1-6])(?:\s[^<>]*)?/?>`)
+	todayHTMLTagRe        = regexp.MustCompile(`</?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?/?>`)
+	todayAutoLinkRe       = regexp.MustCompile(`<(https?://[^\s<>]+)>`)
+	todayRefLinkRe        = regexp.MustCompile(`!?\[([^\[\]\n]+)\]\[[^\[\]\n]*\]`)
+	todayRichBadgeRe      = regexp.MustCompile(`\[!(?:ok|warn|danger|info):([^\]]+)\]`)
+	todayHighlightRe      = regexp.MustCompile(`==([^=\n]+)==`)
+	todayHeadingRe        = regexp.MustCompile(`^\s*#{1,6}\s+`)
+	todayQuoteRe          = regexp.MustCompile(`^\s*>\s*`)
+	todayListPrefixRe     = regexp.MustCompile(`^\s*(?:[-*+•]\s*(?:\[[ xX~/!]\]\s*)?|\d+[.)]\s+)`)
+	todayCalloutRe        = regexp.MustCompile(`(?i)^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$`)
+	todayHRuleRe          = regexp.MustCompile(`^\s*(?:[-*_]\s*){3,}$`)
+	todayTableSepRe       = regexp.MustCompile(`^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$`)
+	todayEmphStripper     = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
+	todayMarkdownEscapeRe = regexp.MustCompile(`\\([\\*_~\[\]()#>+\-!])`)
+	todayStrayFenceRe     = regexp.MustCompile("(?m)^\\s*(?:`{3,}|~{3,})[^\\n]*$")
+	todayLeadZhDelimRe    = regexp.MustCompile(`^(?:好[的嘞哒啊呀]|已?收到|明白[了]?|知道[了]?|了解[了]?|没问题|可以[的]?|行[的]?|嗯+|哈哈+|哈喽|你好|您好|嗨|早安|早上好|下午好|晚上好|辛苦了|抱歉|不好意思|太好了|感谢|谢谢|有[一]?条新的|有个新消息|有条新消息|有[个条]?新进展|有[个条]?更新|最新进展|进展汇报|简报如下|汇报一下|同步一下|跟进一下|更新一下|提醒一下|通知一下|说明一下|补充一下|顺便[说提]一下|小提醒|温馨提示|注意一下|先说结论|先同步一下|刚[刚]?[查看核对确认排查检查整理]了一下|刚[刚]?[查核]过|查了一下|看了一下|排查了一下|核对了一下|确认了一下|检查了一下|帮你[查看确认排查检查整理]了一下|我刚[刚]?[查看核对确认排查检查]了一下|我[查看排查核对确认]了一下|我来帮你[查看确认排查检查]一下|让我[查看]一下)\s*[，,：:、!！。\.；;~～—–\-]+\s*`)
+	todayLeadZhActionRe   = regexp.MustCompile(`^(?:我来帮你|我来给你|我这就帮你|我这就来帮你|我这就|我马上帮你|我马上|让我来帮你|让我帮你|已经帮你|已帮你|这边已经帮你|这边帮你|这边刚|我刚刚|我刚)\s*`)
+	todayLeadZhPureRe     = regexp.MustCompile(`^(?:好[的嘞哒啊呀]|已?收到|明白[了]?|知道[了]?|了解[了]?|没问题|你好|您好|嗨|早安|早上好|下午好|晚上好|辛苦了|太好了|有[一]?条新的|有个新消息|有条新消息|有[个条]?新进展|有[个条]?更新|最新进展|进展汇报|简报如下|汇报一下|同步一下|跟进一下|更新一下|提醒一下|通知一下|说明一下|补充一下|小提醒|温馨提示|先说结论|先同步一下|刚[刚]?[查看核对确认排查检查整理]了一下|查了一下|看了一下|排查了一下|核对了一下|确认了一下|检查了一下|帮你[查看确认排查检查整理]了一下|我刚[刚]?[查看核对确认排查检查]了一下|我[查看排查核对确认]了一下|我来帮你[查看确认排查检查]一下)\s*[，,：:、!！。\.；;~～—–\-]*$`)
+	todayLeadEnDelimRe    = regexp.MustCompile(`(?i)^(?:sure(?: thing)?|got it|ok(?:ay)?|roger|noted|understood|sounds good|of course|certainly|absolutely|alright|all right|right|great|awesome|nice|thanks|thank you|sorry|apologies|hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening)|no problem|happy to help|glad to help|heads[\s-]*up|quick heads[\s-]*up|fyi|for your information|quick update|status update|update|quick note|note|just a heads[\s-]*up|just a quick update|just an update|just a note|just wanted to let you know|just letting you know|(?:i )?just checked|i checked|checked on this|here(?:'s| is) (?:a quick |the )?update|here(?:'s| is) what i found|good news|bad news|new (?:item|message|update))\s*[:,!.;—–\-]+\s*`)
+	todayLeadEnClauseRe   = regexp.MustCompile(`(?i)^(?:just wanted to let you know(?: that)?|just letting you know(?: that)?|i(?:'ve| have)? gone ahead and|i went ahead and|let me help you|i(?:'ll| will| can) help you)\s+`)
+	todayLeadEnPureRe     = regexp.MustCompile(`(?i)^(?:sure(?: thing)?|got it|ok(?:ay)?|roger|noted|understood|sounds good|hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening)|heads[\s-]*up|quick heads[\s-]*up|fyi|quick update|status update|quick note|just a heads[\s-]*up|just a quick update|just checked|i just checked|here(?:'s| is) (?:a quick |the )?update|here(?:'s| is) what i found|good news|new (?:item|message|update))\s*[:,!.;—–\-]*$`)
+
+	todayErrRawJSONRe     = regexp.MustCompile(`(?i)(?:"error"\s*:\s*[\{"\[]|\{\s*"(?:error|code|status|message|type)"\s*:|"type"\s*:\s*"[a-z_]*error")`)
+	todayErrStackRe       = regexp.MustCompile(`(?m)(?:^panic:\s+|goroutine\s+\d+\s+\[|Traceback \(most recent call last\):|^\s*at\s+[A-Za-z0-9_$.<>]+\s+\([^)]+:\d+:\d+\)|^\s*File "[^"]+", line \d+)`)
+	todayErrStructLeadRe  = regexp.MustCompile(`(?i)(?:^|\n)\s*(?:⚠\s*)?(?:api\s+error\b|error(?:\s+from\b|\s*[:：])|fatal\s*[:：]|rpc\s+error\b|grpc\s+error\b|request\s+failed\b|api\s+request\s+failed\b|stream\s+error\b|upstream\s+stream\s+error\b|unexpected\s+status\s+\d{3}\b|http(?:\s+error)?\s+(?:401|403|408|429|500|502|503|504|529)\b|status(?:\s+code)?[\s:=]+(?:401|403|408|429|500|502|503|504|529)\b|(?:401|403|408|429|500|502|503|504|529)\s+(?:unauthorized|forbidden|request\s+timeout|too\s+many|internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded)\b|post\s+"https?://|get\s+"https?://|exceeded\s+retry\s+limit\b|请求失败|调用失败|执行失败|触发限流|额度已?(?:用完|耗尽)|配额(?:不足|已?用完|已?耗尽)|登录已?(?:过期|失效)|认证失败|鉴权失败|连接超时|连接被拒绝|网络(?:异常|不可用))`)
+	todayErrProseLeadRe   = regexp.MustCompile(`(?i)^(?:fixed|resolved|reproduced|investigated|diagnosed|handled|mitigated|added|updated|patched|tested|verified|checked|implemented|prevented|avoided|document(?:ed)?|explained|discussed|已修复|修复了|已解决|解决了|复现了|排查了|定位到|处理了|新增了|补充了)\b`)
+	todayErrBudgetRe      = regexp.MustCompile(`(?i)(?:\bbudget\s+(?:exhausted|exceeded|reached|limit)\b|\bresource_exhausted\b|预算(?:已?用尽|已?耗尽|不足|超限)|配额(?:已?用尽|已?耗尽|不足)|额度(?:已?用完|已?用尽|已?耗尽|不足))`)
+	todayErrContextLenRe  = regexp.MustCompile(`(?i)(?:context[_\s-]+(?:length|window)[_\s-]+exceeded|maximum\s+context\s+length|exceeds?\s+(?:the\s+)?context\s+window|(?:input|prompt)\s+is\s+too\s+long|too\s+many\s+tokens|token\s+limit\s+exceeded|上下文(?:长度)?(?:超限|超出|过长))`)
+	todayErrOverloadedRe  = regexp.MustCompile(`(?i)(?:\boverloaded(?:_error)?\b|\b529\b|at\s+capacity|server\s+is\s+busy|too\s+busy|(?:模型|服务)(?:暂时)?(?:过载|繁忙))`)
+	todayErrRateLimitRe   = regexp.MustCompile(`(?i)(?:\b429\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\b(?:rpm|tpm)[_\s-]*exceeded\b|too\s+many\s+(?:active\s+)?requests|retry[- ]after|throttl(?:ed|ing)|请求(?:过于频繁|频率过高)|触发限流|限流)`)
+	todayErrAuthRe        = regexp.MustCompile(`(?i)(?:\b401\b|\b403\b|\bunauthori[sz]ed\b|\bunauthenticated\b|\bforbidden\b|\bpermission[_\s-]+denied\b|invalid[_\s-]+api[_\s-]*key|missing[_\s-]+api[_\s-]*key|no\s+api\s+key|authentication\s+(?:failed|required|error|timed?\s*out)|auth[_\s-]+unavailable|token\s+(?:has\s+)?expired|credentials?\s+(?:have\s+|has\s+)?expired|not\s+(?:logged|signed)\s+in|please\s+(?:sign|log)\s+in|login\s+(?:expired|failed|required|timed?\s*out)|未登录|登录(?:已?过期|已?失效|超时)|请重新登录|认证失败|鉴权失败|权限不足|无权限|凭据(?:失效|过期)|api\s*key\s*(?:无效|失效|错误))`)
+	todayErrTimeoutRe     = regexp.MustCompile(`(?i)(?:context\s+deadline\s+exceeded|\bdeadline[_\s]+exceeded\b|i/o\s+timeout|tls\s+handshake\s+timeout|gateway[_\s-]+timeout|\b504\b|\b408\b|\betimedout\b|(?:request|connect(?:ion)?|upstream|read|write|command|rpc)\s+timed?\s*out|\brequest\s+timeout\b|\btimed?\s*out\b|(?:请求|响应|连接|执行|等待)超时)`)
+	todayErrServerRe      = regexp.MustCompile(`(?i)(?:\b(?:500|502|503)\b|internal\s+server\s+error|bad\s+gateway|service[_\s-]+unavailable|upstream\s+stream\s+error|server[_\s-]+error|temporarily\s+unavailable|服务不可用|网关错误|上游服务异常)`)
+	todayErrModelRe       = regexp.MustCompile(`(?i)(?:invalid\s+model|unsupported\s+model|unknown\s+model|model\s+not\s+found|no\s+models?\s+(?:available|configured)|no\s+provider\s+is\s+configured|has\s+no\s+llm\s+config|模型不可用|不支持该模型)`)
+	todayErrGenericTechRe = regexp.MustCompile(`(?i)(?:exit\s+status\s+\d+|\berrno\b|\bexception\b|\btraceback\b|\bpanic:|\bgoroutine\b|\brpc\s+error\b|\bapi\s+error\b|\bfatal\s*:|\berror\s*:\s|\bhttp\s+\d{3}\b|status(?:\s+code)?[\s:=]+\d{3})`)
 )
 
 func (s *Server) superToday(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +182,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			Recent:          []todayTopicItem{},
 			Done:            []todayTopicItem{},
 			RemainingTimers: []todayTimerItem{},
+			Quiet:           []todayQuietItem{},
 		}
 	}
 	st, cached := sp.snapshotMessagesLocked()
@@ -158,14 +198,15 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		}
 	}
 	timers := make([]*Timer, 0, len(sp.st.Timers))
+	allTimers := make([]*Timer, 0, len(sp.st.Timers))
 	for _, tm := range sp.st.Timers {
-		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() || strings.TrimSpace(tm.For) != "" {
+		if tm == nil || strings.TrimSpace(tm.For) != "" {
 			continue
 		}
 		if tmThread := strings.TrimSpace(tm.Thread); tmThread != "" && normalizeThreadID(tmThread) != mainThread {
 			continue
 		}
-		timers = append(timers, &Timer{
+		cp := &Timer{
 			ID:      tm.ID,
 			Spec:    tm.Spec,
 			Text:    tm.Text,
@@ -175,8 +216,35 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			Target:  tm.Target,
 			Topic:   tm.Topic,
 			Owner:   tm.Owner,
-			Enabled: true,
-		})
+			Enabled: tm.Enabled,
+			Runs:    cloneTimerRuns(tm.Runs),
+		}
+		allTimers = append(allTimers, cp)
+		if tm.Enabled && !tm.NextRun.IsZero() {
+			timers = append(timers, cp)
+		}
+	}
+	builtinTimers := make(map[string]*Timer, len(sp.st.BuiltinTimers))
+	for kind, tm := range sp.st.BuiltinTimers {
+		if tm == nil {
+			continue
+		}
+		cp := &Timer{
+			ID:          tm.ID,
+			Builtin:     true,
+			Kind:        firstNonEmpty(tm.Kind, kind),
+			Text:        tm.Text,
+			Spec:        tm.Spec,
+			Enabled:     tm.Enabled,
+			LastDate:    tm.LastDate,
+			LastOutcome: tm.LastOutcome,
+			Runs:        cloneTimerRuns(tm.Runs),
+		}
+		if tm.LastRun != nil {
+			lr := *tm.LastRun
+			cp.LastRun = &lr
+		}
+		builtinTimers[kind] = cp
 	}
 	rdb := sp.readDB()
 	sp.mu.Unlock()
@@ -276,6 +344,8 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 
 	activeWorkersByTopic := map[string]bool{}
 	blockedWorkersByTopic := map[string]bool{}
+	blockedWorkerErrByTopic := map[string]string{}
+	blockedWorkerErrAtByTopic := map[string]time.Time{}
 	activeWorkerCount := 0
 	for _, wk := range workers {
 		if wk == nil || isNotebookInactiveWorker(wk) {
@@ -290,8 +360,18 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		}
 		if tk := normalizeTopicKey(tp); tk != "" {
 			activeWorkersByTopic[tk] = true
-			if wk.Status == "blocked" || wk.Status == "error" {
+			if wk.Status == "blocked" || wk.Status == "error" || wk.Status == "failed" {
 				blockedWorkersByTopic[tk] = true
+				if errText := strings.TrimSpace(wk.LastError); errText != "" {
+					wkAt := wk.ReportAt
+					if wkAt.IsZero() {
+						wkAt = wk.CreatedAt
+					}
+					if prevAt, ok := blockedWorkerErrAtByTopic[tk]; !ok || !wkAt.Before(prevAt) {
+						blockedWorkerErrByTopic[tk] = errText
+						blockedWorkerErrAtByTopic[tk] = wkAt
+					}
+				}
 			}
 		}
 	}
@@ -396,7 +476,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	}
 
 	for _, e := range dayEntries {
-		if e.Role != "user" && e.Role != "collie" && !(e.Role == "event" && (e.Tone == "done" || len(e.Files) > 0)) {
+		if e.Role != "user" && e.Role != "collie" && !(e.Role == "event" && (e.Tone == "done" || e.Tone == "error" || e.Tone == "blocked" || len(e.Files) > 0)) {
 			continue
 		}
 		tp := hr.topic(e)
@@ -574,26 +654,55 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			})
 		}
 
-		// Resolve explicit summary vs high-SNR fallback summary.
+		// Resolve explicit summary vs high-SNR fallback summary (with pleasantry
+		// purification via todayGist and human-friendly error mapping).
 		metaKey := b.topicKey
 		if metaKey == "" {
 			metaKey = cleanTopicMetaKey(b.rootID)
 		}
 		meta, hasMeta := topicMeta[metaKey]
+		hasPending := (b.topicKey != "" && pendingByTopic[b.topicKey]) || (b.rootID != "" && pendingByRoot[b.rootID])
+		hasActiveWorker := b.topicKey != "" && activeWorkersByTopic[b.topicKey]
+		hasBlockedWorker := b.topicKey != "" && blockedWorkersByTopic[b.topicKey]
+		blockedWorkerErr := ""
+		if isToday && hasBlockedWorker && b.topicKey != "" {
+			blockedWorkerErr = blockedWorkerErrByTopic[b.topicKey]
+		}
+
 		summary := ""
 		summarySource := ""
+		errorKind := ""
 		if hasMeta && meta.Summary != "" {
 			// Use explicit summary if it belongs to this day or an earlier/unset timestamp
 			// (avoid leaking a future day's summary onto yesterday's historical view).
 			if meta.UpdatedAt.IsZero() || meta.UpdatedAt.In(loc).Before(dayEnd) {
-				summary = meta.Summary
-				summarySource = "explicit"
+				if ek, friendly := todayFriendlyErrorStrict(meta.Summary); ek != "" {
+					summary = friendly
+					errorKind = ek
+					summarySource = "error"
+				} else {
+					summary = cleanTodayExplicitSummary(meta.Summary)
+					summarySource = "explicit"
+				}
+			}
+		}
+		if summary == "" && blockedWorkerErr != "" {
+			if ek, friendly := todayFriendlyError(blockedWorkerErr); ek != "" {
+				summary = friendly
+				errorKind = ek
+				summarySource = "error"
 			}
 		}
 		if summary == "" {
-			summary = extractTodayFallbackSummary(b.entries)
-			if summary != "" {
-				summarySource = "fallback"
+			ek, fb := extractTodayFallbackSummaryWithError(b.entries)
+			if fb != "" {
+				summary = fb
+				errorKind = ek
+				if ek != "" {
+					summarySource = "error"
+				} else {
+					summarySource = "fallback"
+				}
 			}
 		}
 
@@ -631,10 +740,6 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			}
 		}
 
-		hasPending := (b.topicKey != "" && pendingByTopic[b.topicKey]) || (b.rootID != "" && pendingByRoot[b.rootID])
-		hasActiveWorker := b.topicKey != "" && activeWorkersByTopic[b.topicKey]
-		hasBlockedWorker := b.topicKey != "" && blockedWorkersByTopic[b.topicKey]
-
 		// Unread check aligned with projectTopicsWithBusy (super_topics.go:2825,2896):
 		// requires latest chat entry from collie (non-silent-ack), established read state,
 		// within read cursor max age, and newer than effective read cursor/floor.
@@ -663,6 +768,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			Time:          timeStr,
 			Summary:       summary,
 			SummarySource: summarySource,
+			ErrorKind:     errorKind,
 			Unread:        unread,
 			Closed:        closed,
 			Artifacts:     artifacts,
@@ -670,7 +776,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 
 		// Classify into done vs recent (mutually exclusive — zero duplicate rows).
 		hasArtifacts := len(artifacts) > 0
-		liveBlocking := isToday && (hasPending || hasActiveWorker || hasBlockedWorker)
+		liveBlocking := isToday && (hasPending || hasActiveWorker || hasBlockedWorker || errorKind != "")
 		if closed {
 			item.Status = "done"
 			item.DoneReason = "closed"
@@ -683,7 +789,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			done = append(done, item)
 		} else {
 			switch {
-			case isToday && (hasPending || hasBlockedWorker):
+			case isToday && (hasPending || hasBlockedWorker || errorKind != ""):
 				item.Status = "attn"
 			case isToday && hasActiveWorker:
 				item.Status = "running"
@@ -741,6 +847,8 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		}
 	}
 
+	quiet := collectTodayQuietRuns(allTimers, builtinTimers, dayStart, dayEnd, dateStr, loc)
+
 	openPendingCount := 0
 	if isToday {
 		openPendingCount = len(pendingItems)
@@ -764,11 +872,13 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		Recent:          recent,
 		Done:            done,
 		RemainingTimers: remainingTimers,
+		Quiet:           quiet,
 		Stats: todayStats{
 			RecentCount:         len(recent),
 			DoneCount:           len(done),
 			ArtifactCount:       totalArtifacts,
 			RemainingTimerCount: len(remainingTimers),
+			QuietCount:          len(quiet),
 			OpenPendingCount:    openPendingCount,
 			ActiveWorkerCount:   activeWorkerCount,
 			WrappedUp:           wrappedUp,
@@ -797,24 +907,163 @@ func resolveTodayEntryRoot(e *Entry, lookup func(string) *Entry) string {
 	return cur.ID
 }
 
+// collectTodayQuietRuns aggregates genuine zero-output scheduled patrols from
+// custom timers (silent check_cmd / zero-reply runs) and official built-in
+// timers (silent / skipped routine & dream evaluations) within [dayStart, dayEnd).
+func collectTodayQuietRuns(customTimers []*Timer, builtinTimers map[string]*Timer, dayStart, dayEnd time.Time, dateStr string, loc *time.Location) []todayQuietItem {
+	out := make([]todayQuietItem, 0, 8)
+	runAt := func(r TimerRun) time.Time {
+		if !r.FiredAt.IsZero() {
+			return r.FiredAt
+		}
+		if r.EndedAt != nil && !r.EndedAt.IsZero() {
+			return *r.EndedAt
+		}
+		return time.Time{}
+	}
+
+	for _, tm := range customTimers {
+		if tm == nil || len(tm.Runs) == 0 || strings.TrimSpace(tm.For) != "" {
+			continue
+		}
+		tmTopic := cleanTopic(tm.Topic)
+		title := todayGist(tm.Text, 64)
+		if title == "" {
+			title = tmTopic
+		}
+		if title == "" {
+			title = tm.ID
+		}
+		for _, r := range tm.Runs {
+			// Custom timer "skipped" only occurs when a target worker was stopped/canceled;
+			// only "silent" represents a quiet patrol with nothing to report.
+			if r.Status != timerRunStatusSilent || strings.TrimSpace(r.EntryID) != "" {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(r.Summary), "linked card closed") {
+				continue
+			}
+			at := runAt(r)
+			if at.IsZero() {
+				continue
+			}
+			atLocal := at.In(loc)
+			if atLocal.Before(dayStart) || !atLocal.Before(dayEnd) {
+				continue
+			}
+			reasonKind, reason := classifyTodayQuietReason("custom", r.Status, r.Summary)
+			out = append(out, todayQuietItem{
+				ID:         tm.ID,
+				Kind:       "custom",
+				Title:      title,
+				Time:       atLocal.Format("15:04"),
+				FiredAt:    at,
+				Status:     r.Status,
+				ReasonKind: reasonKind,
+				Reason:     reason,
+				Topic:      tmTopic,
+			})
+		}
+	}
+
+	for i := range builtinTimerRegistry {
+		def := &builtinTimerRegistry[i]
+		tm := builtinTimers[def.Kind]
+		if tm == nil {
+			continue
+		}
+		matchedRuns := 0
+		for _, r := range tm.Runs {
+			if (r.Status != timerRunStatusSilent && r.Status != timerRunStatusSkipped) || strings.TrimSpace(r.EntryID) != "" {
+				continue
+			}
+			at := runAt(r)
+			if at.IsZero() {
+				continue
+			}
+			atLocal := at.In(loc)
+			if atLocal.Before(dayStart) || !atLocal.Before(dayEnd) {
+				continue
+			}
+			matchedRuns++
+			reasonKind, reason := classifyTodayQuietReason(def.Kind, r.Status, r.Summary)
+			out = append(out, todayQuietItem{
+				ID:         builtinTimerID(def.Kind),
+				Kind:       def.Kind,
+				Title:      def.Label,
+				Time:       atLocal.Format("15:04"),
+				FiredAt:    at,
+				Status:     r.Status,
+				ReasonKind: reasonKind,
+				Reason:     reason,
+			})
+		}
+		// Legacy migrated builtin row with LastOutcome=="skipped" and no Runs slice.
+		if len(tm.Runs) == 0 && matchedRuns == 0 && tm.LastDate == dateStr && tm.LastOutcome == "skipped" && tm.LastRun != nil && !tm.LastRun.IsZero() {
+			atLocal := tm.LastRun.In(loc)
+			if !atLocal.Before(dayStart) && atLocal.Before(dayEnd) {
+				reasonKind, reason := classifyTodayQuietReason(def.Kind, timerRunStatusSkipped, "")
+				out = append(out, todayQuietItem{
+					ID:         builtinTimerID(def.Kind),
+					Kind:       def.Kind,
+					Title:      def.Label,
+					Time:       atLocal.Format("15:04"),
+					FiredAt:    *tm.LastRun,
+					Status:     timerRunStatusSkipped,
+					ReasonKind: reasonKind,
+					Reason:     reason,
+				})
+			}
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].FiredAt.Equal(out[j].FiredAt) {
+			return out[i].FiredAt.After(out[j].FiredAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func classifyTodayQuietReason(kind, status, rawSummary string) (reasonKind, reason string) {
+	sum := strings.TrimSpace(rawSummary)
+	low := strings.ToLower(sum)
+	if strings.Contains(low, "check_cmd") {
+		return "check_cmd", "检查脚本无新增输出"
+	}
+	if status == timerRunStatusSkipped {
+		if kind == routineDream {
+			return "dream_skipped", "无需整理"
+		}
+		return "no_signals", "未检测到需汇报事项"
+	}
+	if sum != "" {
+		if clean := todayGist(sum, 60); clean != "" {
+			return "", clean
+		}
+	}
+	return "silent_run", "巡检无异常"
+}
+
 func deriveTodayUntitledTopicTitle(entries []*Entry, lookup func(string) *Entry, rootID string) string {
 	if rootID != "" {
 		if root := lookup(rootID); root != nil {
-			if t := extractFirstSentenceSummary(root.Text, 36); t != "" {
+			if t := todayGist(root.Text, 36); t != "" {
 				return t
 			}
 		}
 	}
 	for _, e := range entries {
 		if e != nil && e.Role == "user" {
-			if t := extractFirstSentenceSummary(e.Text, 36); t != "" {
+			if t := todayGist(e.Text, 36); t != "" {
 				return t
 			}
 		}
 	}
 	for _, e := range entries {
 		if e != nil {
-			if t := extractFirstSentenceSummary(e.Text, 36); t != "" {
+			if t := todayGist(e.Text, 36); t != "" {
 				return t
 			}
 		}
@@ -823,39 +1072,102 @@ func deriveTodayUntitledTopicTitle(entries []*Entry, lookup func(string) *Entry,
 }
 
 // extractTodayFallbackSummary selects the latest non-short-receipt Collie reply
-// from entries and extracts its cleaned first sentence without Markdown noise.
-// Falls back cleanly to the latest Collie reply, user entry, or done event.
+// from entries and extracts its purified first sentence without Markdown noise.
 func extractTodayFallbackSummary(entries []*Entry) string {
+	_, summary := extractTodayFallbackSummaryWithError(entries)
+	return summary
+}
+
+// extractTodayFallbackSummaryWithError selects the latest substantive outcome
+// from entries, applying todayFriendlyError to error/blocked/raw-error entries
+// and todayGist to normal prose while skipping pure short receipts.
+func extractTodayFallbackSummaryWithError(entries []*Entry) (errorKind string, summary string) {
+	// If the newest substantive entry is an error/quota-switch event (with no
+	// newer normal Collie reply after it), surface a human-friendly error.
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e == nil {
+			continue
+		}
+		if e.Role == "collie" {
+			if e.Tone == "quota-switch" || e.Tone == "error" {
+				if ek, friendly := todayFriendlyError(e.Text); ek != "" {
+					return ek, friendly
+				}
+				return "", todayGist(e.Text, todayFallbackMaxRunes)
+			}
+			if ek, friendly := todayFriendlyErrorStrict(e.Text); ek != "" {
+				return ek, friendly
+			}
+			// A normal non-receipt Collie reply supersedes any older error event.
+			rawFirst := extractFirstSentenceSummary(e.Text, todayFallbackMaxRunes)
+			if rawFirst != "" && !isTodayShortReceipt(rawFirst) {
+				break
+			}
+		} else if e.Role == "event" && e.Tone == "error" {
+			if ek, friendly := todayFriendlyError(e.Text); ek != "" {
+				return ek, friendly
+			}
+			if g := todayGist(e.Text, todayFallbackMaxRunes); g != "" {
+				return "", g
+			}
+		} else if e.Role == "event" && e.Tone == "blocked" {
+			// Only map blocked events that carry an actual underlying error;
+			// leave normal waiting-for-approval pings ("wk 等你确认") to Collie's reply.
+			if ek, friendly := todayFriendlyErrorStrict(e.Text); ek != "" {
+				return ek, friendly
+			}
+		}
+	}
+
 	var shortFallback string
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if e == nil || e.Role != "collie" {
 			continue
 		}
-		cand := extractFirstSentenceSummary(e.Text, todayFallbackMaxRunes)
-		if cand == "" {
+		if e.Tone == "quota-switch" || e.Tone == "error" {
+			if ek, friendly := todayFriendlyError(e.Text); ek != "" {
+				return ek, friendly
+			}
+		}
+		if ek, friendly := todayFriendlyErrorStrict(e.Text); ek != "" {
+			return ek, friendly
+		}
+		rawFirst := extractFirstSentenceSummary(e.Text, todayFallbackMaxRunes)
+		if rawFirst == "" {
 			continue
 		}
-		if !isTodayShortReceipt(cand) {
-			return cand
+		if !isTodayShortReceipt(rawFirst) {
+			if g := todayGist(e.Text, todayFallbackMaxRunes); g != "" {
+				return "", g
+			}
+			return "", rawFirst
 		}
 		if shortFallback == "" {
-			shortFallback = cand
+			shortFallback = rawFirst
 		}
 	}
 	if shortFallback != "" {
-		return shortFallback
+		return "", shortFallback
 	}
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if e == nil || (e.Role != "user" && e.Role != "event") {
 			continue
 		}
-		if cand := extractFirstSentenceSummary(e.Text, todayFallbackMaxRunes); cand != "" {
-			return cand
+		if e.Role == "event" && e.Tone == "error" {
+			if ek, friendly := todayFriendlyError(e.Text); ek != "" {
+				return ek, friendly
+			}
+		} else if ek, friendly := todayFriendlyErrorStrict(e.Text); ek != "" {
+			return ek, friendly
+		}
+		if cand := todayGist(e.Text, todayFallbackMaxRunes); cand != "" {
+			return "", cand
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // isTodayShortReceipt reports whether cleaned text is a brief acknowledgment
@@ -1049,9 +1361,242 @@ func stripPairedAsteriskItalics(s string) string {
 	return out.String()
 }
 
+// stripPairedUnderscoreItalics removes paired `_word_` Markdown emphasis while
+// preserving snake_case identifiers (`foo_bar_baz`) and unmatched underscores.
+func stripPairedUnderscoreItalics(s string) string {
+	if !strings.ContainsRune(s, '_') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		if s[i] != '_' {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		prevAlnum := i > 0 && (isASCIIAlnumByte(s[i-1]) || s[i-1] == '_')
+		nextBad := i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '_'
+		if prevAlnum || nextBad {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		closeIdx := -1
+		for j := i + 1; j < len(s); j++ {
+			if s[j] != '_' {
+				continue
+			}
+			if s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '_' {
+				continue
+			}
+			if j+1 < len(s) && (isASCIIAlnumByte(s[j+1]) || s[j+1] == '_') {
+				continue
+			}
+			closeIdx = j
+			break
+		}
+		if closeIdx > i+1 {
+			out.WriteString(s[i+1 : closeIdx])
+			i = closeIdx + 1
+			continue
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
+}
+
+func cleanTodayInlineMarkdown(line string) string {
+	line = todayRichBadgeRe.ReplaceAllString(line, "$1")
+	line = todayHighlightRe.ReplaceAllString(line, "$1")
+	line = stripMarkdownLinksAndImages(line)
+	line = todayRefLinkRe.ReplaceAllString(line, "$1")
+	line = todayAutoLinkRe.ReplaceAllString(line, "$1")
+	line = todayHTMLBreakRe.ReplaceAllString(line, " ")
+	line = todayHTMLTagRe.ReplaceAllString(line, "")
+	line = todayEmphStripper.Replace(line)
+	line = stripPairedAsteriskItalics(line)
+	line = stripPairedUnderscoreItalics(line)
+	line = todayMarkdownEscapeRe.ReplaceAllString(line, "$1")
+	line = strings.Join(strings.Fields(line), " ")
+	line = trimLeadingDecorEmoji(line)
+	if strings.HasPrefix(line, "|") && strings.HasSuffix(line, "|") {
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		parts := make([]string, 0, len(cells))
+		for _, c := range cells {
+			if ct := strings.TrimSpace(c); ct != "" {
+				parts = append(parts, ct)
+			}
+		}
+		line = strings.Join(parts, " · ")
+	}
+	return strings.TrimSpace(line)
+}
+
+func isTodayPureLeadInLine(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return true
+	}
+	return todayLeadZhPureRe.MatchString(s) || todayLeadEnPureRe.MatchString(s)
+}
+
+// todayGistWeight measures substantive characters (CJK=2, Latin/digit=1, punct/space=0)
+// so pleasantry stripping never wipes out a short reply into a meaningless fragment.
+func todayGistWeight(s string) int {
+	w := 0
+	for _, r := range s {
+		switch {
+		case (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0x3400 && r <= 0x4DBF) ||
+			(r >= 0x3040 && r <= 0x30FF) || (r >= 0xAC00 && r <= 0xD7AF):
+			w += 2
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9'):
+			w++
+		case r > 127 && !strings.ContainsRune("，。！？、；：（）【】《》“”‘’—–…·～", r):
+			w++
+		}
+	}
+	return w
+}
+
+var todayLowerCLIWords = map[string]bool{
+	"go": true, "git": true, "npm": true, "npx": true, "sh": true,
+	"bash": true, "curl": true, "ssh": true, "http": true, "https": true,
+}
+
+func capitalizeLeadEnglishWord(s string) string {
+	if len(s) < 2 || s[0] < 'a' || s[0] > 'z' {
+		return s
+	}
+	end := 0
+	for end < len(s) && s[end] != ' ' && s[end] != '\t' {
+		end++
+	}
+	word := s[:end]
+	trimmed := strings.TrimRight(word, ".,;:!?")
+	if len(trimmed) < 2 || todayLowerCLIWords[trimmed] {
+		return s
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] < 'a' || trimmed[i] > 'z' {
+			return s
+		}
+	}
+	return string(s[0]-'a'+'A') + s[1:]
+}
+
+// stripTodayLeadIn strips common Chinese and English opening pleasantries or
+// conversational lead-ins (e.g. "好的，", "收到，", "有条新的：", "刚查了一下，",
+// "我来帮你…", "Heads up:", "Sure,", "Got it,") with a safe fallback guard:
+// if the stripped result is empty, too short, or still a pure receipt, it
+// returns the original sentence untouched.
+func stripTodayLeadIn(raw string) string {
+	orig := strings.TrimSpace(raw)
+	if orig == "" {
+		return ""
+	}
+	cand := orig
+	strippedAny := false
+	strippedEn := false
+	for pass := 0; pass < 3; pass++ {
+		next := cand
+		if loc := todayLeadZhDelimRe.FindStringIndex(next); loc != nil && loc[0] == 0 {
+			next = strings.TrimSpace(next[loc[1]:])
+		} else if loc := todayLeadZhActionRe.FindStringIndex(next); loc != nil && loc[0] == 0 {
+			next = strings.TrimSpace(next[loc[1]:])
+		} else if loc := todayLeadEnDelimRe.FindStringIndex(next); loc != nil && loc[0] == 0 {
+			next = strings.TrimSpace(next[loc[1]:])
+			strippedEn = true
+		} else if loc := todayLeadEnClauseRe.FindStringIndex(next); loc != nil && loc[0] == 0 {
+			next = strings.TrimSpace(next[loc[1]:])
+			strippedEn = true
+		}
+		if next == cand {
+			break
+		}
+		strippedAny = true
+		cand = next
+	}
+	if !strippedAny {
+		return orig
+	}
+	cand = strings.TrimLeft(cand, ",:：，、—–-· ")
+	cand = strings.TrimSpace(cand)
+	if cand == "" || todayGistWeight(cand) < 5 || isTodayShortReceipt(cand) {
+		return orig
+	}
+	if strippedEn {
+		cand = capitalizeLeadEnglishWord(cand)
+	}
+	return cand
+}
+
+// cleanTodayExplicitSummary removes residual Markdown/link shells and opening
+// pleasantries from an explicit TopicMeta summary while preserving concise
+// multi-clause summaries without cutting at semicolons.
+func cleanTodayExplicitSummary(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = todayDetailsBlockRe.ReplaceAllString(s, " ")
+	s = todaySVGBlockRe.ReplaceAllString(s, " ")
+	s = stripMarkdownFencesForArtifacts(s)
+	s = todayStrayFenceRe.ReplaceAllString(s, " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	for {
+		next := todayQuoteRe.ReplaceAllString(s, "")
+		next = todayHeadingRe.ReplaceAllString(next, "")
+		next = todayListPrefixRe.ReplaceAllString(next, "")
+		next = strings.TrimSpace(next)
+		if next == s {
+			break
+		}
+		s = next
+	}
+	s = cleanTodayInlineMarkdown(s)
+	if s == "" {
+		return strings.TrimSpace(raw)
+	}
+	s = stripTodayLeadIn(s)
+	return clipRunes(s, topicSummaryMaxRunes)
+}
+
+// todayGist deterministically purifies a raw message into a crisp single-line
+// gist for the Today view: strips residual Markdown/HTML/link shells, skips
+// pure pleasantry lines, removes CN/EN opening pleasantries with an empty/short
+// fallback guard, cuts at the first sentence, and bounds length to maxRunes.
+func todayGist(raw string, maxRunes int) string {
+	chosen := extractTodayCleanedLine(raw, true)
+	if chosen == "" {
+		return ""
+	}
+	chosen = stripTodayLeadIn(chosen)
+	chosen = firstSentenceCut(chosen)
+	if maxRunes > 0 {
+		return clipRunes(chosen, maxRunes)
+	}
+	return chosen
+}
+
 // extractFirstSentenceSummary strips Markdown/HTML/code noise and returns a
 // single clean first sentence bounded to maxRunes.
 func extractFirstSentenceSummary(raw string, maxRunes int) string {
+	chosen := extractTodayCleanedLine(raw, false)
+	if chosen == "" {
+		return ""
+	}
+	chosen = firstSentenceCut(chosen)
+	if maxRunes > 0 {
+		return clipRunes(chosen, maxRunes)
+	}
+	return chosen
+}
+
+func extractTodayCleanedLine(raw string, skipPureLeadIn bool) string {
 	if strings.TrimSpace(raw) == "" {
 		return ""
 	}
@@ -1059,10 +1604,12 @@ func extractFirstSentenceSummary(raw string, maxRunes int) string {
 	text = todayDetailsBlockRe.ReplaceAllString(text, "\n")
 	text = todaySVGBlockRe.ReplaceAllString(text, "\n")
 	text = stripMarkdownFencesForArtifacts(text)
+	text = todayStrayFenceRe.ReplaceAllString(text, "\n")
 
 	lines := strings.Split(text, "\n")
 	var chosen string
 	var pendingLabel string
+	var leadFallback string
 	for _, rawLine := range lines {
 		line := strings.TrimSpace(rawLine)
 		if line == "" || todayHRuleRe.MatchString(line) || todayTableSepRe.MatchString(line) {
@@ -1083,27 +1630,7 @@ func extractFirstSentenceSummary(raw string, maxRunes int) string {
 		if line == "" || todayCalloutRe.MatchString(line) {
 			continue
 		}
-		// Clean inline Markdown and HTML tags.
-		line = todayRichBadgeRe.ReplaceAllString(line, "$1")
-		line = todayHighlightRe.ReplaceAllString(line, "$1")
-		line = stripMarkdownLinksAndImages(line)
-		line = todayHTMLBreakRe.ReplaceAllString(line, " ")
-		line = todayHTMLTagRe.ReplaceAllString(line, "")
-		line = todayEmphStripper.Replace(line)
-		line = stripPairedAsteriskItalics(line)
-		line = strings.Join(strings.Fields(line), " ")
-		line = trimLeadingDecorEmoji(line)
-		// Drop markdown table pipes at line edges.
-		if strings.HasPrefix(line, "|") && strings.HasSuffix(line, "|") {
-			cells := strings.Split(strings.Trim(line, "|"), "|")
-			parts := make([]string, 0, len(cells))
-			for _, c := range cells {
-				if ct := strings.TrimSpace(c); ct != "" {
-					parts = append(parts, ct)
-				}
-			}
-			line = strings.Join(parts, " · ")
-		}
+		line = cleanTodayInlineMarkdown(line)
 		if line == "" {
 			continue
 		}
@@ -1112,6 +1639,12 @@ func extractFirstSentenceSummary(raw string, maxRunes int) string {
 			if !strings.Contains(line, " ") {
 				continue
 			}
+		}
+		if skipPureLeadIn && pendingLabel == "" && isTodayPureLeadInLine(line) {
+			if leadFallback == "" {
+				leadFallback = line
+			}
+			continue
 		}
 		// If this line is just a short label ending in ":" / "：" or a short Markdown heading,
 		// combine with the next substantive line so summaries never stop at a bare heading.
@@ -1137,10 +1670,108 @@ func extractFirstSentenceSummary(raw string, maxRunes int) string {
 		chosen = strings.TrimRight(pendingLabel, ":： ")
 	}
 	if chosen == "" {
-		return ""
+		chosen = leadFallback
 	}
-	chosen = firstSentenceCut(chosen)
-	return clipRunes(chosen, maxRunes)
+	return strings.TrimSpace(chosen)
+}
+
+var todayFriendlyErrorZh = map[string]string{
+	"rate_limit":     "请求过于频繁，稍后会自动重试",
+	"quota":          "模型额度已用完，需要切换引擎或补充配额",
+	"auth":           "登录或 API 凭据已失效，需要重新认证",
+	"timeout":        "请求响应超时，请稍后重试",
+	"network":        "网络连接异常，暂时无法连通服务",
+	"context_length": "上下文超出模型上限，需精简或新开对话",
+	"overloaded":     "模型服务暂时过载，请稍后再试",
+	"server_error":   "上游服务暂时异常，请稍后重试",
+	"region":         "当前网络地区不支持该模型服务",
+	"model_invalid":  "所选模型不可用，请在设置中检查模型配置",
+	"unknown":        "执行遇到异常，点进话题查看详情",
+}
+
+// looksLikeTodayRawError reports whether unmarked text is clearly a raw API
+// error, JSON error payload, stack trace, or transport failure rather than
+// normal engineering prose discussing errors (e.g. "Fixed the 429 retry bug").
+func looksLikeTodayRawError(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	if todayErrStackRe.MatchString(s) || todayErrRawJSONRe.MatchString(s) {
+		return true
+	}
+	if todayErrProseLeadRe.MatchString(s) {
+		return false
+	}
+	if todayErrStructLeadRe.MatchString(s) {
+		return true
+	}
+	first := firstLine(s)
+	if workerSummaryLeadRe.MatchString(first) {
+		return true
+	}
+	// Bare transport/provider error codes without prose lead.
+	if todayErrContextLenRe.MatchString(first) || todayErrBudgetRe.MatchString(first) ||
+		isQuotaExhaustedError(first) || isRegionRestrictedError(first) || isWorkerCLIAuthError(first) {
+		return true
+	}
+	if strings.Contains(s, "context deadline exceeded") || strings.Contains(s, "connection refused") ||
+		strings.Contains(s, "ECONNREFUSED") || strings.Contains(s, "ECONNRESET") ||
+		strings.Contains(s, "ETIMEDOUT") || strings.Contains(s, "ENOTFOUND") ||
+		strings.Contains(s, "overloaded_error") || strings.Contains(s, "rate_limit_error") ||
+		strings.Contains(s, "insufficient_quota") || strings.Contains(s, "RESOURCE_EXHAUSTED") {
+		return true
+	}
+	return false
+}
+
+// todayFriendlyErrorStrict classifies unmarked text only when it unmistakably
+// looks like a raw error/stack/JSON failure, avoiding false positives on normal
+// engineering discussion.
+func todayFriendlyErrorStrict(raw string) (kind string, summary string) {
+	if !looksLikeTodayRawError(raw) {
+		return "", ""
+	}
+	return todayFriendlyError(raw)
+}
+
+// todayFriendlyError maps raw low-level error strings (HTTP 429/401/403/5xx,
+// quota/budget exhaustion, timeout/deadline exceeded, network/connection
+// refused, context length, overloaded, stack traces, JSON payloads) into a
+// structured error_kind and concise human-readable Chinese fallback phrase.
+// Frontend i18n localizes error_kind into zh/en automatically.
+func todayFriendlyError(raw string) (kind string, summary string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", ""
+	}
+	switch {
+	case hardQuotaLineMatches(s) || todayErrBudgetRe.MatchString(s) || (isQuotaExhaustedError(s) && !todayErrRateLimitRe.MatchString(s)):
+		kind = "quota"
+	case isRegionRestrictedError(s):
+		kind = "region"
+	case todayErrContextLenRe.MatchString(s):
+		kind = "context_length"
+	case todayErrOverloadedRe.MatchString(s):
+		kind = "overloaded"
+	case todayErrRateLimitRe.MatchString(s):
+		kind = "rate_limit"
+	case isWorkerCLIAuthError(s) || todayErrAuthRe.MatchString(s):
+		kind = "auth"
+	case todayErrTimeoutRe.MatchString(s):
+		kind = "timeout"
+	case networkTransportErrRe.MatchString(s):
+		kind = "network"
+	case todayErrServerRe.MatchString(s):
+		kind = "server_error"
+	case todayErrModelRe.MatchString(s):
+		kind = "model_invalid"
+	case todayErrStackRe.MatchString(s) || todayErrRawJSONRe.MatchString(s) || todayErrGenericTechRe.MatchString(s):
+		kind = "unknown"
+	default:
+		return "", ""
+	}
+	return kind, todayFriendlyErrorZh[kind]
 }
 
 func firstSentenceCut(s string) string {

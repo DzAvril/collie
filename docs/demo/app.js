@@ -59923,7 +59923,7 @@
   var _todayCopyTimer = 0;
   var _todayLastCopyMsg = "";
   var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
-  var _todayExpanded = { recent: false, done: false, timers: false };
+  var _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
   var _todayExpandedDate = "";
 
   var todayPaneEl = $("#today-pane");
@@ -59949,6 +59949,9 @@
   var todayListTimers = $("#td-list-timers");
   var todayMoreTimers = $("#td-more-timers");
   var todayEmptyEl = $("#td-empty");
+  var todayQuietEl = $("#td-quiet");
+  var todayQuietBtn = $("#td-quiet-btn");
+  var todayQuietList = $("#td-quiet-list");
   var todayPawFootEl = $("#td-paw-foot");
   var todayMobBarEl = $("#today-mob-bar");
   var todayMobTxtEl = $("#today-mob-txt");
@@ -59961,8 +59964,77 @@
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
 
   function resetTodayExpanded(dateKey = "") {
-    _todayExpanded = { recent: false, done: false, timers: false };
+    _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
     _todayExpandedDate = String(dateKey || "");
+  }
+
+  var TODAY_BUILTIN_TITLE_KEYS = {
+    morning_brief: "set.morningTitle",
+    weekly_review: "set.weeklyTitle",
+    stale_follow: "set.staleTitle",
+    proactive_checkin: "set.proactiveTitle",
+    dream: "set.dreamLabel",
+  };
+
+  function resolveTodaySummary(item) {
+    const errKind = String(item?.error_kind || "").trim();
+    if (errKind) {
+      const key = `today.err.${errKind}`;
+      const loc = tx(key, "");
+      if (loc && loc !== key) return loc;
+    }
+    return String(item?.summary || "").trim();
+  }
+
+  function resolveTodayQuietTitle(item) {
+    const kind = String(item?.kind || "").trim();
+    const key = TODAY_BUILTIN_TITLE_KEYS[kind];
+    if (key) {
+      const loc = tx(key, "");
+      if (loc && loc !== key) return loc;
+    }
+    return String(item?.title || item?.topic || item?.id || "").trim();
+  }
+
+  function resolveTodayQuietReason(item) {
+    const rk = String(item?.reason_kind || "").trim();
+    if (rk) {
+      const key = `today.quietReason.${rk}`;
+      const loc = tx(key, "");
+      if (loc && loc !== key) return loc;
+    }
+    return String(item?.reason || "").trim();
+  }
+
+  function renderTodayQuietRow(item) {
+    const timeStr = String(item?.time || "").trim();
+    const name = resolveTodayQuietTitle(item);
+    const reason = resolveTodayQuietReason(item);
+    return `<li class="td-quiet-item">` +
+      (timeStr ? `<time class="td-quiet-time">${esc(timeStr)}</time>` : "") +
+      `<span class="td-quiet-name">${esc(name)}</span>` +
+      (reason ? `<span class="td-quiet-reason">${esc(reason)}</span>` : "") +
+    `</li>`;
+  }
+
+  function syncTodayQuiet(quiet) {
+    if (!todayQuietEl || !todayQuietBtn || !todayQuietList) return;
+    const items = Array.isArray(quiet) ? quiet : [];
+    if (items.length === 0) {
+      todayQuietEl.hidden = true;
+      todayQuietBtn.setAttribute("aria-expanded", "false");
+      todayQuietBtn.innerHTML = "";
+      todayQuietList.hidden = true;
+      todayQuietList.innerHTML = "";
+      return;
+    }
+    const expanded = !!_todayExpanded.quiet;
+    todayQuietEl.hidden = false;
+    todayQuietBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    const lbl = tx("today.quietToggle", "", { n: items.length });
+    todayQuietBtn.innerHTML = `<span>${esc(lbl)}</span>${ICON_TD_CHEV}`;
+    todayQuietList.hidden = !expanded;
+    todayQuietList.innerHTML = expanded ? items.map(renderTodayQuietRow).join("") : "";
   }
 
   function formatTodayCount2(n) {
@@ -60103,8 +60175,9 @@
 
   function renderTodayRecentRow(item) {
     const title = String(item?.title || item?.topic || item?.root_id || "").trim();
-    const rawSummary = String(item?.summary || "").trim();
+    const rawSummary = resolveTodaySummary(item);
     const plainSummary = stripTodayRichSyntax(rawSummary);
+    const isErr = !!String(item?.error_kind || "").trim();
     const timeStr = String(item?.time || "").trim();
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
@@ -60125,14 +60198,14 @@
             (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
           `</span>` +
         `</div>` +
-        (rawSummary ? `<p class="td-summary">${renderTodayRichInline(rawSummary)}</p>` : "") +
+        (rawSummary ? `<p class="td-summary${isErr ? " is-err" : ""}">${renderTodayRichInline(rawSummary)}</p>` : "") +
       `</div>` +
     `</li>`;
   }
 
   function renderTodayDoneCard(item) {
     const title = String(item?.title || item?.topic || item?.root_id || "").trim();
-    const rawSummary = String(item?.summary || "").trim();
+    const rawSummary = resolveTodaySummary(item);
     const plainSummary = stripTodayRichSyntax(rawSummary);
     const timeStr = String(item?.time || "").trim();
     const rootId = String(item?.root_id || "").trim();
@@ -60214,12 +60287,13 @@
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const done = Array.isArray(data.done) ? data.done : [];
     const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+    const quiet = Array.isArray(data.quiet) ? data.quiet : [];
     const colon = zh ? "：" : ": ";
     if (recent.length) {
       lines.push("", tx("today.secRecent"));
       for (const it of recent) {
         const title = String(it.title || it.topic || "").trim();
-        const sum = stripTodayRichSyntax(it.summary);
+        const sum = stripTodayRichSyntax(resolveTodaySummary(it));
         const tm = it.time ? (zh ? `（${it.time}）` : ` (${it.time})`) : "";
         lines.push(`- ${title}${sum && sum !== title ? colon + sum : ""}${tm}`);
       }
@@ -60228,7 +60302,7 @@
       lines.push("", tx("today.secDone"));
       for (const it of done) {
         const title = String(it.title || it.topic || "").trim();
-        const sum = stripTodayRichSyntax(it.summary);
+        const sum = stripTodayRichSyntax(resolveTodaySummary(it));
         const arts = Array.isArray(it.artifacts) && it.artifacts.length
           ? " [" + it.artifacts.map((a) => a.name || a.title).filter(Boolean).join(", ") + "]"
           : "";
@@ -60243,6 +60317,9 @@
     }
     if (!recent.length && !done.length && !timers.length) {
       lines.push("", tx(data.is_today ? "today.emptyToday" : "today.emptyPast"));
+    }
+    if (quiet.length) {
+      lines.push("", tx("today.quietToggle", "", { n: quiet.length }));
     }
     return lines.join("\n");
   }
@@ -60408,6 +60485,7 @@
       if (todayMoreDone) todayMoreDone.hidden = true;
       if (todaySecTimers) todaySecTimers.hidden = true;
       if (todayMoreTimers) todayMoreTimers.hidden = true;
+      syncTodayQuiet([]);
       if (todayPawFootEl) todayPawFootEl.hidden = true;
       if (todayEmptyEl) {
         todayEmptyEl.hidden = false;
@@ -60426,6 +60504,7 @@
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const done = Array.isArray(data.done) ? data.done : [];
     const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+    const quiet = Array.isArray(data.quiet) ? data.quiet : [];
 
     if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
 
@@ -60468,6 +60547,8 @@
         todayEmptyEl.innerHTML = "";
       }
     }
+
+    syncTodayQuiet(quiet);
 
     const showPaw = !!data.stats?.wrapped_up && done.length > 0;
     if (todayPawFootEl) {
@@ -60527,6 +60608,7 @@
         if (todayMoreDone) todayMoreDone.hidden = true;
         if (todaySecTimers) todaySecTimers.hidden = true;
         if (todayMoreTimers) todayMoreTimers.hidden = true;
+        syncTodayQuiet([]);
         if (todayPawFootEl) todayPawFootEl.hidden = true;
         if (todayEmptyEl) todayEmptyEl.hidden = true;
       }
@@ -60726,6 +60808,15 @@
     copyTodayBrief();
   });
   todayPaneEl?.addEventListener("click", (e) => {
+    const toggleQuietBtn = e.target?.closest?.("[data-td-toggle-quiet]");
+    if (toggleQuietBtn) {
+      stopEv(e);
+      if (_todayData) {
+        _todayExpanded.quiet = !_todayExpanded.quiet;
+        syncTodayQuiet(_todayData.quiet);
+      }
+      return;
+    }
     const toggleBtn = e.target?.closest?.("[data-td-toggle-sec]");
     if (toggleBtn) {
       stopEv(e);

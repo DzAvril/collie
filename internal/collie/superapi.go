@@ -1022,7 +1022,7 @@ func (s *Server) computeSuperStateRevLocked(ext superExternalSummaries, allWorke
 		rev.triggersLen = len(sp.st.Triggers)
 		rev.workersLen = len(sp.st.Workers)
 		rev.timersLen = len(sp.st.Timers)
-		rev.timersHash = computeEnabledTimersHash(sp.st.Timers)
+		rev.timersHash = computeEnabledTimersHash(sp.st.Timers, sp.st.BuiltinTimers)
 		rev.pinnedLen = len(sp.st.Pinned)
 		rev.pinnedTopicsLen = len(sp.st.PinnedTopics)
 		rev.closedTopicsLen = len(sp.st.ClosedTopics)

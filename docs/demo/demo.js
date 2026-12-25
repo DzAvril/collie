@@ -1830,9 +1830,31 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
             },
           ],
           remaining_timers: remTimers,
+          quiet: [
+            {
+              id: "tm-quiet-ci",
+              kind: "custom",
+              title: en ? "Staging dependency drift check" : "依赖漂移巡检",
+              time: `${pad2(Math.max(0, nowD.getHours() - 2))}:00`,
+              fired_at: new Date(Date.now() - 120 * 60000).toISOString(),
+              status: "silent",
+              reason_kind: "check_cmd",
+              reason: en ? "check_cmd clean (no output)" : "检查脚本无新增输出",
+            },
+            {
+              id: "builtin:stale_follow",
+              kind: "stale_follow",
+              title: en ? "Stale item nudge" : "滞留事项轻提醒",
+              time: "09:30",
+              fired_at: new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate(), 9, 30, 0).toISOString(),
+              status: "skipped",
+              reason_kind: "no_signals",
+              reason: en ? "No signals to report" : "未检测到需汇报事项",
+            },
+          ],
           stats: {
             recent_count: 1, done_count: 1, artifact_count: doneArts.length,
-            remaining_timer_count: remTimers.length, open_pending_count: 1, active_worker_count: 1, wrapped_up: false,
+            remaining_timer_count: remTimers.length, quiet_count: 2, open_pending_count: 1, active_worker_count: 1, wrapped_up: false,
           },
         });
       }
@@ -1845,7 +1867,8 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
         recent: [],
         done: [],
         remaining_timers: [],
-        stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+        quiet: [],
+        stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, quiet_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
       });
     }
     if (p === "/api/super/settings") {

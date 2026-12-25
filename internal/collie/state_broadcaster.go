@@ -434,7 +434,7 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 		}
 	}
 	copy(d.pinsHash[:], ph.Sum(nil)[:16])
-	d.timersHash = computeEnabledTimersHash(sp.st.Timers)
+	d.timersHash = computeEnabledTimersHash(sp.st.Timers, sp.st.BuiltinTimers)
 
 	sh := sha256.New()
 	st := sp.st.Settings
@@ -473,31 +473,56 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 	return d
 }
 
-// computeEnabledTimersHash digests the key fields of enabled timers in
-// deterministic order so timer edits, reschedules, and fires trigger SSE and
-// cache invalidation immediately (including Today view's remaining timers).
-func computeEnabledTimersHash(timers []*Timer) [16]byte {
+// computeEnabledTimersHash digests the key fields and latest run state of
+// custom and built-in timers in deterministic order so timer edits, reschedules,
+// fires, and quiet patrol runs trigger SSE and cache invalidation immediately.
+func computeEnabledTimersHash(timers []*Timer, builtinTimers map[string]*Timer) [16]byte {
 	var out [16]byte
-	if len(timers) == 0 {
+	if len(timers) == 0 && len(builtinTimers) == 0 {
 		return out
 	}
-	active := make([]*Timer, 0, len(timers))
+	custom := make([]*Timer, 0, len(timers))
 	for _, t := range timers {
-		if t != nil && t.Enabled {
-			active = append(active, t)
+		if t != nil && (t.Enabled || len(t.Runs) > 0) {
+			custom = append(custom, t)
 		}
 	}
-	if len(active) == 0 {
+	bKeys := make([]string, 0, len(builtinTimers))
+	for k, t := range builtinTimers {
+		if t != nil && (len(t.Runs) > 0 || t.LastOutcome != "" || t.LastRun != nil) {
+			bKeys = append(bKeys, k)
+		}
+	}
+	if len(custom) == 0 && len(bKeys) == 0 {
 		return out
 	}
-	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+	sort.Slice(custom, func(i, j int) bool { return custom[i].ID < custom[j].ID })
+	sort.Strings(bKeys)
 	h := sha256.New()
 	var buf [8]byte
-	for _, t := range active {
+	writeRunsSig := func(t *Timer) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(t.Runs)))
+		h.Write(buf[:])
+		if len(t.Runs) > 0 {
+			r := t.Runs[0]
+			binary.LittleEndian.PutUint64(buf[:], uint64(r.FiredAt.UTC().UnixNano()))
+			h.Write(buf[:])
+			h.Write([]byte(r.Status))
+			h.Write([]byte{0})
+			h.Write([]byte(r.Summary))
+			h.Write([]byte{0})
+		}
+	}
+	for _, t := range custom {
 		h.Write([]byte(t.ID))
 		h.Write([]byte{0})
-		binary.LittleEndian.PutUint64(buf[:], uint64(t.NextRun.UTC().UnixNano()))
-		h.Write(buf[:])
+		if t.Enabled {
+			h.Write([]byte{'1'})
+			binary.LittleEndian.PutUint64(buf[:], uint64(t.NextRun.UTC().UnixNano()))
+			h.Write(buf[:])
+		} else {
+			h.Write([]byte{'0'})
+		}
 		h.Write([]byte(t.Text))
 		h.Write([]byte{0})
 		h.Write([]byte(t.Topic))
@@ -505,6 +530,24 @@ func computeEnabledTimersHash(timers []*Timer) [16]byte {
 		h.Write([]byte(t.Thread))
 		h.Write([]byte{0})
 		h.Write([]byte(t.For))
+		h.Write([]byte{0})
+		writeRunsSig(t)
+		h.Write([]byte{'\n'})
+	}
+	for _, k := range bKeys {
+		t := builtinTimers[k]
+		h.Write([]byte("b:"))
+		h.Write([]byte(k))
+		h.Write([]byte{0})
+		h.Write([]byte(t.LastDate))
+		h.Write([]byte{0})
+		h.Write([]byte(t.LastOutcome))
+		h.Write([]byte{0})
+		if t.LastRun != nil {
+			binary.LittleEndian.PutUint64(buf[:], uint64(t.LastRun.UTC().UnixNano()))
+			h.Write(buf[:])
+		}
+		writeRunsSig(t)
 		h.Write([]byte{'\n'})
 	}
 	copy(out[:], h.Sum(nil)[:16])
