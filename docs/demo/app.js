@@ -57192,6 +57192,10 @@
   }
   async function loadThreadPage(dir, opts = {}) {
     const topic = activeThreadTopic(), hasDir = (t) => !!(dir === "before" ? t?.has_older : t?.has_newer);
+    if (!opts.auto && dir === "before" && !topic && activeThreadRoot && !tdPageBusy && !tdLoadingRoot) {
+      tdPageError = "";
+      return ensureTopicSliceLoaded(activeThreadRoot, "", activeThreadAnchor || activeThreadRoot, tdOpenSeq, { defaultBottom: true, forceFetch: true });
+    }
     if (tdPageBusy || !hasDir(topic) || (opts.auto && (tdPageError === dir || tdPageNoProgress === dir))) return false;
     const seq = tdOpenSeq, cur = () => seq === tdOpenSeq && !!activeThreadRoot, edge = (t) => dir === "before" ? t.entry_ids?.[0] : t.entry_ids?.at(-1);
     const prevLen = topic.entry_ids?.length || 0, prevEdge = edge(topic);
@@ -57295,6 +57299,7 @@
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
         const fetched = fetchKey ? await fetchThreadTopic("entry", fetchKey, cur, "", fo) : await fetchThreadTopic("topic", _topicFilterFallbackTopic, cur, "", fo);
         if (cur() && fetched?.root_id && fetched.root_id !== activeThreadRoot) { activeThreadRoot = fetched.root_id; syncTopicFilterHash(activeThreadRoot); }
+        else if (cur() && !fetched) tdPageError = "before";
       } catch { if (cur()) tdPageError = "before"; }
       finally {
         if (seq === tdOpenSeq) {
@@ -57501,10 +57506,11 @@
           return;
         }
         if (resolved?.list?.length) {
-          const freshInfo = computeReplyThreads(allKnownEntries());
-          const freshResolved = (focusMsgId ? resolveThread(freshInfo, focusMsgId, focusMsgId) : null) || resolveThread(freshInfo, canonRoot, effAnchor);
           if (prev && prev !== canonRoot) tsLRUSaveActive();
           resetTopicPaging();
+          tdEntries = [];
+          const freshInfo = computeReplyThreads(allKnownEntries());
+          const freshResolved = (focusMsgId ? resolveThread(freshInfo, focusMsgId, focusMsgId) : null) || resolveThread(freshInfo, canonRoot, effAnchor);
           commitTopicFilter(canonRoot, focusMsgId, effAnchor, { ...opts }, freshInfo, prev);
           if (hasTopicSliceMissing(freshResolved || resolved, targetCheckId)) {
             tdPageError = "before";
@@ -57576,7 +57582,7 @@
       enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash });
       return;
     }
-    const seq = ++tdOpenSeq, prev = activeThreadRoot, stillCur = armPendingTopicSwitch(seq, "", topic, prev);
+    const seq = ++tdOpenSeq, prev = activeThreadRoot, stillCur = armPendingTopicSwitch(seq, "", topic, prev, { skipHash: !!opts.skipHash });
     try {
       let staged = null;
       if (savedAnchorId) {

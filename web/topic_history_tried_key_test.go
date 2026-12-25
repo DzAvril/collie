@@ -41,6 +41,8 @@ const fns = [
   extractFn(nbSrc, "function resetTopicPaging("),
   extractFn(nbSrc, "function applyFetchedTopicResult("),
   extractFn(nbSrc, "async function fetchThreadTopic("),
+  extractFn(nbSrc, "async function loadThreadPage("),
+  extractFn(nbSrc, "function ensureTopicSliceLoaded("),
   extractFn(nbSrc, "function commitStagedTopic("),
   extractFn(nbSrc, "function enterTopicFilter("),
   extractFn(nbSrc, "function hasTopicSliceMissing("),
@@ -49,6 +51,7 @@ const fns = [
 
 assert.ok(nbSrc.includes("!tdLoadingRoot && !tdPageBusy && !th?.hasNewer &&"), "resolveFilteredSuperEntries must guard missId with !th?.hasNewer");
 assert.equal(nbSrc.includes("keepTried"), false, "keepTried workaround must be removed");
+assert.ok(nbSrc.includes('armPendingTopicSwitch(seq, "", topic, prev, { skipHash: !!opts.skipHash })'), "openTopicByTitle must forward skipHash to armPendingTopicSwitch");
 
 function makeHarness() {
   const apiCalls = [];
@@ -210,6 +213,13 @@ function makeHarness() {
     ensureTopicSliceLoaded: () => {},
     openTopicByTitle: () => {},
     ingestEntryFileMeta: () => {},
+    flushParkedSuperRows: () => {},
+    syncTopicStageUI: () => {},
+    syncTopicFilterHash: () => {},
+    viewScroller: () => null,
+    isCollieNearBottom: () => true,
+    captureColliePos: () => null,
+    focusEntryInTopicStage: () => {},
     mergeThreadPage: (prev, res) => res.topic,
     exitAnchorWindowToTail: () => {},
     api: (url) => {
@@ -409,7 +419,11 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
 
     // Exhaust retry budget with continuous chat_revision bumps -> fallback must NOT set _loaded:true and MUST expose tdPageError="before".
     const hCap = makeHarness();
+    let capAllowSuccess = false;
+    let capReturnNull = false;
     hCap.setApiHandler(() => {
+      if (capAllowSuccess) return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
+      if (capReturnNull) return Promise.resolve(null);
       hCap.ctx.sup.chat_revision += 1;
       return Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true));
     });
@@ -421,6 +435,26 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(hCap.ctx.tdRootFetchTried.size, 0, "fallback must leave triedKey clear");
     assert.equal(hCap.ctx.tdPageError, "before", "fallback on missing slice must expose tdPageError='before' retry banner");
 
+    // P1: clicking retry button on degraded fallback (activeThreadTopic()===null) must actually fetch;
+    // first retry fails (returns null) -> keeps tdPageError="before".
+    capReturnNull = true;
+    const ret1 = await hCap.ctx.loadThreadPage("before", { auto: false });
+    await hCap.flushMicrotasks();
+    assert.equal(ret1, true, "manual retry on degraded fallback must invoke ensureTopicSliceLoaded");
+    assert.equal(hCap.apiCalls.length, 5, "manual retry must issue fetch request");
+    assert.equal(hCap.ctx.tdPageError, "before", "failed retry must keep tdPageError='before' so user can retry again");
+
+    // Second manual retry succeeds -> clears tdPageError and hydrates full 60 entries.
+    capReturnNull = false;
+    capAllowSuccess = true;
+    const ret2 = await hCap.ctx.loadThreadPage("before", { auto: false });
+    await hCap.flushMicrotasks();
+    assert.equal(ret2, true, "second manual retry invokes ensureTopicSliceLoaded");
+    assert.equal(hCap.apiCalls.length, 6, "second manual retry issues fetch request");
+    assert.equal(hCap.ctx.tdPageError, "", "successful retry clears tdPageError");
+    assert.equal(hCap.ctx.activeThreadRoot, "e1", "successful retry updates activeThreadRoot to true root");
+    assert.equal(hCap.ctx.tdEntries.length, 60, "successful retry restores full 60 entries");
+
     // When chat_revision did NOT change and server returned null -> no retry spin, fallback exposes tdPageError="before".
     const h2 = makeHarness();
     h2.setApiHandler(() => Promise.resolve(null));
@@ -431,6 +465,20 @@ function fullTopicPayload(rootId, topic, count = 60, hasOlder = true) {
     assert.equal(h2.commits[0]._loaded, false, "fallback after null must NOT lock topic with _loaded:true");
     assert.equal(h2.ctx.tdRootFetchTried.size, 0, "fallback after null must leave triedKey clear");
     assert.equal(h2.ctx.tdPageError, "before", "fallback on missing slice exposes tdPageError='before'");
+
+    // P2: cross-topic fallback must clear old _threadTopicDetail & tdEntries BEFORE computing freshInfo.
+    const hCross = makeHarness();
+    hCross.setApiHandler((url) => url.includes("e11") ? Promise.resolve(fullTopicPayload("e1", "Topic A", 60, true)) : Promise.resolve(null));
+    hCross.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    await hCross.flushMicrotasks();
+    assert.equal(hCross.ctx.activeThreadRoot, "e1");
+    assert.equal(hCross.ctx.tdEntries.length, 60);
+    hCross.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await hCross.flushMicrotasks();
+    assert.equal(hCross.ctx.activeThreadRoot, "e20");
+    assert.equal(hCross.ctx._threadTopicDetail, null, "cross-topic fallback resets _threadTopicDetail");
+    assert.equal(hCross.ctx.tdEntries.length, 0, "cross-topic fallback clears stale tdEntries from previous topic");
+    assert.equal(hCross.ctx.tdPageError, "before", "cross-topic fallback exposes retry banner");
   }
 
   // Scenario 4b: LRU hit resolves using lruRec.rootId ("e1") instead of downgrading to sup.topics near-window ("e10").
