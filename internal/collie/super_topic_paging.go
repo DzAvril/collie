@@ -65,6 +65,12 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(g.EntryIDs) == 0 {
+		if entryID == "" && topic != "" && before == "" && after == "" {
+			if wg, ok := workerOnlyTopicView(st.Workers, q.Get("topic"), topic); ok {
+				writeJSONETag(w, r, topicPage{wg, []*Entry{}, false, false, nil})
+				return
+			}
+		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "topic not found"})
 		return
 	}
@@ -146,6 +152,71 @@ func (s *Server) superTopicView(w http.ResponseWriter, r *http.Request) {
 		artifacts = nil
 	}
 	writeJSONETag(w, r, topicPage{g, entries, start > 0, end < len(ids), artifacts})
+}
+
+// workerOnlyTopicView synthesizes an empty-history view when a topic name has
+// workers attached in state (for example when their origin entry belongs to a
+// different topic) but zero entries tagged with that topic.
+func workerOnlyTopicView(workers map[string]*Worker, rawTopic, topicKey string) (SuperTopicView, bool) {
+	displayTopic := strings.TrimSpace(rawTopic)
+	var names, active []string
+	links := map[string]topicWorkerLink{}
+	var latestAt time.Time
+	stuck := false
+	for _, w := range workers {
+		if w == nil || normalizeTopicKey(w.Topic) != topicKey {
+			continue
+		}
+		name := strings.TrimSpace(w.Name)
+		if name == "" {
+			continue
+		}
+		if displayTopic == "" {
+			displayTopic = strings.TrimSpace(w.Topic)
+		}
+		if _, exists := links[name]; !exists {
+			names = append(names, name)
+		}
+		mentionAt := w.CreatedAt
+		if w.ReportAt.After(mentionAt) {
+			mentionAt = w.ReportAt
+		}
+		if mentionAt.After(latestAt) {
+			latestAt = mentionAt
+		}
+		links[name] = topicWorkerLink{
+			MentionAt:  w.CreatedAt,
+			Owns:       true,
+			TopicMatch: true,
+		}
+		switch w.Status {
+		case workerStatusBlocked, workerStatusError:
+			stuck = true
+			active = append(active, name)
+		case workerStatusWorking, workerStatusStarting, workerStatusWaiting, workerStatusRetrying:
+			active = append(active, name)
+		}
+	}
+	if len(names) == 0 {
+		return SuperTopicView{}, false
+	}
+	slices.Sort(names)
+	if len(active) > 0 {
+		slices.Sort(active)
+		active = slices.Compact(active)
+	}
+	return SuperTopicView{
+		RootID:        "topic:" + topicKey,
+		Topic:         displayTopic,
+		Title:         displayTopic,
+		LatestAt:      latestAt,
+		TotalCount:    0,
+		ReplyCount:    0,
+		Workers:       names,
+		ActiveWorkers: active,
+		WorkerLinks:   links,
+		Stuck:         stuck,
+	}, true
 }
 
 // Start with the snapshot's worker and peer links, then extend membership

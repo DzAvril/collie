@@ -443,3 +443,60 @@ func TestSuperTopicPagingWarmCacheUnnamedColdRootHotReply(t *testing.T) {
 		})
 	}
 }
+
+func TestSuperTopicViewWorkerOnlyTopicReturns200(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	st := env.sp.st
+	originID := addTopicPagingEntry(st, "MainDev", mainThread, "")
+	createdAt := time.Date(2026, 12, 26, 1, 10, 0, 0, time.UTC)
+	st.Workers["impl-circle-phase1"] = &Worker{
+		Name:        "impl-circle-phase1",
+		Topic:       "CirclePhase1",
+		OriginEntry: originID,
+		Status:      workerStatusWaiting,
+		CreatedAt:   createdAt,
+	}
+	env.sp.dirty = true
+	if err := env.sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Worker-only topic whose origin entry lives under a different topic returns 200 with empty entries.
+	rec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("CirclePhase1")+"&tail=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("worker-only topic GET = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	got := topicTestDecode[topicPagingResponse](t, rec)
+	if got.Topic.RootID != "topic:circlephase1" {
+		t.Fatalf("root_id = %q, want %q", got.Topic.RootID, "topic:circlephase1")
+	}
+	if got.Topic.Topic != "CirclePhase1" || got.Topic.Title != "CirclePhase1" {
+		t.Fatalf("topic/title = %q/%q, want CirclePhase1", got.Topic.Topic, got.Topic.Title)
+	}
+	if got.Entries == nil || len(got.Entries) != 0 {
+		t.Fatalf("entries = %#v, want empty non-nil slice", got.Entries)
+	}
+	if got.HasOlder == nil || *got.HasOlder || got.HasNewer == nil || *got.HasNewer {
+		t.Fatalf("has_older=%v has_newer=%v, want both false", got.HasOlder, got.HasNewer)
+	}
+	if !slices.Equal(got.Topic.Workers, []string{"impl-circle-phase1"}) {
+		t.Fatalf("workers = %v, want [impl-circle-phase1]", got.Topic.Workers)
+	}
+	if !slices.Equal(got.Topic.ActiveWorkers, []string{"impl-circle-phase1"}) {
+		t.Fatalf("active_workers = %v, want [impl-circle-phase1]", got.Topic.ActiveWorkers)
+	}
+	if got.Topic.TotalCount != 0 || got.Topic.ReplyCount != 0 {
+		t.Fatalf("counts = %d/%d, want 0/0", got.Topic.TotalCount, got.Topic.ReplyCount)
+	}
+
+	// Cursor paging against an empty worker-only topic still returns 404.
+	if cursorRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("CirclePhase1")+"&before="+originID, nil); cursorRec.Code != http.StatusNotFound {
+		t.Fatalf("worker-only topic with cursor = %d, want 404: %s", cursorRec.Code, cursorRec.Body.String())
+	}
+
+	// Truly missing topic (no entries, no workers) still returns 404.
+	if missRec := env.call(http.MethodGet, "/api/super/topics/view?topic="+url.QueryEscape("NoSuchTopic"), nil); missRec.Code != http.StatusNotFound {
+		t.Fatalf("missing topic GET = %d, want 404: %s", missRec.Code, missRec.Body.String())
+	}
+}

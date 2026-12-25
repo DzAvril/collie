@@ -1601,7 +1601,7 @@
     const { th, entries } = resolveFilteredSuperEntries(allKnownEntries()) || {}, topic = cleanTopicText(th?.topic || _topicFilterFallbackTopic || "");
     const list = entries?.length ? entries : (th?.list || []);
     let targetMsg = [...list].reverse().find((m) => m?.id && !isPendingChatDelete(m.id) && m.role !== "event")
-      || (th?.latest?.id && !isPendingChatDelete(th.latest.id) ? th.latest : { id: activeThreadRoot, role: "collie", text: "" });
+      || (th?.latest?.id && !isPendingChatDelete(th.latest.id) ? th.latest : (/^e\d+$/.test(activeThreadRoot || "") ? { id: activeThreadRoot, role: "collie", text: "" } : null));
     const re = targetMsg?.id ? { entry: targetMsg.id, who: typeof threadWhoLabel === "function" ? threadWhoLabel(targetMsg) : identityDisplayName(), text: targetMsg.text || "", ...(topic ? { topic } : {}) } : null;
     return { rootId: th?.rootId || activeThreadRoot, topic, re, replyTo: targetMsg?.id || "" };
   }
@@ -1674,7 +1674,7 @@
       ...(t.progress || prev?.progress ? { progress: t.progress || prev.progress } : {}),
       ...(arts ? { artifacts: arts } : {}),
       has_older: dir === "after" ? prev.has_older : res.has_older,
-      has_newer: (dir === "before" ? prev.has_newer : res.has_newer) || ids.at(-1) !== newer.latest_id,
+      has_newer: (dir === "before" ? prev.has_newer : res.has_newer) || (ids.length > 0 && !!newer.latest_id && ids.at(-1) !== newer.latest_id),
     };
   }
   function syncThreadTopicTail() {

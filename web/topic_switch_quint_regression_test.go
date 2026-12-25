@@ -60,6 +60,7 @@ const code = [
   extractFn(nbSrc, "function resetTopicPaging("),
   extractOptFn(nbSrc, "function releaseStaleTopicLoadLocks("),
   extractFn(nbSrc, "function resolveActiveTopicThread("),
+  extractFn(nbSrc, "function getActiveTopicSendContext("),
   extractFn(nbSrc, "function resolveFilteredSuperEntries("),
   extractFn(nbSrc, "function mergeThreadPage("),
   extractFn(nbSrc, "function syncThreadTopicTail("),
@@ -648,6 +649,38 @@ function fullPayload(rootId, topic, count = 60, nearIds = ["e10", "e11"], hasOld
     assert.equal(h.renderCalls.at(-1).tdPageBusy, "");
     dPageB2.resolve(null);
     await pB2;
+  }
+
+  // 10) Worker-only topic (200 + empty entries + synthetic root_id) must commit cleanly
+  //     with has_newer=false, no topicNotFound toast, and send context without fake re.entry.
+  {
+    const h = makeHarness();
+    const toasts = [];
+    h.ctx.toast = (msg) => toasts.push(msg);
+    h.setApi(() => Promise.resolve({
+      topic: {
+        root_id: "topic:circlephase1",
+        latest_id: "",
+        topic: "CirclePhase1",
+        title: "CirclePhase1",
+        total_count: 0,
+        reply_count: 0,
+        workers: ["impl-circle-phase1"],
+        active_workers: ["impl-circle-phase1"],
+      },
+      entries: [],
+      has_older: false,
+      has_newer: false,
+    }));
+    await h.ctx.openTopicByTitle("CirclePhase1", { fromSearch: true });
+    await h.flush();
+    assert.equal(toasts.length, 0, "worker-only 200 empty topic must not toast not-found");
+    assert.equal(h.ctx.activeThreadRoot, "topic:circlephase1");
+    assert.equal(h.ctx._threadTopicDetail.topic.has_newer, false, "empty worker-only topic must keep has_newer=false");
+    const sendCtx = h.ctx.getActiveTopicSendContext();
+    assert.equal(sendCtx.topic, "CirclePhase1");
+    assert.equal(sendCtx.re, null, "first message in worker-only topic must not attach synthetic re.entry");
+    assert.equal(sendCtx.replyTo, "");
   }
 })().catch((err) => {
   console.error(err);
