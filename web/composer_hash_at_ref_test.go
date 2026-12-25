@@ -604,7 +604,7 @@ function createEnv(opts = {}) {
     clearInterval() {},
     fetch: async (url, init = {}) => {
       const u = String(url);
-      apiCalls.push({ url: u, method: init.method || (init.body ? "POST" : "GET") });
+      apiCalls.push({ url: u, method: init.method || (init.body ? "POST" : "GET"), body: init.body });
       if (u.startsWith("/api/super/peers")) {
         const makeResp = (data) => ({
           ok: true, status: 200,
@@ -689,7 +689,11 @@ function createEnv(opts = {}) {
     };
     let cur = target;
     while (cur && !ev.propagationStopped) {
-      cur.dispatchEvent({ ...ev, bubbles: false });
+      const stepEv = { ...ev, bubbles: false };
+      cur.dispatchEvent(stepEv);
+      if (stepEv.defaultPrevented) ev.defaultPrevented = true;
+      if (stepEv.propagationStopped) ev.propagationStopped = true;
+      if (stepEv.immediateStopped) ev.immediateStopped = true;
       if (ev.propagationStopped) break;
       cur = cur.parentElement;
     }
@@ -1093,6 +1097,186 @@ function createEnv(opts = {}) {
   assert.equal(cachesAfterLogin.peersPayload, null, "showLogin clears peersPayload");
   assert.equal(cachesAfterLogin.autoPeers, null, "showLogin clears autoCache.integrations.peersData");
   assert.equal(E.refAtBtn.hidden, true, "showLogin hides @ button");
+}
+
+// ─── 4. Inline comment @ mention parity: silence, filter, disambig, keys, Esc, anti-false-trigger, # <-> @ switch, submit ───
+{
+  const E = createEnv({ lang: "zh" });
+  const { T } = E;
+  const entries = [
+    { id: "e401", role: "user", text: "检查下首屏加载性能", at: "2026-12-25T10:00:00.000Z" },
+    { id: "e402", role: "collie", text: "首屏加载已优化完成", at: "2026-12-25T10:01:00.000Z" },
+    { id: "e403", role: "user", text: "还有分页延迟问题", at: "2026-12-25T10:02:00.000Z" },
+  ];
+  const topics = [
+    { root_id: "e401", latest_id: "e402", topic: "首屏性能", preview: "首屏加载已优化完成", latest_at: "2026-12-25T10:01:00.000Z" },
+  ];
+
+  // 4a. 0 paired pals -> inline @ stays completely silent & fires 0 network requests
+  T.setView("collie");
+  E.setMockPeers({ enabled: true, peers: [], summary: { total: 0, active: 0, paused: 0, enabled: true } });
+  T.applyLiveSuper({
+    router: { kind: "claude", status: "idle", alive: true },
+    entries,
+    topics,
+    peers_summary: { total: 0, active: 0, paused: 0, enabled: true },
+  }, { force: true });
+  E.flushRAF();
+  T.openInlineComment("e402");
+  E.flushRAF();
+  const inlineForm0 = E.superThread.querySelector('form.reply-inline.is-comment[data-inline-box="e402"]');
+  assert.equal(Boolean(inlineForm0), true, "inline comment form opened");
+  assert.equal(inlineForm0.querySelector(".composer-ref-btn"), null, "inline comment form keeps minimal toolbar with no ref buttons");
+  const inlineInp0 = inlineForm0.querySelector('[data-inline-input="e402"]');
+  inlineForm0._rect = { top: 220, bottom: 260, left: 300, right: 860, width: 560, height: 40 };
+  inlineInp0.focus();
+  const zeroCallsBefore = E.apiCalls.length;
+  E.typeInto(inlineInp0, "@", 1);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline @ must stay silent when 0 paired pals");
+  assert.equal(E.apiCalls.length, zeroCallsBefore, "inline @ with 0 paired pals fires 0 network requests");
+
+  // 4b. Pair pals (dup names + leading-@ name + pending_incoming excluded)
+  E.setMockPeers({
+    enabled: true,
+    summary: { total: 4, active: 3, paused: 0, pending_incoming: 1, enabled: true },
+    peers: [
+      { id: "sam", name: "@Sam 的 Collie", note: "系统排障", status: "active", last_active_at: "2026-12-25T10:10:00.000Z" },
+      { id: "pal-north", name: "小牧", note: "", status: "active", last_active_at: "2026-12-25T10:09:00.000Z" },
+      { id: "pal-south", name: "小牧", note: "", status: "active", last_active_at: "2026-12-25T10:08:00.000Z" },
+      { id: "wait-pal", name: "待同意狗友", note: "", status: "pending_incoming", last_active_at: "2026-12-25T10:11:00.000Z" },
+    ],
+  });
+  T.applyLiveSuper({
+    router: { kind: "claude", status: "idle", alive: true },
+    entries,
+    topics,
+    peers_summary: { total: 4, active: 3, paused: 0, pending_incoming: 1, enabled: true },
+  }, { force: true });
+  await E.flushMicrotasks();
+  T.openInlineComment("e402");
+  E.flushRAF();
+  const inlineForm = E.superThread.querySelector('form.reply-inline.is-comment[data-inline-box="e402"]');
+  assert.equal(Boolean(inlineForm), true);
+  assert.equal(inlineForm.querySelector(".composer-ref-btn"), null, "inline comment form still has no ref buttons");
+  const inlineInp = inlineForm.querySelector('[data-inline-input="e402"]');
+  inlineForm._rect = { top: 220, bottom: 260, left: 300, right: 860, width: 560, height: 40 };
+  inlineInp.focus();
+
+  // Trigger @ in inline comment -> floating popover in 'at' mode + dup-name disambiguation
+  E.typeInto(inlineInp, "麻烦 @", 4);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "inline @ opens floating suggest when paired pals exist");
+  assert.equal(E.citeSuggest.parentElement, E.body, "inline @ mounts floating popup on body");
+  assert.equal(E.citeSuggest.classList.contains("is-floating"), true);
+  assert.equal(E.citeSuggest.dataset.suggestMode, "at");
+  assert.equal(inlineInp.getAttribute("aria-expanded"), "true", "inline textarea aria-expanded is true while @ popup is open");
+  assert.equal(T.getState().floating, true);
+  assert.equal(T.getState().topicCount, 0);
+  assert.deepEqual([...T.getState().items.map((x) => x.id)], ["sam", "pal-north", "pal-south"], "excludes pending_incoming");
+  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="pal-north"] .cs-sum')?.textContent, "pal-north");
+  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="pal-south"] .cs-sum')?.textContent, "pal-south");
+
+  // 4c. Filtering + ArrowDown/ArrowUp + Enter insertion + focus retention
+  E.typeInto(inlineInp, "麻烦 @小牧", 6);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.deepEqual([...T.getState().items.map((x) => x.id)], ["pal-north", "pal-south"], "filters by query");
+  const downEv = E.keydownOn(inlineInp, "ArrowDown");
+  assert.equal(downEv.defaultPrevented, true);
+  assert.equal(T.getState().activeIdx, 1);
+  const upEv = E.keydownOn(inlineInp, "ArrowUp");
+  assert.equal(upEv.defaultPrevented, true);
+  assert.equal(T.getState().activeIdx, 0);
+  E.keydownOn(inlineInp, "ArrowDown");
+  assert.equal(T.getState().activeIdx, 1);
+  const inlineSubBefore = E.getInlineSubmitCount();
+  const enterEv = E.keydownOn(inlineInp, "Enter");
+  assert.equal(enterEv.defaultPrevented, true);
+  assert.equal(E.getInlineSubmitCount(), inlineSubBefore, "Enter on @ popup must NOT submit inline comment");
+  assert.equal(inlineInp.value, "麻烦 @小牧 ", "Enter inserts selected pal");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+  assert.equal(E.document.activeElement, inlineInp, "keeps focus on inline textarea after Enter insert");
+
+  // 4d. Tab insertion + leading-@ strip
+  E.typeInto(inlineInp, "抄送 @sam", 7);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.deepEqual([...T.getState().items.map((x) => x.id)], ["sam"]);
+  const tabEv = E.keydownOn(inlineInp, "Tab");
+  assert.equal(tabEv.defaultPrevented, true);
+  assert.equal(inlineInp.value, "抄送 @Sam 的 Collie ", "Tab strips leading @ to avoid @@");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+  assert.equal(E.document.activeElement, inlineInp, "keeps focus on inline textarea after Tab insert");
+
+  // 4e. Click insertion
+  E.typeInto(inlineInp, "看下 @sam", 7);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  const samOpt = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="sam"]');
+  E.mousedownOn(samOpt);
+  E.clickOn(samOpt);
+  assert.equal(inlineInp.value, "看下 @Sam 的 Collie ", "click inserts pal without @@");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+  assert.equal(E.document.activeElement, inlineInp, "keeps focus on inline textarea after click insert");
+
+  // 4f. Esc ONLY closes @ popup and does NOT close inline comment box
+  E.typeInto(inlineInp, "@", 1);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  const escEv = E.keydownOn(inlineInp, "Escape");
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "Esc closes @ popup");
+  assert.equal(inlineForm.isConnected, true, "Esc must NOT close inline comment box");
+  assert.equal(E.superThread.querySelector('form.reply-inline.is-comment[data-inline-box="e402"]'), inlineForm, "inline comment form remains open");
+
+  // 4g. Dismissing @ at pos 0 does NOT suppress # at pos 0
+  E.typeInto(inlineInp, "#", 1);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "# at same position opens even after Esc dismissed @");
+  assert.equal(E.citeSuggest.dataset.suggestMode, "hash");
+
+  // 4h. Switching # <-> @ inside the same inline comment box leaves no stale state
+  assert.equal(T.getState().topicCount > 0, true, "hash mode populates topicCount");
+  E.typeInto(inlineInp, "#首屏 @", 5);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().mode, "at");
+  assert.equal(T.getState().topicCount, 0, "switching # -> @ resets topicCount to 0");
+  assert.equal(E.citeSuggest.dataset.suggestMode, "at");
+  assert.equal(T.getState().activeIdx, 0, "switching # -> @ resets activeIdx");
+  E.typeInto(inlineInp, "@sam #", 6);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().mode, "hash");
+  assert.equal(T.getState().topicCount > 0, true, "switching @ -> # restores topics");
+  assert.equal(E.citeSuggest.dataset.suggestMode, "hash");
+  assert.equal(T.getState().activeIdx, 0, "switching @ -> # resets activeIdx");
+
+  // 4i. Emails & code annotations do NOT trigger inline @ popup
+  E.typeInto(inlineInp, "a@b", 3);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline a@b must not trigger");
+  E.typeInto(inlineInp, "foo@example.com", 15);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline email must not trigger");
+  E.typeInto(inlineInp, "\x60@Override", 10);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline backtick code annotation must not trigger");
+  E.typeInto(inlineInp, "\x60\x60\x60java\n@Override", 17);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "fenced code block annotation must not trigger");
+
+  // 4j. IME composition safety in inline comment
+  E.typeInto(inlineInp, "@", 1, { isComposing: true });
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "isComposing input must not prematurely open inline @ popup");
+
+  // 4k. Scroll & unmount cleanup for floating inline @ popup
+  E.typeInto(inlineInp, "@sam", 4);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  E.fireDoc("scroll", inlineInp);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "inline textarea self-scroll does not close @ popup");
+  T.setProgrammaticScrollUntil(0);
+  E.fireDoc("scroll", E.scroller);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "ancestor user scroll closes inline @ popup");
+
+  // 4l. Submit inline comment containing @ text does not corrupt text
+  E.typeInto(inlineInp, "请 @Sam 的 Collie 帮忙看下", 20);
+  const submitCallBefore = E.apiCalls.length;
+  inlineForm.requestSubmit();
+  await E.flushMicrotasks();
+  const postCalls = E.apiCalls.slice(submitCallBefore).filter((c) => c.method === "POST");
+  assert.equal(postCalls.length >= 1, true, "inline submit sends POST request");
+  const bodyStr = String(postCalls[0].body || "");
+  assert.equal(bodyStr.includes("@Sam 的 Collie"), true, "submitted inline comment preserves @ text intact");
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline @ popup closed on submit");
 }
 
 console.log("COMPOSER_HASH_AT_REF_TEST_OK");

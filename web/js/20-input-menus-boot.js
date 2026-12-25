@@ -6369,7 +6369,8 @@
     if (!inp) return null;
     const val = String(inp.value || "");
     const isMain = inp.id === "super-input";
-    const allowAt = opts?.allowAt !== undefined ? !!opts.allowAt : isMain;
+    const isInline = !!inp.dataset?.inlineInput;
+    const allowAt = opts?.allowAt !== undefined ? !!opts.allowAt : (isMain || isInline);
     if (!val.includes("#") && !(allowAt && val.includes("@"))) return null;
     const caretStart = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
     const caretEnd = typeof inp.selectionEnd === "number" ? inp.selectionEnd : caretStart;
