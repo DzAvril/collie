@@ -1527,6 +1527,36 @@ func (sp *Super) resumeWorkerFromLiveLocked(w *Worker, status string, now time.T
 	}
 }
 
+const queuedSendErrorGrace = 15 * time.Second
+
+func (sp *Super) hasFreshQueuedTriggerForWorkerLocked(name string, now time.Time) bool {
+	if sp == nil || sp.st == nil || name == "" {
+		return false
+	}
+	for _, t := range sp.st.Triggers {
+		if t != nil && t.Status == "queued" && !sp.isQuarantinedTriggerLocked(t) && contains(t.Targets, name) {
+			if t.At.IsZero() || now.Sub(t.At) < queuedSendErrorGrace {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// workerPendingReportReadyLocked reports whether workerReportState holds a
+// closing report for the CURRENT turn that has not been superseded by a newer
+// delivered prompt or active turn, and no queued send is pending.
+func (sp *Super) workerPendingReportReadyLocked(name string) bool {
+	rt, ok := sp.workerReportState[name]
+	if !ok || rt.reportAt.IsZero() {
+		return false
+	}
+	if sp.workerTurnAt[name].After(rt.reportAt) || sp.workerPromptAt[name].After(rt.reportAt) {
+		return false
+	}
+	return !sp.hasQueuedTriggerForWorkerLocked(name)
+}
+
 func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev string, now time.Time, plan *tickPlan) {
 	nextStatus, ok := normalizeLiveWorkerStatus(a.Status)
 	if !ok {
@@ -1535,9 +1565,7 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 	if nextStatus == prev {
 		return
 	}
-	hasQueuedSend := sp.hasQueuedTriggerForWorkerLocked(w.Name)
-	rt, hasPendingReport := sp.workerReportState[w.Name]
-	pendingReportReady := hasPendingReport && !rt.reportAt.IsZero() && !hasQueuedSend
+	pendingReportReady := sp.workerPendingReportReadyLocked(w.Name)
 	if (prev == workerStatusWorking || ((prev == workerStatusStarting || prev == workerStatusIdle) && pendingReportReady)) &&
 		(nextStatus == workerStatusDone || nextStatus == workerStatusIdle) {
 		delete(sp.workerPromptAt, w.Name)
@@ -1558,7 +1586,7 @@ func (sp *Super) reconcileWorkerStatusChangeLocked(w *Worker, a liveAgent, prev 
 		return
 	}
 	errorOnly := false
-	if nextStatus == workerStatusDone && !hasQueuedSend {
+	if nextStatus == workerStatusDone && !sp.hasFreshQueuedTriggerForWorkerLocked(w.Name, now) {
 		base, hasBase := sp.workerBaseline[w.Name]
 		errorOnly = !(hasBase && base.resumed && base.deliveredAt.IsZero())
 	}
@@ -1592,19 +1620,18 @@ func (sp *Super) reconcileWorkerSteadyStateLocked(w *Worker, a liveAgent, now ti
 		sp.planBlockedWorkerLocked(w, plan, now)
 	}
 	if a.Status == "idle" || a.Status == "done" {
-		hasQueuedSend := sp.hasQueuedTriggerForWorkerLocked(w.Name)
-		if !hasQueuedSend {
-			if rt, ok := sp.workerReportState[w.Name]; ok && !rt.reportAt.IsZero() &&
-				(a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay()) {
+		if sp.workerPendingReportReadyLocked(w.Name) {
+			rt := sp.workerReportState[w.Name]
+			if a.Status == workerStatusDone || now.Sub(rt.reportAt) >= sp.fastSettleDelay() {
 				base, hasBase := sp.workerBaseline[w.Name]
 				if !(hasBase && base.resumed && base.deliveredAt.IsZero()) {
 					delete(sp.workerPromptAt, w.Name)
 					delete(sp.workerPendingAck, w.Name)
 					plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
 				}
-			} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() {
-				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status, errorOnly: true})
 			}
+		} else if asked := sp.workerPromptAt[w.Name]; !asked.IsZero() && now.Sub(asked) >= sp.fastSettleDelay() && !sp.hasFreshQueuedTriggerForWorkerLocked(w.Name, now) {
+			plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status, errorOnly: true})
 		}
 		if ack, ok := sp.workerPendingAck[w.Name]; ok && !plan.paused && sp.agentReadyForAckLocked(w.Name, a) {
 			if sp.workerReportedSinceLocked(w, ack.deliveredAt, now) {

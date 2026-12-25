@@ -1116,6 +1116,12 @@ func (h *Herdr) PaneSize(ctx context.Context, paneID string) (Rect, error) {
 // CreateWorkspace opens a new workspace (one shell pane) without stealing the
 // TUI user's focus and returns its root pane id.
 func (h *Herdr) CreateWorkspace(ctx context.Context, machine, cwd, label string) (workspaceID, paneID string, err error) {
+	return h.CreateWorkspaceWithEnv(ctx, machine, cwd, label, nil)
+}
+
+// CreateWorkspaceWithEnv opens a new workspace with optional environment
+// variables passed natively via Herdr's `workspace.create` `env` field.
+func (h *Herdr) CreateWorkspaceWithEnv(ctx context.Context, machine, cwd, label string, env map[string]string) (workspaceID, paneID string, err error) {
 	var r struct {
 		Workspace struct {
 			ID string `json:"workspace_id"`
@@ -1127,6 +1133,9 @@ func (h *Herdr) CreateWorkspace(ctx context.Context, machine, cwd, label string)
 	p := map[string]any{"label": label, "focus": false, "_machine": machine}
 	if cwd != "" {
 		p["cwd"] = cwd
+	}
+	if len(env) > 0 {
+		p["env"] = env
 	}
 	err = h.Call(ctx, "workspace.create", p, &r)
 	return r.Workspace.ID, r.RootPane.ID, err

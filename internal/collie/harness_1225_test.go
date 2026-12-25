@@ -17,18 +17,17 @@ import (
 )
 
 func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
-	t.Run("custom command injects default for claude family only", func(t *testing.T) {
-		t.Setenv(claudeDisableAutoMemoryEnv, "")
-		os.Unsetenv(claudeDisableAutoMemoryEnv)
+	const shellDefault = `CLAUDE_CODE_DISABLE_AUTO_MEMORY="${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-1}"`
 
+	t.Run("custom command uses shell default for claude family only", func(t *testing.T) {
 		claudeLine := buildCustomCommandLine(EngineLaunchOverride{Command: "claude"}, "claude", []string{"-p"}, "/home/u")
-		if !strings.Contains(claudeLine, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
-			t.Fatalf("expected default disable auto-memory env for claude, got: %s", claudeLine)
+		if !strings.Contains(claudeLine, shellDefault) {
+			t.Fatalf("expected shell default disable auto-memory env for claude, got: %s", claudeLine)
 		}
 
 		pluginLine := buildCustomCommandLine(EngineLaunchOverride{Command: "my-claude", DetectAs: "claude"}, "claude-custom", nil, "/home/u")
-		if !strings.Contains(pluginLine, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
-			t.Fatalf("expected default disable auto-memory env for detect_as=claude plugin, got: %s", pluginLine)
+		if !strings.Contains(pluginLine, shellDefault) {
+			t.Fatalf("expected shell default disable auto-memory env for detect_as=claude plugin, got: %s", pluginLine)
 		}
 
 		codexLine := buildCustomCommandLine(EngineLaunchOverride{Command: "codex"}, "codex", nil, "/home/u")
@@ -42,10 +41,7 @@ func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit override env is preserved", func(t *testing.T) {
-		t.Setenv(claudeDisableAutoMemoryEnv, "")
-		os.Unsetenv(claudeDisableAutoMemoryEnv)
-
+	t.Run("explicit override env=0 is preserved without default expansion", func(t *testing.T) {
 		line := buildCustomCommandLine(EngineLaunchOverride{
 			Command: "claude",
 			Env:     map[string]string{claudeDisableAutoMemoryEnv: "0"},
@@ -53,24 +49,21 @@ func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
 		if !strings.Contains(line, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=0") {
 			t.Fatalf("expected explicit env=0 to be preserved, got: %s", line)
 		}
-		if strings.Contains(line, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
-			t.Fatalf("must not overwrite explicit env=0 with 1, got: %s", line)
+		if strings.Contains(line, shellDefault) || strings.Contains(line, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
+			t.Fatalf("must not inject default when explicit env=0 is set, got: %s", line)
 		}
 	})
 
-	t.Run("explicit host process env prevents injection", func(t *testing.T) {
-		t.Setenv(claudeDisableAutoMemoryEnv, "0")
-
-		line := buildCustomCommandLine(EngineLaunchOverride{Command: "claude"}, "claude", nil, "/home/u")
-		if strings.Contains(line, claudeDisableAutoMemoryEnv) {
-			t.Fatalf("must not inject when host env already defines %s, got: %s", claudeDisableAutoMemoryEnv, line)
+	t.Run("native claude launch uses workspace.create env field", func(t *testing.T) {
+		type capturedCall struct {
+			createEnv map[string]string
+			sentInput []string
+			paneID    string
+			wsID      string
 		}
-	})
-
-	t.Run("native claude launch exports default unless host env set", func(t *testing.T) {
-		runNative := func(setEnv bool) []string {
+		runNative := func(machine string, setHostEnv bool) capturedCall {
 			t.Helper()
-			if setEnv {
+			if setHostEnv {
 				t.Setenv(claudeDisableAutoMemoryEnv, "0")
 			} else {
 				t.Setenv(claudeDisableAutoMemoryEnv, "")
@@ -85,7 +78,7 @@ func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
 			defer ln.Close()
 
 			var mu sync.Mutex
-			var sent []string
+			var capCall capturedCall
 			go func() {
 				for {
 					conn, err := ln.Accept()
@@ -106,17 +99,30 @@ func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
 								return
 							}
 							switch req.Method {
+							case "workspace.create":
+								var p struct {
+									Env map[string]string `json:"env"`
+								}
+								_ = json.Unmarshal(req.Params, &p)
+								mu.Lock()
+								capCall.createEnv = p.Env
+								mu.Unlock()
+								_ = enc.Encode(map[string]any{
+									"id": req.ID,
+									"result": map[string]any{
+										"workspace": map[string]any{"workspace_id": "ws-1"},
+										"root_pane": map[string]any{"pane_id": "p-1"},
+									},
+								})
 							case "pane.send_input":
 								var p struct {
 									Text string `json:"text"`
 								}
 								_ = json.Unmarshal(req.Params, &p)
 								mu.Lock()
-								sent = append(sent, p.Text)
+								capCall.sentInput = append(capCall.sentInput, p.Text)
 								mu.Unlock()
 								_ = enc.Encode(map[string]any{"id": req.ID, "result": map[string]any{}})
-							case "workspace.create":
-								_ = enc.Encode(map[string]any{"id": req.ID, "result": map[string]any{"workspace_id": "ws-1", "pane_id": "p-1"}})
 							case "agent.start":
 								_ = enc.Encode(map[string]any{"id": req.ID, "result": map[string]any{"ok": true}})
 							default:
@@ -127,36 +133,44 @@ func TestHarness1225ClaudeAutoMemoryDisabledByDefault(t *testing.T) {
 				}
 			}()
 
-			srv := &Server{
-				home:  tmp,
-				herdr: newHerdr(sock, "testbox", tmp),
-			}
-			_, _, _, err = srv.startAgentWithAnchor(context.Background(), "", "claude", "wk-cl", tmp, "wk-cl", nil, "", startAgentAnchor{})
+			h := newHerdr(sock, "hub", tmp)
+			srv := &Server{home: tmp, herdr: h}
+			paneID, wsID, _, err := srv.startAgentWithAnchor(context.Background(), machine, "claude", "wk-cl", tmp, "wk-cl", nil, "", startAgentAnchor{})
 			if err != nil {
-				t.Fatalf("startAgentWithAnchor: %v", err)
+				t.Fatalf("startAgentWithAnchor(machine=%q, setHostEnv=%v): %v", machine, setHostEnv, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			return append([]string(nil), sent...)
+			capCall.paneID = paneID
+			capCall.wsID = wsID
+			return capCall
 		}
 
-		gotDefault := runNative(false)
-		wantExport := `export CLAUDE_CODE_DISABLE_AUTO_MEMORY="${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-1}"`
-		found := false
-		for _, s := range gotDefault {
-			if s == wantExport {
-				found = true
-			}
+		// Local without host env -> workspace.create receives env=1, no pane.send_input export.
+		localDefault := runNative("", false)
+		if localDefault.paneID != "p-1" || localDefault.wsID != "ws-1" {
+			t.Fatalf("expected mock workspace.create to bind ws-1/p-1, got ws=%q pane=%q", localDefault.wsID, localDefault.paneID)
 		}
-		if !found {
-			t.Fatalf("expected native claude launch to send %q, got %v", wantExport, gotDefault)
+		if localDefault.createEnv[claudeDisableAutoMemoryEnv] != "1" {
+			t.Fatalf("expected workspace.create env %s=1, got %v", claudeDisableAutoMemoryEnv, localDefault.createEnv)
+		}
+		if len(localDefault.sentInput) != 0 {
+			t.Fatalf("expected no pane.send_input shell export, got %v", localDefault.sentInput)
 		}
 
-		gotExplicit := runNative(true)
-		for _, s := range gotExplicit {
-			if strings.Contains(s, claudeDisableAutoMemoryEnv) {
-				t.Fatalf("native claude launch must skip export when host env is set, got %v", gotExplicit)
-			}
+		// Local with explicit host env=0 -> omitted from workspace.create env.
+		localExplicit := runNative("", true)
+		if _, exists := localExplicit.createEnv[claudeDisableAutoMemoryEnv]; exists {
+			t.Fatalf("local launch must not override explicit host env, got %v", localExplicit.createEnv)
+		}
+
+		// Remote machine even when Hub has host env=0 -> still injects env=1 via workspace.create.
+		t.Setenv(claudeDisableAutoMemoryEnv, "0")
+		if got := claudeWorkspaceDefaultEnv("box", "claude"); got[claudeDisableAutoMemoryEnv] != "1" {
+			t.Fatalf("remote launch must not read Hub host env, expected env=1, got %v", got)
+		}
+		if got := claudeWorkspaceDefaultEnv("box", "codex"); got != nil {
+			t.Fatalf("non-claude remote launch must not inject env, got %v", got)
 		}
 	})
 }
@@ -299,9 +313,12 @@ func TestHarness1225ShowFoldAndListFilters(t *testing.T) {
 }
 
 func TestHarness1225QuotaZhAndSendStaleGuard(t *testing.T) {
-	t.Run("workerHardQuotaZh rejects non-quota limit prose", func(t *testing.T) {
+	t.Run("workerHardQuotaZh matches quota-context usage and rejects non-quota limit prose", func(t *testing.T) {
 		falsePositives := []string{
 			"超过 128 核上限",
+			"超过内存使用上限",
+			"超过磁盘使用上限",
+			"超过CPU使用上限",
 			"任务并发已超过 64 上限",
 			"超出上限已略去",
 			"已达展开深度上限",
@@ -321,6 +338,9 @@ func TestHarness1225QuotaZhAndSendStaleGuard(t *testing.T) {
 			"已超出用量上限",
 			"已达到每日Token上限",
 			"超出套餐调用上限",
+			"已达到今日使用上限",
+			"您已达到使用上限",
+			"超出免费使用上限",
 		}
 		for _, line := range truePositives {
 			if !hardQuotaLineMatches(line) {
@@ -329,42 +349,81 @@ func TestHarness1225QuotaZhAndSendStaleGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("queued collie send suppresses stale screen re-report", func(t *testing.T) {
-		now := time.Now()
-		w := &Worker{Name: "wk-send", Kind: "codex", Status: workerStatusIdle, PaneID: "p-1", Thread: mainThread, ReportAt: now.Add(-5 * time.Second)}
+	t.Run("collie send handoff suppresses stale report across queued and delivered ticks", func(t *testing.T) {
+		t0 := time.Now().Add(-20 * time.Second)
+		reportAt := t0.Add(15 * time.Second) // 5s ago
+		now := reportAt.Add(5 * time.Second)
+		w := &Worker{Name: "wk-send", Kind: "codex", Status: workerStatusIdle, PaneID: "p-1", Thread: mainThread, ReportAt: reportAt}
 		sp := &Super{
 			st: &State{
 				Workers: map[string]*Worker{"wk-send": w},
 				Triggers: []*Trigger{
-					{ID: "t1", Targets: []string{"wk-send"}, Status: "queued", Source: "router", Text: "follow-up"},
+					{ID: "t1", Targets: []string{"wk-send"}, Status: "queued", Source: "router", Text: "follow-up", At: now.Add(-1 * time.Second)},
 				},
 			},
 			nowFn: func() time.Time { return now },
 		}
+		sp.installWorkerGenerationLocked(w)
 		sp.workerReportState = map[string]workerReportTrack{
-			"wk-send": {reportAt: now.Add(-5 * time.Second)},
+			"wk-send": {reportAt: reportAt},
 		}
 		sp.workerPromptAt = map[string]time.Time{
-			"wk-send": now.Add(-5 * time.Second),
+			"wk-send": reportAt,
 		}
 
+		// 1) Fresh queued send suppresses both stale report settle and errorOnly.
 		var plan tickPlan
 		sp.reconcileWorkerStatusChangeLocked(w, liveAgent{Pane: "p-1", Status: workerStatusDone}, workerStatusIdle, now, &plan)
 		if len(plan.fin) != 0 {
-			t.Fatalf("expected queued send to suppress stale status-change settle/errorOnly, got %+v", plan.fin)
+			t.Fatalf("fresh queued send must suppress stale status-change settle/errorOnly, got %+v", plan.fin)
 		}
-
 		sp.reconcileWorkerSteadyStateLocked(w, liveAgent{Pane: "p-1", Status: workerStatusDone}, now, &plan)
 		if len(plan.fin) != 0 {
-			t.Fatalf("expected queued send to suppress stale steady-state settle/errorOnly, got %+v", plan.fin)
+			t.Fatalf("fresh queued send must suppress stale steady-state settle/errorOnly, got %+v", plan.fin)
 		}
 
-		// Once trigger is delivered (not queued), normal errorOnly still runs.
-		sp.st.Triggers[0].Status = "delivered"
+		// 2) Stalled queued send (>15s) must NOT hide screen errors indefinitely.
+		sp.st.Triggers[0].At = now.Add(-queuedSendErrorGrace - time.Second)
 		w.Status = workerStatusIdle
 		sp.reconcileWorkerStatusChangeLocked(w, liveAgent{Pane: "p-1", Status: workerStatusDone}, workerStatusIdle, now, &plan)
-		if len(plan.fin) != 1 {
-			t.Fatalf("expected normal settle once queued send is delivered, got %+v", plan.fin)
+		if len(plan.fin) != 1 || !plan.fin[0].errorOnly {
+			t.Fatalf("stalled queued send must resume errorOnly scan, got %+v", plan.fin)
+		}
+
+		// 3) After deliverToSnapshot marks trigger delivered and calls transitionWorkerPromptLocked:
+		//    workerReportState retains stale Turn 1 reportAt with lifecycleWorked=true,
+		//    but next tick (before agent enters working) MUST NOT fire full workerSettled
+		//    or wipe the new turn's workerPendingAck / workerPromptAt.
+		plan.fin = nil
+		sp.st.Triggers[0].Status = "delivered"
+		w.Status = workerStatusIdle
+		deliveredAt := now.Add(1 * time.Second)
+		if !sp.transitionWorkerPromptLocked(w, workerTransitionPromptDelivered, deliveredAt) {
+			t.Fatal("transitionWorkerPromptLocked(PromptDelivered) failed")
+		}
+		sp.workerPendingAck["wk-send"] = pendingWorkerDelivery{deliveredAt: deliveredAt}
+
+		if sp.workerPendingReportReadyLocked("wk-send") {
+			t.Fatal("stale Turn 1 reportAt must not be ready after Turn 2 PromptDelivered")
+		}
+		sp.reconcileWorkerSteadyStateLocked(w, liveAgent{Pane: "p-1", Status: workerStatusDone}, deliveredAt.Add(500*time.Millisecond), &plan)
+		if len(plan.fin) != 0 {
+			t.Fatalf("delivered Turn 2 must not trigger stale Turn 1 steady-state settle, got %+v", plan.fin)
+		}
+		if _, ok := sp.workerPendingAck["wk-send"]; !ok {
+			t.Fatal("delivered Turn 2 workerPendingAck must not be wiped by stale Turn 1 report")
+		}
+		if !sp.workerPromptAt["wk-send"].Equal(deliveredAt) {
+			t.Fatalf("delivered Turn 2 workerPromptAt = %v, want %v", sp.workerPromptAt["wk-send"], deliveredAt)
+		}
+		// Status-change idle->done after delivery still runs errorOnly (not stale full settle).
+		w.Status = workerStatusIdle
+		sp.reconcileWorkerStatusChangeLocked(w, liveAgent{Pane: "p-1", Status: workerStatusDone}, workerStatusIdle, deliveredAt.Add(500*time.Millisecond), &plan)
+		if len(plan.fin) != 1 || !plan.fin[0].errorOnly {
+			t.Fatalf("post-delivery idle->done should run errorOnly (not stale full settle), got %+v", plan.fin)
+		}
+		if _, ok := sp.workerPendingAck["wk-send"]; !ok {
+			t.Fatal("post-delivery errorOnly must not wipe workerPendingAck")
 		}
 	})
 }
