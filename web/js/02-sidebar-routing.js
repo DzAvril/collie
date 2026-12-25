@@ -2502,9 +2502,6 @@
       if (!collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
         exitTodayView({ rerender: false, skipHash: true, immediate: true });
       }
-      if (!collieHashToday && typeof pendingOpenToday !== "undefined" && !cachePreAuth) {
-        // Keep pendingOpenToday only if it was queued explicitly before auth completed.
-      }
       if (_lastCollieTopH <= 0) scheduleCollieLayoutBatch({ topHeight: true });
       const wantWorker = pendingOpenWorker;
       pendingOpenWorker = null;

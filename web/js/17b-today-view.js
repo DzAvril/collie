@@ -15,17 +15,23 @@
   var _todayLastCopyMsg = "";
 
   var todayPaneEl = $("#today-pane");
+  var todayAtmoEl = $("#td-atmo");
   var todayDateTitleEl = $("#td-date-title");
+  var todayDateSubEl = $("#td-date-sub");
   var todayPrevBtn = $("#td-prev-btn");
+  var todayNavSepEl = $("#td-nav-sep");
   var todayNextBtn = $("#td-next-btn");
   var todayCopyBtn = $("#td-copy-btn");
   var todayCopyLbl = $("#td-copy-lbl");
   var todayCopyTip = $("#td-copy-tip");
   var todaySecRecent = $("#td-sec-recent");
+  var todayCntRecent = $("#td-cnt-recent");
   var todayListRecent = $("#td-list-recent");
   var todaySecDone = $("#td-sec-done");
+  var todayCntDone = $("#td-cnt-done");
   var todayListDone = $("#td-list-done");
   var todaySecTimers = $("#td-sec-timers");
+  var todayCntTimers = $("#td-cnt-timers");
   var todayListTimers = $("#td-list-timers");
   var todayEmptyEl = $("#td-empty");
   var todayPawFootEl = $("#td-paw-foot");
@@ -34,11 +40,15 @@
   var todayMobDotEl = $("#today-mob-dot");
 
   var ICON_TD_CHECK = `<svg class="td-ico-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>`;
-  var ICON_TD_TIMER = `<svg class="td-ico-timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/></svg>`;
+  var ICON_TD_ARROW = `<span class="td-row-arrow" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 11l6-6M6.5 5H11v4.5"/></svg></span>`;
   var ICON_TD_FILE = `<svg class="td-art-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.2h5l3.1 3.1v8.5a1 1 0 0 1-1 1H4.2a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z"/><path d="M9.2 2.2v3.1h3.1"/></svg>`;
   var ICON_TD_LINK = `<svg class="td-art-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2l2.4-2.4M5.4 6.4L4 7.8a2.3 2.3 0 0 0 3.2 3.2l1.4-1.4M10.6 9.6L12 8.2A2.3 2.3 0 0 0 8.8 5L7.4 6.4"/></svg>`;
   var ICON_TD_QUOTE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.8A2.2 2.2 0 0 0 5.7 10.5h6.8"/><path d="M9.6 7.8L12.5 10.5 9.6 13.2"/></svg>`;
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
+  var ICON_TD_MORNING = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 13.8h13M6.2 13.8a3.8 3.8 0 0 1 7.6 0M10 4.5v2M5.3 6.8l1.3 1.3M14.7 6.8l-1.3 1.3"/></svg>`;
+  var ICON_TD_DAY = `<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 3.2v1.8M10 15v1.8M3.2 10H5M15 10h1.8M5.2 5.2l1.3 1.3M13.5 13.5l1.3 1.3M14.8 5.2l-1.3 1.3M6.5 13.5l-1.3 1.3"/></svg>`;
+  var ICON_TD_EVENING = `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.4 12.1A5.8 5.8 0 0 1 7.9 4.6a5.9 5.9 0 1 0 7.5 7.5z"/><path d="M14.2 4.8v2.2M13.1 5.9h2.2"/></svg>`;
+  var ICON_TD_CAL = `<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.5" y="4.5" width="13" height="12" rx="2.4"/><path d="M3.5 8.5h13M7 3v2.5M13 3v2.5"/></svg>`;
 
   function todayLocalYMD(d = new Date()) {
     const y = d.getFullYear();
@@ -60,21 +70,57 @@
     return todayLocalYMD(dt);
   }
 
-  function formatTodayDateHeading(ymd) {
+  function splitTodayDateParts(ymd) {
     const dt = parseYMDLocal(ymd);
-    if (!dt) return String(ymd || "");
-    const zh = curLang() === "zh";
-    if (zh) {
+    if (!dt) return { main: String(ymd || ""), weekday: "" };
+    if (curLang() === "zh") {
       const wd = ["日", "一", "二", "三", "四", "五", "六"][dt.getDay()];
-      return `${String(dt.getMonth() + 1).padStart(2, "0")}月${String(dt.getDate()).padStart(2, "0")}日 · 周${wd}`;
+      return {
+        main: `${String(dt.getMonth() + 1).padStart(2, "0")}月${String(dt.getDate()).padStart(2, "0")}日`,
+        weekday: `周${wd}`,
+      };
     }
     try {
-      const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(dt);
-      const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dt);
-      return `${monthDay} · ${weekday}`;
+      return {
+        main: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(dt),
+        weekday: new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dt),
+      };
     } catch {
-      return ymd;
+      return { main: String(ymd || ""), weekday: "" };
     }
+  }
+
+  function formatTodayDateHeading(ymd) {
+    const { main, weekday } = splitTodayDateParts(ymd);
+    return weekday ? `${main} · ${weekday}` : main;
+  }
+
+  function stripTodayRichSyntax(raw) {
+    return String(raw || "")
+      .replace(/\[!(?:ok|info|warn|danger):([^\]]+)\]/g, "$1")
+      .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .trim();
+  }
+
+  function renderTodayRichInline(raw) {
+    const src = String(raw || "").trim();
+    if (!src) return "";
+    // Escape first (100% XSS-safe), then upgrade inline code, bold, Collie [!tone:label]
+    // badges, and restrained tabular-nums metric/version tokens.
+    const slots = [];
+    const stash = (html) => {
+      const idx = slots.length;
+      slots.push(html);
+      return `\x00${idx}\x00`;
+    };
+    let s = esc(src);
+    s = s.replace(/`([^`\n]{1,60})`/g, (_, code) => stash(`<code class="td-inl-code">${code}</code>`));
+    s = s.replace(/\[!(ok|info|warn|danger):([^\]\n]{1,32})\]/g, (_, tone, label) => stash(`<span class="td-inl-badge is-${tone}">${label}</span>`));
+    s = s.replace(/\*\*([^*\n]{1,80})\*\*/g, (_, b) => stash(`<strong class="td-inl-strong">${b}</strong>`));
+    // Subtle ink-weight emphasis on version tags (v0.5.1) and clear numeric metrics (24ms, 960 KiB, 99.9%).
+    s = s.replace(/\b(v\d+\.\d+(?:\.\d+)?|\d+(?:\.\d+)?(?:\s?(?:ms|KiB|MiB|GiB|KB|MB|QPS|RPS)|%))\b/g, (m) => `<span class="td-inl-num">${m}</span>`);
+    return s.replace(/\x00(\d+)\x00/g, (_, idx) => slots[Number(idx)] || "");
   }
 
   function formatTodayShortDate(ymd) {
@@ -116,7 +162,8 @@
 
   function renderTodayTopicRow(item, kind) {
     const title = String(item?.title || item?.topic || item?.root_id || "").trim();
-    const summary = String(item?.summary || "").trim();
+    const rawSummary = String(item?.summary || "").trim();
+    const plainSummary = stripTodayRichSyntax(rawSummary);
     const timeStr = String(item?.time || "").trim();
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
@@ -124,23 +171,30 @@
     const status = String(item?.status || (kind === "done" ? "done" : "active"));
     const quoteAria = tx("today.quoteRowAria");
     const leadHtml = kind === "done"
-      ? `<span class="td-lead td-lead-done" aria-hidden="true">${ICON_TD_CHECK}</span>`
+      ? `<span class="td-lead td-lead-done" aria-hidden="true"><span class="td-done-badge">${ICON_TD_CHECK}</span></span>`
       : `<span class="td-lead" aria-hidden="true"><span class="td-dot is-${esc(status)}"></span></span>`;
+    let stPillHtml = "";
+    if (kind === "recent") {
+      if (status === "unread") stPillHtml = `<span class="td-st-pill is-unread">${esc(tx("today.stUnread"))}</span>`;
+      else if (status === "attn") stPillHtml = `<span class="td-st-pill is-attn">${esc(tx("today.stAttn"))}</span>`;
+      else if (status === "running") stPillHtml = `<span class="td-st-pill is-running">${esc(tx("today.stRunning"))}</span>`;
+    }
     const arts = kind === "done" && Array.isArray(item?.artifacts) && item.artifacts.length
       ? `<div class="td-artifacts">${item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")}</div>`
       : "";
     return `<li class="td-item">` +
-      `<div class="td-row is-${kind}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(summary)}">` +
+      `<div class="td-row is-${kind}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
         leadHtml +
         `<div class="td-main">` +
           `<div class="td-row-top">` +
-            `<span class="td-title">${esc(title)}</span>` +
+            `<span class="td-title-wrap"><span class="td-title">${esc(title)}</span>${stPillHtml}</span>` +
             `<span class="td-row-meta">` +
               `<button type="button" class="td-quote-btn" data-td-quote="1" title="${esc(quoteAria)}" aria-label="${esc(quoteAria)}">${ICON_TD_QUOTE}</button>` +
               (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
+              ICON_TD_ARROW +
             `</span>` +
           `</div>` +
-          (summary ? `<div class="td-summary">${esc(summary)}</div>` : "") +
+          (rawSummary ? `<div class="td-summary">${renderTodayRichInline(rawSummary)}</div>` : "") +
           arts +
         `</div>` +
       `</div>` +
@@ -155,11 +209,41 @@
     const rootId = String(tm?.root_id || "").trim();
     return `<li class="td-item">` +
       `<button type="button" class="td-timer-row" data-td-timer="${esc(id)}" data-td-root="${esc(rootId)}" data-td-topic="${esc(topic)}">` +
-        `<span class="td-lead" aria-hidden="true">${ICON_TD_TIMER}</span>` +
         `<span class="td-timer-time">${esc(timeStr)}</span>` +
         `<span class="td-timer-title">${esc(title)}</span>` +
+        ICON_TD_ARROW +
       `</button>` +
     `</li>`;
+  }
+
+  function formatTodayStatusSub(data, recent, done, timers) {
+    if (!data) return "";
+    const parts = [];
+    if (done.length) parts.push(tx("today.subDone", "", { n: done.length }));
+    if (recent.length) parts.push(tx("today.subRecent", "", { n: recent.length }));
+    if (timers.length) parts.push(tx("today.subTimers", "", { n: timers.length }));
+    if (parts.length) return parts.join(" · ");
+    return tx(data.is_today ? "today.subQuietToday" : "today.subQuietPast");
+  }
+
+  function syncTodayAtmoEmblem(isToday) {
+    if (!todayAtmoEl) return;
+    if (!isToday) {
+      todayAtmoEl.className = "td-atmo is-past";
+      todayAtmoEl.innerHTML = ICON_TD_CAL;
+      return;
+    }
+    const hr = new Date().getHours();
+    if (hr >= 5 && hr < 12) {
+      todayAtmoEl.className = "td-atmo is-morning";
+      todayAtmoEl.innerHTML = ICON_TD_MORNING;
+    } else if (hr >= 12 && hr < 18) {
+      todayAtmoEl.className = "td-atmo is-day";
+      todayAtmoEl.innerHTML = ICON_TD_DAY;
+    } else {
+      todayAtmoEl.className = "td-atmo is-evening";
+      todayAtmoEl.innerHTML = ICON_TD_EVENING;
+    }
   }
 
   function formatTodayPlainBrief(data) {
@@ -174,7 +258,7 @@
       lines.push("", tx("today.secRecent"));
       for (const it of recent) {
         const title = String(it.title || it.topic || "").trim();
-        const sum = String(it.summary || "").trim();
+        const sum = stripTodayRichSyntax(it.summary);
         const tm = it.time ? (zh ? `（${it.time}）` : ` (${it.time})`) : "";
         lines.push(`- ${title}${sum && sum !== title ? colon + sum : ""}${tm}`);
       }
@@ -183,7 +267,7 @@
       lines.push("", tx("today.secDone"));
       for (const it of done) {
         const title = String(it.title || it.topic || "").trim();
-        const sum = String(it.summary || "").trim();
+        const sum = stripTodayRichSyntax(it.summary);
         const arts = Array.isArray(it.artifacts) && it.artifacts.length
           ? " [" + it.artifacts.map((a) => a.name || a.title).filter(Boolean).join(", ") + "]"
           : "";
@@ -295,21 +379,28 @@
 
   function syncTodayHeaderNav(dateStr, isToday, prevDate, nextDate) {
     const todayYMD = todayLocalYMD();
-    if (todayDateTitleEl) todayDateTitleEl.textContent = formatTodayDateHeading(dateStr);
+    syncTodayAtmoEmblem(isToday);
+    if (todayDateTitleEl) {
+      const { main, weekday } = splitTodayDateParts(dateStr);
+      todayDateTitleEl.innerHTML = weekday
+        ? `<span class="td-date-main">${esc(main)}</span><span class="td-date-wd">${esc(weekday)}</span>`
+        : `<span class="td-date-main">${esc(main)}</span>`;
+    }
+    const prev = String(prevDate || "");
+    const next = String(nextDate || "");
     if (todayPrevBtn) {
-      const prev = String(prevDate || "");
       todayPrevBtn.hidden = !prev;
       todayPrevBtn.dataset.tdDate = prev;
       todayPrevBtn.textContent = isToday ? `‹ ${tx("today.yesterday")}` : `‹ ${formatTodayShortDate(prev)}`;
     }
     if (todayNextBtn) {
-      const next = String(nextDate || "");
       todayNextBtn.hidden = !next;
       todayNextBtn.dataset.tdDate = next;
       if (next) {
         todayNextBtn.textContent = next === todayYMD ? `${tx("today.today")} ›` : `${formatTodayShortDate(next)} ›`;
       }
     }
+    if (todayNavSepEl) todayNavSepEl.hidden = !(prev && next);
     if (todayCopyLbl) todayCopyLbl.textContent = tx(isToday ? "today.copyBrief" : "today.copyDayBrief");
   }
 
@@ -350,6 +441,7 @@
     if (!todayPaneEl) return;
     if (errText && !data) {
       _todayData = null;
+      if (todayDateSubEl) todayDateSubEl.textContent = "";
       if (todayCopyBtn) todayCopyBtn.hidden = true;
       if (todayCopyTip) todayCopyTip.textContent = "";
       if (todaySecRecent) todaySecRecent.hidden = true;
@@ -371,16 +463,21 @@
     const done = Array.isArray(data.done) ? data.done : [];
     const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
 
+    if (todayDateSubEl) todayDateSubEl.textContent = formatTodayStatusSub(data, recent, done, timers);
+
     if (todaySecRecent && todayListRecent) {
       todaySecRecent.hidden = recent.length === 0;
+      if (todayCntRecent) todayCntRecent.textContent = recent.length ? String(recent.length) : "";
       todayListRecent.innerHTML = recent.length ? recent.map((it) => renderTodayTopicRow(it, "recent")).join("") : "";
     }
     if (todaySecDone && todayListDone) {
       todaySecDone.hidden = done.length === 0;
+      if (todayCntDone) todayCntDone.textContent = done.length ? String(done.length) : "";
       todayListDone.innerHTML = done.length ? done.map((it) => renderTodayTopicRow(it, "done")).join("") : "";
     }
     if (todaySecTimers && todayListTimers) {
       todaySecTimers.hidden = timers.length === 0;
+      if (todayCntTimers) todayCntTimers.textContent = timers.length ? String(timers.length) : "";
       todayListTimers.innerHTML = timers.length ? timers.map(renderTodayTimerRow).join("") : "";
     }
 
@@ -390,10 +487,13 @@
     if (todayEmptyEl) {
       todayEmptyEl.hidden = !allEmpty;
       if (allEmpty) {
-        const yestAct = isToday && data.prev_date
+        const subLine = `<p class="td-empty-sub">${esc(tx(isToday ? "today.emptySubToday" : "today.emptySubPast"))}</p>`;
+        const actBtn = isToday && data.prev_date
           ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
-          : "";
-        todayEmptyEl.innerHTML = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${yestAct}`;
+          : (!isToday
+            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(todayLocalYMD())}">${esc(tx("today.backToday"))} ›</button>`
+            : "");
+        todayEmptyEl.innerHTML = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${subLine}${actBtn}`;
       } else {
         todayEmptyEl.innerHTML = "";
       }
@@ -403,8 +503,9 @@
     if (todayPawFootEl) {
       todayPawFootEl.hidden = !showPaw;
       if (showPaw) {
-        const msg = tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length });
-        todayPawFootEl.innerHTML = `${ICON_TD_PAW}<span>${esc(msg)}</span>`;
+        const msg = esc(tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length }))
+          .replace(String(done.length), `<strong>${done.length}</strong>`);
+        todayPawFootEl.innerHTML = `${ICON_TD_PAW}<span>${msg}</span>`;
       } else {
         todayPawFootEl.innerHTML = "";
       }
@@ -445,6 +546,7 @@
         const prevFallback = shiftYMDLocal(cacheKey, -1);
         const nextFallback = cacheKey < todayYMD ? shiftYMDLocal(cacheKey, 1) : "";
         syncTodayHeaderNav(cacheKey, targetIsToday, prevFallback, nextFallback);
+        if (todayDateSubEl) todayDateSubEl.textContent = "";
         if (todayCopyBtn) todayCopyBtn.hidden = true;
         if (todayCopyTip) todayCopyTip.textContent = "";
         if (todaySecRecent) todaySecRecent.hidden = true;
@@ -478,6 +580,7 @@
 
   function enterTodayView(dateStr = "", opts = {}) {
     if (!todayPaneEl) return;
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     const cleanDate = String(dateStr || "").trim();
     const wasActive = todayViewActive;
     if (activeThreadRoot) {
@@ -519,7 +622,7 @@
     if (_todayCache.has(key)) {
       renderTodayView(_todayCache.get(key));
     } else if (todayDateTitleEl) {
-      todayDateTitleEl.textContent = formatTodayDateHeading(key);
+      syncTodayHeaderNav(key, !todayViewDate, shiftYMDLocal(key, -1), todayViewDate && todayViewDate < todayLocalYMD() ? shiftYMDLocal(key, 1) : "");
     }
     loadTodayView(todayViewDate);
   }

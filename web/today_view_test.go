@@ -55,14 +55,20 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`data-tc-today="1"`,
 			`id="today-mob-bar"`,
 			`id="today-pane"`,
+			`id="td-atmo"`,
 			`id="td-date-title"`,
+			`id="td-date-sub"`,
 			`id="td-prev-btn"`,
+			`id="td-nav-sep"`,
 			`id="td-next-btn"`,
 			`id="td-copy-btn"`,
 			`id="td-copy-tip"`,
 			`id="td-sec-recent"`,
+			`id="td-cnt-recent"`,
 			`id="td-sec-done"`,
+			`id="td-cnt-done"`,
 			`id="td-sec-timers"`,
+			`id="td-cnt-timers"`,
 			`id="td-empty"`,
 			`id="td-paw-foot"`,
 		} {
@@ -98,9 +104,13 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			".today-mob-bar {",
 			".td-art-chip {",
+			".td-art-chip.is-link {",
+			".td-done-badge {",
+			".td-timer-time {",
 			".td-paw-foot {",
 			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
 			"-webkit-line-clamp: 2;",
+			"calc(var(--composer-h, 110px) + 32px)",
 			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
 		} {
 			if !strings.Contains(src, want) {
@@ -295,22 +305,29 @@ superWorking.hidden = true;
 const todayPane = getEl("today-pane", "SECTION");
 todayPane.className = "today-pane";
 todayPane.hidden = true;
+const tdAtmo = getEl("td-atmo", "SPAN");
 const tdDateTitle = getEl("td-date-title", "H2");
+const tdDateSub = getEl("td-date-sub", "P");
 const tdPrevBtn = getEl("td-prev-btn", "BUTTON");
+const tdNavSep = getEl("td-nav-sep", "SPAN");
+tdNavSep.hidden = true;
 const tdNextBtn = getEl("td-next-btn", "BUTTON");
 tdNextBtn.hidden = true;
 const tdCopyBtn = getEl("td-copy-btn", "BUTTON");
 const tdCopyLbl = getEl("td-copy-lbl", "SPAN");
 const tdCopyTip = getEl("td-copy-tip", "SPAN");
 const tdSecRecent = getEl("td-sec-recent", "SECTION");
+const tdCntRecent = getEl("td-cnt-recent", "SPAN");
 const tdListRecent = getEl("td-list-recent", "UL");
 const tdSecDone = getEl("td-sec-done", "SECTION");
+const tdCntDone = getEl("td-cnt-done", "SPAN");
 const tdListDone = getEl("td-list-done", "UL");
 const tdSecTimers = getEl("td-sec-timers", "SECTION");
+const tdCntTimers = getEl("td-cnt-timers", "SPAN");
 const tdListTimers = getEl("td-list-timers", "UL");
 const tdEmpty = getEl("td-empty", "DIV");
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-todayPane.append(tdDateTitle, tdPrevBtn, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdListRecent, tdSecDone, tdListDone, tdSecTimers, tdListTimers, tdEmpty, tdPawFoot);
+todayPane.append(tdAtmo, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdSecDone, tdCntDone, tdListDone, tdSecTimers, tdCntTimers, tdListTimers, tdEmpty, tdPawFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -546,11 +563,19 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecRecent.hidden, false);
   assert.equal(tdSecDone.hidden, false);
   assert.equal(tdSecTimers.hidden, false);
+  assert.equal(tdCntRecent.textContent, "1");
+  assert.equal(tdCntDone.textContent, "1");
+  assert.equal(tdCntTimers.textContent, "1");
+  assert.ok(tdDateSub.textContent.includes("1 项已落袋"), "masthead subtitle summarizes real section counts");
+  assert.ok(tdAtmo.innerHTML.includes("<svg"), "masthead renders monochrome time-of-day SVG emblem");
+  assert.equal(tdNavSep.hidden, true, "single-button nav on today hides separator");
   assert.equal(tdEmpty.hidden, true);
   assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display monochrome paw footer");
   assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico"), "paw footer uses monochrome SVG icon");
   assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
-  assert.ok(tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done row renders 1px artifact capsule");
+  assert.ok(tdListRecent.innerHTML.includes("td-inl-num") && tdListRecent.innerHTML.includes("24ms"), "summary emphasizes metric tokens cleanly");
+  assert.ok(tdListDone.innerHTML.includes("td-done-badge"), "done row uses 20x20 soft-green circular checkmark badge");
+  assert.ok(tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done row renders artifact micro-chip");
 
   // 3. Copy Today Brief -> formats plain text cleanly, never disables button, updates role=status tip
   tdCopyBtn.dispatchEvent({ type: "click" });
