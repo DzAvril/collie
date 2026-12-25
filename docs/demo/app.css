@@ -26329,26 +26329,36 @@ img.av-bitmap { object-fit: cover; }
 
 @media (max-width: 760px) {
   .side {
-    --mh-card-bg: color-mix(in oklab, var(--bg-2) 56%, var(--bg));
-    --mh-card-border: color-mix(in oklab, var(--line-2) 66%, var(--line));
-    --mh-card-shadow: 0 1px 2px rgba(0, 0, 0, .024);
-    --mh-divider: color-mix(in oklab, var(--line) 82%, transparent);
-    --mh-row-hover: color-mix(in oklab, var(--fg) 3.6%, transparent);
+    --mh-canvas-bg: color-mix(in oklab, var(--bg-2) 48%, var(--bg));
+    --mh-card-bg: var(--bg);
+    --mh-card-border: color-mix(in oklab, var(--fg) 8%, transparent);
+    --mh-card-shadow:
+      0 1px 1px rgba(0, 0, 0, .022),
+      0 4px 12px -5px rgba(0, 0, 0, .055);
+    --mh-divider: color-mix(in oklab, var(--fg) 6.5%, transparent);
+    --mh-row-hover: color-mix(in oklab, var(--fg) 3.4%, transparent);
+    background: var(--mh-canvas-bg);
   }
   :root[data-theme="dark"] .side {
-    --mh-card-bg: color-mix(in oklab, var(--fg) 3.2%, var(--bg));
-    --mh-card-border: color-mix(in oklab, var(--fg) 8.5%, var(--bg));
-    --mh-card-shadow: inset 0 1px 0 rgba(255, 255, 255, .048);
-    --mh-divider: color-mix(in oklab, var(--fg) 7.5%, transparent);
-    --mh-row-hover: color-mix(in oklab, var(--fg) 5%, transparent);
+    --mh-canvas-bg: var(--bg);
+    --mh-card-bg: color-mix(in oklab, var(--fg) 3.4%, var(--bg));
+    --mh-card-border: rgba(255, 255, 255, .078);
+    --mh-card-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .055),
+      0 1px 2px rgba(0, 0, 0, .36);
+    --mh-divider: rgba(255, 255, 255, .062);
+    --mh-row-hover: rgba(255, 255, 255, .042);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) .side {
-      --mh-card-bg: color-mix(in oklab, var(--fg) 3.2%, var(--bg));
-      --mh-card-border: color-mix(in oklab, var(--fg) 8.5%, var(--bg));
-      --mh-card-shadow: inset 0 1px 0 rgba(255, 255, 255, .048);
-      --mh-divider: color-mix(in oklab, var(--fg) 7.5%, transparent);
-      --mh-row-hover: color-mix(in oklab, var(--fg) 5%, transparent);
+      --mh-canvas-bg: var(--bg);
+      --mh-card-bg: color-mix(in oklab, var(--fg) 3.4%, var(--bg));
+      --mh-card-border: rgba(255, 255, 255, .078);
+      --mh-card-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, .055),
+        0 1px 2px rgba(0, 0, 0, .36);
+      --mh-divider: rgba(255, 255, 255, .062);
+      --mh-row-hover: rgba(255, 255, 255, .042);
     }
   }
 
@@ -26400,7 +26410,7 @@ img.av-bitmap { object-fit: cover; }
   .side.is-plan-a .nav-auto-slim:active { background: var(--st-tint-strong); }
   .side.is-plan-a .nav-auto-slim .name { font-size: 13px; }
 
-  /* Scrollable Overview Body with 15px Light-Translucent Semantic Cards */
+  /* Scrollable Overview Body: R4-aligned neutral paper / deep graphite 15px cards */
   .side-scroll {
     display: flex;
     flex-direction: column;
@@ -26421,69 +26431,39 @@ img.av-bitmap { object-fit: cover; }
     box-shadow: var(--mh-card-shadow);
     min-inline-size: 0;
   }
-  .mob-home-card.is-pending {
-    background: color-mix(in oklab, var(--sem-warn-bg) 26%, var(--mh-card-bg));
-    border-color: color-mix(in oklab, var(--sem-warn-ring) 42%, var(--mh-card-border));
-  }
-  .mob-home-card.is-topics {
-    background: color-mix(in oklab, var(--sem-info-bg) 22%, var(--mh-card-bg));
-    border-color: color-mix(in oklab, var(--sem-info-ring) 38%, var(--mh-card-border));
-  }
-  :root[data-theme="dark"] .mob-home-card.is-pending {
-    background: color-mix(in oklab, var(--sem-warn-dot) 4.6%, var(--mh-card-bg));
-    border-color: color-mix(in oklab, var(--sem-warn-ring) 36%, var(--mh-card-border));
-    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--sem-warn-dot) 20%, rgba(255, 255, 255, .04));
-  }
-  :root[data-theme="dark"] .mob-home-card.is-topics {
-    background: color-mix(in oklab, var(--sem-info-dot) 4.2%, var(--mh-card-bg));
-    border-color: color-mix(in oklab, var(--sem-info-ring) 36%, var(--mh-card-border));
-    box-shadow: inset 0 1px 0 color-mix(in oklab, var(--sem-info-dot) 18%, rgba(255, 255, 255, .04));
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .mob-home-card.is-pending {
-      background: color-mix(in oklab, var(--sem-warn-dot) 4.6%, var(--mh-card-bg));
-      border-color: color-mix(in oklab, var(--sem-warn-ring) 36%, var(--mh-card-border));
-      box-shadow: inset 0 1px 0 color-mix(in oklab, var(--sem-warn-dot) 20%, rgba(255, 255, 255, .04));
-    }
-    :root:not([data-theme="light"]) .mob-home-card.is-topics {
-      background: color-mix(in oklab, var(--sem-info-dot) 4.2%, var(--mh-card-bg));
-      border-color: color-mix(in oklab, var(--sem-info-ring) 36%, var(--mh-card-border));
-      box-shadow: inset 0 1px 0 color-mix(in oklab, var(--sem-info-dot) 18%, rgba(255, 255, 255, .04));
-    }
-  }
 
   .mh-card-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 5px 8px 5px;
+    padding: 6px 9px 5px;
   }
   .mh-title-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 10px;
     min-inline-size: 0;
   }
   .mh-sec-ico {
-    width: 22px;
-    height: 22px;
-    border-radius: 7px;
+    width: 16px;
+    height: 16px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    background: transparent;
     flex: none;
   }
   .mh-sec-ico svg {
-    width: 13px;
-    height: 13px;
+    width: 14.5px;
+    height: 14.5px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.8;
+    stroke-width: 1.75;
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .mh-sec-ico.is-warn { background: var(--sem-warn-bg); color: var(--sem-warn-fg); }
-  .mh-sec-ico.is-info { background: var(--sem-info-bg); color: var(--sem-info-fg); }
+  .mh-sec-ico.is-warn { color: var(--sem-warn-dot); }
+  .mh-sec-ico.is-info { color: var(--sem-info-dot); }
   .mh-sec-title {
     margin: 0;
     font: 600 13px/1.3 var(--sans);
@@ -26497,6 +26477,7 @@ img.av-bitmap { object-fit: cover; }
     min-inline-size: 20px;
     height: 18px;
     padding: 0 6px;
+    margin-left: -3px;
     border-radius: 999px;
     font: 600 11px/1 var(--sans);
     font-variant-numeric: tabular-nums;
@@ -26543,8 +26524,6 @@ img.av-bitmap { object-fit: cover; }
     transition: background-color 120ms ease;
   }
   .mh-row:active { background: var(--mh-row-hover); }
-  .mob-home-card.is-pending .mh-row:active { background: color-mix(in oklab, var(--sem-warn-bg) 52%, transparent); }
-  .mob-home-card.is-topics .mh-row:active { background: color-mix(in oklab, var(--sem-info-bg) 52%, transparent); }
   .mh-row:focus-visible,
   .mh-more:focus-visible,
   .mob-today-btn:focus-visible {
@@ -26669,7 +26648,7 @@ img.av-bitmap { object-fit: cover; }
     opacity: .72;
   }
 
-  /* ③ Working (#live-group) — Soft Translucent Rounded Collapsible Card */
+  /* ③ Working (#live-group) — Unified Neutral 15px Collapsible Card */
   #live-group {
     padding: 5px 6px;
     border-radius: 15px;
@@ -26677,17 +26656,13 @@ img.av-bitmap { object-fit: cover; }
     background: var(--mh-card-bg);
     box-shadow: var(--mh-card-shadow);
   }
-  #live-group.has-mob-err {
-    background: color-mix(in oklab, var(--sem-warn-bg) 16%, var(--mh-card-bg));
-    border-color: color-mix(in oklab, var(--sem-warn-ring) 34%, var(--mh-card-border));
-  }
   #live-group > summary {
     display: grid;
-    grid-template-columns: 22px minmax(0, 1fr) auto auto;
+    grid-template-columns: 16px minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     min-block-size: 38px;
-    padding: 4px 8px;
+    padding: 4px 9px;
     border-radius: 10px;
     text-transform: none;
     letter-spacing: -.005em;
@@ -26706,28 +26681,26 @@ img.av-bitmap { object-fit: cover; }
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 7px;
-    background: var(--sem-ok-bg);
-    color: var(--sem-ok-fg);
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    color: var(--sem-ok-dot);
     flex: none;
   }
   .mh-live-ico .mh-spin {
-    width: 10.5px;
-    height: 10.5px;
-    box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--sem-ok-dot) 30%, transparent);
+    width: 11.5px;
+    height: 11.5px;
+    box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--sem-ok-dot) 26%, var(--line-2));
   }
   .mh-live-ico .mh-spin::after {
     border-top-color: var(--sem-ok-dot);
     border-right-color: color-mix(in oklab, var(--sem-ok-dot) 45%, transparent);
   }
   #live-group.has-mob-err .mh-live-ico {
-    background: var(--sem-warn-bg);
-    color: var(--sem-warn-fg);
+    color: var(--sem-warn-dot);
   }
   #live-group.has-mob-err .mh-live-ico .mh-spin {
-    box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--sem-warn-dot) 32%, transparent);
+    box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--sem-warn-dot) 28%, var(--line-2));
   }
   #live-group.has-mob-err .mh-live-ico .mh-spin::after {
     border-top-color: var(--sem-warn-dot);
@@ -26776,14 +26749,15 @@ img.av-bitmap { object-fit: cover; }
   #shell-group {
     padding: 5px 6px;
     border-radius: 14px;
-    border: 1px solid color-mix(in oklab, var(--mh-card-border) 78%, transparent);
-    background: color-mix(in oklab, var(--mh-card-bg) 72%, var(--bg));
+    border: 1px solid var(--mh-card-border);
+    background: var(--mh-card-bg);
+    box-shadow: var(--mh-card-shadow);
   }
   .side.is-plan-a #recent-group .recent-head {
     height: auto;
     min-block-size: 34px;
     margin: 0;
-    padding: 2px 4px 2px 8px;
+    padding: 2px 4px 2px 9px;
   }
   .side.is-plan-a #recent-group .recent-toggle {
     min-block-size: 32px;
@@ -26798,7 +26772,7 @@ img.av-bitmap { object-fit: cover; }
     height: auto;
     min-block-size: 34px;
     margin: 0;
-    padding: 2px 4px 2px 8px;
+    padding: 2px 4px 2px 9px;
     font-size: 12.5px;
     font-weight: 500;
     letter-spacing: 0;
@@ -26825,19 +26799,19 @@ img.av-bitmap { object-fit: cover; }
     flex: none;
     padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
     border-top: 1px solid var(--line);
-    background: var(--bg);
+    background: var(--mh-canvas-bg);
   }
   .mob-today-btn {
     display: grid;
-    grid-template-columns: 26px minmax(0, 1fr) auto;
+    grid-template-columns: 18px minmax(0, 1fr) auto;
     align-items: center;
     gap: 10px;
     width: 100%;
     min-block-size: 42px;
-    padding: 6px 10px;
+    padding: 6px 12px;
     border-radius: 13px;
     border: 1px solid var(--mh-card-border);
-    background: color-mix(in oklab, var(--sem-info-bg) 20%, var(--mh-card-bg));
+    background: var(--mh-card-bg);
     box-shadow: var(--mh-card-shadow);
     color: var(--fg);
     text-decoration: none;
@@ -26845,24 +26819,23 @@ img.av-bitmap { object-fit: cover; }
     -webkit-tap-highlight-color: transparent;
     transition: background-color 120ms ease, border-color 120ms ease;
   }
-  .mob-today-btn:active { background: color-mix(in oklab, var(--sem-info-bg) 42%, var(--mh-card-bg)); }
+  .mob-today-btn:active { background: var(--mh-row-hover); }
   .mob-today-ico {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
+    width: 18px;
+    height: 18px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background: var(--sem-info-bg);
-    color: var(--sem-info-fg);
+    background: transparent;
+    color: var(--sem-info-dot);
     flex: none;
   }
-  .mob-today-ico.is-morning { background: var(--sem-warn-bg); color: var(--sem-warn-fg); }
-  .mob-today-ico.is-day { background: color-mix(in oklab, var(--sem-warn-bg) 70%, var(--sem-info-bg)); color: var(--sem-warn-fg); }
-  .mob-today-ico.is-evening { background: var(--sem-info-bg); color: var(--sem-info-fg); }
+  .mob-today-ico.is-morning { color: var(--sem-warn-dot); }
+  .mob-today-ico.is-day { color: var(--sem-warn-fg); }
+  .mob-today-ico.is-evening { color: var(--sem-info-dot); }
   .mob-today-ico svg {
-    width: 14px;
-    height: 14px;
+    width: 15px;
+    height: 15px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.75;

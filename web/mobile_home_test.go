@@ -69,8 +69,11 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 		for _, want := range []string{
 			".mob-home-only { display: none; }",
 			"border-radius: 15px;",
-			".mob-home-card.is-pending",
-			".mob-home-card.is-topics",
+			".mob-home-card {",
+			"border: 1px solid var(--mh-card-border);",
+			"background: var(--mh-card-bg);",
+			".mh-sec-ico.is-warn { color: var(--sem-warn-dot); }",
+			".mh-sec-ico.is-info { color: var(--sem-info-dot); }",
 			"--sem-warn-bg",
 			"--sem-info-bg",
 			"--sem-ok-dot",
@@ -80,6 +83,15 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 		} {
 			if !strings.Contains(css, want) {
 				t.Fatalf("%s missing required mobile home CSS contract %q", label, want)
+			}
+		}
+		// R4 aesthetic guardrail: no colored box borders/fills on outer cards.
+		for _, forbid := range []string{
+			".mob-home-card.is-pending",
+			".mob-home-card.is-topics",
+		} {
+			if strings.Contains(css, forbid) {
+				t.Fatalf("%s must keep outer cards neutral (no colored card box selector %q)", label, forbid)
 			}
 		}
 	}
