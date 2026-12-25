@@ -330,6 +330,7 @@
         superPeersCache = pr;
         superPeersFetchedAt = Date.now();
         if (seedPeerAvatarData(pr)) repaintPeerAvatarSurfaces();
+        if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
       }
       return pr;
     }).finally(() => {
@@ -4211,6 +4212,7 @@
     superPeersCache = null;
     superPeersFetchedAt = 0;
     apiEtags.delete("peers");
+    if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
     if (typeof resetUIPrefsSyncState === "function") resetUIPrefsSyncState();
     if (typeof clearSideHydrating === "function") clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
@@ -5133,6 +5135,7 @@
     syncCollieNotifyWatermark(sup.entries, !!opts.allowNotify);
     const appliedLiveState = opts.liveState ? receiveStateSnapshot(opts.liveState) : false;
     syncQuotaContext();
+    if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
     scheduleSnapCacheWrite();
     if (opts.skipRender) return true;
     if (fromCacheReconcile) {
@@ -5389,8 +5392,13 @@
       lastSuperRaw = e.data;
       const nextPeerSum = JSON.stringify(sup.peers_summary || null);
       const nextPlugSum = JSON.stringify(sup.plugins_summary || null);
-      if (intModal?.open && intModalKind === "peers" && intModalDraft && nextPeerSum !== prevPeerSum) {
-        refreshPeerModalData();
+      if (nextPeerSum !== prevPeerSum) {
+        if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
+        if (intModal?.open && intModalKind === "peers" && intModalDraft) {
+          refreshPeerModalData();
+        } else if (typeof fetchSuperPeers === "function") {
+          fetchSuperPeers({ force: true }).catch(() => {});
+        }
       }
       if (view === "auto" && autoTab === "integrations") {
         const nextSum = JSON.stringify(sup.integrations_summary || null);
@@ -30579,6 +30587,7 @@
     openInlineDecisionId = null;
     lastInlineFocusMeta = null;
     if (isInlineInputEl(document.activeElement)) document.activeElement.blur?.();
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
     syncCollieInlineFocus({ forceClear: true });
     if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
@@ -30775,6 +30784,7 @@
       return;
     }
     busyReplyOpts.add(id);
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
@@ -31025,6 +31035,7 @@
     const id = grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     grp.dataset.busy = "1";
     (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = true; });
     const text = b.dataset.opt;
@@ -31360,6 +31371,9 @@
     const inp = ev.target?.closest?.("[data-inline-input]");
     if (!inp) return;
     syncInlineInputState(inp);
+    if (!ev?.isComposing && !inp._imeTracker?.composing && typeof syncRefSuggestForInput === "function") {
+      syncRefSuggestForInput(inp);
+    }
   });
   document.addEventListener("compositionstart", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -31378,6 +31392,9 @@
     if (!inp) return;
     noteIMECompositionEnd(inp, ev);
     syncInlineInputState(inp);
+    if (typeof syncRefSuggestForInput === "function") {
+      syncRefSuggestForInput(inp, { force: true });
+    }
   });
   document.addEventListener("focusin", (ev) => {
     const t = ev.target;
@@ -31399,6 +31416,7 @@
     const t = ev.target;
     if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus")) return;
     const next = ev.relatedTarget || null;
+    if (next?.closest?.("#cite-suggest")) return;
     if (findVisibleMainInlineBox(next)) {
       syncCollieInlineFocus({ targetEl: next });
       return;
@@ -31408,8 +31426,9 @@
   }, true);
   document.addEventListener("pointerdown", (ev) => {
     const inlineBox = findVisibleMainInlineBox(ev.target);
+    const hitCiteSuggest = !!ev.target?.closest?.("#cite-suggest");
     const hitDeferredJump = !!ev.target?.closest?.("#super-jump.has-lock-new");
-    if (inlineBox || hitDeferredJump) {
+    if (inlineBox || hitCiteSuggest || hitDeferredJump) {
       if ($("#v-collie")?.classList?.contains?.("is-inline-focus") || isMainInlineFocused()) {
         collieInlinePointerDown = true;
         holdCollieInlineFocus(INLINE_POINTER_HOLD_MAX_MS);
@@ -31432,6 +31451,7 @@
     }
   }, { capture: true, passive: true });
   document.addEventListener("mousedown", (ev) => {
+    if (ev.target?.closest?.("#cite-suggest")) return;
     const box = ev.target?.closest?.("form.reply-inline[data-inline-box]");
     if (!box) {
       clearCollieInlineFocusHold();
@@ -31458,6 +31478,7 @@
     if (!inp) return;
     const id = inp.dataset.inlineInput;
     const ime = trackIME(inp);
+    if (typeof handleSuperCiteSuggestKeydown === "function" && handleSuperCiteSuggestKeydown(ev, ime, inp)) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
       if (isIMEComposing(ev, ime)) return;
       if (isPostCompositionSafariEnter(ev, ime)) {
@@ -31486,7 +31507,7 @@
     if (window.getSelection?.()?.toString?.().trim()) return;
     const t = ev.target;
     if (t?.tagName === "INPUT" && t.type === "file") return;
-    if (t?.closest?.("form.reply-inline[data-inline-box], [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
+    if (t?.closest?.("form.reply-inline[data-inline-box], #cite-suggest, [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
     const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
     const sel = `form.reply-inline[data-inline-box="${escId}"]`;
     const boxes = [...($("#super-thread")?.querySelectorAll?.(sel) || [])];
@@ -68951,11 +68972,19 @@
     });
   }
 
-  // ───────────────────────────── Inline cite input & # quick autocomplete
+  // ───────────────────────────── Inline cite input & #/@ unified autocomplete
   const CITE_LABEL_MAX_UNITS = 1200;
   const CITE_LABEL_CLAUSE_MIN_UNITS = 600;
   const CITE_SUGGEST_MAX_ITEMS = 7;
+  const CITE_TOPIC_BARE_LIMIT = 4;
+  const CITE_TOPIC_MAX_ITEMS = 5;
+  const CITE_MSG_BARE_WITH_TOPICS_LIMIT = 4;
+  const CITE_MSG_WITH_TOPICS_LIMIT = 5;
+  const AT_PAL_MAX_ITEMS = 8;
   const ICON_CITE_SUGGEST_ARROW = `<svg class="cs-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 11.2 4.8 4.8"/><path d="M9.6 4.8H4.8v4.8"/></svg>`;
+  const ICON_CITE_SUGGEST_TOPIC = `<svg class="cs-ico cs-ico-topic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8 4.8 13.2M11.2 2.8 9.8 13.2M2.8 6.1h10.4M2.3 9.9h10.4"/></svg>`;
+  const ICON_CITE_SUGGEST_PAL = `<svg class="cs-ico cs-ico-pal" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.55"/><path d="M10.55 8v.6a1.8 1.8 0 0 0 3.6 0V8a6.15 6.15 0 1 0-2.5 4.96"/></svg>`;
+  const ICON_CITE_SUGGEST_CIRCLE = `<svg class="cs-ico cs-ico-pal" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.8" cy="6.4" r="2.2"/><circle cx="10.8" cy="7.2" r="1.8"/><path d="M2.2 13a3.8 3.8 0 0 1 7.2 0M9.4 13a3 3 0 0 1 4.6-1.2"/></svg>`;
   const CITE_GENERIC_TOPICS = new Set(["话题线", "thread", "collie"]);
 
   function sanitizeCiteLabel(raw) {
@@ -69160,6 +69189,221 @@
     return { start: hashStart, end: start, query };
   }
 
+  function isInsideCodeContext(textBefore) {
+    const s = String(textBefore || "");
+    if (!s) return false;
+    const fenceMatches = s.match(/^[ \t]{0,3}(?:`{3,}|~{3,})/gm);
+    if (fenceMatches && fenceMatches.length % 2 === 1) return true;
+    const lastNl = s.lastIndexOf("\n");
+    const line = lastNl >= 0 ? s.slice(lastNl + 1) : s;
+    const ticks = line.replace(/\\`/g, "").match(/`/g);
+    return !!(ticks && ticks.length % 2 === 1);
+  }
+
+  function extractAtPalTrigger(value, caretPos, selectionEnd = caretPos) {
+    const text = String(value ?? "");
+    const start = typeof caretPos === "number" ? caretPos : text.length;
+    const end = typeof selectionEnd === "number" ? selectionEnd : start;
+    if (start !== end || start <= 0 || start > text.length) return null;
+    const before = text.slice(0, start);
+    const m = before.match(/(?:^|[\s\u00A0\u3000,，。！？!?;；:：、(\[{（【「『“‘])@([^\s\u00A0\u3000@`"'<>()={};]*)$/);
+    if (!m) return null;
+    const query = m[1] || "";
+    if (query.startsWith("@")) return null;
+    const atStart = start - query.length - 1;
+    if (isInsideCodeContext(before.slice(0, atStart))) return null;
+    return { start: atStart, end: start, query };
+  }
+
+  function insertAtPalTokenIntoValue(value, start, end, name) {
+    const text = String(value ?? "");
+    const safeName = String(name ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+    const s = Math.max(0, Math.min(text.length, typeof start === "number" ? start : text.length));
+    const e = Math.max(s, Math.min(text.length, typeof end === "number" ? end : s));
+    const before = text.slice(0, s);
+    const after = text.slice(e);
+    const token = `@${safeName}`;
+    const hasTrailSpace = /^[ \t]/.test(after);
+    const trail = hasTrailSpace ? "" : " ";
+    const nextValue = before + token + trail + after;
+    const caret = before.length + token.length + 1;
+    return { value: nextValue, caret, token };
+  }
+
+  function collectPairedPalCandidates() {
+    const pr = superPeersCache || peersPayload || autoCache?.integrations?.peersData || null;
+    const rawPeers = Array.isArray(pr?.peers) ? pr.peers : (Array.isArray(sup?.peers) ? sup.peers : []);
+    const out = [];
+    const seen = new Set();
+    for (const p of rawPeers) {
+      if (!p || typeof p !== "object") continue;
+      const st = String(p.status || "").trim().toLowerCase();
+      if (st === "pending_incoming" || st === "pending_outgoing" || st === "revoked_by_peer" || st === "rejected") continue;
+      const id = String(p.id || "").trim();
+      const name = String(p.name || id).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      if (!name) continue;
+      const key = "peer:" + (id || name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        kind: "peer",
+        id: id || name,
+        name,
+        label: name,
+        note: String(p.note || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim(),
+        status: st || "active",
+        lastActiveMs: typeof toValidTs === "function" ? toValidTs(p.last_active_at || p.last_ok_at || p.updated_at || p.created_at) : 0,
+      });
+    }
+    const rawCircles = Array.isArray(pr?.circles) ? pr.circles : (Array.isArray(sup?.circles) ? sup.circles : []);
+    for (const c of rawCircles) {
+      if (!c || typeof c !== "object") continue;
+      if (c.archived || c.closed) continue;
+      const id = String(c.id || "").trim();
+      const name = String(c.name || c.title || id).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      if (!name) continue;
+      const key = "circle:" + (id || name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        kind: "circle",
+        id: id || name,
+        name,
+        label: name,
+        note: String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim(),
+        status: "active",
+        lastActiveMs: typeof toValidTs === "function" ? toValidTs(c.updated_at || c.created_at) : 0,
+      });
+    }
+    return out;
+  }
+
+  function hasPairedPals() {
+    const pr = superPeersCache || peersPayload || autoCache?.integrations?.peersData || null;
+    if (pr && (Array.isArray(pr.peers) || Array.isArray(pr.circles))) {
+      return collectPairedPalCandidates().length > 0;
+    }
+    if (Array.isArray(sup?.peers) || Array.isArray(sup?.circles)) {
+      return collectPairedPalCandidates().length > 0;
+    }
+    const sum = sup?.peers_summary;
+    return !!(sum && ((Number(sum.active) || 0) + (Number(sum.paused) || 0) > 0));
+  }
+
+  function rankPalCandidates(pals, query, opts = null) {
+    const list = Array.isArray(pals) ? pals : collectPairedPalCandidates();
+    if (!list.length) return [];
+    const limit = Math.max(1, Math.min(12, Number(opts?.limit) || AT_PAL_MAX_ITEMS));
+    const q = String(query ?? "").trim().toLowerCase();
+    const compactQ = q.replace(/[\s@\-_:/]+/g, "");
+    const scored = [];
+    for (const p of list) {
+      if (!p || !p.name) continue;
+      const nameLow = p.name.toLowerCase();
+      const idLow = String(p.id || "").toLowerCase();
+      const noteLow = String(p.note || "").toLowerCase();
+      let score = 0;
+      if (!q) {
+        score = p.status === "paused" ? 8 : 12;
+      } else {
+        const compactName = nameLow.replace(/[\s@\-_:/]+/g, "");
+        const compactNote = noteLow.replace(/[\s@\-_:/]+/g, "");
+        if (idLow === q || nameLow === q) score = 120;
+        else if (nameLow.startsWith(q) || idLow.startsWith(q)) score = 100;
+        else if (nameLow.includes(q) || idLow.includes(q)) score = 80;
+        else if (compactQ.length >= 2 && compactName.includes(compactQ)) score = 70;
+        else if (noteLow.startsWith(q)) score = 60;
+        else if (noteLow.includes(q)) score = 50;
+        else if (compactQ.length >= 2 && compactNote.includes(compactQ)) score = 42;
+        if (!score) continue;
+        if (p.status !== "paused") score += 2;
+      }
+      scored.push({
+        ...p,
+        summary: p.note || (p.status === "paused" ? tx("collie.palPausedTag", "已暂停") : ""),
+        score,
+      });
+    }
+    scored.sort((a, b) => (b.score - a.score) || ((b.lastActiveMs || 0) - (a.lastActiveMs || 0)) || a.name.localeCompare(b.name));
+    return scored.slice(0, limit);
+  }
+
+  function rankTopicCiteCandidates(query, opts = null) {
+    const rawList = Array.isArray(opts?.topics)
+      ? opts.topics
+      : [...(Array.isArray(sup?.topics) ? sup.topics : []), ...(Array.isArray(sup?.threads) ? sup.threads : [])];
+    if (!rawList.length) return [];
+    const q = String(query ?? "").trim().toLowerCase();
+    const compactQ = q.replace(/[\s#\-_:/]+/g, "");
+    const defaultLimit = q ? CITE_TOPIC_MAX_ITEMS : CITE_TOPIC_BARE_LIMIT;
+    const limit = Math.max(1, Math.min(CITE_TOPIC_MAX_ITEMS, Number(opts?.limit) || defaultLimit));
+    const seenRoot = new Set();
+    const seenKey = new Set();
+    const scored = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const t = rawList[i];
+      if (!t || typeof t !== "object") continue;
+      if (t.closed || t.archived) continue;
+      const latestRaw = String(t.latest_id || "").trim();
+      const rootRaw = String(t.root_id || "").trim();
+      const latestOk = /^e\d+$/.test(latestRaw) && !(typeof isPendingChatDelete === "function" && isPendingChatDelete(latestRaw));
+      const rootOk = /^e\d+$/.test(rootRaw) && !(typeof isPendingChatDelete === "function" && isPendingChatDelete(rootRaw));
+      const targetId = latestOk ? latestRaw : (rootOk ? rootRaw : "");
+      if (!targetId) continue;
+      const dedupRoot = rootRaw || targetId;
+      if (seenRoot.has(dedupRoot)) continue;
+      const rawTitle = typeof cleanTopicText === "function" ? cleanTopicText(t.topic || t.title || "") : String(t.topic || t.title || "").trim();
+      const usable = isUsableCiteTopic(rawTitle);
+      if (!usable) continue;
+      const label = clipCiteLabel(usable);
+      if (!label) continue;
+      const normKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(usable) : usable.toLowerCase();
+      if (normKey && seenKey.has(normKey)) continue;
+      seenRoot.add(dedupRoot);
+      if (normKey) seenKey.add(normKey);
+      const fullRaw = typeof cleanTopicText === "function" ? cleanTopicText(t.full_title || t.title || usable) : String(t.full_title || t.title || usable).trim();
+      const isPending = !!(t.pending_kind || (Array.isArray(t.pending_ids) && t.pending_ids.length));
+      const atMs = typeof toValidTs === "function" ? toValidTs(t.latest_at || t.updated_at) : 0;
+      const when = t.latest_at ? sepTime(t.latest_at) : "";
+      let score = 0;
+      if (!q) {
+        score = 10 + (t.pinned ? 3 : 0) + (isPending ? 2 : 0);
+      } else {
+        const lblLow = label.toLowerCase();
+        const rawLow = usable.toLowerCase();
+        const fullLow = fullRaw.toLowerCase();
+        const compactRaw = rawLow.replace(/[\s#\-_:/`*]+/g, "");
+        const compactFull = fullLow.replace(/[\s#\-_:/`*]+/g, "");
+        if (lblLow === q || rawLow === q) score = 120;
+        else if (lblLow.startsWith(q) || rawLow.startsWith(q) || fullLow.startsWith(q)) score = 100;
+        else if (lblLow.includes(q) || rawLow.includes(q) || fullLow.includes(q)) score = 80;
+        else if (compactQ.length >= 2 && (compactRaw.includes(compactQ) || compactFull.includes(compactQ))) score = 65;
+        if (!score) continue;
+        if (isPending) score += 6;
+        if (t.pinned) score += 2;
+      }
+      const rawPreview = citeEntrySummary(t.preview || "");
+      const normLbl = typeof normalizeThreadCompareText === "function" ? normalizeThreadCompareText(label) : label.toLowerCase();
+      const normPrev = typeof normalizeThreadCompareText === "function" ? normalizeThreadCompareText(rawPreview) : rawPreview.toLowerCase();
+      const redundant = !rawPreview || (normLbl && normPrev && (normPrev === normLbl || (normLbl.includes(normPrev) && normPrev.length <= normLbl.length)));
+      scored.push({
+        kind: "topic",
+        id: targetId,
+        rootId: dedupRoot,
+        topic: usable,
+        label,
+        summary: redundant ? "" : rawPreview,
+        when,
+        isPending,
+        score,
+        atMs,
+        idNum: typeof entryIdNum === "function" ? entryIdNum(targetId) : 0,
+      });
+    }
+    scored.sort((a, b) => (b.score - a.score) || ((b.atMs || 0) - (a.atMs || 0)) || ((b.idNum || 0) - (a.idNum || 0)));
+    return scored.slice(0, limit);
+  }
+
   function rankCiteCandidates(entries, query, opts = null) {
     const list = Array.isArray(entries) ? entries : [];
     const limit = Math.max(1, Math.min(8, Number(opts?.limit) || CITE_SUGGEST_MAX_ITEMS));
@@ -69231,20 +69475,51 @@
     return scored.slice(0, limit);
   }
 
-  const citeSuggestState = {
+  var citeSuggestState = {
     open: false,
+    mode: "hash",
     items: [],
+    topicCount: 0,
     activeIdx: 0,
     trigger: null,
+    targetInp: null,
+    anchorEl: null,
+    floating: false,
     dismissedHashPos: -1,
+    dismissedInput: null,
+    dismissedMode: "",
     pointerInside: false,
     pointerInsideUntil: 0,
     bound: false,
     activeMenuKind: "",
+    atFetchPending: false,
   };
+
+  function syncComposerRefButtons() {
+    const hashBtn = $("#super-ref-hash");
+    const atBtn = $("#super-ref-at");
+    const paired = hasPairedPals();
+    const open = !!citeSuggestState?.open;
+    const floating = !!citeSuggestState?.floating;
+    const mode = citeSuggestState?.mode || "";
+    if (atBtn) {
+      const shouldHide = !paired;
+      if (atBtn.hidden !== shouldHide) atBtn.hidden = shouldHide;
+      const atActive = open && !floating && mode === "at";
+      atBtn.classList?.toggle?.("is-active", !shouldHide && atActive);
+    }
+    if (hashBtn) {
+      const hashActive = open && !floating && mode === "hash";
+      hashBtn.classList?.toggle?.("is-active", hashActive);
+    }
+    if (!paired && open && mode === "at") {
+      closeSuperCiteSuggest({ clearDismiss: true });
+    }
+  }
 
   function isCompetingSlashMenuOpen(input) {
     if (citeSuggestState.activeMenuKind && citeSuggestState.activeMenuKind !== "cite") return true;
+    if (input && input.id !== "super-input") return false;
     const val = String(input?.value || "");
     const caret = typeof input?.selectionStart === "number" ? input.selectionStart : val.length;
     if (/^\/[^\s]*$/.test(val.slice(0, caret))) return true;
@@ -69272,47 +69547,99 @@
     return !!citeSuggestState.open && citeSuggestState.items.length > 0;
   }
 
+  function restoreCiteSuggestHome(pop) {
+    if (!pop) return;
+    const wrap = $("#cite-suggest-wrap");
+    if (wrap && pop.parentElement !== wrap && typeof wrap.appendChild === "function") {
+      wrap.appendChild(pop);
+    }
+    pop.classList?.remove?.("is-floating");
+    if (pop.dataset) delete pop.dataset.placement;
+    if (pop.style) {
+      pop.style.top = "";
+      pop.style.bottom = "";
+      pop.style.left = "";
+      pop.style.right = "";
+      pop.style.width = "";
+      pop.style.maxHeight = "";
+    }
+  }
+
+  function clearInputSuggestAria(inp) {
+    if (!inp) return;
+    if (inp.getAttribute?.("aria-expanded") === "true") inp.setAttribute?.("aria-expanded", "false");
+    if (inp.getAttribute?.("aria-activedescendant") != null) inp.removeAttribute?.("aria-activedescendant");
+  }
+
   function closeSuperCiteSuggest(opts = null) {
     const wasOpen = citeSuggestState.open;
-    if (opts?.dismissAt != null) citeSuggestState.dismissedHashPos = opts.dismissAt;
-    if (opts?.clearDismiss) citeSuggestState.dismissedHashPos = -1;
+    const prevTarget = citeSuggestState.targetInp;
+    const prevMode = citeSuggestState.mode;
+    if (opts?.dismissAt != null) {
+      citeSuggestState.dismissedHashPos = opts.dismissAt;
+      citeSuggestState.dismissedInput = opts.targetInp || prevTarget || $("#super-input");
+      citeSuggestState.dismissedMode = opts.mode || prevMode || "hash";
+    }
+    if (opts?.clearDismiss) {
+      citeSuggestState.dismissedHashPos = -1;
+      citeSuggestState.dismissedInput = null;
+      citeSuggestState.dismissedMode = "";
+    }
+    const pop = $("#cite-suggest");
     if (!wasOpen) {
       citeSuggestState.trigger = null;
+      citeSuggestState.targetInp = null;
+      citeSuggestState.anchorEl = null;
+      citeSuggestState.floating = false;
+      citeSuggestState.topicCount = 0;
       if (citeSuggestState.activeMenuKind === "cite") citeSuggestState.activeMenuKind = "";
-      const pop = $("#cite-suggest");
-      if (pop && (!pop.hidden || pop.childNodes?.length)) {
+      if (pop && (!pop.hidden || pop.childNodes?.length || pop.classList?.contains?.("is-floating"))) {
         if (!pop.hidden) pop.hidden = true;
         if (pop.childNodes?.length) pop.replaceChildren?.();
+        restoreCiteSuggestHome(pop);
       }
-      const inp = $("#super-input");
-      if (inp) {
-        if (inp.getAttribute?.("aria-expanded") === "true") inp.setAttribute?.("aria-expanded", "false");
-        if (inp.getAttribute?.("aria-activedescendant") != null) inp.removeAttribute?.("aria-activedescendant");
-      }
+      clearInputSuggestAria(prevTarget);
+      clearInputSuggestAria($("#super-input"));
+      $("#super-ref-hash")?.classList?.remove?.("is-active");
+      $("#super-ref-at")?.classList?.remove?.("is-active");
       return false;
     }
     citeSuggestState.open = false;
     citeSuggestState.items = [];
+    citeSuggestState.topicCount = 0;
     citeSuggestState.activeIdx = 0;
     citeSuggestState.trigger = null;
+    citeSuggestState.targetInp = null;
+    citeSuggestState.anchorEl = null;
+    citeSuggestState.floating = false;
     if (citeSuggestState.activeMenuKind === "cite") citeSuggestState.activeMenuKind = "";
-    const pop = $("#cite-suggest");
     if (pop) {
       if (!pop.hidden) pop.hidden = true;
       if (pop.childNodes?.length) pop.replaceChildren?.();
+      restoreCiteSuggestHome(pop);
     }
-    const inp = $("#super-input");
-    if (inp) {
-      if (inp.getAttribute?.("aria-expanded") !== "false") inp.setAttribute?.("aria-expanded", "false");
-      if (inp.getAttribute?.("aria-activedescendant") != null) inp.removeAttribute?.("aria-activedescendant");
+    clearInputSuggestAria(prevTarget);
+    const mainInp = $("#super-input");
+    if (mainInp && mainInp !== prevTarget) {
+      clearInputSuggestAria(mainInp);
+    } else if (mainInp && mainInp.getAttribute?.("aria-expanded") !== "false") {
+      mainInp.setAttribute?.("aria-expanded", "false");
     }
+    $("#super-ref-hash")?.classList?.remove?.("is-active");
+    $("#super-ref-at")?.classList?.remove?.("is-active");
     if (typeof syncComposerSuggest === "function") syncComposerSuggest();
     return true;
   }
 
+  function closeInlineRefSuggest() {
+    if (citeSuggestState.open && citeSuggestState.floating) {
+      closeSuperCiteSuggest({ clearDismiss: true });
+    }
+  }
+
   function updateCiteSuggestActiveDOM(opts = null) {
     const pop = $("#cite-suggest");
-    const inp = $("#super-input");
+    const inp = citeSuggestState.targetInp || $("#super-input");
     if (!pop || !citeSuggestState.open) return;
     const shouldScroll = !!opts?.scroll;
     const btns = pop.querySelectorAll?.(".cite-suggest-item") || [];
@@ -69332,33 +69659,142 @@
     }
   }
 
+  function positionFloatingRefSuggest(pop, anchorEl) {
+    if (!pop || !anchorEl || typeof anchorEl.getBoundingClientRect !== "function") return;
+    const rect = anchorEl.getBoundingClientRect();
+    if (!rect || (rect.width <= 0 && rect.height <= 0)) return;
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const vpLeft = vv && typeof vv.offsetLeft === "number" ? vv.offsetLeft : 0;
+    const vpTop = vv && typeof vv.offsetTop === "number" ? vv.offsetTop : 0;
+    const vpW = (vv && vv.width > 0) ? vv.width : (window.innerWidth || document.documentElement?.clientWidth || 1024);
+    const vpH = (vv && vv.height > 0) ? vv.height : (window.innerHeight || document.documentElement?.clientHeight || 768);
+    const margin = 8;
+    const gap = 6;
+    let safeTop = vpTop + margin;
+    const headEl = $("#v-collie .d-head");
+    if (headEl && !headEl.hidden && typeof headEl.getBoundingClientRect === "function") {
+      const hr = headEl.getBoundingClientRect();
+      if (hr && hr.height > 0 && hr.bottom > safeTop && hr.bottom < vpTop + vpH * 0.4) {
+        safeTop = Math.max(safeTop, hr.bottom + 6);
+      }
+    }
+    let safeBottom = vpTop + vpH - margin;
+    const compEl = $("#super-composer");
+    if (compEl && !compEl.hidden && typeof compEl.getBoundingClientRect === "function") {
+      const cr = compEl.getBoundingClientRect();
+      if (cr && cr.height > 0 && cr.top > safeTop && cr.top < safeBottom && cr.top >= rect.top) {
+        safeBottom = Math.min(safeBottom, cr.top - 6);
+      }
+    }
+    const jumpEl = $("#super-jump");
+    if (jumpEl && !jumpEl.hidden && !jumpEl.hasAttribute?.("data-closing") && typeof jumpEl.getBoundingClientRect === "function") {
+      const jr = jumpEl.getBoundingClientRect();
+      if (jr && jr.height > 0 && jr.top >= rect.bottom && jr.top < safeBottom) {
+        safeBottom = Math.min(safeBottom, jr.top - 6);
+      }
+    }
+    const maxCap = Math.min(292, Math.max(140, Math.round(vpH * 0.42)));
+    const availW = Math.max(200, vpW - margin * 2);
+    const width = Math.min(availW, Math.max(260, Math.min(720, Math.round(rect.width || availW))));
+    const left = Math.max(vpLeft + margin, Math.min(vpLeft + vpW - margin - width, Math.round(rect.left)));
+    if (pop.style) {
+      pop.style.left = left + "px";
+      pop.style.right = "auto";
+      pop.style.width = width + "px";
+      pop.style.maxHeight = maxCap + "px";
+    }
+    const spaceBelow = Math.max(0, safeBottom - (rect.bottom + gap));
+    const spaceAbove = Math.max(0, (rect.top - gap) - safeTop);
+    const estH = Math.min(maxCap, Math.max(44, (pop.scrollHeight || (citeSuggestState.items.length * 36 + 32))));
+    const openUp = spaceBelow < estH && spaceAbove > spaceBelow;
+    const availH = Math.max(112, Math.min(maxCap, openUp ? spaceAbove : spaceBelow));
+    const actualH = Math.min(availH, estH);
+    const top = openUp
+      ? Math.max(safeTop, Math.round(rect.top - gap - actualH))
+      : Math.min(Math.max(safeTop, safeBottom - actualH), Math.round(rect.bottom + gap));
+    if (pop.dataset) pop.dataset.placement = openUp ? "top" : "bottom";
+    if (pop.style) {
+      pop.style.top = top + "px";
+      pop.style.bottom = "auto";
+      pop.style.maxHeight = availH + "px";
+    }
+  }
+
+  function renderSuggestOptionHTML(item, idx, active, mode) {
+    const optId = `cite-suggest-opt-${idx}`;
+    if (mode === "at") {
+      const ico = item.kind === "circle" ? ICON_CITE_SUGGEST_CIRCLE : ICON_CITE_SUGGEST_PAL;
+      const sum = item.summary ? `<span class="cs-sum">${esc(item.summary)}</span>` : "";
+      return `<button type="button" role="option" id="${optId}" class="cite-suggest-item${active ? " is-active" : ""}" data-cite-idx="${idx}" data-cite-id="${esc(item.id)}" data-cite-kind="${esc(item.kind || "peer")}" aria-selected="${active ? "true" : "false"}" tabindex="-1">${ico}<span class="cs-lbl">${esc(item.name || item.label)}</span>${sum}</button>`;
+    }
+    const isTopic = item.kind === "topic";
+    const ico = isTopic ? ICON_CITE_SUGGEST_TOPIC : ICON_CITE_SUGGEST_ARROW;
+    const dot = item.isPending ? `<span class="cite-pending-dot" aria-hidden="true"></span>` : "";
+    const sum = item.summary ? `<span class="cs-sum">${esc(item.summary)}</span>` : "";
+    const when = item.when ? `<span class="cs-time">${esc(item.when)}</span>` : "";
+    return `<button type="button" role="option" id="${optId}" class="cite-suggest-item${active ? " is-active" : ""}" data-cite-idx="${idx}" data-cite-id="${esc(item.id)}" data-cite-kind="${isTopic ? "topic" : "message"}" aria-selected="${active ? "true" : "false"}" tabindex="-1">${ico}<span class="cs-lbl">${esc(item.label)}</span>${dot}${sum}${when}</button>`;
+  }
+
   function renderSuperCiteSuggest() {
     const pop = $("#cite-suggest");
-    const inp = $("#super-input");
+    const inp = citeSuggestState.targetInp || $("#super-input");
     if (!pop) return;
     if (!citeSuggestState.open || !citeSuggestState.items.length) {
       closeSuperCiteSuggest();
       return;
     }
-    const ariaLbl = tx("collie.citeSuggestAria", "引用历史消息");
+    const mode = citeSuggestState.mode || "hash";
+    const ariaLbl = mode === "at"
+      ? tx("collie.atSuggestAria", "呼唤好狗友")
+      : tx("collie.citeSuggestAria", "引用历史消息");
     if (pop.getAttribute?.("aria-label") !== ariaLbl) pop.setAttribute?.("aria-label", ariaLbl);
-    const html = citeSuggestState.items.map((item, i) => {
-      const on = i === citeSuggestState.activeIdx;
-      const optId = `cite-suggest-opt-${i}`;
-      const dot = item.isPending ? `<span class="cite-pending-dot" aria-hidden="true"></span>` : "";
-      const sum = item.summary ? `<span class="cs-sum">${esc(item.summary)}</span>` : "";
-      const when = item.when ? `<span class="cs-time">${esc(item.when)}</span>` : "";
-      return `<button type="button" role="option" id="${optId}" class="cite-suggest-item${on ? " is-active" : ""}" data-cite-idx="${i}" data-cite-id="${esc(item.id)}" aria-selected="${on ? "true" : "false"}" tabindex="-1">${ICON_CITE_SUGGEST_ARROW}<span class="cs-lbl">${esc(item.label)}</span>${dot}${sum}${when}</button>`;
-    }).join("");
-    pop.innerHTML = html;
+    if (pop.dataset) pop.dataset.suggestMode = mode;
+
+    const parts = [];
+    if (mode === "at") {
+      parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecPals", "好狗友"))}</div>`);
+      for (let i = 0; i < citeSuggestState.items.length; i++) {
+        parts.push(renderSuggestOptionHTML(citeSuggestState.items[i], i, i === citeSuggestState.activeIdx, "at"));
+      }
+    } else {
+      const tc = citeSuggestState.topicCount || 0;
+      if (tc > 0) {
+        parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecTopics", "话题"))}</div>`);
+        for (let i = 0; i < tc; i++) {
+          parts.push(renderSuggestOptionHTML(citeSuggestState.items[i], i, i === citeSuggestState.activeIdx, "hash"));
+        }
+        if (citeSuggestState.items.length > tc) {
+          parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecMessages", "消息"))}</div>`);
+        }
+      }
+      for (let i = tc; i < citeSuggestState.items.length; i++) {
+        parts.push(renderSuggestOptionHTML(citeSuggestState.items[i], i, i === citeSuggestState.activeIdx, "hash"));
+      }
+    }
+
+    if (citeSuggestState.floating) {
+      if (pop.parentElement !== document.body && typeof document.body?.appendChild === "function") {
+        document.body.appendChild(pop);
+      }
+      pop.classList?.add?.("is-floating");
+    } else {
+      restoreCiteSuggestHome(pop);
+    }
+
+    pop.innerHTML = parts.join("");
     syncElVH(pop);
     pop.hidden = false;
+    if (citeSuggestState.floating) {
+      positionFloatingRefSuggest(pop, citeSuggestState.anchorEl || inp);
+    }
     if (inp) {
       inp.setAttribute?.("aria-controls", "cite-suggest");
       inp.setAttribute?.("aria-autocomplete", "list");
       inp.setAttribute?.("aria-expanded", "true");
       inp.setAttribute?.("aria-activedescendant", `cite-suggest-opt-${citeSuggestState.activeIdx}`);
     }
+    $("#super-ref-hash")?.classList?.toggle?.("is-active", !citeSuggestState.floating && mode === "hash");
+    $("#super-ref-at")?.classList?.toggle?.("is-active", !citeSuggestState.floating && mode === "at");
     if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
 
@@ -69388,88 +69824,210 @@
     } catch {}
   }
 
+  function applyInlineInputCiteValue(inp, nextVal, nextCaret) {
+    if (!inp) return;
+    inp.value = nextVal;
+    inp.focus?.({ preventScroll: true });
+    if (typeof inp.setSelectionRange === "function") {
+      try { inp.setSelectionRange(nextCaret, nextCaret); } catch {}
+    } else {
+      inp.selectionStart = nextCaret;
+      inp.selectionEnd = nextCaret;
+    }
+    if (typeof syncInlineInputState === "function") syncInlineInputState(inp);
+    try {
+      if (typeof Event === "function" && typeof inp.dispatchEvent === "function") {
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    } catch {}
+  }
+
+  function resolveRefTriggerForInput(inp, opts = null) {
+    if (!inp) return null;
+    const val = String(inp.value || "");
+    const isMain = inp.id === "super-input";
+    const allowAt = opts?.allowAt !== undefined ? !!opts.allowAt : isMain;
+    if (!val.includes("#") && !(allowAt && val.includes("@"))) return null;
+    const caretStart = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
+    const caretEnd = typeof inp.selectionEnd === "number" ? inp.selectionEnd : caretStart;
+    const hashTrig = extractHashCiteTrigger(val, caretStart, caretEnd);
+    if (hashTrig) return { mode: "hash", ...hashTrig };
+    if (allowAt) {
+      const atTrig = extractAtPalTrigger(val, caretStart, caretEnd);
+      if (atTrig) return { mode: "at", ...atTrig };
+    }
+    return null;
+  }
+
   function pickSuperCiteSuggestItem(idx) {
-    const inp = $("#super-input");
+    const inp = citeSuggestState.targetInp || $("#super-input");
+    const mode = citeSuggestState.mode || "hash";
     const item = citeSuggestState.items[idx];
     if (!inp || !item) return false;
     const val = String(inp.value || "");
-    const liveTrigger = extractHashCiteTrigger(
-      val,
-      typeof inp.selectionStart === "number" ? inp.selectionStart : val.length,
-      typeof inp.selectionEnd === "number" ? inp.selectionEnd : (typeof inp.selectionStart === "number" ? inp.selectionStart : val.length),
-    );
-    const trig = liveTrigger || citeSuggestState.trigger;
+    const liveTrigger = resolveRefTriggerForInput(inp, { allowAt: mode === "at" });
+    const trig = (liveTrigger && liveTrigger.mode === mode) ? liveTrigger : citeSuggestState.trigger;
     closeSuperCiteSuggest({ clearDismiss: true });
     if (!trig) return false;
-    const res = insertCiteTokenIntoValue(val, trig.start, trig.end, item.label, item.id, { fromHashTrigger: true });
-    applySuperInputCiteValue(inp, res.value, res.caret);
+    const res = mode === "at"
+      ? insertAtPalTokenIntoValue(val, trig.start, trig.end, item.name || item.label)
+      : insertCiteTokenIntoValue(val, trig.start, trig.end, item.label, item.id, { fromHashTrigger: true });
+    if (inp.id === "super-input") applySuperInputCiteValue(inp, res.value, res.caret);
+    else applyInlineInputCiteValue(inp, res.value, res.caret);
     return true;
   }
 
-  function syncSuperCiteSuggest(opts = null) {
-    const inp = $("#super-input");
+  function syncRefSuggestForInput(targetInp, opts = null) {
+    const inp = targetInp || $("#super-input");
     if (!inp) return false;
-    if (view !== "collie") {
+    const isMain = inp.id === "super-input";
+    if (view !== "collie" || inp.isConnected === false) {
       if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
       return false;
     }
     const ime = inp._imeTracker;
-    if (!opts?.force && (ime?.composing || superComposing)) {
-      return isSuperCiteSuggestOpen();
+    if (!opts?.force && (ime?.composing || (isMain && superComposing))) {
+      return isSuperCiteSuggestOpen() && citeSuggestState.targetInp === inp;
     }
-    const val = String(inp.value || "");
-    if (!val.includes("#")) {
-      if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
-      return false;
-    }
-    const caretStart = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
-    const caretEnd = typeof inp.selectionEnd === "number" ? inp.selectionEnd : caretStart;
-    const trig = extractHashCiteTrigger(val, caretStart, caretEnd);
+    const trig = resolveRefTriggerForInput(inp, opts);
     if (!trig) {
-      if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
+      if (citeSuggestState.targetInp === inp || (!citeSuggestState.targetInp && isMain) || citeSuggestState.dismissedInput === inp) {
+        if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
+      }
       return false;
     }
-    if (isCompetingSlashMenuOpen(inp)) {
+    if (isMain && isCompetingSlashMenuOpen(inp)) {
       if (citeSuggestState.open) closeSuperCiteSuggest();
       return false;
     }
-    if (citeSuggestState.dismissedHashPos === trig.start) {
-      if (citeSuggestState.open) closeSuperCiteSuggest();
+    if (!opts?.clearDismiss
+      && citeSuggestState.dismissedHashPos === trig.start
+      && citeSuggestState.dismissedMode === trig.mode
+      && (!citeSuggestState.dismissedInput || citeSuggestState.dismissedInput === inp)) {
+      if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
       return false;
     }
     citeSuggestState.dismissedHashPos = -1;
-    const entries = typeof allKnownEntries === "function" ? allKnownEntries() : [];
-    const items = rankCiteCandidates(entries, trig.query, { limit: CITE_SUGGEST_MAX_ITEMS });
+    citeSuggestState.dismissedInput = null;
+    citeSuggestState.dismissedMode = "";
+
+    let items = [];
+    let topicCount = 0;
+    if (trig.mode === "at") {
+      if (!hasPairedPals()) {
+        if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
+        return false;
+      }
+      const pals = collectPairedPalCandidates();
+      if (!pals.length) {
+        if (!citeSuggestState.atFetchPending && typeof fetchSuperPeers === "function") {
+          citeSuggestState.atFetchPending = true;
+          fetchSuperPeers({ maxAgeMs: 5000 }).then(() => {
+            citeSuggestState.atFetchPending = false;
+            syncComposerRefButtons();
+            if (inp.isConnected !== false && (!document.activeElement || document.activeElement === inp)) {
+              syncRefSuggestForInput(inp, { force: true });
+            }
+          }).catch(() => {
+            citeSuggestState.atFetchPending = false;
+          });
+        }
+        if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
+        return false;
+      }
+      items = rankPalCandidates(pals, trig.query, { limit: AT_PAL_MAX_ITEMS });
+    } else {
+      const topics = rankTopicCiteCandidates(trig.query, { limit: trig.query ? CITE_TOPIC_MAX_ITEMS : CITE_TOPIC_BARE_LIMIT });
+      const entries = typeof allKnownEntries === "function" ? allKnownEntries() : [];
+      const msgLimit = topics.length > 0
+        ? (trig.query ? CITE_MSG_WITH_TOPICS_LIMIT : CITE_MSG_BARE_WITH_TOPICS_LIMIT)
+        : CITE_SUGGEST_MAX_ITEMS;
+      const msgs = rankCiteCandidates(entries, trig.query, { limit: msgLimit });
+      topicCount = topics.length;
+      items = [...topics, ...msgs];
+    }
+
     if (!items.length) {
-      closeSuperCiteSuggest();
+      if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
       return false;
     }
-    const prevId = citeSuggestState.open && citeSuggestState.items[citeSuggestState.activeIdx]?.id;
-    const keepIdx = prevId ? items.findIndex((x) => x.id === prevId) : -1;
+
+    const prevItem = citeSuggestState.open && citeSuggestState.mode === trig.mode && citeSuggestState.targetInp === inp
+      ? citeSuggestState.items[citeSuggestState.activeIdx]
+      : null;
+    const prevKey = prevItem ? `${prevItem.kind || "msg"}:${prevItem.id}` : "";
+    const keepIdx = prevKey ? items.findIndex((x) => `${x.kind || "msg"}:${x.id}` === prevKey) : -1;
+    if (citeSuggestState.targetInp && citeSuggestState.targetInp !== inp) {
+      clearInputSuggestAria(citeSuggestState.targetInp);
+    }
     citeSuggestState.open = true;
+    citeSuggestState.mode = trig.mode;
     citeSuggestState.trigger = trig;
     citeSuggestState.items = items;
+    citeSuggestState.topicCount = topicCount;
     citeSuggestState.activeIdx = keepIdx >= 0 ? keepIdx : 0;
+    citeSuggestState.targetInp = inp;
+    citeSuggestState.floating = !isMain;
+    citeSuggestState.anchorEl = opts?.anchorEl || (isMain ? null : (inp.closest?.("form.reply-inline[data-inline-box]") || inp));
     citeSuggestState.activeMenuKind = "cite";
-    if (pendingOpen) {
+    if (isMain && pendingOpen) {
       pendingOpen = false;
       renderPendingBar({ skipJump: true });
     }
     try {
       if (typeof CustomEvent === "function" && typeof document?.dispatchEvent === "function") {
-        document.dispatchEvent(new CustomEvent("collie:composer-menu-open", { detail: { kind: "cite" } }));
+        document.dispatchEvent(new CustomEvent("collie:composer-menu-open", { detail: { kind: "cite", mode: trig.mode } }));
       }
     } catch {}
     renderSuperCiteSuggest();
     return true;
   }
 
-  function syncSuperCiteSuggestLang() {
-    if (isSuperCiteSuggestOpen()) syncSuperCiteSuggest({ force: true });
+  function syncSuperCiteSuggest(opts = null) {
+    return syncRefSuggestForInput(opts?.targetInp || $("#super-input"), opts);
   }
 
-  function handleSuperCiteSuggestKeydown(e, ime) {
+  function syncSuperCiteSuggestLang() {
+    if (isSuperCiteSuggestOpen()) syncRefSuggestForInput(citeSuggestState.targetInp || $("#super-input"), { force: true });
+  }
+
+  function triggerComposerRefButton(ch) {
+    if (ch !== "#" && ch !== "@") return false;
+    if (ch === "@" && !hasPairedPals()) return false;
+    const inp = $("#super-input");
+    if (!inp || inp.disabled || inp.readOnly) return false;
+    const val = String(inp.value || "");
+    const wasFocused = document.activeElement === inp;
+    let start = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
+    let end = typeof inp.selectionEnd === "number" ? inp.selectionEnd : start;
+    if (!wasFocused && start === 0 && end === 0 && val.length > 0 && !inp._caretTouched) {
+      start = val.length;
+      end = val.length;
+    }
+    const existing = ch === "@"
+      ? extractAtPalTrigger(val, start, end)
+      : extractHashCiteTrigger(val, start, end);
+    if (existing && existing.query === "") {
+      inp.focus?.({ preventScroll: true });
+      if (typeof inp.setSelectionRange === "function") {
+        try { inp.setSelectionRange(end, end); } catch {}
+      }
+      return syncRefSuggestForInput(inp, { force: true, clearDismiss: true });
+    }
+    const before = val.slice(0, start);
+    const after = val.slice(end);
+    const needLeadSpace = before.length > 0 && !/[\s\u00A0\u3000]$/.test(before);
+    const ins = (needLeadSpace ? " " : "") + ch;
+    const nextVal = before + ins + after;
+    const nextCaret = before.length + ins.length;
+    inp._caretTouched = true;
+    applySuperInputCiteValue(inp, nextVal, nextCaret);
+    return syncRefSuggestForInput(inp, { force: true, clearDismiss: true });
+  }
+
+  function handleSuperCiteSuggestKeydown(e, ime, inputEl = null) {
     if (!isSuperCiteSuggestOpen()) return false;
+    if (inputEl && citeSuggestState.targetInp && citeSuggestState.targetInp !== inputEl) return false;
     if (isIMEComposing(e, ime)) return false;
     if (isPostCompositionSafariEnter(e, ime)) {
       e.preventDefault();
@@ -69501,7 +70059,11 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation?.();
-      closeSuperCiteSuggest({ dismissAt: citeSuggestState.trigger ? citeSuggestState.trigger.start : -1 });
+      closeSuperCiteSuggest({
+        dismissAt: citeSuggestState.trigger ? citeSuggestState.trigger.start : -1,
+        targetInp: citeSuggestState.targetInp,
+        mode: citeSuggestState.mode,
+      });
       return true;
     }
     return false;
@@ -69513,33 +70075,89 @@
     const inp = $("#super-input");
     const pop = $("#cite-suggest");
     if (pop) pop.hidden = true;
+    syncComposerRefButtons();
     if (!inp || !pop) return;
 
     const ime = trackIME(inp);
     inp.addEventListener("input", (ev) => {
+      inp._caretTouched = true;
       if (ev?.isComposing || ime?.composing || superComposing) return;
-      syncSuperCiteSuggest();
+      syncRefSuggestForInput(inp);
     });
     inp.addEventListener("compositionend", () => {
-      syncSuperCiteSuggest({ force: true });
+      inp._caretTouched = true;
+      syncRefSuggestForInput(inp, { force: true });
     });
     inp.addEventListener("click", () => {
-      if (!ime?.composing && !superComposing) syncSuperCiteSuggest();
+      inp._caretTouched = true;
+      if (!ime?.composing && !superComposing) syncRefSuggestForInput(inp);
     });
     inp.addEventListener("keyup", (ev) => {
       if (!ev || ime?.composing || ev.isComposing || ev.keyCode === 229) return;
       if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
-        syncSuperCiteSuggest();
+        syncRefSuggestForInput(inp);
       }
     });
     inp.addEventListener("blur", (ev) => {
-      if (!isSuperCiteSuggestOpen()) return;
+      if (!isSuperCiteSuggestOpen() || citeSuggestState.targetInp !== inp) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      if (citeSuggestState.pointerInside || now < citeSuggestState.pointerInsideUntil) return;
+      const rel = ev?.relatedTarget;
+      if (rel && (pop.contains?.(rel) || rel.closest?.(".composer-ref-btn"))) return;
+      closeSuperCiteSuggest({ clearDismiss: true });
+    });
+
+    for (const refBtn of [$("#super-ref-hash"), $("#super-ref-at")]) {
+      if (!refBtn) continue;
+      refBtn.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+      });
+      refBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const ch = refBtn.dataset?.composerRef || (refBtn.id === "super-ref-at" ? "@" : "#");
+        triggerComposerRefButton(ch);
+      });
+    }
+
+    document.addEventListener("click", (ev) => {
+      const inlineInp = ev.target?.closest?.("[data-inline-input]");
+      if (!inlineInp || inlineInp._imeTracker?.composing) return;
+      syncRefSuggestForInput(inlineInp);
+    });
+    document.addEventListener("keyup", (ev) => {
+      const inlineInp = ev.target?.closest?.("[data-inline-input]");
+      if (!inlineInp || !ev || inlineInp._imeTracker?.composing || ev.isComposing || ev.keyCode === 229) return;
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowRight" || ev.key === "Home" || ev.key === "End") {
+        syncRefSuggestForInput(inlineInp);
+      }
+    });
+    document.addEventListener("focusout", (ev) => {
+      const inlineInp = ev.target?.closest?.("[data-inline-input]");
+      if (!inlineInp || !isSuperCiteSuggestOpen() || citeSuggestState.targetInp !== inlineInp) return;
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();
       if (citeSuggestState.pointerInside || now < citeSuggestState.pointerInsideUntil) return;
       const rel = ev?.relatedTarget;
       if (rel && pop.contains?.(rel)) return;
       closeSuperCiteSuggest({ clearDismiss: true });
-    });
+    }, true);
+    document.addEventListener("scroll", (ev) => {
+      if (!citeSuggestState.open || !citeSuggestState.floating) return;
+      const t = ev?.target;
+      if (t === pop || pop.contains?.(t)) return;
+      closeSuperCiteSuggest({ clearDismiss: true });
+    }, { capture: true, passive: true });
+    const repositionFloatingIfOpen = () => {
+      if (!citeSuggestState.open || !citeSuggestState.floating) return;
+      const anchor = citeSuggestState.anchorEl || citeSuggestState.targetInp;
+      if (!anchor || anchor.isConnected === false) {
+        closeSuperCiteSuggest({ clearDismiss: true });
+        return;
+      }
+      positionFloatingRefSuggest(pop, anchor);
+    };
+    window.addEventListener("resize", repositionFloatingIfOpen, { passive: true });
+    window.visualViewport?.addEventListener?.("resize", repositionFloatingIfOpen, { passive: true });
 
     pop.addEventListener("mousedown", (ev) => {
       if (ev.target?.closest?.(".cite-suggest-item")) {
@@ -69586,7 +70204,8 @@
     document.addEventListener("pointerdown", (ev) => {
       if (!isSuperCiteSuggestOpen()) return;
       const t = ev.target;
-      if (pop.contains?.(t) || t === inp || inp.contains?.(t)) return;
+      const activeInp = citeSuggestState.targetInp || inp;
+      if (pop.contains?.(t) || t === activeInp || activeInp?.contains?.(t) || t?.closest?.(".composer-ref-btn")) return;
       citeSuggestState.pointerInside = false;
       citeSuggestState.pointerInsideUntil = 0;
       closeSuperCiteSuggest({ clearDismiss: true });

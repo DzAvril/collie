@@ -1609,6 +1609,7 @@
     openInlineDecisionId = null;
     lastInlineFocusMeta = null;
     if (isInlineInputEl(document.activeElement)) document.activeElement.blur?.();
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     renderSuper(keepSnap ? { restore: keepSnap, once: true } : undefined);
     syncCollieInlineFocus({ forceClear: true });
     if (wasNearBottom && sc && !anchorWin && isCollieNearBottom(sc)) {
@@ -1805,6 +1806,7 @@
       return;
     }
     busyReplyOpts.add(id);
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     const isComment = !!$("#super-thread")?.querySelector?.(`form.reply-inline.is-comment[data-inline-box="${CSS.escape(id)}"]`);
     const takenFiles = curFiles.slice();
     inlineDecisionFiles.delete(id);
@@ -2055,6 +2057,7 @@
     const id = grp?.dataset.entry;
     if (!grp || !id || grp.dataset.busy || busyReplyOpts.has(id)) return true;
     busyReplyOpts.add(id);
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     grp.dataset.busy = "1";
     (isRepick ? grp.querySelectorAll(".rr-orig-opt.is-clickable") : grp.querySelectorAll("button")).forEach((x) => { x.disabled = true; });
     const text = b.dataset.opt;
@@ -2390,6 +2393,9 @@
     const inp = ev.target?.closest?.("[data-inline-input]");
     if (!inp) return;
     syncInlineInputState(inp);
+    if (!ev?.isComposing && !inp._imeTracker?.composing && typeof syncRefSuggestForInput === "function") {
+      syncRefSuggestForInput(inp);
+    }
   });
   document.addEventListener("compositionstart", (ev) => {
     const inp = ev.target?.closest?.("[data-inline-input]");
@@ -2408,6 +2414,9 @@
     if (!inp) return;
     noteIMECompositionEnd(inp, ev);
     syncInlineInputState(inp);
+    if (typeof syncRefSuggestForInput === "function") {
+      syncRefSuggestForInput(inp, { force: true });
+    }
   });
   document.addEventListener("focusin", (ev) => {
     const t = ev.target;
@@ -2429,6 +2438,7 @@
     const t = ev.target;
     if (!t?.closest?.("form.reply-inline[data-inline-box]") && !$("#v-collie")?.classList?.contains?.("is-inline-focus")) return;
     const next = ev.relatedTarget || null;
+    if (next?.closest?.("#cite-suggest")) return;
     if (findVisibleMainInlineBox(next)) {
       syncCollieInlineFocus({ targetEl: next });
       return;
@@ -2438,8 +2448,9 @@
   }, true);
   document.addEventListener("pointerdown", (ev) => {
     const inlineBox = findVisibleMainInlineBox(ev.target);
+    const hitCiteSuggest = !!ev.target?.closest?.("#cite-suggest");
     const hitDeferredJump = !!ev.target?.closest?.("#super-jump.has-lock-new");
-    if (inlineBox || hitDeferredJump) {
+    if (inlineBox || hitCiteSuggest || hitDeferredJump) {
       if ($("#v-collie")?.classList?.contains?.("is-inline-focus") || isMainInlineFocused()) {
         collieInlinePointerDown = true;
         holdCollieInlineFocus(INLINE_POINTER_HOLD_MAX_MS);
@@ -2462,6 +2473,7 @@
     }
   }, { capture: true, passive: true });
   document.addEventListener("mousedown", (ev) => {
+    if (ev.target?.closest?.("#cite-suggest")) return;
     const box = ev.target?.closest?.("form.reply-inline[data-inline-box]");
     if (!box) {
       clearCollieInlineFocusHold();
@@ -2488,6 +2500,7 @@
     if (!inp) return;
     const id = inp.dataset.inlineInput;
     const ime = trackIME(inp);
+    if (typeof handleSuperCiteSuggestKeydown === "function" && handleSuperCiteSuggestKeydown(ev, ime, inp)) return;
     if (ev.key === "Enter" && !ev.shiftKey) {
       if (isIMEComposing(ev, ime)) return;
       if (isPostCompositionSafariEnter(ev, ime)) {
@@ -2516,7 +2529,7 @@
     if (window.getSelection?.()?.toString?.().trim()) return;
     const t = ev.target;
     if (t?.tagName === "INPUT" && t.type === "file") return;
-    if (t?.closest?.("form.reply-inline[data-inline-box], [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
+    if (t?.closest?.("form.reply-inline[data-inline-box], #cite-suggest, [data-toggle-inline], .reply-opt, .re-btn[data-re], .sel-quote-pop, .sel-quote-bar, #super-jump.has-lock-new")) return;
     const escId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(openInlineDecisionId) : openInlineDecisionId;
     const sel = `form.reply-inline[data-inline-box="${escId}"]`;
     const boxes = [...($("#super-thread")?.querySelectorAll?.(sel) || [])];

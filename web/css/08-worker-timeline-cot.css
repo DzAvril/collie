@@ -2044,6 +2044,13 @@ dialog::backdrop {
     height: 34px;
     border-radius: 50%;
   }
+  .app.is-kb-open #super-composer .cbox > .cbar > .composer-ref-btn {
+    order: 1;
+    flex: none;
+    align-self: flex-end;
+    width: 30px;
+    height: 30px;
+  }
   .app.is-kb-open #super-composer .cbox > .cbox-field {
     order: 2;
     flex: 1 1 0%;
@@ -2164,6 +2171,13 @@ dialog::backdrop {
     align-self: flex-end;
     width: 32px;
     height: 32px;
+  }
+  .app.is-kb-open #super-composer .cbox > .cbar > .composer-ref-btn {
+    order: 1;
+    flex: none;
+    align-self: flex-end;
+    width: 28px;
+    height: 28px;
   }
   .app.is-kb-open #super-composer .cbox > .cbox-field {
     order: 2;

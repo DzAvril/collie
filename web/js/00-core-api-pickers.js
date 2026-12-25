@@ -327,6 +327,7 @@
         superPeersCache = pr;
         superPeersFetchedAt = Date.now();
         if (seedPeerAvatarData(pr)) repaintPeerAvatarSurfaces();
+        if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
       }
       return pr;
     }).finally(() => {
