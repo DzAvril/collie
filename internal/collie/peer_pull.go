@@ -378,6 +378,20 @@ func (pm *PeerManager) enqueueOutboxInbox(peerID, msgID string, payload []byte, 
 	if _, err := pruneExpiredOutboxTx(tx, nowUnix); err != nil {
 		return err
 	}
+	// Idempotency guard: if this msg_id is already queued/delivered or already
+	// pending in peer_outbox (e.g. concurrent broadcast retry), do not enqueue
+	// a duplicate outbox event.
+	var existingStatus string
+	if err := tx.QueryRow(`SELECT status FROM peer_messages WHERE msg_id = ?`, msgID).Scan(&existingStatus); err == nil {
+		if existingStatus == "queued" || existingStatus == "delivered" {
+			return nil
+		}
+	}
+	var outboxDup int
+	if err := tx.QueryRow(`SELECT 1 FROM peer_outbox WHERE peer_id = ? AND event_type = 'inbox' AND msg_id = ? LIMIT 1`, peerID, msgID).Scan(&outboxDup); err == nil && outboxDup == 1 {
+		_, _ = tx.Exec(`UPDATE peer_messages SET status='queued', meta_json=? WHERE msg_id=? AND status='failed'`, msg.MetaJSON, msgID)
+		return tx.Commit()
+	}
 	if err := checkOutboxQuotaTx(tx, peerID, int64(len(payload))); err != nil {
 		return err
 	}

@@ -3798,13 +3798,21 @@
         const cid = btn.dataset.circleEdit;
         const hit = (d.data?.circles || []).find((c) => c.id === cid);
         if (!hit) return;
+        const selectableIds = new Set(
+          (d.data?.peers || [])
+            .filter((p) => p && p.status !== "pending_incoming" && p.status !== "pending_outgoing" && p.status !== "revoked_by_peer")
+            .map((p) => p.id)
+        );
+        const filteredMembers = Array.isArray(hit.member_ids)
+          ? hit.member_ids.filter((mid) => selectableIds.has(mid))
+          : [];
         d.confirmDeleteCircleId = "";
         d.circleEditor = {
           mode: "edit",
           id: hit.id,
           name: hit.name || "",
           topic: hit.topic || "",
-          memberIds: Array.isArray(hit.member_ids) ? [...hit.member_ids] : [],
+          memberIds: filteredMembers,
           err: "",
           errField: "",
           busy: false,
@@ -3942,11 +3950,22 @@
             : tx("peer.circleCreatedToast", "已创建广播圈「{name}」", { name: savedName }));
         } catch (err) {
           if (__S.intModalDraft !== d) return;
+          const msg = String(err?.message || "保存失败");
+          const low = msg.toLowerCase();
+          let errField = "";
+          if (msg.includes("话题") || low.includes("topic")) errField = "topic";
+          else if (msg.includes("名称") || low.includes("name")) errField = "name";
+          else if (msg.includes("成员") || msg.includes("狗友") || low.includes("member")) errField = "members";
           ed.busy = false;
-          ed.err = err?.message || "保存失败";
-          ed.errField = "topic";
+          ed.err = msg;
+          ed.errField = errField;
           patchPeerHeaderAndList();
-          slot.querySelector("#pm-circle-name")?.focus?.();
+          const focusSel = errField === "topic"
+            ? "#pm-circle-topic"
+            : errField === "members"
+              ? '.pm-circle-pick input[type="checkbox"]'
+              : "#pm-circle-name";
+          slot.querySelector(focusSel)?.focus?.();
         }
       });
     }

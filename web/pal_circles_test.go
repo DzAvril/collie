@@ -46,6 +46,7 @@ const reqKeys = [
   "collie.evPeerBcRetriedToast",
   "collie.evPeerBcRetriedPartialToast",
   "collie.evPeerBcAudience",
+  "collie.evPeerBcYou",
   "collie.evPeerBcStatusDelivered",
   "collie.evPeerBcStatusQueued",
   "collie.evPeerBcStatusFailed",
@@ -73,6 +74,10 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
 }
 assert.equal(demoPanelsSrc.includes("renderPeerCirclesSection"), true, "docs/demo/app-panels.js must include renderPeerCirclesSection");
 assert.equal(demoJsSrc.includes("retryPeerBroadcast"), true, "docs/demo/app.js must include retryPeerBroadcast");
+assert.equal(appSrc.includes("cache.broadcast.retryable ? 1 : 0"), true, "bcSig must include retryable flag");
+assert.equal(appSrc.includes('tx("collie.evPeerBcYou"'), true, "audience rendering must localize is_self via collie.evPeerBcYou");
+assert.equal(panelsSrc.includes("hit.member_ids.filter((mid) => selectableIds.has(mid))"), true, "circle edit must filter out missing/revoked member IDs");
+assert.equal(panelsSrc.includes('ed.errField = "topic";'), false, "circle submit catch must not hardcode errField=topic");
 for (const cut of ["audience_mode", "count_only", "unpaired_members", "recv_policy"]) {
   assert.equal(panelsSrc.includes(cut), false, "app-panels.js must not reintroduce cut field " + cut);
   assert.equal(appSrc.includes(cut), false, "app.js must not reintroduce cut field " + cut);

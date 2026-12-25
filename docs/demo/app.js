@@ -27866,7 +27866,7 @@
         : (expanded ? tx("collie.evPeerCollapse") : tx("collie.evPeerExpand"));
       const searchTitle = tx("collie.evPeerSearch");
       const peerCls = `event${e.tone === "error" ? " error" : ""} is-peer-chat has-chev${expanded ? " is-expanded" : ""}`;
-      const bcSig = cache?.broadcast ? `${cache.broadcast.broadcast_id}:${cache.broadcast.delivered_count}:${cache.broadcast.queued_count}:${cache.broadcast.failed_count}:${cache.retrying ? 1 : 0}` : "";
+      const bcSig = cache?.broadcast ? `${cache.broadcast.broadcast_id}:${cache.broadcast.delivered_count}:${cache.broadcast.queued_count}:${cache.broadcast.failed_count}:${cache.broadcast.retryable ? 1 : 0}:${cache.retrying ? 1 : 0}` : "";
       const cacheSig = cache ? `${cache.state}:${cache.msg?.msg_id || ""}:${(cache.msg?.body || "").length}:${bcSig}:${cache.err || ""}` : "";
       const peerMsgSig = `evp|${curLang()}|${e.id || ""}|${e.ref || ""}|${e.tone || ""}|${whenStr}|${evDisplayText}`;
       const peerSig = `${peerMsgSig}|exp:${expanded ? 1 : 0}|c:${cacheSig}`;
@@ -27934,7 +27934,7 @@
               let bcMetaHtml = "";
               if (msg?.broadcast) {
                 const audNames = (Array.isArray(msg.broadcast.audience) ? msg.broadcast.audience : [])
-                  .map((a) => String(a?.name || "").trim())
+                  .map((a) => (a?.is_self ? tx("collie.evPeerBcYou", "你") : String(a?.name || "").trim()))
                   .filter(Boolean);
                 const audText = audNames.length ? `${tx("collie.evPeerBcAudience", "同步范围：")}${audNames.join(" · ")}` : "";
                 if (audText) bcMetaHtml = `<div class="ev-peer-bc-meta">${esc(audText)}</div>`;

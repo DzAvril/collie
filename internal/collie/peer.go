@@ -443,6 +443,8 @@ type PeerManager struct {
 	peerBuckets            map[string]*tokenBucket
 	autoSendLimiters       map[string]*peerAutoSendLimiter
 	circleAutoSendLimiters map[string]*peerAutoSendLimiter
+	broadcastRetryLimiters map[string]*peerAutoSendLimiter
+	broadcastRetryLocks    map[string]*broadcastRetryLockEntry
 	broadcastClarifyOnce   map[string]time.Time
 	circlesMu              sync.Mutex
 	autoSendWindow         time.Duration
@@ -4425,12 +4427,40 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			return PeerSendResult{}, approvalHTTPStatus(leaseErr), leaseErr
 		}
 	} else if autoApproved {
+		// Collect broadcast IDs from both explicit in_reply_to and the active
+		// router turn triggers so omitting --in-reply-to cannot bypass the
+		// single-shot 1v1 clarify cap or fan out to non-sender pals.
+		var activeBCIDs []string
+		var activeSenders map[string]bool
+		var pureExternalTurn bool
+		if pm.sp != nil {
+			activeBCIDs, activeSenders, pureExternalTurn = pm.sp.activeTurnBroadcasts()
+		}
+		if len(activeBCIDs) > 0 && pureExternalTurn && !activeSenders[p.ID] {
+			return PeerSendResult{}, http.StatusForbidden, &ApprovalError{
+				Code:    "approval_required",
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("防风暴保护：单向狗友圈广播轮次禁止免确认向非发起人 %s 发信，请通过审批卡由主人确认", p.Name),
+			}
+		}
+		var clarifyBCIDs []string
+		seenBC := map[string]bool{}
 		if replyBroadcastID != "" {
-			if !pm.allowBroadcastClarifyAutoSend(p.ID, replyBroadcastID, now) {
+			clarifyBCIDs = append(clarifyBCIDs, replyBroadcastID)
+			seenBC[replyBroadcastID] = true
+		}
+		for _, bcID := range activeBCIDs {
+			if !seenBC[bcID] {
+				clarifyBCIDs = append(clarifyBCIDs, bcID)
+				seenBC[bcID] = true
+			}
+		}
+		if len(clarifyBCIDs) > 0 {
+			if blockedBCID := pm.allowBroadcastClarifyAutoSendBatch(p.ID, clarifyBCIDs, now); blockedBCID != "" {
 				return PeerSendResult{}, http.StatusTooManyRequests, &peerAutoSendRateLimitError{
 					code:          peerErrCodeAutoSendRateLimited,
 					retryAfterSec: 60,
-					msg:           fmt.Sprintf("防风暴保护：针对同一条狗友圈广播（%s），免确认模式下最多允许向发起人 %s 发起 1 次 1v1 澄清；如需继续沟通请通过审批卡由主人确认", replyBroadcastID, p.Name),
+					msg:           fmt.Sprintf("防风暴保护：针对同一条狗友圈广播（%s），免确认模式下最多允许向发起人 %s 发起 1 次 1v1 澄清；如需继续沟通请通过审批卡由主人确认", blockedBCID, p.Name),
 				}
 			}
 		}

@@ -2641,6 +2641,55 @@ func (sp *Super) peerBroadcastSourceLabelLocked(reID string, re *Quote) string {
 	return ""
 }
 
+// activeTurnBroadcasts inspects triggers bound to the active router turn
+// (both routerTurnTriggers and any armed instructionsGuardSnapshot) and
+// returns the unique inbound broadcast IDs, their sender peer IDs, and whether
+// the active turn is purely external/untrusted.
+func (sp *Super) activeTurnBroadcasts() (bcIDs []string, senderPeerIDs map[string]bool, pureExternal bool) {
+	if sp == nil {
+		return nil, nil, false
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	seenTrig := map[string]bool{}
+	seenBC := map[string]bool{}
+	senderPeerIDs = map[string]bool{}
+	var trigList []*Trigger
+	collect := func(tid string) {
+		tid = strings.TrimSpace(tid)
+		if tid == "" || seenTrig[tid] {
+			return
+		}
+		seenTrig[tid] = true
+		t := sp.findTriggerLocked(tid)
+		if t == nil {
+			return
+		}
+		trigList = append(trigList, t)
+		if bcID := strings.TrimSpace(t.Meta[triggerMetaBroadcastID]); bcID != "" {
+			if !seenBC[bcID] {
+				seenBC[bcID] = true
+				bcIDs = append(bcIDs, bcID)
+			}
+			if strings.HasPrefix(t.Source, "peer:") {
+				if pid := strings.TrimSpace(strings.TrimPrefix(t.Source, "peer:")); pid != "" {
+					senderPeerIDs[pid] = true
+				}
+			}
+		}
+	}
+	for _, tid := range sp.routerTurnTriggers {
+		collect(tid)
+	}
+	if sp.routerInstructionsGuard != nil {
+		for _, tid := range sp.routerInstructionsGuard.TriggerIDs {
+			collect(tid)
+		}
+	}
+	pureExternal = sp.routerInstructionsGuard != nil || (len(trigList) > 0 && isPureExternalUntrustedBatch(trigList))
+	return bcIDs, senderPeerIDs, pureExternal
+}
+
 // isExternalUntrustedTurnActive reports whether the router is currently
 // processing an untrusted external turn (such as an inbound peer/broadcast
 // message or webhook), so unattended auto-broadcasts fail closed.

@@ -849,7 +849,15 @@ func (s *Server) superPeersBroadcastRetry(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	res, code, err := pm.RetryBroadcast(ctx, r.PathValue("broadcast_id"), s.token)
 	if err != nil {
-		writePeerErrorJSON(w, peerUpstreamHTTPStatus(code), err)
+		resp := map[string]any{"error": s.sup.redactSecret(err.Error())}
+		if pc := peerErrorCode(err); pc != "" {
+			resp["code"] = pc
+		}
+		if retrySec := peerRetryAfterSeconds(err); retrySec > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			resp["retry_after"] = retrySec
+		}
+		writeJSON(w, peerUpstreamHTTPStatus(code), resp)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

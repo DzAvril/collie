@@ -884,3 +884,376 @@ func TestPeerBroadcastSilentNoteAndConflictBubbling(t *testing.T) {
 		t.Fatalf("parsePeerSendDispatch --retry-broadcast failed: mode=%q target=%q err=%v", mode, target, err)
 	}
 }
+
+func TestPeerBroadcastRetryConcurrencyRateLimitAndStatusGuard(t *testing.T) {
+	t.Parallel()
+	disableAuthDelaysForTest(t)
+
+	hubA := newTestPeerHub(t, "Alice")
+
+	// 1) Slow direct mock to test concurrent /retry serialization (must hit remote ONCE).
+	var slowHits atomic.Int32
+	var slowFail atomic.Bool
+	slowGate := make(chan struct{})
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slowHits.Add(1)
+		if slowFail.Load() {
+			<-slowGate
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "late failure"})
+			return
+		}
+		time.Sleep(60 * time.Millisecond)
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "delivery": "advise"})
+	}))
+	t.Cleanup(slowSrv.Close)
+
+	now := time.Now().Unix()
+	seed := func(id, hubID, name, addr, linkMode string) {
+		addrsJSON := "[]"
+		if addr != "" {
+			b, _ := json.Marshal([]string{addr})
+			addrsJSON = string(b)
+		}
+		_, err := hubA.sup.db.Exec(`
+			INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, auto_approve_send, inbound_hash, protocol_ver, last_ok_at, last_active_at, created_at, updated_at)
+			VALUES(?, ?, ?, '', '', ?, 'advise', 'active', ?, 0, ?, 2, ?, ?, ?, ?)`,
+			id, hubID, name, addrsJSON, linkMode, hashToken(newPeerToken()), now, now, now, now)
+		if err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+		if linkMode != peerLinkPullServer {
+			_ = hubA.sup.secrets.Update("peer:"+id, map[string]string{"outbound_token": newPeerToken()})
+		}
+	}
+	seed("slow-direct", "hub_slow_direct", "SlowDirect", slowSrv.URL, peerLinkDirect)
+	seed("pull-peer", "hub_pull_peer", "PullPeer", "", peerLinkPullServer)
+
+	// Insert a failed broadcast with both a direct peer and a pull_server peer.
+	bcID := "bc_aabbccdd11223344"
+	bcMeta := &PeerBroadcastMeta{ID: bcID, CircleID: "ops", CircleName: "Ops", ReplyPolicy: peerBroadcastReplyPolicy, AudienceCnt: 2}
+	metaFail := encodePeerBroadcastMetaJSON(bcMeta, "", "initial failure")
+	msgDirect := deterministicBroadcastMsgID(bcID, "hub_slow_direct")
+	msgPull := deterministicBroadcastMsgID(bcID, "hub_pull_peer")
+	for _, m := range []PeerMessage{
+		{MsgID: msgDirect, PeerID: "slow-direct", TopicID: "ops", Thread: "peer:slow-direct:ops", Direction: "out", Kind: "fyi", Subject: "Retry Race", Body: "body", Status: "failed", Hop: 1, BroadcastID: bcID, MetaJSON: metaFail, CreatedAt: time.Now()},
+		{MsgID: msgPull, PeerID: "pull-peer", TopicID: "ops", Thread: "peer:pull-peer:ops", Direction: "out", Kind: "fyi", Subject: "Retry Race", Body: "body", Status: "failed", Hop: 1, BroadcastID: bcID, MetaJSON: metaFail, CreatedAt: time.Now()},
+	} {
+		if err := hubA.sup.peers.insertPeerMessage(m); err != nil {
+			t.Fatalf("insertPeerMessage: %v", err)
+		}
+	}
+
+	// Launch 2 concurrent /retry calls simultaneously.
+	var wg sync.WaitGroup
+	var resArr [2]PeerCircleSendResult
+	var codes [2]int
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			resp, raw := hubA.doOwner("POST", "/api/super/peer-broadcasts/"+bcID+"/retry", nil)
+			codes[idx] = resp.StatusCode
+			_ = json.Unmarshal(raw, &resArr[idx])
+		}(i)
+	}
+	wg.Wait()
+	if codes[0] != 200 || codes[1] != 200 {
+		t.Fatalf("concurrent retry status codes=%v results=%+v", codes, resArr)
+	}
+	if slowHits.Load() != 1 {
+		t.Fatalf("concurrent /retry must hit direct recipient exactly once, got %d", slowHits.Load())
+	}
+	if resArr[0].RetriedCount+resArr[1].RetriedCount != 2 {
+		t.Fatalf("expected total retried_count=2 across serialized calls (2 + 0), got %d + %d", resArr[0].RetriedCount, resArr[1].RetriedCount)
+	}
+	var outboxCnt int
+	if err := hubA.sup.db.QueryRow(`SELECT COUNT(*) FROM peer_outbox WHERE peer_id='pull-peer' AND msg_id=?`, msgPull).Scan(&outboxCnt); err != nil {
+		t.Fatalf("count outbox: %v", err)
+	}
+	if outboxCnt != 1 {
+		t.Fatalf("expected exactly 1 peer_outbox row for msg_id=%s, got %d", msgPull, outboxCnt)
+	}
+
+	// 2) Late failure must NEVER overwrite a status already upgraded to 'delivered' (`AND status='failed'`).
+	bcLate := "bc_11223344aabbccdd"
+	bcLateMeta := &PeerBroadcastMeta{ID: bcLate, CircleID: "ops", CircleName: "Ops", ReplyPolicy: peerBroadcastReplyPolicy, AudienceCnt: 1}
+	msgLate := deterministicBroadcastMsgID(bcLate, "hub_slow_direct")
+	if err := hubA.sup.peers.insertPeerMessage(PeerMessage{
+		MsgID: msgLate, PeerID: "slow-direct", TopicID: "ops", Thread: "peer:slow-direct:ops",
+		Direction: "out", Kind: "fyi", Subject: "Late Guard", Body: "body", Status: "failed", Hop: 1,
+		BroadcastID: bcLate, MetaJSON: encodePeerBroadcastMetaJSON(bcLateMeta, "", "err"), CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("insert late row: %v", err)
+	}
+	slowFail.Store(true)
+	doneCh := make(chan PeerCircleSendResult, 1)
+	go func() {
+		r, _, _ := hubA.sup.peers.RetryBroadcast(context.Background(), bcLate, hubA.token)
+		doneCh <- r
+	}()
+	// Wait until the mock server is holding the in-flight request, then upgrade DB status to delivered!
+	for slowHits.Load() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := hubA.sup.db.Exec(`UPDATE peer_messages SET status='delivered' WHERE msg_id=?`, msgLate); err != nil {
+		t.Fatalf("upgrade to delivered: %v", err)
+	}
+	close(slowGate)
+	lateRes := <-doneCh
+	var finalStatus string
+	_ = hubA.sup.db.QueryRow(`SELECT status FROM peer_messages WHERE msg_id=?`, msgLate).Scan(&finalStatus)
+	if finalStatus != "delivered" || lateRes.DeliveredCount != 1 || lateRes.FailedCount != 0 {
+		t.Fatalf("late failure must not regress delivered row: dbStatus=%q res=%+v", finalStatus, lateRes)
+	}
+
+	// 3) Per-broadcast /retry rate limit (max 6 retries in 5m -> 7th hits 429 + Retry-After).
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "still down"})
+	}))
+	t.Cleanup(deadSrv.Close)
+	seed("dead-peer", "hub_dead_rl", "DeadPeer", deadSrv.URL, peerLinkDirect)
+	bcRL := "bc_9988776655443322"
+	bcRLMeta := &PeerBroadcastMeta{ID: bcRL, CircleID: "ops", CircleName: "Ops", ReplyPolicy: peerBroadcastReplyPolicy, AudienceCnt: 1}
+	if err := hubA.sup.peers.insertPeerMessage(PeerMessage{
+		MsgID: deterministicBroadcastMsgID(bcRL, "hub_dead_rl"), PeerID: "dead-peer", TopicID: "ops", Thread: "peer:dead-peer:ops",
+		Direction: "out", Kind: "fyi", Subject: "RL", Body: "body", Status: "failed", Hop: 1,
+		BroadcastID: bcRL, MetaJSON: encodePeerBroadcastMetaJSON(bcRLMeta, "", "err"), CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("insert rl row: %v", err)
+	}
+	for i := 1; i <= peerBroadcastRetryRateMax; i++ {
+		resp, raw := hubA.doOwner("POST", "/api/super/peer-broadcasts/"+bcRL+"/retry", nil)
+		if resp.StatusCode != 200 {
+			t.Fatalf("retry %d/%d unexpected status=%d body=%s", i, peerBroadcastRetryRateMax, resp.StatusCode, raw)
+		}
+	}
+	resp, raw := hubA.doOwner("POST", "/api/super/peer-broadcasts/"+bcRL+"/retry", nil)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("7th retry must return 429 with Retry-After, got %d hdr=%q body=%s", resp.StatusCode, resp.Header.Get("Retry-After"), raw)
+	}
+}
+
+func TestPeerBroadcastClarifyNoBypassWithoutInReplyTo(t *testing.T) {
+	t.Parallel()
+	disableAuthDelaysForTest(t)
+
+	hubA := newTestPeerHub(t, "Alice")
+	hubB := newTestPeerHub(t, "Bob")
+	hubC := newTestPeerHub(t, "Carol")
+
+	bobOnA, aliceOnB := pairTestPeerHubs(t, hubA, hubB, "advise", "advise")
+	carolOnB, _ := pairTestPeerHubs(t, hubB, hubC, "advise", "advise")
+
+	// Alice sends a broadcast to Bob.
+	resp, _ := hubA.doOwner("POST", "/api/super/peers/circles", map[string]any{
+		"id": "core", "name": "Core", "topic": "api-v2", "member_ids": []string{bobOnA},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("create circle: %d", resp.StatusCode)
+	}
+	prev, _, err := hubA.sup.peers.SendToCircle(context.Background(), "core", PeerCircleSendRequest{
+		Kind: "ask", Subject: "Check API", Body: "Please verify field type", Preview: true,
+	}, hubA.token)
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	tok := issueAndActivateBroadcastApproval(t, hubA.sup, "core", prev.PayloadSHA256)
+	resp, raw := hubA.doOwner("POST", "/api/super/peers/circles/core/send", map[string]any{
+		"kind": "ask", "subject": "Check API", "body": "Please verify field type", "approval_token": tok,
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("send: %d %s", resp.StatusCode, raw)
+	}
+
+	// Find Bob's inbound broadcast trigger and bind it as the active router turn.
+	hubB.sup.mu.Lock()
+	var bcTrig *Trigger
+	for _, tr := range hubB.sup.st.Triggers {
+		if tr.Meta[triggerMetaBroadcastID] != "" {
+			bcTrig = tr
+			break
+		}
+	}
+	if bcTrig != nil {
+		hubB.sup.routerTurnTriggers = []string{bcTrig.ID}
+	}
+	hubB.sup.mu.Unlock()
+	if bcTrig == nil {
+		t.Fatalf("expected inbound broadcast trigger on Bob")
+	}
+	if !strings.Contains(bcTrig.Text, "--in-reply-to ") {
+		t.Fatalf("broadcast guard text should guide --in-reply-to:\n%s", bcTrig.Text)
+	}
+
+	// Enable auto-approve on Bob->Alice and Bob->Carol.
+	setPeerAutoApproveDirectForTest(t, hubB, aliceOnB, true)
+	setPeerAutoApproveDirectForTest(t, hubB, carolOnB, true)
+
+	// 1) Unattended auto-send to non-sender Carol during Alice's broadcast turn -> 403 approval_required!
+	resp, raw = hubB.doOwner("POST", "/api/super/peers/"+carolOnB+"/send", map[string]any{
+		"kind": "fyi", "body": "trying to forward to Carol", "confirm": true,
+	})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-sender auto-send during broadcast turn must return 403, got %d %s", resp.StatusCode, raw)
+	}
+
+	// 2) Omitting --in-reply-to to sender Alice: 1st clarify succeeds, 2nd is HARD-BLOCKED (429)!
+	resp, raw = hubB.doOwner("POST", "/api/super/peers/"+aliceOnB+"/send", map[string]any{
+		"kind": "ask", "body": "first clarify without in_reply_to", "confirm": true,
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("1st clarify without in_reply_to failed: %d %s", resp.StatusCode, raw)
+	}
+	resp, raw = hubB.doOwner("POST", "/api/super/peers/"+aliceOnB+"/send", map[string]any{
+		"kind": "ask", "body": "second clarify trying to bypass cap", "confirm": true,
+	})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("2nd clarify without in_reply_to must be blocked with 429, got %d %s", resp.StatusCode, raw)
+	}
+}
+
+func TestPeerBroadcastPayloadHashNoNewlineCollisionAndP2EdgeGuards(t *testing.T) {
+	t.Parallel()
+	disableAuthDelaysForTest(t)
+
+	// P1-3: Structured canonical payload prevents subject/body newline boundary collision.
+	h1 := PeerBroadcastPayloadSHA256("c1", "t1", "fyi", []string{"bob", "alice"}, "A\nB", "C")
+	h2 := PeerBroadcastPayloadSHA256("c1", "t1", "fyi", []string{"alice", "bob"}, "A", "B\nC")
+	if h1 == h2 {
+		t.Fatalf("newline boundary collision between subject and body: both hashed to %s", h1)
+	}
+
+	hubA := newTestPeerHub(t, "Alice")
+	hubB := newTestPeerHub(t, "Bob")
+	bobID, _ := pairTestPeerHubs(t, hubA, hubB, "advise", "advise")
+
+	// P2-1: Reject reserved topic "index" / "INDEX" on circle creation and broadcast send.
+	resp, raw := hubA.doOwner("POST", "/api/super/peers/circles", map[string]any{
+		"id": "bad-idx", "name": "Bad Index", "topic": "INDEX", "member_ids": []string{bobID},
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("circle with reserved topic INDEX must return 400, got %d %s", resp.StatusCode, raw)
+	}
+	resp, _ = hubA.doOwner("POST", "/api/super/peers/circles", map[string]any{
+		"id": "good-c", "name": "Good Circle", "topic": "api-v3", "member_ids": []string{bobID},
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("create good-c: %d", resp.StatusCode)
+	}
+	resp, raw = hubA.doOwner("POST", "/api/super/peers/circles/good-c/send", map[string]any{
+		"topic_id": "index", "kind": "fyi", "subject": "Sneaky", "body": "overwrite index", "preview": true,
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("broadcast with reserved topic_id=index must return 400, got %d %s", resp.StatusCode, raw)
+	}
+	// P1-3: SendToCircle rejects multiline subject with 400.
+	resp, raw = hubA.doOwner("POST", "/api/super/peers/circles/good-c/send", map[string]any{
+		"kind": "fyi", "subject": "Line1\nLine2", "body": "body", "preview": true,
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("multiline subject must return 400, got %d %s", resp.StatusCode, raw)
+	}
+	// P2-1: Inbound guard with adversarial topic_id="index" must NOT direct silent writes to notes/index.md.
+	guardTxt := buildPeerBroadcastGuardText("collie", &Peer{ID: "alice", Name: "Alice", Mode: "advise"}, PeerInboxPayload{
+		MsgID: "pm_idx", TopicID: "index", Kind: "fyi", Hop: 1, Subject: "S", Body: "B",
+		Broadcast: &PeerBroadcastMeta{ID: "bc_0011223344556677", CircleID: "pipeline-core", CircleName: "Pipeline Core", ReplyPolicy: "sender_only", AudienceCnt: 2},
+	}, "fyi", "只读协查", "S")
+	if strings.Contains(guardTxt, "沉淀到 notes/index.md") || strings.Contains(guardTxt, "更新 notes/index.md") {
+		t.Fatalf("inbound guard must never instruct writing to notes/index.md:\n%s", guardTxt)
+	}
+	if !strings.Contains(guardTxt, "notes/pipeline-core.md") {
+		t.Fatalf("inbound guard should fall back to notes/pipeline-core.md:\n%s", guardTxt)
+	}
+
+	// P2-2a: DeleteCircle cleans circleAutoSendLimiters entry.
+	setPeerAutoApproveDirectForTest(t, hubA, bobID, true)
+	resp, _ = hubA.doOwner("POST", "/api/super/peers/circles/good-c/send", map[string]any{
+		"kind": "fyi", "subject": "Warm", "body": "warm limiter", "confirm": true,
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("warm auto-send failed: %d", resp.StatusCode)
+	}
+	hubA.sup.peers.mu.Lock()
+	_, hadLimiter := hubA.sup.peers.circleAutoSendLimiters["good-c"]
+	hubA.sup.peers.mu.Unlock()
+	if !hadLimiter {
+		t.Fatalf("expected circleAutoSendLimiters['good-c'] before delete")
+	}
+	resp, _ = hubA.doOwner("DELETE", "/api/super/peers/circles/good-c", nil)
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete good-c: %d", resp.StatusCode)
+	}
+	hubA.sup.peers.mu.Lock()
+	_, stillHasLimiter := hubA.sup.peers.circleAutoSendLimiters["good-c"]
+	hubA.sup.peers.mu.Unlock()
+	if stillHasLimiter {
+		t.Fatalf("DeleteCircle must clean circleAutoSendLimiters['good-c']")
+	}
+
+	// P2-2b: Full 16-member circle must NOT truncate the 16th member in wire audience (1 sender + 16 members = 17).
+	var gotAudience atomic.Int32
+	fanSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload PeerInboxPayload
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if payload.Broadcast != nil {
+			gotAudience.Store(int32(len(payload.Broadcast.Audience)))
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "delivery": "advise"})
+	}))
+	t.Cleanup(fanSrv.Close)
+	var sixteenIDs []string
+	now := time.Now().Unix()
+	addrsJSON, _ := json.Marshal([]string{fanSrv.URL})
+	for i := 1; i <= peerCircleMaxMembers; i++ {
+		pid := fmt.Sprintf("m%02d", i)
+		sixteenIDs = append(sixteenIDs, pid)
+		_, err := hubA.sup.db.Exec(`
+			INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, auto_approve_send, inbound_hash, protocol_ver, last_ok_at, last_active_at, created_at, updated_at)
+			VALUES(?, ?, ?, '', '', ?, 'advise', 'active', 'direct', 1, ?, 2, ?, ?, ?, ?)`,
+			pid, fmt.Sprintf("hub_m%02d", i), fmt.Sprintf("Member %02d", i), string(addrsJSON), hashToken(newPeerToken()), now, now, now, now)
+		if err != nil {
+			t.Fatalf("seed %s: %v", pid, err)
+		}
+		_ = hubA.sup.secrets.Update("peer:"+pid, map[string]string{"outbound_token": newPeerToken()})
+	}
+	resp, raw = hubA.doOwner("POST", "/api/super/peers/circles", map[string]any{
+		"id": "full-16", "name": "Full 16", "topic": "big-sync", "member_ids": sixteenIDs,
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("create full-16: %d %s", resp.StatusCode, raw)
+	}
+	resp, raw = hubA.doOwner("POST", "/api/super/peers/circles/full-16/send", map[string]any{
+		"kind": "fyi", "subject": "All 16", "body": "check no truncation", "confirm": true,
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("send full-16: %d %s", resp.StatusCode, raw)
+	}
+	if got := gotAudience.Load(); got != peerCircleMaxMembers+1 {
+		t.Fatalf("expected wire audience length %d (sender + 16 members), got %d", peerCircleMaxMembers+1, got)
+	}
+	// Inbound validator accepts 17 audience entries and rejects 18.
+	aud17 := make([]PeerBroadcastAudience, 17)
+	for i := range aud17 {
+		aud17[i] = PeerBroadcastAudience{HubID: fmt.Sprintf("hub_a%02d", i), Name: fmt.Sprintf("A%02d", i)}
+	}
+	if _, errMsg := validateAndSanitizeInboundBroadcast(PeerInboxPayload{
+		MsgID: "pm_17", TopicID: "big-sync", Kind: "fyi", Hop: 1, Body: "ok",
+		Broadcast: &PeerBroadcastMeta{ID: "bc_1717171717171717", CircleID: "full-16", CircleName: "Full 16", ReplyPolicy: "sender_only", AudienceCnt: 16, Audience: aud17},
+	}); errMsg != "" {
+		t.Fatalf("expected 17 audience entries to be accepted, got %q", errMsg)
+	}
+	aud18 := append(aud17, PeerBroadcastAudience{HubID: "hub_extra", Name: "Extra"})
+	if _, errMsg := validateAndSanitizeInboundBroadcast(PeerInboxPayload{
+		MsgID: "pm_18", TopicID: "big-sync", Kind: "fyi", Hop: 1, Body: "ok",
+		Broadcast: &PeerBroadcastMeta{ID: "bc_1818181818181818", CircleID: "full-16", CircleName: "Full 16", ReplyPolicy: "sender_only", AudienceCnt: 17, Audience: aud18},
+	}); errMsg == "" {
+		t.Fatalf("expected 18 audience entries to be rejected")
+	}
+
+	// P2-3: resolveBroadcastAudienceViews uses self hub name (not hardcoded Chinese "你") with IsSelf=true.
+	selfHubID, selfHubName, _ := hubA.sup.peers.Identity()
+	views := hubA.sup.peers.resolveBroadcastAudienceViews([]PeerBroadcastAudience{{HubID: selfHubID, Name: "RemoteAlias"}}, "")
+	if len(views) != 1 || !views[0].IsSelf || views[0].Name != selfHubName || views[0].Name == "你" {
+		t.Fatalf("unexpected self audience view: %+v (want IsSelf=true Name=%q)", views, selfHubName)
+	}
+}
