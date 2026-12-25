@@ -47777,8 +47777,29 @@
     if (rawHint && !renameHint && typeof pendingTopicRenameAnchor !== "undefined") {
       pendingTopicRenameAnchor = null;
     }
-    if (hasDeletes && typeof tsbRenameState !== "undefined" && tsbRenameState?.rootId && gone.has(tsbRenameState.rootId) && typeof cancelStageTitleRename === "function") {
-      cancelStageTitleRename();
+    if (typeof tsbRenameState !== "undefined" && tsbRenameState && typeof cancelStageTitleRename === "function") {
+      const ren = tsbRenameState;
+      const normKey = (v) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(v) : String(v || "").trim().toLowerCase());
+      const renRoot = String(ren.rootId || "").trim();
+      const renTk = normKey(ren.fromTopic || ren.topicKey || "");
+      const groups = [...(Array.isArray(s.topics) ? s.topics : []), ...(Array.isArray(s.threads) ? s.threads : [])];
+      const entries = Array.isArray(s.entries) ? s.entries : [];
+      const pins = Array.isArray(s.pinned_topics) ? s.pinned_topics : [];
+      const pinDisp = (p) => (typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(p) : p);
+      const rootGone = !!(hasDeletes && renRoot && gone.has(renRoot));
+      const rootSurvived = !!(renRoot && !rootGone && (
+        groups.some((g) => g && (!g.closed || ren.isActiveTarget) && (g.root_id === renRoot || (Array.isArray(g.entry_ids) && g.entry_ids.includes(renRoot))))
+        || entries.some((e) => e && e.id === renRoot && !gone.has(e.id))
+      ));
+      const topicSurvived = !!(renTk && (
+        groups.some((g) => g && (!g.closed || ren.isActiveTarget) && normKey(g.topic || "") === renTk)
+        || entries.some((e) => e && !gone.has(e.id) && normKey(e.topic || "") === renTk)
+        || pins.some((p) => normKey(pinDisp(p) || "") === renTk)
+      ));
+      const survived = renTk ? (topicSurvived && !rootGone) : rootSurvived;
+      if (rootGone || (hasDeletes && (!contiguous || !survived)) || (!hasDeletes && !survived)) {
+        cancelStageTitleRename();
+      }
     }
     if (activeThreadRoot) {
       if (hasDeletes) {
@@ -56550,7 +56571,7 @@
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename"), tcCtxSep = $("#tc-ctx-sep"), tcCtxCloseBtn = $("#tc-ctx-close");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
-  var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0, _justExitedStageRename = false;
+  var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0, _justExitedStageRename = false, _stageRenameGen = 0, _notesRenameGen = 0;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
@@ -56795,7 +56816,11 @@
     return !!(at && normalizeTopicKey(at.topic) === tk && at.closed);
   }
   function _syncTcCtxBusy() {
-    if (isTcCtxOpen() && tcCtxCloseBtn && !tcCtxCloseBtn.hidden) tcCtxCloseBtn.disabled = topicCloseBusy;
+    if (isTcCtxOpen()) {
+      if (tcCtxCloseBtn && !tcCtxCloseBtn.hidden) tcCtxCloseBtn.disabled = topicCloseBusy;
+      if (tcCtxRenameBtn && !tcCtxRenameBtn.hidden) tcCtxRenameBtn.disabled = topicRenameBusy;
+    }
+    if (tsbActRenameBtn && !tsbActRenameBtn.hidden) tsbActRenameBtn.disabled = topicRenameBusy;
   }
   function _buildTcCtxTarget(pinBtn) {
     if (!pinBtn) return null;
@@ -56817,7 +56842,10 @@
     if (tcCtxRenameBtn) {
       const canRen = !!target.canRename && !globalThis.__collieDemo;
       tcCtxRenameBtn.hidden = !canRen;
-      if (canRen) tcCtxRenameBtn.textContent = tx(hasTopic ? "topic.renameTitle" : "topic.nameTitle");
+      if (canRen) {
+        tcCtxRenameBtn.textContent = tx(hasTopic ? "topic.renameTitle" : "topic.nameTitle");
+        tcCtxRenameBtn.disabled = topicRenameBusy;
+      }
     }
     const canClose = hasTopic && !globalThis.__collieDemo;
     if (tcCtxSep) tcCtxSep.hidden = !canClose;
@@ -57025,6 +57053,27 @@
       _nbPlace(tcTrackEl, tsbRenameForm, targetBtn);
     }
     return true;
+  }
+  function _stageRenameTargetStillValid(st) {
+    if (!st) return false;
+    const rootId = String(st.rootId || "").trim();
+    const tk = normalizeTopicKey(st.fromTopic || st.topicKey || "");
+    const groups = [...(Array.isArray(sup?.topics) ? sup.topics : []), ...(Array.isArray(sup?.threads) ? sup.threads : [])];
+    const entries = Array.isArray(sup?.entries) ? sup.entries : [];
+    const pins = Array.isArray(sup?.pinned_topics) ? sup.pinned_topics : [];
+    if (tk) {
+      const matchedGroups = groups.filter((g) => g && normalizeTopicKey(g.topic || "") === tk);
+      if (matchedGroups.length) return matchedGroups.some((g) => !g.closed);
+      if (entries.some((e) => e && normalizeTopicKey(e.topic || "") === tk)) return true;
+      if (pins.some((p) => normalizeTopicKey(topicDisp(p) || "") === tk)) return true;
+      return false;
+    }
+    if (rootId) {
+      if (groups.some((g) => g && !g.closed && (g.root_id === rootId || (Array.isArray(g.entry_ids) && g.entry_ids.includes(rootId))))) return true;
+      if (entries.some((e) => e && e.id === rootId)) return true;
+      return false;
+    }
+    return false;
   }
   function _focusStageRenameTarget(st, nextTopic = "") {
     const tk = normalizeTopicKey(nextTopic || st?.fromTopic || "");
@@ -57247,8 +57296,9 @@
       });
     }
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
+    const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
     const showCrumb = active || topPins.length > 0 || editing;
-    const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}` : "";
+    const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${renValid ? 1 : 0}` : "";
     const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${itemsSig}`
@@ -57277,10 +57327,42 @@
         syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb, skipGlide: true });
         const targetBtn = _findStageRenameBtn(tsbRenameState);
         const mountedInSlot = _mountStageRenameFormInSlot(targetBtn);
-        tcTrackRawEl.hidden = !mountedInSlot;
-        if (tsbRenameForm) {
-          tsbRenameForm.dataset.tsbStatus = targetBtn?.dataset?.tcStatus || tsbRenameState.status || (active ? activeStatus : "idle");
-          tsbRenameForm.hidden = false;
+        if (mountedInSlot) {
+          tsbRenameState.wasInSlot = true;
+          tcTrackRawEl.hidden = false;
+          if (tsbRenameForm) {
+            tsbRenameForm.dataset.tsbStatus = targetBtn?.dataset?.tcStatus || tsbRenameState.status || (active ? activeStatus : "idle");
+            tsbRenameForm.hidden = false;
+          }
+        } else if (tsbRenameState.wasInSlot) {
+          if (renValid) {
+            // Target pill was unpinned or bumped out of the 4-pin cap while topic still exists:
+            // keep #tsb-rename-form stationary inside visible #tc-track (or parked fallback) with zero blank freeze.
+            if (tsbRenameForm?.parentNode === tcTrackEl) {
+              tcTrackRawEl.hidden = false;
+            } else {
+              _parkStageRenameForm();
+              tcTrackRawEl.hidden = true;
+            }
+            if (tsbRenameForm) {
+              tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
+              tsbRenameForm.hidden = false;
+            }
+          } else {
+            // Target vanished via SSE (deleted/closed/remotely renamed or merged): cancel cleanly to restore topbar.
+            cancelStageTitleRename({ skipSync: true });
+            _tsbUiSig = "";
+            syncTopicStageUI(knownInfo, nbData);
+            return;
+          }
+        } else {
+          // Fallback (minimal DOM where #tc-track has no matching pill): park form under #topic-crumb BEFORE hiding #tc-track.
+          _parkStageRenameForm();
+          tcTrackRawEl.hidden = true;
+          if (tsbRenameForm) {
+            tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
+            tsbRenameForm.hidden = false;
+          }
         }
       } else if (tsbRenameForm) {
         tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
@@ -57317,6 +57399,7 @@
       if (!editing) setItem(tsbRenameErrEl, true, "");
       setItem(tcHeadActsEl, true);
       setItem(tsbMoreBtn, true);
+      _syncTcCtxBusy();
       return;
     }
     if (tsbTitleBtn) setItem(tsbTitleBtn, editing, meta.title);
@@ -58158,7 +58241,7 @@
     });
   }
   function startStageTitleRename(opts = {}) {
-    if (!tsbRenameForm || !tsbTitleInput || globalThis.__collieDemo) return;
+    if (topicRenameBusy || !tsbRenameForm || !tsbTitleInput || globalThis.__collieDemo) return;
     const target = opts.target || null;
     let rootId = "", fromTopic = "", key = "", status = "idle", isActiveTarget = false;
     if (target) {
@@ -58187,7 +58270,8 @@
     if (nbRenameState) cancelNotesTopicRename();
     hideTopicMergeBar("all");
     const val = typeof opts.initialValue === "string" ? opts.initialValue : fromTopic;
-    tsbRenameState = { key, rootId, fromTopic, topicKey: normalizeTopicKey(fromTopic), status, isActiveTarget };
+    const gen = ++_stageRenameGen;
+    tsbRenameState = { gen, key, rootId, fromTopic, topicKey: normalizeTopicKey(fromTopic), status, isActiveTarget, wasInSlot: false };
     tsbTitleInput.value = val;
     tsbTitleInput.placeholder = tx(fromTopic ? "topic.renamePlaceholder" : "topic.unnamedPlaceholder");
     tsbTitleInput.removeAttribute?.("aria-invalid");
@@ -58205,7 +58289,7 @@
   function cancelStageTitleRename(opts = {}) {
     const prev = tsbRenameState, had = !!prev;
     tsbRenameState = null;
-    if (had) _justExitedStageRename = true;
+    if (had) { _stageRenameGen++; _justExitedStageRename = true; }
     if (!opts.keepMergeBar) hideTopicMergeBar("stage");
     tsbTitleInput?.removeAttribute?.("aria-invalid");
     tsbRenameForm?.classList?.remove?.("is-invalid");
@@ -58218,6 +58302,7 @@
     const st = nbRenameState;
     if (!st) return;
     nbRenameState = null;
+    _notesRenameGen++;
     if (!opts.keepMergeBar) hideTopicMergeBar("notes");
     st.form?.remove?.();
     st.wrap?.classList?.remove?.("is-renaming");
@@ -58232,7 +58317,7 @@
     }
   }
   function startNotesTopicRename(btn, opts = {}) {
-    const wrap = !globalThis.__collieDemo ? btn?.closest?.(".th-row-wrap") : null;
+    const wrap = !topicRenameBusy && !globalThis.__collieDemo ? btn?.closest?.(".th-row-wrap") : null;
     if (!wrap) return;
     if (tsbRenameState) cancelStageTitleRename();
     if (nbRenameState) cancelNotesTopicRename();
@@ -58243,7 +58328,8 @@
     const form = mkTopicEl("form", "th-inline-form"), input = mkTopicEl("input", "th-inline-input", "", { "aria-label": tx(fromTopic ? "topic.renameInputAria" : "topic.nameAria") });
     Object.assign(input, { type: "text", maxLength: TOPIC_RENAME_MAX_RUNES, autocomplete: "off", spellcheck: false, enterKeyHint: "done", value: val, placeholder: tx(fromTopic ? "topic.renamePlaceholderShort" : "topic.unnamedPlaceholderShort") });
     form.appendChild(input); wrap.classList.add("is-renaming"); wrap.appendChild(form);
-    nbRenameState = { rootId, fromTopic, wrap, form, input, itemBtn, prevTabIndex };
+    const gen = ++_notesRenameGen;
+    nbRenameState = { gen, rootId, fromTopic, wrap, form, input, itemBtn, prevTabIndex };
     wireTopicRenameInput(input, form, { surface: "notes", getCtx: () => ({ rootId, fromTopic }), isActive: () => nbRenameState?.input === input, onCancel: cancelNotesTopicRename });
     focusNS(input);
     if (val) { try { input.select?.(); } catch {} }
@@ -58251,12 +58337,30 @@
   async function submitTopicRename(surface, ctx, rawInput, opts = {}) {
     if (topicRenameBusy) return false;
     const fromTopic = cleanTopicText(ctx?.fromTopic || ""), v = validateTopicRenameValue(rawInput, fromTopic), isStage = surface === "stage";
-    const fail = (msg, showEmpty = false, toastOpts = null) => isStage ? updateStageRenameFeedback(v, msg, { showEmptyErr: showEmpty }) : (toast?.(msg || v.message, "attn", toastOpts), opts.fromBlur && cancelNotesTopicRename());
-    if (v.noop || (opts.fromBlur && v.reason === "empty")) { (isStage ? cancelStageTitleRename : cancelNotesTopicRename)({ restoreFocus: !opts.fromBlur }); return true; }
+    const expectedStageState = isStage ? tsbRenameState : null;
+    const expectedStageGen = expectedStageState?.gen || 0;
+    const expectedNotesGen = !isStage ? (nbRenameState?.gen || 0) : 0;
+    const ownsStageSession = () => !!(isStage && (!expectedStageGen || (tsbRenameState && tsbRenameState.gen === expectedStageGen)));
+    const ownsNotesSession = () => !!(!isStage && (!expectedNotesGen || (nbRenameState && nbRenameState.gen === expectedNotesGen)));
+    const ownsSession = () => (isStage ? ownsStageSession() : ownsNotesSession());
+    const fail = (msg, showEmpty = false, toastOpts = null) => {
+      if (isStage) {
+        if (ownsStageSession() && tsbRenameState) updateStageRenameFeedback(v, msg, { showEmptyErr: showEmpty });
+        else if (msg) toast?.(msg, "attn", toastOpts);
+      } else {
+        toast?.(msg || v.message, "attn", toastOpts);
+        if (opts.fromBlur && ownsNotesSession()) cancelNotesTopicRename();
+      }
+    };
+    if (v.noop || (opts.fromBlur && v.reason === "empty")) {
+      if (ownsSession()) (isStage ? cancelStageTitleRename : cancelNotesTopicRename)({ restoreFocus: !opts.fromBlur });
+      return true;
+    }
     if (!v.ok) { fail("", true); return false; }
     topicRenameBusy = true;
+    _syncTcCtxBusy();
     let errTxt = "", anchor = null;
-    if (isStage) updateStageRenameFeedback(v);
+    if (isStage && ownsStageSession()) updateStageRenameFeedback(v);
     if (topicMergePending?.confirmBtn) topicMergePending.confirmBtn.disabled = true;
     try {
       let body, entryIDs = [], workers = [];
@@ -58276,9 +58380,12 @@
       if (openMatch) pendingTopicRenameAnchor = anchor = { oldRootId, to: v.value, newRootId: "", at: Date.now() };
       const res = await api("/api/super/topics/organize", { body }), to = cleanTopicText(res?.to || v.value), nextRoot = String(res?.root_id || ctx.rootId || "").trim();
       if (anchor && pendingTopicRenameAnchor === anchor) pendingTopicRenameAnchor = { oldRootId, to, newRootId: nextRoot, at: Date.now() };
-      const prevStageRename = isStage ? tsbRenameState : null;
-      hideTopicMergeBar("all");
-      isStage ? cancelStageTitleRename({ skipSync: true }) : cancelNotesTopicRename();
+      const stageStillOwned = ownsStageSession();
+      const notesStillOwned = ownsNotesSession();
+      const prevStageRename = stageStillOwned ? tsbRenameState : null;
+      if (stageStillOwned || notesStillOwned) hideTopicMergeBar("all");
+      if (isStage) { if (stageStillOwned) cancelStageTitleRename({ skipSync: true }); }
+      else if (notesStillOwned) cancelNotesTopicRename();
       applyOptimisticTopicRenameLocal({ ...ctx, fromTopic, entryIDs, workers }, to, res);
       let coldReload = false;
       if (openMatch && activeThreadRoot && seq === tdOpenSeq) {
@@ -58287,7 +58394,7 @@
         coldReload = !resolveThread(computeReplyThreads(allKnownEntries()), activeThreadRoot, activeThreadAnchor);
       }
       renderCollieThreadsMenu(); syncTopicStageUI();
-      if (isStage && prevStageRename && !opts.fromBlur) _focusStageRenameTarget({ ...prevStageRename, rootId: nextRoot || prevStageRename.rootId }, to);
+      if (isStage && stageStillOwned && prevStageRename && !opts.fromBlur) _focusStageRenameTarget({ ...prevStageRename, rootId: nextRoot || prevStageRename.rootId }, to);
       if (activeThreadRoot && coldReload) reconcileThreadDrawerAfterTopicRevision(activeThreadRoot, to);
       else if (view === "collie") renderSuper({ force: true, noEnterAnim: true });
       if (typeof loadSuper === "function") loadSuper().catch?.(() => {});
@@ -58295,13 +58402,17 @@
       return true;
     } catch (err) {
       if (anchor && pendingTopicRenameAnchor === anchor) pendingTopicRenameAnchor = null;
-      if (err?.status === 409 && err?.code === "merge_conflict" && err.data) { showTopicMergeBar(surface, { ...ctx, fromTopic }, rawInput, err.data); return false; }
+      if (err?.status === 409 && err?.code === "merge_conflict" && err.data) {
+        if (ownsSession()) showTopicMergeBar(surface, { ...ctx, fromTopic }, rawInput, err.data);
+        return false;
+      }
       fail(errTxt = err?.message || tx("topic.renameFailed"), false, err?.toastOpts || null);
       return false;
     } finally {
       topicRenameBusy = false;
+      _syncTcCtxBusy();
       if (topicMergePending?.confirmBtn) topicMergePending.confirmBtn.disabled = false;
-      if (isStage && tsbRenameState && tsbTitleInput) updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic), errTxt);
+      if (isStage && ownsStageSession() && tsbRenameState && tsbTitleInput) updateStageRenameFeedback(validateTopicRenameValue(tsbTitleInput.value, tsbRenameState.fromTopic), errTxt);
     }
   }
   function reconcileThreadDrawerAfterTopicRevision(nextRoot, reloadTopic = "", expectedRev = 0) {

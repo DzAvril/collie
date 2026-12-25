@@ -50,9 +50,27 @@ func TestWebTopbarInlineRenameUX(t *testing.T) {
 			"user-select: text;",
 			".topic-crumb.is-renaming { display: inline-flex; }",
 			".topic-crumb.is-renaming .tc-track { flex: 1 1 auto; width: 100%; }",
+			".tsb-rename-form .tsb-title-input { font-size: 16px; line-height: 1.3; }",
+			".tsb-rename-form:focus-within { border-color: Highlight; outline: 2px solid Highlight; outline-offset: -2px; }",
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing topbar inline rename CSS contract %q", label, want)
+			}
+		}
+		if coarseIdx := strings.Index(src, ".tsb-rename-form { height: 32px; padding-inline: 12px; }"); coarseIdx < 0 {
+			t.Fatalf("%s missing coarse-pointer .tsb-rename-form block", label)
+		} else {
+			coarseBlock := src[coarseIdx : min(len(src), coarseIdx+300)]
+			if !strings.Contains(coarseBlock, ".tsb-rename-form .tsb-title-input { font-size: 16px; line-height: 1.3; }") {
+				t.Fatalf("%s @media (pointer: coarse) must enforce 16px on .tsb-rename-form .tsb-title-input to prevent tablet/iPad focus zoom", label)
+			}
+		}
+		if fcIdx := strings.Index(src, ".tsb-rename-form { border-color: ButtonBorder; background: Field; }"); fcIdx < 0 {
+			t.Fatalf("%s missing forced-colors .tsb-rename-form block", label)
+		} else {
+			fcBlock := src[fcIdx : min(len(src), fcIdx+250)]
+			if strings.Contains(fcBlock, "outline-offset: 1px") || !strings.Contains(fcBlock, "outline-offset: -2px") {
+				t.Fatalf("%s @media (forced-colors: active) must use inward outline-offset: -2px (not clipped outward 1px), got:\n%s", label, fcBlock)
 			}
 		}
 		if idx := strings.Index(src, ".tsb-rename-form .tsb-title-input {"); idx >= 0 {
@@ -365,6 +383,7 @@ const win = {
     apiCalls.push({ url: String(url), method: init.method || "GET", body });
     if (String(url).includes("/api/super/topics/organize")) {
       const resp = typeof nextOrganizeResp === "function" ? nextOrganizeResp(body) : nextOrganizeResp;
+      if (resp && typeof resp.then === "function") return resp;
       const status = resp?.status || 200;
       const payload = resp?.body ?? resp ?? { from: body?.from || "", to: body?.to || "", root_id: body?.thread_root || "" };
       return Promise.resolve({ ok: status >= 200 && status < 300, status, statusText: "OK", headers: { get: () => "" }, text: async () => JSON.stringify(payload) });
@@ -393,7 +412,11 @@ const injected = appSrc.replace(
   "    enter: (root, topic) => enterTopicFilter(root, \"\", root, { immediate: true, _loaded: true, defaultBottom: true, fallbackTopic: topic || \"\" }),\n" +
   "    exit: () => exitTopicFilter(),\n" +
   "    sync: () => syncTopicStageUI(),\n" +
-  "    state: () => ({ activeRoot: activeThreadRoot, hash: location.hash, renaming: tsbRenameState, ctxOpen: isTcCtxOpen(), drag: !!_tcDrag }),\n" +
+  "    reconcile: (nextSnap) => reconcileChatDeletion(nextSnap),\n" +
+  "    startStage: (opts) => startStageTitleRename(opts),\n" +
+  "    cancelStage: (opts) => cancelStageTitleRename(opts),\n" +
+  "    submitStage: (ctx, raw, opts) => submitTopicRename(\"stage\", ctx, raw, opts),\n" +
+  "    state: () => ({ activeRoot: activeThreadRoot, hash: location.hash, renaming: tsbRenameState, busy: topicRenameBusy, mergePending: !!topicMergePending, ctxOpen: isTcCtxOpen(), drag: !!_tcDrag }),\n" +
   "  };\n})();\n"
 );
 vm.runInContext(injected, ctx);
@@ -574,6 +597,168 @@ const baseTopics = [
   await new Promise((r) => setImmediate(r));
   const nameCall = apiCalls.find((c) => c.url.includes("/api/super/topics/organize"));
   assert.ok(nameCall && nameCall.body.thread_root === "e1" && nameCall.body.to === "新命名话题");
+
+  // ── 9. P1: Target pill removed by SSE during edit NEVER traps #tsb-rename-form inside hidden #tc-track ──
+  // 9a) Target pill unpinned or bumped out by 5th pin while topic still exists -> form stays visible & stationary inside visible #tc-track
+  U.exit();
+  U.setSup({
+    chat_revision: 10,
+    entries: baseEntries,
+    topics: baseTopics,
+    pinned_topics: ["设计评审", "API Notes", "周末书单"],
+  });
+  const apiBtn9 = pinBtns().find((b) => b.dataset.tcTopic === "API Notes");
+  apiBtn9.dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  assert.equal(tsbRenameForm.parentNode, tcTrack);
+  tsbTitleInput.value = "API Notes Draft";
+  renameFormDomMoves = 0;
+  // Remote SSE unpins "API Notes" (topic still exists & open in sup.topics)
+  U.setSup({
+    chat_revision: 10,
+    entries: baseEntries,
+    topics: baseTopics.map((t) => t.topic === "API Notes" ? { ...t, pinned: false } : t),
+    pinned_topics: ["设计评审", "周末书单"],
+  });
+  assert.equal(renameFormDomMoves, 0, "unpinning target while editing must NOT detach #tsb-rename-form");
+  assert.equal(tcTrack.hidden, false, "#tc-track must stay visible when form remains mounted inside it");
+  assert.equal(tsbRenameForm.hidden, false, "rename form must stay visible when target topic still exists");
+  assert.equal(tsbTitleInput.value, "API Notes Draft");
+  assert.equal(doc.activeElement, tsbTitleInput);
+
+  // 9b) Target topic closed / remotely renamed away via SSE -> cleanly cancels & parks form, restoring non-blank topbar!
+  U.setSup({
+    chat_revision: 10,
+    entries: baseEntries.filter((e) => e.topic !== "API Notes"),
+    topics: baseTopics.map((t) => t.topic === "API Notes" ? { ...t, closed: true, pinned: false } : t),
+    pinned_topics: ["设计评审", "周末书单"],
+  });
+  assert.equal(U.state().renaming, null, "remotely closed target disappearing from strip must cancel stale edit");
+  assert.equal(tsbRenameForm.hidden, true, "canceled rename form must hide");
+  assert.equal(tsbRenameForm.parentNode, topicCrumb, "canceled rename form must park back under #topic-crumb");
+  assert.equal(tcTrack.hidden, false, "#tc-track must stay visible (zero blank topbar freeze)");
+  assert.deepEqual(visiblePins(), ["设计评审", "周末书单"]);
+
+  // 9c) Cold-topic rename SSE arriving before HTTP 200 -> cleanly cancels instead of trapping form in hidden #tc-track
+  U.setSup({
+    chat_revision: 11,
+    entries: baseEntries,
+    topics: [...baseTopics, { root_id: "", latest_id: "", topic: "冷门待改", title: "冷门待改", total_count: 2, pinned: true }],
+    pinned_topics: ["设计评审", "冷门待改"],
+  });
+  const coldBtn9 = pinBtns().find((b) => b.dataset.tcTopic === "冷门待改");
+  coldBtn9.dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  assert.equal(tsbRenameForm.parentNode, tcTrack);
+  // Cold topic renamed remotely / SSE arrives ahead of HTTP 200 (chat_revision bumps without deletes)
+  const coldRenamedSnap = {
+    chat_revision: 12,
+    entries: baseEntries,
+    topics: [...baseTopics, { root_id: "", latest_id: "", topic: "冷门已改", title: "冷门已改", total_count: 2, pinned: true }],
+    pinned_topics: ["设计评审", "冷门已改"],
+  };
+  U.reconcile(coldRenamedSnap);
+  U.setSup(coldRenamedSnap);
+  assert.equal(U.state().renaming, null, "cold topic renamed away in SSE must cancel stale edit cleanly");
+  assert.equal(tsbRenameForm.parentNode, topicCrumb);
+  assert.equal(tcTrack.hidden, false, "topbar must remain visible after cold topic SSE revision");
+  assert.deepEqual(visiblePins(), ["设计评审", "冷门已改"]);
+
+  // 9d) reconcileChatDeletion: non-contiguous delete (!contiguous) AND cold topic (rootId="") deletion must both cancel rename cleanly
+  U.setSup({
+    chat_revision: 20,
+    entries: baseEntries,
+    topics: baseTopics,
+    pinned_topics: ["设计评审", "API Notes"],
+  });
+  pinBtns().find((b) => b.dataset.tcTopic === "API Notes").dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  assert.ok(U.state().renaming);
+  // Non-contiguous revision jump (+3) with deleted_entries
+  U.reconcile({
+    chat_revision: 23,
+    deleted_entries: ["e999"],
+    entries: baseEntries,
+    topics: baseTopics,
+    pinned_topics: ["设计评审", "API Notes"],
+  });
+  assert.equal(U.state().renaming, null, "non-contiguous delete SSE must cancel active stage rename cleanly");
+  assert.equal(tsbRenameForm.parentNode, topicCrumb);
+  assert.equal(tcTrack.hidden, false);
+
+  // Cold topic (rootId="") deleted in contiguous delete SSE
+  U.setSup({
+    chat_revision: 30,
+    entries: baseEntries,
+    topics: [...baseTopics, { root_id: "", latest_id: "", topic: "冷删除话题", title: "冷删除话题", total_count: 1, pinned: true }],
+    pinned_topics: ["设计评审", "冷删除话题"],
+  });
+  pinBtns().find((b) => b.dataset.tcTopic === "冷删除话题").dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  assert.equal(U.state().renaming?.rootId, "");
+  U.reconcile({
+    chat_revision: 31,
+    deleted_entries: ["e500"],
+    entries: baseEntries,
+    topics: baseTopics,
+    pinned_topics: ["设计评审"],
+  });
+  assert.equal(U.state().renaming, null, "cold topic disappearing on delete SSE must cancel stage rename");
+  assert.equal(tsbRenameForm.parentNode, topicCrumb);
+  assert.equal(tcTrack.hidden, false);
+
+  // ── 10. P2: Concurrent A/B rename race guard (topicRenameBusy + session generation token) ──
+  U.setSup({
+    chat_revision: 40,
+    entries: baseEntries,
+    topics: baseTopics,
+    pinned_topics: ["设计评审", "API Notes", "周末书单"],
+  });
+  const btnA = pinBtns().find((b) => b.dataset.tcTopic === "设计评审");
+  const btnB = pinBtns().find((b) => b.dataset.tcTopic === "API Notes");
+  btnA.dispatchEvent({ type: "contextmenu", clientX: 540, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  tsbTitleInput.value = "设计评审-并发";
+  let resolveA = null;
+  nextOrganizeResp = () => new Promise((r) => { resolveA = r; });
+  // Simulate blur auto-save starting POST for Pill A while user right-clicks Pill B
+  doc.activeElement = doc.body;
+  tsbTitleInput.dispatchEvent({ type: "blur" });
+  await flushZeroTimers();
+  assert.equal(U.state().busy, true, "Pill A blur-submit must mark topicRenameBusy=true while in-flight");
+  // Right-click Pill B while A is in-flight: rename menu item must be disabled & clicking it must NOT hijack session
+  btnB.dispatchEvent({ type: "contextmenu", clientX: 660, clientY: 30 });
+  assert.equal(tcCtxRename.disabled, true, "#tc-ctx-rename must disable while another rename POST is in-flight");
+  tcCtxRename.dispatchEvent({ type: "click" });
+  assert.equal(U.state().renaming?.fromTopic, "设计评审", "startStageTitleRename must be blocked by topicRenameBusy while A is in-flight");
+  // Resolve A's HTTP 200 -> cleanly closes A and unlocks busy
+  resolveA({
+    ok: true, status: 200, statusText: "OK", headers: { get: () => "" },
+    text: async () => JSON.stringify({ from: "设计评审", to: "设计评审-并发", root_id: "e10" }),
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(U.state().busy, false, "topicRenameBusy must clear after Pill A settles");
+  assert.equal(U.state().renaming, null);
+
+  // Layer-2 session generation token: even if A is canceled mid-flight and returns 409 merge_conflict or error, it must NEVER pollute a subsequent/canceled state
+  const btnA2 = pinBtns().find((b) => b.dataset.tcTopic === "设计评审-并发");
+  btnA2.dispatchEvent({ type: "contextmenu", clientX: 540, clientY: 30 });
+  tcCtxRename.dispatchEvent({ type: "click" });
+  tsbTitleInput.value = "API Notes";
+  let resolveConflict = null;
+  nextOrganizeResp = () => new Promise((r) => { resolveConflict = r; });
+  const pConflict = U.submitStage(U.state().renaming, "API Notes");
+  // Cancel A while its 409 POST is still in-flight
+  U.cancelStage();
+  assert.equal(U.state().renaming, null);
+  resolveConflict({
+    ok: false, status: 409, statusText: "Conflict", headers: { get: () => "" },
+    text: async () => JSON.stringify({ error: "exists", code: "merge_conflict", merge_target: "API Notes" }),
+  });
+  await pConflict;
+  assert.equal(U.state().mergePending, false, "stale 409 response after session gen changed must NOT mount orphan merge bar");
+  assert.equal(tsbRenameErr.hidden, true, "stale error response must NOT stain #tsb-rename-err");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -1583,8 +1583,29 @@
     if (rawHint && !renameHint && typeof pendingTopicRenameAnchor !== "undefined") {
       pendingTopicRenameAnchor = null;
     }
-    if (hasDeletes && typeof tsbRenameState !== "undefined" && tsbRenameState?.rootId && gone.has(tsbRenameState.rootId) && typeof cancelStageTitleRename === "function") {
-      cancelStageTitleRename();
+    if (typeof tsbRenameState !== "undefined" && tsbRenameState && typeof cancelStageTitleRename === "function") {
+      const ren = tsbRenameState;
+      const normKey = (v) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(v) : String(v || "").trim().toLowerCase());
+      const renRoot = String(ren.rootId || "").trim();
+      const renTk = normKey(ren.fromTopic || ren.topicKey || "");
+      const groups = [...(Array.isArray(s.topics) ? s.topics : []), ...(Array.isArray(s.threads) ? s.threads : [])];
+      const entries = Array.isArray(s.entries) ? s.entries : [];
+      const pins = Array.isArray(s.pinned_topics) ? s.pinned_topics : [];
+      const pinDisp = (p) => (typeof extractPinnedTopicDisplay === "function" ? extractPinnedTopicDisplay(p) : p);
+      const rootGone = !!(hasDeletes && renRoot && gone.has(renRoot));
+      const rootSurvived = !!(renRoot && !rootGone && (
+        groups.some((g) => g && (!g.closed || ren.isActiveTarget) && (g.root_id === renRoot || (Array.isArray(g.entry_ids) && g.entry_ids.includes(renRoot))))
+        || entries.some((e) => e && e.id === renRoot && !gone.has(e.id))
+      ));
+      const topicSurvived = !!(renTk && (
+        groups.some((g) => g && (!g.closed || ren.isActiveTarget) && normKey(g.topic || "") === renTk)
+        || entries.some((e) => e && !gone.has(e.id) && normKey(e.topic || "") === renTk)
+        || pins.some((p) => normKey(pinDisp(p) || "") === renTk)
+      ));
+      const survived = renTk ? (topicSurvived && !rootGone) : rootSurvived;
+      if (rootGone || (hasDeletes && (!contiguous || !survived)) || (!hasDeletes && !survived)) {
+        cancelStageTitleRename();
+      }
     }
     if (activeThreadRoot) {
       if (hasDeletes) {
