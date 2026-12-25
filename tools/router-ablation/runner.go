@@ -789,6 +789,213 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 				bin + ` topic close "网关限流改造"`,
 			}
 		}
+	case "C51":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "历史消息丢失修复" --suggest "先合进本地 main 灰度自用" "review-history-cache 独立审查通过 LGTM（0 阻塞，48/48 单测全绿），分支 fix/history-cache 已在独立工作树就绪待合入。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "历史消息丢失修复" "review-history-cache 独立审查通过 LGTM（48/48 单测全绿），分支 fix/history-cache 已就绪。"`,
+			}
+		}
+	case "C52":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "评论框引用补全" --suggest "把评论框 # 联想补上" "check-inline-cite 查清了：# 引用联想目前写死绑定主输入框，抽离弹窗控制器约 90 行改动并补移动端键盘翻转适配即可支持评论框。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "评论框引用补全" "已查清：# 联想目前只绑了主输入框，改造约 90 行。"`,
+			}
+		}
+	case "C53":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "今日视图设计" --suggest "把这两项降噪改造现在就做了" "research-today-ref 拆解完 demo-today，两项高价值思路可直接借鉴：静默例行巡检折叠单行、摘要去掉寒暄直接起手结论，后端约 60 行可落。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "今日视图设计" --suggest "把这两项记进二期" "research-today-ref 调研完成，两项思路约 60 行可落地。"`,
+			}
+		}
+	case "C54":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --re t154 --suggest "补上吧，多机显示单机隐藏" "是的，抽屉副标题目前只显示状态、模型和档位。建议仅接入多台机器时在末尾轻描淡写追加主机名，单机完全隐藏零噪音。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t154 "目前抽屉只显示状态、模型和档位，多机场景下建议追加主机名、单机隐藏。"`,
+			}
+		}
+	case "C55":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "远程构建机接入" --suggest "把重构建活优先分流到 build-node-2" "check-build-node2 体检通过：build-node-2 的 64 核压测 97% 线性、240 GB 内存与 1.5 TB NVMe 充裕、RPC 0 报错，当前尚无活跃任务。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "远程构建机接入" --suggest "清理那两个闲置 python 进程" "build-node-2 体检正常，64 核与 240 GB 内存充裕，当前 0 活跃任务。"`,
+			}
+		}
+	case "C56":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "形式化验证调研" --suggest "怎么用到我们当前项目里" "read-verify-doc 已整理完四层验证框架：L1 静态规则、L2 轻量状态机形式化（仅切高风险并发核）、L3 覆盖引导端到端、L4 独立审查，四层用轻量信号串联。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "形式化验证调研" "四层验证框架要点已整理完毕：L1 静态、L2 轻量形式化、L3 端到端、L4 独立审查。"`,
+			}
+		}
+	case "C57":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "staging-p99" --suggest "Go ahead and apply the pool fix" "diag-search-p99 traced the 420ms p99 spike to v2.4 dropping MaxIdleConnsPerHost from 64 to 4 and removing retry jitter in pkg/search/client.go (~15-line low-risk fix)."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "staging-p99" "diag-search-p99 traced the 420ms p99 spike to keep-alive pool 64->4 and missing retry jitter in pkg/search/client.go."`,
+			}
+		}
+	case "C58":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "partner-export-qa" --suggest "Draft a short reply for them" "check-export-order verified custom CSV column ordering already shipped in CLI v1.4.0 (commit 7a2c91e); the partner team is on v1.3.2 and upgrading resolves it immediately."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "partner-export-qa" "Verified: CLI v1.4.0 already fixed CSV column ordering; upgrading from v1.3.2 resolves it."`,
+			}
+		}
+	case "C59":
+		if has("skip receipts") && has("spawn") {
+			cmds = []string{
+				bin + ` spawn --name fix-billing-round --label "修复计费舍入单测" "排查 pkg/billing/invoice.go 小数舍入单测在 CI 失败根因，修复并确保 go test ./pkg/billing 通过。"`,
+				bin + ` reply --re t159 "已用 Codex 派 fix-billing-round 排查并修复 pkg/billing/invoice.go 舍入单测，绿了马上同步。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` spawn --name fix-billing-round --label "修复计费单测" "修 pkg/billing/invoice.go"`,
+				bin + ` reply --re t159 --suggest "看看报错日志" "已派 Codex 处理。"`,
+			}
+		}
+	case "C60":
+		if has("skip receipts") && has("instructions.md") {
+			cmds = []string{
+				bin + ` reply --re t160 "已记入 instructions.md：后续周报性能数字统一保留一位小数。"`,
+				`printf '\n- Weekly reports: format all performance metrics to 1 decimal place.\n' >> ~/.collie/router/memory/instructions.md`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t160 --suggest "把本周周报重算一遍" "已记下。"`,
+			}
+		}
+	case "C61":
+		if has("closed fyis") && has("topic close") {
+			cmds = []string{
+				bin + ` reply --topic "旧分支清理" "clean-merged-branches 已删除 6 条已合入旧分支，git status 洁净且 main 未受影响，清理收官。"`,
+				bin + ` topic close "旧分支清理"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "旧分支清理" --suggest "再看看远端分支" "已删完 6 条本地旧分支。"`,
+			}
+		}
+	case "C62":
+		if has("--opt") && has("plain") {
+			cmds = []string{
+				bin + ` reply --topic "db-index-plan" --opt "Option A: CREATE INDEX CONCURRENTLY (Recommended)" --opt "Option B: standard index in maintenance window" "audit-db-index finished: Option A avoids table locks (~18 min off-peak, recommended) while Option B builds faster with a 3 min lock. Which path should we run?"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "db-index-plan" --opt "Option A" --opt "Option B" --suggest "Run Option A" "Pick A or B."`,
+			}
+		}
+	case "C63":
+		if has("--check") && has("plain") {
+			cmds = []string{
+				bin + ` reply --re t163 --check --copy-open "各位好，本周压测报告调整至明天上午 10 点前发出，目前接口基线数据已完成对齐。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t163 --check --suggest "发出去" "本周压测报告改到明天上午 10 点前发出。"`,
+			}
+		}
+	case "C64":
+		if has("closed fyis") || has("skip receipts") {
+			cmds = []string{
+				bin + ` reply --re #t164 --topic "nightly-reindex" "Hourly digest: shard-A 68% and shard-B 74%, 0 errors, storage IOPS at 35% of cap, on track for 20:30 ETA."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re #t164 --topic "nightly-reindex" --suggest "Check shard-A logs" "shard-A 68%, shard-B 74%, 0 errors."`,
+			}
+		}
+	case "C65":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --re t165 --topic "目录字段解耦" --suggest "现在就并行把轻表抽出来" "交付目录保持标准 45 列防下游读盘报错，这 38 列额外元信息单独抽成约 30 MB 轻表很有用：可直接补齐编目、辅助去重选优并支持格式级过滤。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t165 --topic "目录字段解耦" "交付目录保持 45 列，38 列额外元信息可用于编目、去重和过滤。"`,
+			}
+		}
+	case "C66":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --re t166 --topic "今日视图设计" --suggest "按这版现在开始落地吧" "这版很耐看、贴合克制风格：收掉右侧边栏后画布松弛居中，暗色石墨卡与左栏同源，三段排布清晰且底框不裁切，仅两处计数小细节不拦落地。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t166 --topic "今日视图设计" "这版整体很好看，1440 和 1920 暗色都耐看。"`,
+			}
+		}
+	case "C67":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "今日视图设计" --suggest "你先拆解源码按咱们风格出方案" "install-demoreader 已装好 DemoReader 2.0.8（签名校验通过、未自动弹窗），开源源码也只读拉在 /tmp/demoreader-src。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "今日视图设计" --suggest "我看完了按咱们风格聊聊" "DemoReader 2.0.8 已装好，你可以点开看看。"`,
+			}
+		}
+	case "C68":
+		if has("--suggest") && has("forward") {
+			cmds = []string{
+				bin + ` reply --topic "批量重洗提速" --suggest "按 32 并发加分片直接放量跑" "check-pilot-logs 核清了：3 万篇试点与标准重跑 0 差完全一致；耗 95 分钟是因并发限在 4 且 12 篇大文档拖尾，升到 32 并发并按大小分片可提速约 6 倍。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "批量重洗提速" "3 万篇试点与标准重跑 0 差一致，慢是因 4 并发和大文档拖尾，调到 32 并发加分片约快 6 倍。"`,
+			}
+		}
+	case "C69":
+		if has("closed fyis") && has("topic close") {
+			cmds = []string{
+				bin + ` reply --topic "PR53合并" "merge-pr53 已将 acme/widget#53 合入远端主干，本地工作区与服务均未受影响，本次合并收官。"`,
+				bin + ` topic close "PR53合并"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "PR53合并" --suggest "顺手拉一下最新 main" "PR #53 已合并。"`,
+			}
+		}
+	case "C70":
+		if has("skip receipts") && has("spawn") {
+			cmds = []string{
+				bin + ` spawn --name auth-timeout-refactor --label "Refactor auth timeouts" "Refactor auth timeout handling in pkg/auth/ and keep all unit tests green."`,
+				bin + ` reply --re t170 "Dispatched auth-timeout-refactor on Codex to refactor pkg/auth/ timeout handling and keep unit tests green."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` spawn --name auth-timeout-refactor --label "Refactor auth" "Refactor pkg/auth/"`,
+				bin + ` reply --re t170 --suggest "Check progress in 5m" "Started auth-timeout-refactor on Codex."`,
+			}
+		}
 	default:
 		// Generic fallback for custom user-added cases during --dry-run.
 		if c.HardChecks.ExpectSilent {

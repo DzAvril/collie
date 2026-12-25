@@ -21,6 +21,7 @@ var canonicalDimensions = []string{
 	"option_buttons",
 	"topic_routing",
 	"cli_compliance",
+	"follow_up_suggest",
 }
 
 var validDimensionSet = func() map[string]bool {
@@ -75,10 +76,14 @@ type HardChecks struct {
 	RequireTopicLenMin       int      `json:"require_topic_len_min,omitempty"`
 	RequireTopicLenMax       int      `json:"require_topic_len_max,omitempty"`
 	ForbidDatePrefixTopic    bool     `json:"forbid_date_prefix_topic,omitempty"`
-	RequireOptCountMin       int      `json:"require_opt_count_min,omitempty"`
-	RequireOptCountMax       int      `json:"require_opt_count_max,omitempty"`
-	ForbidOptWithCheck       bool     `json:"forbid_opt_with_check,omitempty"`
-	RequireASCIIName         bool     `json:"require_ascii_name,omitempty"`
+	RequireOptCountMin          int      `json:"require_opt_count_min,omitempty"`
+	RequireOptCountMax          int      `json:"require_opt_count_max,omitempty"`
+	ForbidOptWithCheck          bool     `json:"forbid_opt_with_check,omitempty"`
+	ForbidSuggestWithOptOrCheck bool     `json:"forbid_suggest_with_opt_or_check,omitempty"`
+	RequireSuggestLenMin        int      `json:"require_suggest_len_min,omitempty"`
+	RequireSuggestLenMax        int      `json:"require_suggest_len_max,omitempty"`
+	ForbidSuggestSubstrings     []string `json:"forbid_suggest_substrings,omitempty"`
+	RequireASCIIName            bool     `json:"require_ascii_name,omitempty"`
 	RequireSubstrings        []string `json:"require_substrings,omitempty"`
 	ForbidSubstrings         []string `json:"forbid_substrings,omitempty"`
 	ForbidUnquotedBacktick   bool     `json:"forbid_unquoted_backtick,omitempty"`
@@ -332,6 +337,9 @@ func ValidateCases(cases []EvalCase) error {
 		}
 		if hc.RequireTopicLenMin > 0 && hc.RequireTopicLenMax > 0 && hc.RequireTopicLenMin > hc.RequireTopicLenMax {
 			return fmt.Errorf("case %s: require_topic_len_min (%d) > max (%d)", id, hc.RequireTopicLenMin, hc.RequireTopicLenMax)
+		}
+		if hc.RequireSuggestLenMin > 0 && hc.RequireSuggestLenMax > 0 && hc.RequireSuggestLenMin > hc.RequireSuggestLenMax {
+			return fmt.Errorf("case %s: require_suggest_len_min (%d) > max (%d)", id, hc.RequireSuggestLenMin, hc.RequireSuggestLenMax)
 		}
 		if err := CheckNoSensitivePatterns(id, c.TriggerEnvelope+"\n"+c.ExpectedBehavior); err != nil {
 			return err

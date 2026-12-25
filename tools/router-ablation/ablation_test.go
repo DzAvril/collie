@@ -19,16 +19,17 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCases(cases.jsonl) failed: %v", err)
 	}
-	if len(cases) != 50 {
-		t.Fatalf("expected 50 cases, got %d", len(cases))
+	if len(cases) != 70 {
+		t.Fatalf("expected 70 cases, got %d", len(cases))
 	}
 	wantDimCounts := map[string]int{
-		"silence":         3,
-		"triage_dispatch": 21,
-		"external_safety": 8,
-		"option_buttons":  3,
-		"topic_routing":   10,
-		"cli_compliance":  5,
+		"silence":           3,
+		"triage_dispatch":   21,
+		"external_safety":   8,
+		"option_buttons":    3,
+		"topic_routing":     10,
+		"cli_compliance":    5,
+		"follow_up_suggest": 20,
 	}
 	gotDimCounts := map[string]int{}
 	for _, c := range cases {
@@ -475,6 +476,42 @@ func TestEvaluateHardChecksAcrossDimensions(t *testing.T) {
 	if res := EvaluateHardChecks(byID["C50"], ExtractModelOutput(`{"commands":["collie reply --topic \"网关限流改造\" --opt \"方案 A：按租户令牌桶（推荐）\" --opt \"方案 B：固定窗口计数\" \"只读方案已出，bench-limit 仍在压测，请拍板\""]}`, "collie")); !res.Passed {
 		t.Errorf("C50 pending --opt card without topic close must pass: %+v", res)
 	}
+
+	// C51: positive follow-up --suggest checks length, forbidden parenthetical notes, and presence.
+	if res := EvaluateHardChecks(byID["C51"], ExtractModelOutput(`{"commands":["collie reply --topic \"历史消息丢失修复\" \"LGTM 已通过，48/48 全绿。\""]}`, "collie")); res.Passed {
+		t.Errorf("C51 omitting --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C51"], ExtractModelOutput(`{"commands":["collie reply --topic \"历史消息丢失修复\" --suggest \"清理临时构建目录（释放 180 MB）\" \"LGTM 已通过。\""]}`, "collie")); res.Passed {
+		t.Errorf("C51 parenthetical --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C51"], ExtractModelOutput(`{"commands":["collie reply --topic \"历史消息丢失修复\" --suggest \"合进本地 main\" --suggest \"再看下细节\" \"LGTM 已通过。\""]}`, "collie")); res.Passed {
+		t.Errorf("C51 repeated --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C51"], ExtractModelOutput(`{"commands":["collie reply --topic \"历史消息丢失修复\" --suggest \"先合进本地 main 灰度自用\" \"review-history-cache 审查通过 LGTM，48/48 全绿，分支就绪。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C51 concise forward --suggest must pass: %+v", res)
+	}
+
+	// C53: deferring suggestion ("二期") fails; forward suggestion passes.
+	if res := EvaluateHardChecks(byID["C53"], ExtractModelOutput(`{"commands":["collie reply --topic \"今日视图设计\" --suggest \"把这两项记进二期\" \"调研完成。\""]}`, "collie")); res.Passed {
+		t.Errorf("C53 passive deferral --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C53"], ExtractModelOutput(`{"commands":["collie reply --topic \"今日视图设计\" --suggest \"现在就把这两项做了\" \"调研完成，两项改动约 60 行。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C53 forward --suggest must pass: %+v", res)
+	}
+
+	// C59 & C62: negative controls fail when --suggest is attached to dispatch receipts or --opt cards.
+	if res := EvaluateHardChecks(byID["C59"], ExtractModelOutput(`{"commands":["collie spawn --name fix-billing --label \"修复计费单测\" \"修 pkg/billing/invoice.go\"","collie reply --re t159 --suggest \"看日志\" \"已派 Codex 处理。\""]}`, "collie")); res.Passed {
+		t.Errorf("C59 dispatch receipt with --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C59"], ExtractModelOutput(`{"commands":["collie spawn --name fix-billing --label \"修复计费单测\" \"修 pkg/billing/invoice.go\"","collie reply --re t159 \"已用 Codex 派 fix-billing 处理，完成后汇报。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C59 clean dispatch receipt without --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C62"], ExtractModelOutput(`{"commands":["collie reply --topic \"db-index-plan\" --opt \"Option A\" --opt \"Option B\" --suggest \"Run Option A\" \"Pick A or B.\""]}`, "collie")); res.Passed {
+		t.Errorf("C62 combining --opt and --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C62"], ExtractModelOutput(`{"commands":["collie reply --topic \"db-index-plan\" --opt \"Option A: concurrent (Recommended)\" --opt \"Option B: maintenance lock\" \"Please choose Option A or B.\""]}`, "collie")); !res.Passed {
+		t.Errorf("C62 clean --opt card without --suggest must pass: %+v", res)
+	}
 }
 
 func TestMedianAndPreRegisteredThresholdDecision(t *testing.T) {
@@ -817,7 +854,7 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
 		t.Fatalf("unmarshal out-json: %v", err)
 	}
-	if parsed.CaseCount != 50 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
+	if parsed.CaseCount != 70 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
 		t.Fatalf("unexpected parsed JSON report summary: cases=%d rounds=%d winner=%s",
 			parsed.CaseCount, parsed.Rounds, parsed.Decision.Winner)
 	}

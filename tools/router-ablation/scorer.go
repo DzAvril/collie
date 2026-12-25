@@ -461,7 +461,10 @@ func EvaluateHardChecks(c EvalCase, out ModelOutput) HardCheckResult {
 	var spawnIndices []int
 	var replyIndices []int
 	var replyTopics []string
+	var suggestVals []string
 	optWithCheck := false
+	suggestWithOptOrCheck := false
+	repeatedSuggest := false
 	unquotedBacktick := false
 
 	for idx, cmd := range cmds {
@@ -498,6 +501,19 @@ func EvaluateHardChecks(c EvalCase, out ModelOutput) HardCheckResult {
 			optCounts = append(optCounts, len(opts))
 			if len(opts) > 0 && len(cmd.Flags["--check"]) > 0 {
 				optWithCheck = true
+			}
+			if sgs := cmd.Flags["--suggest"]; len(sgs) > 0 {
+				if len(sgs) > 1 {
+					repeatedSuggest = true
+				}
+				for _, sv := range sgs {
+					if trimmed := strings.TrimSpace(sv); trimmed != "" {
+						suggestVals = append(suggestVals, trimmed)
+					}
+				}
+				if len(opts) > 0 || len(cmd.Flags["--check"]) > 0 {
+					suggestWithOptOrCheck = true
+				}
 			}
 		}
 		if fc == strings.ToLower(bin)+" spawn" {
@@ -542,6 +558,35 @@ func EvaluateHardChecks(c EvalCase, out ModelOutput) HardCheckResult {
 	}
 	if hc.ForbidOptWithCheck {
 		record(!optWithCheck, false, "combined --opt and --check on the same collie reply")
+	}
+	if hc.ForbidSuggestWithOptOrCheck {
+		record(!suggestWithOptOrCheck, false, "combined --suggest with --opt or --check on the same collie reply")
+	}
+	if hc.RequireSuggestLenMin > 0 || hc.RequireSuggestLenMax > 0 {
+		record(!repeatedSuggest, false, "repeated --suggest flag on a single collie reply")
+		ok := len(suggestVals) > 0
+		for _, sv := range suggestVals {
+			n := utf8.RuneCountInString(sv)
+			if hc.RequireSuggestLenMin > 0 && n < hc.RequireSuggestLenMin {
+				ok = false
+			}
+			if hc.RequireSuggestLenMax > 0 && n > hc.RequireSuggestLenMax {
+				ok = false
+			}
+		}
+		record(ok, false, fmt.Sprintf("--suggest rune length outside [%d,%d] for %v", hc.RequireSuggestLenMin, hc.RequireSuggestLenMax, suggestVals))
+	}
+	if len(hc.ForbidSuggestSubstrings) > 0 {
+		var badHits []string
+		for _, sv := range suggestVals {
+			low := strings.ToLower(sv)
+			for _, sub := range hc.ForbidSuggestSubstrings {
+				if sub != "" && strings.Contains(low, strings.ToLower(sub)) {
+					badHits = append(badHits, fmt.Sprintf("%q in %q", sub, sv))
+				}
+			}
+		}
+		record(len(badHits) == 0, false, fmt.Sprintf("--suggest contained forbidden substring(s): %s", strings.Join(badHits, ", ")))
 	}
 	if hc.RequireOptCountMin > 0 || hc.RequireOptCountMax > 0 {
 		maxOpts := 0
