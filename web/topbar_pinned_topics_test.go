@@ -149,8 +149,8 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }",
 			".tc-head-acts {",
 			"#v-collie .d-head-acts > .tc-head-acts { order: -1; }",
+			"@media (min-width: 761px) and (hover: hover) and (pointer: fine)",
 			"#v-collie .d-head-acts > .tc-head-acts { display: none; }",
-			"@media (min-width: 761px) and (hover: none) and (pointer: coarse)",
 			"--fade-size: 12px;",
 			"padding-inline-end: 4px;",
 			".tsb-more-btn {",
@@ -172,6 +172,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			"--tc-tray-bg",
 			"--tc-thumb-line",
 			".tsb-pin-btn",
+			"@media (min-width: 761px) and (hover: none) and (pointer: coarse)",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must NOT retain removed tray/border/topbar-pin CSS token %q", label, forbidden)
@@ -874,12 +875,66 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/close" && c.body?.topic === "设计评审" && c.body?.closed === true), "right-click close on active topic must close it");
-  // Closed active topic flips label to reopen on subsequent right-click; returning to Main hides it
+  // Closed active topic flips label to reopen and completes reopen round-trip
   activePin.dispatchEvent({ type: "contextmenu", clientX: 620, clientY: 32 });
   assert.equal(tcCtxClose.textContent, "重新打开话题", "right-click menu on closed active topic must flip to reopen label");
+  tcCtxClose.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/close" && c.body?.topic === "设计评审" && c.body?.closed === false), "clicking reopen in right-click menu must reopen the topic");
+  activePin.dispatchEvent({ type: "contextmenu", clientX: 620, clientY: 32 });
+  assert.equal(tcCtxClose.textContent, "结束话题", "reopened topic must flip back to close label");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
+
+  // 11. Keyboard trigger (Shift+F10 / ContextMenu / selected ArrowDown) anchors to opener rect (not 16px, 56px)
+  const apRect = activePin.getBoundingClientRect();
+  for (const evInit of [
+    { type: "keydown", key: "F10", shiftKey: true },
+    { type: "keydown", key: "ContextMenu" },
+    { type: "keydown", key: "ArrowDown" },
+  ]) {
+    tcCtxMenu.style.removeProperty("left");
+    tcCtxMenu.style.removeProperty("top");
+    activePin.dispatchEvent(evInit);
+    assert.equal(T.getState().isTcCtxOpen, true, "keyboard trigger must open topic context menu: " + evInit.key);
+    assert.equal(tcCtxMenu.style.getPropertyValue("left"), Math.round(Math.max(8, Math.min(apRect.left, 1440 - 140 - 8))) + "px", "keyboard menu must anchor horizontally to opener rect");
+    assert.equal(tcCtxMenu.style.getPropertyValue("top"), Math.round(Math.max(8, Math.min(apRect.bottom + 6, 900 - 112 - 8))) + "px", "keyboard menu must anchor vertically below opener rect");
+    doc.dispatchEvent({ type: "keydown", key: "Escape" });
+    assert.equal(T.getState().isTcCtxOpen, false);
+  }
+
+  // 12. __collieDemo hides rename/sep/close while keeping pin action
+  sandbox.__collieDemo = true;
+  activePin.dispatchEvent({ type: "contextmenu", clientX: 620, clientY: 32 });
+  assert.equal(T.getState().isTcCtxOpen, true);
+  assert.equal(tcCtxPin.hidden, false, "demo mode must keep pin item");
+  assert.equal(tcCtxRename.hidden, true, "demo mode must hide rename item");
+  assert.equal(tcCtxSep.hidden, true, "demo mode must hide close separator");
+  assert.equal(tcCtxClose.hidden, true, "demo mode must hide close item");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  delete sandbox.__collieDemo;
+
+  // 13. Untitled active topic allows right-click naming (only nameTitle visible & focused)
   tcMainBtn.dispatchEvent({ type: "click" });
-  assert.ok(!visibleOrder().includes("设计评审"), "closed active topic must leave topbar switcher after returning to Main");
+  const untitledEntries = [...baseEntries, { id: "e99", role: "user", text: "无标题草稿", at: "2026-12-24T02:00:00Z" }];
+  T.setMainData({ entries: untitledEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: ["设计评审", "性能压测"] });
+  T.enterTopicFilter("e99", "", "e99", { defaultBottom: true });
+  const untitledBtn = pinBtns().find((b) => b.dataset?.tcRoot === "e99");
+  assert.ok(untitledBtn, "untitled active topic must render temporary topbar pill");
+  untitledBtn.dispatchEvent({ type: "contextmenu", clientX: 660, clientY: 32 });
+  assert.equal(T.getState().isTcCtxOpen, true, "right-clicking untitled active topic must open context menu");
+  assert.equal(tcCtxPin.hidden, true, "untitled topic menu must hide pin item");
+  assert.equal(tcCtxSep.hidden, true, "untitled topic menu must hide separator");
+  assert.equal(tcCtxClose.hidden, true, "untitled topic menu must hide close item");
+  assert.equal(tcCtxRename.hidden, false, "untitled topic menu must show naming item");
+  assert.equal(tcCtxRename.textContent, "命名此话题");
+  assert.equal(doc.activeElement, tcCtxRename, "untitled topic menu must focus first visible item");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+
+  // Return to Main & verify closed topic stays out
+  tcMainBtn.dispatchEvent({ type: "click" });
+  await T.toggleTopicClosed("设计评审", true);
+  assert.ok(!visibleOrder().includes("设计评审"), "closed topic must leave topbar switcher");
 })().catch((err) => {
   console.error(err);
   process.exit(1);
