@@ -321,9 +321,12 @@
     if (!quotaInited) renderQuotaTriggersLite();
     allWk = { ok: false, p: null, list: null, err: false };
     _allKnownWorkersCache = null;
-    superPeersCache = null;
-    superPeersFetchedAt = 0;
-    apiEtags.delete("peers");
+    if (typeof clearSuperPeersCaches === "function") clearSuperPeersCaches();
+    else {
+      superPeersCache = null;
+      superPeersFetchedAt = 0;
+      apiEtags.delete("peers");
+    }
     if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
     if (typeof resetUIPrefsSyncState === "function") resetUIPrefsSyncState();
     if (typeof clearSideHydrating === "function") clearSideHydrating();
@@ -1132,6 +1135,7 @@
     ].join("|");
     const prevSideMeta = hadSyncedBefore ? sideMetaSnap() : "";
     const prevPendBarMeta = hadSyncedBefore ? pendBarMetaSnap() : "";
+    const prevPeerSum = (hadSyncedBefore || prevHydrated) ? JSON.stringify(sup.peers_summary || null) : null;
     const rawEntries = Array.isArray(rawSup?.entries) ? rawSup.entries : (entriesUnchanged ? sup.entries : []);
     if (!entriesUnchanged) ingestEntryFileMeta(rawEntries);
     const firstPrevId = sup.entries?.[0]?.id || "";
@@ -1247,7 +1251,14 @@
     syncCollieNotifyWatermark(sup.entries, !!opts.allowNotify);
     const appliedLiveState = opts.liveState ? receiveStateSnapshot(opts.liveState) : false;
     syncQuotaContext();
-    if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
+    const nextPeerSum = JSON.stringify(sup.peers_summary || null);
+    if (prevPeerSum !== null && nextPeerSum !== prevPeerSum) {
+      if (typeof clearSuperPeersCaches === "function") clearSuperPeersCaches();
+      if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
+      if (typeof fetchSuperPeers === "function") fetchSuperPeers({ force: true }).catch(() => {});
+    } else if (typeof syncComposerRefButtons === "function") {
+      syncComposerRefButtons();
+    }
     scheduleSnapCacheWrite();
     if (opts.skipRender) return true;
     if (fromCacheReconcile) {
@@ -1504,13 +1515,8 @@
       lastSuperRaw = e.data;
       const nextPeerSum = JSON.stringify(sup.peers_summary || null);
       const nextPlugSum = JSON.stringify(sup.plugins_summary || null);
-      if (nextPeerSum !== prevPeerSum) {
-        if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
-        if (intModal?.open && intModalKind === "peers" && intModalDraft) {
-          refreshPeerModalData();
-        } else if (typeof fetchSuperPeers === "function") {
-          fetchSuperPeers({ force: true }).catch(() => {});
-        }
+      if (intModal?.open && intModalKind === "peers" && intModalDraft && nextPeerSum !== prevPeerSum) {
+        refreshPeerModalData();
       }
       if (view === "auto" && autoTab === "integrations") {
         const nextSum = JSON.stringify(sup.integrations_summary || null);

@@ -1594,6 +1594,7 @@
     ScrollController.releaseBottomStick();
     if (opts.instant) { ScrollController.writeTop(sc, want, { markMs: 240 }); updateSuperJump(); }
     else smartScrollCollie(sc, want, { markMs: 280 });
+    if (typeof repositionFloatingRefSuggestIfOpen === "function") repositionFloatingRefSuggestIfOpen();
   }
   function closeInlineDecision(id, opts = {}) {
     if (!id || openInlineDecisionId !== id) return;
@@ -1673,6 +1674,7 @@
     if (keepSnap) keepSnap.atBottom = false;
     ScrollController.cancelInitialAnchor();
     ScrollController.releaseBottomStick({ cancelRAF: true });
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     setInlineCommentQuote(id, cleanQuote);
     openInlineDecisionId = id;
     lastInlineFocusMeta = null;
@@ -1719,6 +1721,7 @@
       }
       setReply(null);
     }
+    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     const opening = openInlineDecisionId !== id;
     const wasNearBottom = !opening && !!(sc && !anchorWin && isCollieNearBottom(sc));
     // Lock the reading position on the card itself: opening or closing the
@@ -1975,6 +1978,7 @@
         }
         setReply(null);
       }
+      if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
       clearInlineCommentQuote(id);
       openInlineDecisionId = openInlineDecisionId === id ? null : id;
       if (!openInlineDecisionId) lastInlineFocusMeta = null;

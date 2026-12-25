@@ -5610,6 +5610,7 @@
     const start = typeof caretPos === "number" ? caretPos : text.length;
     const end = typeof selectionEnd === "number" ? selectionEnd : start;
     if (start !== end || start <= 0 || start > text.length) return null;
+    if (start < text.length && /^[\p{L}\p{N}_]/u.test(text.slice(start))) return null;
     const before = text.slice(0, start);
     const m = before.match(/(?:^|[\s\u00A0\u3000])#([^\s\u00A0\u3000]*)$/);
     if (!m) return null;
@@ -5635,8 +5636,9 @@
     const start = typeof caretPos === "number" ? caretPos : text.length;
     const end = typeof selectionEnd === "number" ? selectionEnd : start;
     if (start !== end || start <= 0 || start > text.length) return null;
+    if (start < text.length && /^[\p{L}\p{N}_]/u.test(text.slice(start))) return null;
     const before = text.slice(0, start);
-    const m = before.match(/(?:^|[\s\u00A0\u3000,，。！？!?;；:：、(\[{（【「『“‘])@([^\s\u00A0\u3000@`"'<>()={};]*)$/);
+    const m = before.match(/(?:^|[\s\u00A0\u3000,，。！？!?;；:：、(\[（【「『“‘])@([^\s\u00A0\u3000@`"'<>()={};]*)$/);
     if (!m) return null;
     const query = m[1] || "";
     if (query.startsWith("@")) return null;
@@ -5647,7 +5649,12 @@
 
   function insertAtPalTokenIntoValue(value, start, end, name) {
     const text = String(value ?? "");
-    const safeName = String(name ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+    const safeName = String(name ?? "")
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^@+/, "")
+      .trim();
     const s = Math.max(0, Math.min(text.length, typeof start === "number" ? start : text.length));
     const e = Math.max(s, Math.min(text.length, typeof end === "number" ? end : s));
     const before = text.slice(0, s);
@@ -5710,14 +5717,20 @@
 
   function hasPairedPals() {
     const pr = superPeersCache || peersPayload || autoCache?.integrations?.peersData || null;
+    const hasCircles = (Array.isArray(pr?.circles) && pr.circles.some((c) => c && !c.archived && !c.closed))
+      || (Array.isArray(sup?.circles) && sup.circles.some((c) => c && !c.archived && !c.closed));
+    const sum = sup?.peers_summary;
+    if (sum && typeof sum === "object") {
+      const sumPaired = (Number(sum.active) || 0) + (Number(sum.paused) || 0);
+      if (sumPaired <= 0) return hasCircles;
+    }
     if (pr && (Array.isArray(pr.peers) || Array.isArray(pr.circles))) {
       return collectPairedPalCandidates().length > 0;
     }
     if (Array.isArray(sup?.peers) || Array.isArray(sup?.circles)) {
       return collectPairedPalCandidates().length > 0;
     }
-    const sum = sup?.peers_summary;
-    return !!(sum && ((Number(sum.active) || 0) + (Number(sum.paused) || 0) > 0));
+    return hasCircles || !!(sum && ((Number(sum.active) || 0) + (Number(sum.paused) || 0) > 0));
   }
 
   function rankPalCandidates(pals, query, opts = null) {
@@ -5726,6 +5739,12 @@
     const limit = Math.max(1, Math.min(12, Number(opts?.limit) || AT_PAL_MAX_ITEMS));
     const q = String(query ?? "").trim().toLowerCase();
     const compactQ = q.replace(/[\s@\-_:/]+/g, "");
+    const nameCounts = new Map();
+    for (const p of list) {
+      if (!p || !p.name) continue;
+      const k = p.name.toLowerCase();
+      nameCounts.set(k, (nameCounts.get(k) || 0) + 1);
+    }
     const scored = [];
     for (const p of list) {
       if (!p || !p.name) continue;
@@ -5748,9 +5767,14 @@
         if (!score) continue;
         if (p.status !== "paused") score += 2;
       }
+      const isDupName = (nameCounts.get(nameLow) || 0) > 1;
+      const disambigId = isDupName && p.id && idLow !== nameLow ? p.id : "";
+      let summary = p.note || "";
+      if (!summary && p.status === "paused") summary = tx("collie.palPausedTag", "已暂停");
+      if (!p.note && disambigId) summary = summary ? `${summary} · ${disambigId}` : disambigId;
       scored.push({
         ...p,
-        summary: p.note || (p.status === "paused" ? tx("collie.palPausedTag", "已暂停") : ""),
+        summary,
         score,
       });
     }
@@ -5759,10 +5783,13 @@
   }
 
   function rankTopicCiteCandidates(query, opts = null) {
-    const rawList = Array.isArray(opts?.topics)
-      ? opts.topics
-      : [...(Array.isArray(sup?.topics) ? sup.topics : []), ...(Array.isArray(sup?.threads) ? sup.threads : [])];
-    if (!rawList.length) return [];
+    const wrappedList = Array.isArray(opts?.topics)
+      ? opts.topics.map((t) => ({ t, fromActiveTopics: true }))
+      : [
+          ...(Array.isArray(sup?.topics) ? sup.topics.map((t) => ({ t, fromActiveTopics: true })) : []),
+          ...(Array.isArray(sup?.threads) ? sup.threads.map((t) => ({ t, fromActiveTopics: false })) : []),
+        ];
+    if (!wrappedList.length) return [];
     const q = String(query ?? "").trim().toLowerCase();
     const compactQ = q.replace(/[\s#\-_:/]+/g, "");
     const defaultLimit = q ? CITE_TOPIC_MAX_ITEMS : CITE_TOPIC_BARE_LIMIT;
@@ -5770,8 +5797,8 @@
     const seenRoot = new Set();
     const seenKey = new Set();
     const scored = [];
-    for (let i = 0; i < rawList.length; i++) {
-      const t = rawList[i];
+    for (let i = 0; i < wrappedList.length; i++) {
+      const { t, fromActiveTopics } = wrappedList[i];
       if (!t || typeof t !== "object") continue;
       if (t.closed || t.archived) continue;
       const latestRaw = String(t.latest_id || "").trim();
@@ -5793,11 +5820,18 @@
       if (normKey) seenKey.add(normKey);
       const fullRaw = typeof cleanTopicText === "function" ? cleanTopicText(t.full_title || t.title || usable) : String(t.full_title || t.title || usable).trim();
       const isPending = !!(t.pending_kind || (Array.isArray(t.pending_ids) && t.pending_ids.length));
+      const isLiveActive = !!(
+        t.router_busy
+        || (Array.isArray(t.active_workers) && t.active_workers.length > 0)
+        || t.has_waiting_timer
+        || t.waiting_timer_next_run
+        || t.stuck
+      );
       const atMs = typeof toValidTs === "function" ? toValidTs(t.latest_at || t.updated_at) : 0;
       const when = t.latest_at ? sepTime(t.latest_at) : "";
       let score = 0;
       if (!q) {
-        score = 10 + (t.pinned ? 3 : 0) + (isPending ? 2 : 0);
+        score = (fromActiveTopics ? 20 : 10) + (isLiveActive ? 8 : 0) + (t.pinned ? 4 : 0) + (isPending ? 3 : 0);
       } else {
         const lblLow = label.toLowerCase();
         const rawLow = usable.toLowerCase();
@@ -5810,7 +5844,9 @@
         else if (compactQ.length >= 2 && (compactRaw.includes(compactQ) || compactFull.includes(compactQ))) score = 65;
         if (!score) continue;
         if (isPending) score += 6;
+        if (isLiveActive) score += 4;
         if (t.pinned) score += 2;
+        if (fromActiveTopics) score += 2;
       }
       const rawPreview = citeEntrySummary(t.preview || "");
       const normLbl = typeof normalizeThreadCompareText === "function" ? normalizeThreadCompareText(label) : label.toLowerCase();
@@ -6061,10 +6097,66 @@
     return true;
   }
 
+  function isFloatingRefHostVisible(anchor) {
+    if (!anchor || anchor.isConnected === false || anchor.hidden || anchor.hasAttribute?.("data-closing")) return false;
+    if (view !== "collie") return false;
+    const boxId = anchor.dataset?.inlineBox || anchor.closest?.("[data-inline-box]")?.dataset?.inlineBox || "";
+    if (boxId && typeof openInlineDecisionId !== "undefined" && openInlineDecisionId !== boxId) return false;
+    const vCollie = $("#v-collie");
+    if (vCollie && (vCollie.hidden || vCollie.classList?.contains?.("is-parked") || vCollie.classList?.contains?.("is-today-view"))) {
+      return false;
+    }
+    if (anchor.closest?.("[hidden], .is-parked, .is-today-view, .is-layout-parked")) return false;
+    return true;
+  }
+
   function closeInlineRefSuggest() {
-    if (citeSuggestState.open && citeSuggestState.floating) {
+    if (citeSuggestState?.open && citeSuggestState.floating) {
       closeSuperCiteSuggest({ clearDismiss: true });
     }
+  }
+
+  function repositionFloatingRefSuggestIfOpen() {
+    if (!citeSuggestState?.open || !citeSuggestState.floating) return;
+    const pop = $("#cite-suggest");
+    const anchor = citeSuggestState.anchorEl || citeSuggestState.targetInp;
+    if (!pop || !isFloatingRefHostVisible(anchor) || citeSuggestState.targetInp?.isConnected === false) {
+      closeSuperCiteSuggest({ clearDismiss: true });
+      return;
+    }
+    positionFloatingRefSuggest(pop, anchor);
+  }
+
+  function reconcileFloatingRefSuggest() {
+    if (!citeSuggestState?.open || !citeSuggestState.floating) return;
+    repositionFloatingRefSuggestIfOpen();
+  }
+
+  function isScrollAncestorOf(scEl, targetEl) {
+    if (!scEl || !targetEl) return false;
+    if (scEl === document || scEl === window || scEl === document.documentElement || scEl === document.body) return true;
+    if (scEl === targetEl) return false;
+    if (typeof scEl.contains === "function") return scEl.contains(targetEl);
+    let cur = targetEl.parentElement;
+    while (cur) {
+      if (cur === scEl) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function isJumpVisuallyShown(el) {
+    if (!el || el.hidden || el.hasAttribute?.("data-closing")) return false;
+    if ($("#v-collie")?.classList?.contains?.("is-inline-focus") && !el.classList?.contains?.("has-lock-new")) {
+      return false;
+    }
+    try {
+      if (typeof getComputedStyle === "function") {
+        const cs = getComputedStyle(el);
+        if (cs && (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0")) return false;
+      }
+    } catch {}
+    return true;
   }
 
   function updateCiteSuggestActiveDOM(opts = null) {
@@ -6117,7 +6209,7 @@
       }
     }
     const jumpEl = $("#super-jump");
-    if (jumpEl && !jumpEl.hidden && !jumpEl.hasAttribute?.("data-closing") && typeof jumpEl.getBoundingClientRect === "function") {
+    if (isJumpVisuallyShown(jumpEl) && typeof jumpEl.getBoundingClientRect === "function") {
       const jr = jumpEl.getBoundingClientRect();
       if (jr && jr.height > 0 && jr.top >= rect.bottom && jr.top < safeBottom) {
         safeBottom = Math.min(safeBottom, jr.top - 6);
@@ -6137,11 +6229,12 @@
     const spaceAbove = Math.max(0, (rect.top - gap) - safeTop);
     const estH = Math.min(maxCap, Math.max(44, (pop.scrollHeight || (citeSuggestState.items.length * 36 + 32))));
     const openUp = spaceBelow < estH && spaceAbove > spaceBelow;
-    const availH = Math.max(112, Math.min(maxCap, openUp ? spaceAbove : spaceBelow));
+    const chosenSpace = openUp ? spaceAbove : spaceBelow;
+    const availH = Math.min(maxCap, Math.max(44, Math.floor(chosenSpace)));
     const actualH = Math.min(availH, estH);
     const top = openUp
-      ? Math.max(safeTop, Math.round(rect.top - gap - actualH))
-      : Math.min(Math.max(safeTop, safeBottom - actualH), Math.round(rect.bottom + gap));
+      ? (chosenSpace >= 44 ? Math.max(safeTop, Math.round(rect.top - gap - actualH)) : Math.max(vpTop, Math.round(rect.top - gap - actualH)))
+      : Math.round(rect.bottom + gap);
     if (pop.dataset) pop.dataset.placement = openUp ? "top" : "bottom";
     if (pop.style) {
       pop.style.top = top + "px";
@@ -6311,7 +6404,8 @@
     const inp = targetInp || $("#super-input");
     if (!inp) return false;
     const isMain = inp.id === "super-input";
-    if (view !== "collie" || inp.isConnected === false) {
+    const resolvedAnchor = opts?.anchorEl || (isMain ? null : (inp.closest?.("form.reply-inline[data-inline-box]") || inp));
+    if (view !== "collie" || inp.isConnected === false || (!isMain && !isFloatingRefHostVisible(resolvedAnchor))) {
       if (citeSuggestState.open || citeSuggestState.dismissedHashPos !== -1) closeSuperCiteSuggest({ clearDismiss: true });
       return false;
     }
@@ -6398,7 +6492,7 @@
     citeSuggestState.activeIdx = keepIdx >= 0 ? keepIdx : 0;
     citeSuggestState.targetInp = inp;
     citeSuggestState.floating = !isMain;
-    citeSuggestState.anchorEl = opts?.anchorEl || (isMain ? null : (inp.closest?.("form.reply-inline[data-inline-box]") || inp));
+    citeSuggestState.anchorEl = resolvedAnchor;
     citeSuggestState.activeMenuKind = "cite";
     if (isMain && pendingOpen) {
       pendingOpen = false;
@@ -6426,6 +6520,16 @@
     if (ch === "@" && !hasPairedPals()) return false;
     const inp = $("#super-input");
     if (!inp || inp.disabled || inp.readOnly) return false;
+    const wantMode = ch === "@" ? "at" : "hash";
+    if (isSuperCiteSuggestOpen() && !citeSuggestState.floating && citeSuggestState.targetInp === inp && citeSuggestState.mode === wantMode) {
+      closeSuperCiteSuggest({
+        dismissAt: citeSuggestState.trigger ? citeSuggestState.trigger.start : -1,
+        targetInp: inp,
+        mode: wantMode,
+      });
+      inp.focus?.({ preventScroll: true });
+      return false;
+    }
     const val = String(inp.value || "");
     const wasFocused = document.activeElement === inp;
     let start = typeof inp.selectionStart === "number" ? inp.selectionStart : val.length;
@@ -6437,7 +6541,7 @@
     const existing = ch === "@"
       ? extractAtPalTrigger(val, start, end)
       : extractHashCiteTrigger(val, start, end);
-    if (existing && existing.query === "") {
+    if (existing) {
       inp.focus?.({ preventScroll: true });
       if (typeof inp.setSelectionRange === "function") {
         try { inp.setSelectionRange(end, end); } catch {}
@@ -6447,8 +6551,10 @@
     const before = val.slice(0, start);
     const after = val.slice(end);
     const needLeadSpace = before.length > 0 && !/[\s\u00A0\u3000]$/.test(before);
+    const needTrailSpace = after.length > 0 && /^[\p{L}\p{N}_]/u.test(after);
     const ins = (needLeadSpace ? " " : "") + ch;
-    const nextVal = before + ins + after;
+    const trail = needTrailSpace ? " " : "";
+    const nextVal = before + ins + trail + after;
     const nextCaret = before.length + ins.length;
     inp._caretTouched = true;
     applySuperInputCiteValue(inp, nextVal, nextCaret);
@@ -6575,24 +6681,25 @@
       if (!citeSuggestState.open || !citeSuggestState.floating) return;
       const t = ev?.target;
       if (t === pop || pop.contains?.(t)) return;
-      closeSuperCiteSuggest({ clearDismiss: true });
-    }, { capture: true, passive: true });
-    const repositionFloatingIfOpen = () => {
-      if (!citeSuggestState.open || !citeSuggestState.floating) return;
-      const anchor = citeSuggestState.anchorEl || citeSuggestState.targetInp;
-      if (!anchor || anchor.isConnected === false) {
-        closeSuperCiteSuggest({ clearDismiss: true });
+      const activeInp = citeSuggestState.targetInp;
+      const anchor = citeSuggestState.anchorEl || activeInp;
+      if (t === activeInp || (activeInp && typeof activeInp.contains === "function" && activeInp.contains(t))) return;
+      if (!isScrollAncestorOf(t, anchor)) return;
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const isProg = (typeof programmaticScrollUntil === "number" && now < programmaticScrollUntil)
+        || (typeof ScrollController !== "undefined" && typeof ScrollController.isProgrammatic === "function" && ScrollController.isProgrammatic(t));
+      if (isProg) {
+        repositionFloatingRefSuggestIfOpen();
         return;
       }
-      positionFloatingRefSuggest(pop, anchor);
-    };
-    window.addEventListener("resize", repositionFloatingIfOpen, { passive: true });
-    window.visualViewport?.addEventListener?.("resize", repositionFloatingIfOpen, { passive: true });
+      closeSuperCiteSuggest({ clearDismiss: true });
+    }, { capture: true, passive: true });
+    window.addEventListener("resize", repositionFloatingRefSuggestIfOpen, { passive: true });
+    window.visualViewport?.addEventListener?.("resize", repositionFloatingRefSuggestIfOpen, { passive: true });
+    window.visualViewport?.addEventListener?.("scroll", repositionFloatingRefSuggestIfOpen, { passive: true });
 
     pop.addEventListener("mousedown", (ev) => {
-      if (ev.target?.closest?.(".cite-suggest-item")) {
-        ev.preventDefault();
-      }
+      ev.preventDefault();
     });
     pop.addEventListener("pointerdown", () => {
       const now = typeof performance !== "undefined" ? performance.now() : Date.now();

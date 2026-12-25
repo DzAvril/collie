@@ -305,6 +305,14 @@
   var superPeersCache = null;
   var superPeersFetchedAt = 0;
   var superPeersFetchSeq = 0;
+  function clearSuperPeersCaches() {
+    superPeersCache = null;
+    superPeersFetchedAt = 0;
+    superPeersFetchSeq++;
+    apiEtags.delete("peers");
+    peersPayload = null;
+    if (autoCache?.integrations) autoCache.integrations.peersData = null;
+  }
   function fetchSuperPeers(opts = {}) {
     const force = !!opts.force;
     const maxAgeMs = typeof opts.maxAgeMs === "number" ? opts.maxAgeMs : 0;
@@ -326,6 +334,9 @@
       if (pr && seq === superPeersFetchSeq) {
         superPeersCache = pr;
         superPeersFetchedAt = Date.now();
+        if (pr.summary && typeof pr.summary === "object" && sup && typeof sup === "object") {
+          sup.peers_summary = { ...pr.summary };
+        }
         if (seedPeerAvatarData(pr)) repaintPeerAvatarSurfaces();
         if (typeof syncComposerRefButtons === "function") syncComposerRefButtons();
       }

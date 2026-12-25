@@ -2816,5 +2816,6 @@
         scheduleTopicReadSync({ allowDwellArm: true });
       }
       syncComposerSuggest(sgCtx);
+      if (typeof reconcileFloatingRefSuggest === "function") reconcileFloatingRefSuggest();
     }
   }

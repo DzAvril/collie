@@ -39,7 +39,7 @@
   let inboxPeersPromise = null;
   let autoTimer;
   let intPayload = null;
-  let peersPayload = null;
+  var peersPayload = null;
   let pluginsPayload = null;
   var intModal = $("#int-modal");
   var intModalKind = null;
@@ -319,7 +319,7 @@
   let autoLoadSeq = 0;
   const INBOX_PAGE_SIZE = 40;
   let inboxRenderLimit = INBOX_PAGE_SIZE;
-  const autoCache = {
+  var autoCache = {
     memory: null,
     timers: null,       // { timers, activeCount, endedCount, endedHasMore, endedList, endedLoaded }
     inbox: null,        // { triggers, threads, nextBefore }

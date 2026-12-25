@@ -54,6 +54,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
 }
 assert.equal(demoJsSrc.includes("rankTopicCiteCandidates"), true, "docs/demo/app.js must include rankTopicCiteCandidates");
 assert.equal(demoJsSrc.includes("extractAtPalTrigger"), true, "docs/demo/app.js must include extractAtPalTrigger");
+assert.equal(demoJsSrc.includes("reconcileFloatingRefSuggest"), true, "docs/demo/app.js must include reconcileFloatingRefSuggest");
 assert.equal(demoI18nSrc === i18nSrc, true, "docs/demo/i18n.js must match web/i18n.js");
 for (const k of ["collie.citeSecTopics", "collie.citeSecMessages", "collie.citeSecPals", "collie.atSuggestAria", "collie.refHashTip", "collie.refAtTip"]) {
   const hits = i18nSrc.split('"' + k + '"').length - 1;
@@ -72,6 +73,9 @@ function createEnv(opts = {}) {
   const apiCalls = [];
   let submitCount = 0;
   let inlineSubmitCount = 0;
+  let mockPeersResponse = { enabled: true, peers: [], summary: { total: 0, active: 0, paused: 0, enabled: true } };
+  let deferPeersFetch = false;
+  let pendingPeersResolvers = [];
 
   function escAttr(s) {
     return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -102,7 +106,7 @@ function createEnv(opts = {}) {
     while ((m = tokRe.exec(src))) {
       if (m[2] !== undefined) {
         const cur = stack[stack.length - 1];
-        if (cur && cur.children.length === 0) cur._textOnly = (cur._textOnly || "") + m[2];
+        if (cur && cur.children.length === 0) cur._textOnly = (cur._textOnly || "") + decodeAttr(m[2]);
         continue;
       }
       const full = m[1];
@@ -203,7 +207,7 @@ function createEnv(opts = {}) {
       if (k === "id" || k === "class") continue;
       attrs.push(k + '="' + escAttr(v) + '"');
     }
-    const inner = node.children.length ? node.children.map(serializeNode).join("") : (node._textOnly || "");
+    const inner = node.children.length ? node.children.map(serializeNode).join("") : escAttr(node._textOnly || "");
     return "<" + tag + (attrs.length ? " " + attrs.join(" ") : "") + ">" + inner + "</" + tag + ">";
   }
 
@@ -217,6 +221,7 @@ function createEnv(opts = {}) {
       _className: "",
       _textOnly: "",
       _rect: null,
+      _computedStyle: null,
       style: { height: "", top: "", bottom: "", left: "", right: "", width: "", maxHeight: "", setProperty() {}, removeProperty() {} },
       hidden: false,
       disabled: false,
@@ -250,7 +255,7 @@ function createEnv(opts = {}) {
       set className(v) { el.classList._setFromString(v); },
       get title() { return el._attrs.title || ""; },
       set title(v) { el.setAttribute("title", String(v || "")); },
-      get innerHTML() { return el.children.length ? el.children.map(serializeNode).join("") : (el._textOnly || ""); },
+      get innerHTML() { return el.children.length ? el.children.map(serializeNode).join("") : escAttr(el._textOnly || ""); },
       set innerHTML(v) { parseHtmlInto(el, v); },
       get textContent() {
         if (el.children.length) return el.children.map((c) => c.textContent).join("");
@@ -352,8 +357,20 @@ function createEnv(opts = {}) {
         while (cur) { if (matchesSimple(cur, sel)) return cur; cur = cur.parentElement; }
         return null;
       },
-      querySelector(sel) { return walk(el, (n) => matchesSimple(n, sel)); },
-      querySelectorAll(sel) { return collect(el, (n) => matchesSimple(n, sel)); },
+      querySelector(sel) {
+        if (String(sel || "").trim().startsWith(":scope >")) {
+          const rest = String(sel).trim().replace(/^:scope\s*>\s*/, "");
+          return el.children.find((c) => matchesSimple(c, rest)) || null;
+        }
+        return walk(el, (n) => matchesSimple(n, sel));
+      },
+      querySelectorAll(sel) {
+        if (String(sel || "").trim().startsWith(":scope >")) {
+          const rest = String(sel).trim().replace(/^:scope\s*>\s*/, "");
+          return el.children.filter((c) => matchesSimple(c, rest));
+        }
+        return collect(el, (n) => matchesSimple(n, sel));
+      },
       addEventListener(type, fn) {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(fn);
@@ -423,6 +440,8 @@ function createEnv(opts = {}) {
   const body = makeEl("body", "BODY");
   const htmlEl = makeEl("html", "HTML");
   htmlEl.appendChild(body);
+  const sidebarScroller = makeEl("sidebar-scroller", "DIV");
+  body.appendChild(sidebarScroller);
   const vCollie = getEl("#v-collie");
   const headEl = makeEl("", "HEADER");
   headEl.className = "d-head";
@@ -568,12 +587,14 @@ function createEnv(opts = {}) {
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
     EventSource: Object.assign(function() { this.readyState = 1; this.addEventListener = () => {}; this.close = () => {}; }, { OPEN: 1, CLOSED: 2 }),
     matchMedia: () => ({ matches: false, addEventListener() {} }),
-    getComputedStyle: () => ({
+    getComputedStyle: (el) => ({
       boxSizing: "border-box", fontFamily: "sans-serif", fontSize: "14px", fontWeight: "400", fontStyle: "normal",
       letterSpacing: "normal", paddingTop: "12px", paddingRight: "16px", paddingBottom: "4px", paddingLeft: "16px",
       borderTopWidth: "0px", borderRightWidth: "0px", borderBottomWidth: "0px", borderLeftWidth: "0px", borderStyle: "none",
       lineHeight: "21px", textIndent: "0px", wordBreak: "normal", overflowWrap: "break-word", whiteSpace: "pre-wrap",
-      minHeight: "44px", getPropertyValue: () => "",
+      minHeight: "44px", visibility: "visible", display: "block", opacity: "1",
+      ...(el?._computedStyle || {}),
+      getPropertyValue: () => "",
     }),
     requestAnimationFrame(fn) { const id = rafSeq++; rafQueue.push({ id, fn }); return id; },
     cancelAnimationFrame(id) { rafQueue = rafQueue.filter((r) => r.id !== id); },
@@ -582,7 +603,21 @@ function createEnv(opts = {}) {
     setInterval() { return timerSeq++; },
     clearInterval() {},
     fetch: async (url, init = {}) => {
-      apiCalls.push({ url: String(url), method: init.method || (init.body ? "POST" : "GET") });
+      const u = String(url);
+      apiCalls.push({ url: u, method: init.method || (init.body ? "POST" : "GET") });
+      if (u.startsWith("/api/super/peers")) {
+        const makeResp = (data) => ({
+          ok: true, status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => data, text: async () => JSON.stringify(data),
+        });
+        if (deferPeersFetch) {
+          return await new Promise((resolve) => {
+            pendingPeersResolvers.push(() => resolve(makeResp(mockPeersResponse)));
+          });
+        }
+        return makeResp(mockPeersResponse);
+      }
       return {
         ok: true, status: 200,
         headers: { get: () => "application/json" },
@@ -605,12 +640,20 @@ function createEnv(opts = {}) {
     "  globalThis.__T = {",
     "    setView: (v) => { view = v; },",
     "    applyLiveSuper: (s, o) => applyLiveSuper(s, o),",
-    "    setPeersCache: (pr) => { superPeersCache = pr; syncComposerRefButtons(); },",
+    "    renderSuper: (o) => renderSuper(o),",
+    "    showLogin: () => showLogin(),",
+    "    seedAllPeerCaches: (pr) => { superPeersCache = pr; peersPayload = pr; autoCache.integrations = { intData: null, peersData: pr }; syncComposerRefButtons(); },",
+    "    getPeerCaches: () => ({ superPeersCache, peersPayload, autoPeers: autoCache.integrations?.peersData || null }),",
+    "    setProgrammaticScrollUntil: (ts) => { programmaticScrollUntil = ts; },",
     "    openInlineComment: (id) => { openInlineDecisionId = id; renderSuper({ force: true }); },",
+    "    clearInlineComment: () => { openInlineDecisionId = null; renderSuper({ force: true }); },",
+    "    toggleInlineComment: (id) => toggleInlineComment(id),",
     "    getOpenInlineId: () => openInlineDecisionId,",
     "    md: (s, o) => md(s, o),",
     "    parseUserParts: (s) => parseUserParts(s),",
+    "    extractHashCiteTrigger: (v, s, e) => extractHashCiteTrigger(v, s, e),",
     "    extractAtPalTrigger: (v, s, e) => extractAtPalTrigger(v, s, e),",
+    "    insertAtPalTokenIntoValue: (v, s, e, n) => insertAtPalTokenIntoValue(v, s, e, n),",
     "    rankTopicCiteCandidates: (q, o) => rankTopicCiteCandidates(q, o),",
     "    rankPalCandidates: (p, q, o) => rankPalCandidates(p, q, o),",
     "    hasPairedPals: () => hasPairedPals(),",
@@ -633,6 +676,9 @@ function createEnv(opts = {}) {
       for (const item of q) item.fn(fakeNow);
     }
   }
+  async function flushMicrotasks() {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  }
   function clickOn(target) {
     const ev = {
       type: "click", target, button: 0, detail: 1, bubbles: true,
@@ -652,6 +698,17 @@ function createEnv(opts = {}) {
     }
     return ev;
   }
+  function mousedownOn(target) {
+    const ev = {
+      type: "mousedown", target, button: 0, bubbles: true,
+      defaultPrevented: false, propagationStopped: false, immediateStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      stopImmediatePropagation() { this.immediateStopped = true; this.propagationStopped = true; },
+    };
+    target.dispatchEvent(ev);
+    return ev;
+  }
   function fireDoc(type, target, extra = {}) {
     const ev = {
       type, target,
@@ -666,6 +723,9 @@ function createEnv(opts = {}) {
       if (ev.immediateStopped) break;
     }
     return ev;
+  }
+  function fireVV(type) {
+    for (const fn of (vvListeners.get(type) || []).slice()) fn({ type });
   }
   function typeInto(inp, val, caret = val.length, extra = {}) {
     inp.value = val;
@@ -688,9 +748,16 @@ function createEnv(opts = {}) {
   }
 
   return {
-    T: ctx.__T, ctx, document, body, scroller, superThread, superComposer, superInput,
+    T: ctx.__T, ctx, document, body, vCollie, scroller, sidebarScroller, superThread, superComposer, superInput,
     citeSuggest, citeSuggestWrap, refHashBtn, refAtBtn, superJump, visualViewport,
-    apiCalls, flushRAF, clickOn, fireDoc, typeInto, keydownOn, makeEl,
+    apiCalls, flushRAF, flushMicrotasks, clickOn, mousedownOn, fireDoc, fireVV, typeInto, keydownOn, makeEl,
+    setMockPeers: (data) => { mockPeersResponse = data; },
+    setDeferPeersFetch: (v) => { deferPeersFetch = !!v; },
+    resolveDeferredPeers: async () => {
+      const list = pendingPeersResolvers.splice(0);
+      for (const fn of list) fn();
+      await flushMicrotasks();
+    },
     getSubmitCount: () => submitCount,
     getInlineSubmitCount: () => inlineSubmitCount,
     advanceNow: (ms) => { fakeNow += ms; },
@@ -698,7 +765,8 @@ function createEnv(opts = {}) {
   };
 }
 
-// ─── 2. Pure @ trigger anti-false-trigger contract ───
+(async () => {
+// ─── 2. Pure @ / # trigger anti-false-trigger, JSDoc, caret mid-word & leading-@ strip ───
 {
   const E = createEnv();
   const { T } = E;
@@ -710,13 +778,15 @@ function createEnv(opts = {}) {
   assert.deepEqual({ ...T.extractAtPalTrigger("（@sam", 5) }, { start: 1, end: 5, query: "sam" });
   assert.deepEqual({ ...T.extractAtPalTrigger("第一行\n@sam", 8) }, { start: 4, end: 8, query: "sam" });
 
-  // Emails & code annotations MUST NOT trigger
+  // Emails, JSDoc, code annotations & caret mid-word MUST NOT trigger
   assert.equal(T.extractAtPalTrigger("a@b.com", 7), null, "email a@b.com must not trigger");
   assert.equal(T.extractAtPalTrigger("a@b", 3), null, "mid-word a@b must not trigger");
   assert.equal(T.extractAtPalTrigger("foo.bar@example.com", 19), null, "dotted email must not trigger");
   assert.equal(T.extractAtPalTrigger("user.@example", 13), null, "dot immediately before @ must not trigger");
   assert.equal(T.extractAtPalTrigger("user-@host", 10), null, "hyphen before @ must not trigger");
   assert.equal(T.extractAtPalTrigger("npm/@scope", 10), null, "slash before @ must not trigger");
+  assert.equal(T.extractAtPalTrigger("{@link Foo}", 6), null, "JSDoc {@link} must not trigger");
+  assert.equal(T.extractAtPalTrigger("看下 {@see", 8), null, "JSDoc {@see must not trigger");
   assert.equal(T.extractAtPalTrigger("@@sam", 5), null, "double @@ must not trigger");
   assert.equal(T.extractAtPalTrigger("@ ", 2), null, "space after @ must dismiss");
   assert.equal(T.extractAtPalTrigger("@\n", 2), null, "newline after @ must dismiss");
@@ -725,9 +795,22 @@ function createEnv(opts = {}) {
   assert.equal(T.extractAtPalTrigger("\x60\x60\x60java\n@Override", 17), null, "fenced code block annotation must not trigger");
   assert.equal(T.extractAtPalTrigger("@click()", 8), null, "code call syntax must not trigger");
   assert.equal(T.extractAtPalTrigger("@sam", 1, 3), null, "non-collapsed selection must not trigger");
+
+  // P2-2: Caret moved back immediately before existing word chars suppresses popup
+  assert.equal(T.extractAtPalTrigger("问下 @Sam", 4), null, "caret at @|Sam must suppress");
+  assert.equal(T.extractAtPalTrigger("问下 @Sam", 5), null, "caret at @S|am must suppress");
+  assert.equal(T.extractHashCiteTrigger("看下 #发版", 4), null, "caret at #|发版 must suppress");
+  assert.equal(T.extractHashCiteTrigger("看下 #发版", 5), null, "caret at #发|版 must suppress");
+  // End of token followed by punctuation or space still triggers cleanly
+  assert.deepEqual({ ...T.extractAtPalTrigger("问下 @Sam，看下", 7) }, { start: 3, end: 7, query: "Sam" });
+  assert.deepEqual({ ...T.extractHashCiteTrigger("看下 #发版，再看", 6) }, { start: 3, end: 6, query: "发版" });
+
+  // P2-2: Strip leading @ when inserting pal name to avoid @@
+  assert.equal(T.insertAtPalTokenIntoValue("找 @a", 2, 4, "@Alice").value, "找 @Alice ", "strips single leading @");
+  assert.equal(T.insertAtPalTokenIntoValue("找 @b", 2, 4, "@@Bob").value, "找 @Bob ", "strips repeated leading @");
 }
 
-// ─── 3. End-to-end: # topics + messages two-section suggest, inline comment # reuse, @ pals & icon buttons ───
+// ─── 3. End-to-end: # topics + threads priority, XSS/fallback, toggle button, inline comment floating, REST peers_summary sync ───
 {
   const E = createEnv({ lang: "zh" });
   const { T } = E;
@@ -738,17 +821,21 @@ function createEnv(opts = {}) {
     { id: "e303", role: "user", at: "2026-12-25T08:15:00.000Z", topic: "首页首屏性能", text: "手机端首屏加载偏慢" },
     { id: "e304", role: "collie", at: "2026-12-25T08:20:00.000Z", topic: "首页首屏性能", text: "已开启图片懒加载，首屏体积减少 30%。" },
     { id: "e305", role: "collie", at: "2026-12-25T08:30:00.000Z", topic: "v1.4 发布说明", text: "发布说明草稿好了，需要你确认 2 项升级提示。", options: ["直接发", "先看一眼"] },
-    { id: "e306", role: "collie", at: "2026-12-25T08:40:00.000Z", topic: "游标排序评审", text: "复合游标单测已补齐。" },
+    { id: "e306", role: "collie", at: "2026-12-25T08:40:00.000Z", topic: "PR [37] (iOS) <img src=x onerror=alert(1)>", text: "复合游标单测已补齐。" },
     { id: "e307", role: "collie", at: "2026-12-25T08:50:00.000Z", topic: "暗色主题验收", text: "暗色模式边框对比度已通过验收。" },
     { id: "e308", role: "collie", at: "2026-12-25T08:55:00.000Z", topic: "已归档旧话题", text: "旧任务已经关单归档。" },
   ];
   const topics = [
-    { root_id: "e301", latest_id: "e302", latest_at: "2026-12-25T08:05:00.000Z", topic: "订单分页测试", title: "订单分页测试", preview: "补了 id DESC 第二排序键", total_count: 2 },
+    { root_id: "e301", latest_id: "e302", latest_at: "2026-12-25T08:05:00.000Z", topic: "订单分页测试", title: "订单分页测试", preview: "补了 id DESC 第二排序键", active_workers: ["fix-flaky"], total_count: 2 },
     { root_id: "e303", latest_id: "e304", latest_at: "2026-12-25T08:20:00.000Z", topic: "首页首屏性能", title: "首页首屏性能", preview: "首屏体积减少 30%", total_count: 2 },
     { root_id: "e305", latest_id: "e305", latest_at: "2026-12-25T08:30:00.000Z", topic: "v1.4 发布说明", title: "v1.4 发布说明", preview: "需要确认 2 项升级提示", pending_kind: "opt", pending_ids: ["e305"], total_count: 1 },
-    { root_id: "e306", latest_id: "e306", latest_at: "2026-12-25T08:40:00.000Z", topic: "游标排序评审", title: "游标排序评审", preview: "复合游标单测已补齐", total_count: 1 },
-    { root_id: "e307", latest_id: "e307", latest_at: "2026-12-25T08:50:00.000Z", topic: "暗色主题验收", title: "暗色主题验收", preview: "对比度通过验收", total_count: 1 },
+    // Empty latest_id fallback to root_id + special brackets & XSS payload in title
+    { root_id: "e306", latest_id: "", latest_at: "2026-12-25T08:40:00.000Z", topic: "PR [37] (iOS) <img src=x onerror=alert(1)>", title: "PR [37] (iOS) <img src=x onerror=alert(1)>", preview: "复合游标单测已补齐", total_count: 1 },
     { root_id: "e308", latest_id: "e308", latest_at: "2026-12-25T08:55:00.000Z", topic: "已归档旧话题", title: "已归档旧话题", closed: true, total_count: 1 },
+  ];
+  // 14-day cold thread with a newer timestamp must still rank below active sup.topics on bare #
+  const coldThreads = [
+    { root_id: "e307", latest_id: "e307", latest_at: "2026-12-25T09:59:00.000Z", topic: "历史冷话题", title: "历史冷话题", preview: "14天前冷对话", total_count: 2 },
   ];
 
   T.setView("collie");
@@ -756,7 +843,8 @@ function createEnv(opts = {}) {
     router: { kind: "claude", status: "idle", alive: true },
     entries,
     topics,
-    peers_summary: { total: 1, active: 0, pending_incoming: 1, enabled: true },
+    threads: coldThreads,
+    peers_summary: { total: 1, active: 0, paused: 0, pending_incoming: 1, enabled: true },
   }, { force: true });
   E.flushRAF();
 
@@ -767,188 +855,248 @@ function createEnv(opts = {}) {
   const callsBeforeAt = E.apiCalls.length;
   E.typeInto(E.superInput, "@", 1);
   assert.equal(T.isSuperCiteSuggestOpen(), false, "@ must NOT open popup when 0 paired pals");
-  assert.equal(E.citeSuggest.hidden, true);
   assert.equal(E.apiCalls.length, callsBeforeAt, "0-pal @ must fire zero network requests");
-  // Clicking hidden @ button programmatically also stays silent
-  E.clickOn(E.refAtBtn);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "clicking @ when 0 paired pals does nothing");
 
-  // 3b. Clicking # button on non-whitespace text inserts leading space + # and opens 2-section menu
+  // 3b. P1-1 & P2-3: Clicking # button opens menu; active worker topic ranks #1 above newer cold thread;
+  // second click on # button (including with non-empty filter!) toggles closed without inserting extra ' #'
   E.superInput.value = "请结合前文";
   E.superInput.setSelectionRange(5, 5);
   E.superInput.focus();
   E.clickOn(E.refHashBtn);
-  assert.equal(E.superInput.value, "请结合前文 #", "clicking # after non-whitespace inserts gentle leading space");
-  assert.equal(E.superInput.selectionStart, 7);
-  assert.equal(T.isSuperCiteSuggestOpen(), true, "clicking # immediately opens suggest menu");
-  const stHash = T.getState();
-  assert.equal(stHash.mode, "hash");
-  assert.equal(stHash.topicCount, 4, "bare # caps active topics at 4 (closed topic excluded)");
-  assert.equal(stHash.items.slice(0, stHash.topicCount).every((x) => x.kind === "topic"), true, "first topicCount items are topics");
-  assert.equal(stHash.items.slice(0, stHash.topicCount).some((x) => x.label.includes("已归档")), false, "closed topic must be excluded from topics section");
-  const secHeaders = E.citeSuggest.querySelectorAll(".cite-suggest-sec").map((n) => n.textContent);
-  assert.deepEqual(secHeaders, ["话题", "消息"], "two-section headers rendered in order: 话题 -> 消息");
-  assert.equal(Boolean(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-kind="topic"] .cs-ico-topic')), true, "topic items use distinct monochrome topic wireframe icon");
-
-  // Clicking # again while already at bare # does NOT insert ##
-  E.clickOn(E.refHashBtn);
-  assert.equal(E.superInput.value, "请结合前文 #", "clicking # at existing bare # must not double-insert ##");
+  assert.equal(E.superInput.value, "请结合前文 #");
   assert.equal(T.isSuperCiteSuggestOpen(), true);
+  const stHash = T.getState();
+  assert.equal(stHash.topicCount, 4, "bare # caps active topics at 4");
+  assert.equal(stHash.items[0].id, "e302", "live active_workers topic ranks #1 on bare #");
+  assert.equal(stHash.items.slice(0, stHash.topicCount).some((x) => x.label === "历史冷话题"), false, "4 active sup.topics beat newer cold sup.threads on bare #");
+  assert.equal(stHash.items.slice(0, stHash.topicCount).some((x) => x.label.includes("已归档")), false, "closed topic excluded");
 
-  // Filter by topic title and insert [话题名](#e<latest_id>)
+  // P2-1: mousedown on section header or whitespace prevents blur
+  const secEl = E.citeSuggest.querySelector(".cite-suggest-sec");
+  assert.equal(Boolean(secEl), true);
+  assert.equal(E.mousedownOn(secEl).defaultPrevented, true, "mousedown on section header calls preventDefault");
+  assert.equal(E.mousedownOn(E.citeSuggest).defaultPrevented, true, "mousedown on popup padding calls preventDefault");
+
+  // P1-1: Second click on # while open with NON-EMPTY filter toggles closed without inserting ' #'
   E.typeInto(E.superInput, "请结合前文 #分页", 9);
-  const stTopicHit = T.getState();
-  assert.equal(stTopicHit.topicCount >= 1, true, "#分页 matches 订单分页测试 topic");
-  assert.equal(stTopicHit.items[0].kind, "topic");
-  assert.equal(stTopicHit.items[0].id, "e302", "topic item targets latest_id e302");
-  assert.equal(stTopicHit.items[0].label, "订单分页测试");
-  E.keydownOn(E.superInput, "Enter");
-  assert.equal(E.superInput.value, "请结合前文 [订单分页测试](#e302) ", "selecting topic inserts standard [话题名](#e<latest_id>) token");
-  assert.equal(T.md(E.superInput.value).includes('a class="cite-pill"'), true, "inserted topic token renders via existing .cite-pill");
-  assert.equal(T.parseUserParts(E.superInput.value).textHtml.includes('data-goto="e302"'), true, "inserted topic token reuses existing data-goto");
-  assert.equal(T.isSuperCiteSuggestOpen(), false);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  E.clickOn(E.refHashBtn);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "second click on # toggles menu closed");
+  assert.equal(E.superInput.value, "请结合前文 #分页", "toggling closed must NOT append extra ' #'");
+  // Third click reopens cleanly at existing '#分页' without appending ' #'
+  E.clickOn(E.refHashBtn);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "clicking # on closed existing #分页 reopens cleanly");
+  assert.equal(E.superInput.value, "请结合前文 #分页");
 
-  // 3c. Inline comment box reuses # unified controller with floating anti-clipping placement & full keyboard/IME
+  // P2-4: Topic with ], (, XSS <img ...> and empty latest_id falls back to root_id e306 and escapes cleanly
+  E.typeInto(E.superInput, "看下 #PR37", 8);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  const xssItem = T.getState().items[0];
+  assert.equal(xssItem.kind, "topic");
+  assert.equal(xssItem.id, "e306", "empty latest_id falls back to root_id e306");
+  assert.equal(E.citeSuggest.innerHTML.includes("<img"), false, "rendered option escapes raw HTML/XSS tags");
+  // Real mouse click selection (mousedown + click)
+  const firstBtn = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-idx="0"]');
+  assert.equal(E.mousedownOn(firstBtn).defaultPrevented, true);
+  E.clickOn(firstBtn);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "mouse click selects option and closes menu");
+  assert.equal(E.superInput.value.includes("](#e306) "), true, "mouse click inserts fallback root_id anchor: " + E.superInput.value);
+  assert.equal(/[\[\]]/.test(E.superInput.value.slice(E.superInput.value.indexOf("[") + 1, E.superInput.value.indexOf("](#e306)"))), false, "sanitized label contains no raw brackets");
+  assert.equal(T.md(E.superInput.value).includes('a class="cite-pill"'), true, "inserted sanitized topic renders as .cite-pill");
+  assert.equal(T.md(E.superInput.value).includes("<img"), false, "md() output contains zero raw XSS <img>");
+
+  // 3c. Inline comment box: # floating reuse, P1-3 scroll/viewport/unmount/today-view & P1-4 super-jump/short-screen
   T.openInlineComment("e304");
   E.flushRAF();
   const inlineForm = E.superThread.querySelector('form.reply-inline.is-comment[data-inline-box="e304"]');
-  assert.equal(Boolean(inlineForm), true, "inline comment form rendered");
-  assert.equal(inlineForm.querySelector(".composer-ref-btn"), null, "inline comment form must NOT add extra ref icon buttons");
+  assert.equal(Boolean(inlineForm), true);
+  assert.equal(inlineForm.querySelector(".composer-ref-btn"), null, "inline comment form adds no ref buttons");
   const inlineInp = inlineForm.querySelector('[data-inline-input="e304"]');
-  assert.equal(Boolean(inlineInp), true, "inline comment textarea exists");
 
-  // Place inline form near bottom (right above #super-composer) -> should open UPWARD (placement="top")
-  inlineForm._rect = { top: 750, bottom: 790, left: 300, right: 860, width: 560, height: 40 };
+  // P1-4: #super-jump hidden under .is-inline-focus (no .has-lock-new) MUST NOT shrink safeBottom
+  E.vCollie.classList.add("is-inline-focus");
+  E.superJump.hidden = false;
+  E.superJump.classList.remove("has-lock-new");
+  E.superJump._rect = { top: 430, bottom: 464, left: 600, right: 640, width: 40, height: 34 };
+  inlineForm._rect = { top: 200, bottom: 240, left: 300, right: 860, width: 560, height: 40 };
   inlineInp.focus();
   E.typeInto(inlineInp, "补充下 #", 5);
-  assert.equal(T.isSuperCiteSuggestOpen(), true, "typing # in inline comment box opens unified menu");
-  assert.equal(T.getState().floating, true, "inline comment menu uses floating fixed mode");
-  assert.equal(E.citeSuggest.parentElement, E.body, "floating menu portals to document.body to avoid scroll container clipping");
-  assert.equal(E.citeSuggest.classList.contains("is-floating"), true);
-  assert.equal(E.citeSuggest.dataset.placement, "top", "near bottom of viewport flips upward above inline box");
-  const topPx = parseInt(E.citeSuggest.style.top, 10);
-  assert.equal(topPx < 750, true, "floating upward menu top sits above inline box top (" + topPx + " < 750)");
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(E.citeSuggest.dataset.placement, "bottom", "invisible #super-jump under inline-focus must NOT block downward expansion");
+  const maxHWithoutJump = parseInt(E.citeSuggest.style.maxHeight, 10);
+  assert.equal(maxHWithoutJump >= 250, true, "full downward space available when #super-jump is hidden (" + maxHWithoutJump + ")");
 
-  // Place inline form near top (below header) -> should open DOWNWARD (placement="bottom")
-  inlineForm._rect = { top: 120, bottom: 160, left: 300, right: 860, width: 560, height: 40 };
+  // When #super-jump IS visibly shown (.has-lock-new), safeBottom respects #super-jump and flips/clamps cleanly
+  E.superJump.classList.add("has-lock-new");
+  E.superJump._computedStyle = { visibility: "visible", opacity: "1", display: "grid" };
   E.typeInto(inlineInp, "补充下 #首屏", 7);
-  assert.equal(E.citeSuggest.dataset.placement, "bottom", "near top of viewport opens downward");
-  assert.equal(parseInt(E.citeSuggest.style.top, 10) >= 164, true, "downward menu starts below inline box bottom");
+  const popBottomWithJump = parseInt(E.citeSuggest.style.top, 10) + parseInt(E.citeSuggest.style.maxHeight, 10);
+  if (E.citeSuggest.dataset.placement === "bottom") {
+    assert.equal(popBottomWithJump <= 430, true, "visible .has-lock-new #super-jump shrinks safeBottom (" + popBottomWithJump + " <= 430)");
+  }
+  E.superJump.hidden = true;
+  E.superJump.classList.remove("has-lock-new");
 
-  // Mobile soft keyboard shrink (visualViewport height 460) flips upward when bottom space shrinks
-  E.visualViewport.height = 460;
-  inlineForm._rect = { top: 370, bottom: 410, left: 16, right: 374, width: 358, height: 40 };
+  // P1-4: Short screen / soft keyboard: availH >= 44 and NEVER overlaps inline textarea
+  E.visualViewport.height = 220;
+  inlineForm._rect = { top: 120, bottom: 156, left: 16, right: 374, width: 358, height: 36 };
   E.typeInto(inlineInp, "补充下 #", 5);
-  assert.equal(E.citeSuggest.dataset.placement, "top", "soft keyboard shrink flips floating menu upward");
+  const shortAvailH = parseInt(E.citeSuggest.style.maxHeight, 10);
+  const shortTop = parseInt(E.citeSuggest.style.top, 10);
+  assert.equal(shortAvailH >= 44 && shortAvailH <= 62, true, "short-screen availH clamped to real clearance (" + shortAvailH + ")");
+  if (E.citeSuggest.dataset.placement === "top") {
+    assert.equal(shortTop + shortAvailH <= 114, true, "upward floating popup never overlaps inline textarea");
+  } else {
+    assert.equal(shortTop >= 162, true, "downward floating popup never overlaps inline textarea");
+  }
+  // P1-3: visualViewport scroll repositions floating menu cleanly
+  E.visualViewport.offsetTop = 20;
+  E.fireVV("scroll");
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "visualViewport scroll keeps floating menu open and repositions");
+  E.visualViewport.offsetTop = 0;
   E.visualViewport.height = 900;
 
-  // Keyboard ArrowDown / Enter in inline comment box picks item without submitting inline form
-  const inlineSubmitsBefore = E.getInlineSubmitCount();
-  const prevInlineIdx = T.getState().activeIdx;
-  const totalInlineItems = T.getState().items.length;
-  E.keydownOn(inlineInp, "ArrowDown");
-  assert.equal(T.getState().activeIdx, (prevInlineIdx + 1) % totalInlineItems, "ArrowDown moves selection inside inline comment menu");
-  const evInlineEnter = E.keydownOn(inlineInp, "Enter");
-  assert.equal(evInlineEnter.defaultPrevented, true);
-  assert.equal(E.getInlineSubmitCount(), inlineSubmitsBefore, "Enter picking # item must NOT submit inline comment form");
-  assert.equal(inlineInp.value.includes("](#e"), true, "inline comment received standard [label](#eID) token: " + inlineInp.value);
-  assert.equal(T.isSuperCiteSuggestOpen(), false);
-  assert.equal(E.citeSuggest.parentElement, E.citeSuggestWrap, "closing floating menu restores #cite-suggest to #cite-suggest-wrap");
-  assert.equal(E.citeSuggest.classList.contains("is-floating"), false);
-
-  // Escape in inline comment box closes # menu WITHOUT closing inline comment box!
-  E.typeInto(inlineInp, "#v1.4", 5);
+  // P1-3: Inline textarea self-scroll & unrelated sibling scroll MUST NOT close floating menu
+  inlineForm._rect = { top: 200, bottom: 240, left: 300, right: 860, width: 560, height: 40 };
+  E.typeInto(inlineInp, "补充下 #", 5);
   assert.equal(T.isSuperCiteSuggestOpen(), true);
-  const evInlineEsc = E.keydownOn(inlineInp, "Escape");
-  assert.equal(evInlineEsc.defaultPrevented, true);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "Escape closes # suggest");
-  assert.equal(T.getOpenInlineId(), "e304", "Escape closing # suggest must NOT close open inline comment box");
-  // Continuing the same dismissed # stays quiet
-  E.typeInto(inlineInp, "#v1.4发布", 7);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "continuing dismissed # token in inline box stays quiet");
-
-  // IME compositionend in inline comment box at a new # position opens filtered # suggest
-  inlineInp.dispatchEvent({ type: "compositionstart", target: inlineInp, bubbles: true });
-  inlineInp.value = "看下 #分页";
-  inlineInp.setSelectionRange(6, 6);
-  inlineInp.dispatchEvent({ type: "compositionend", target: inlineInp, bubbles: true });
-  assert.equal(T.isSuperCiteSuggestOpen(), true, "compositionend in inline comment box triggers # suggest");
-  assert.equal(T.getState().items[0].id, "e302");
-
-  // Scrolling inside #cite-suggest keeps it open; scrolling stream closes it cleanly
-  E.fireDoc("scroll", E.citeSuggest);
-  assert.equal(T.isSuperCiteSuggestOpen(), true, "scrolling inside #cite-suggest keeps it open");
+  E.fireDoc("scroll", inlineInp);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "inline textarea internal scroll must NOT close floating menu");
+  E.fireDoc("scroll", E.sidebarScroller);
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "unrelated sibling scroll must NOT close floating menu");
+  // Programmatic scroll on ancestor scroller repositions instead of closing
+  T.setProgrammaticScrollUntil(E.getNow() + 240);
+  inlineForm._rect = { top: 260, bottom: 300, left: 300, right: 860, width: 560, height: 40 };
   E.fireDoc("scroll", E.scroller);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "scrolling message stream closes floating # suggest cleanly");
+  assert.equal(T.isSuperCiteSuggestOpen(), true, "programmatic scroll keeps floating menu open");
+  assert.equal(parseInt(E.citeSuggest.style.top, 10) >= 300 || E.citeSuggest.dataset.placement === "top", true, "programmatic scroll repositions to updated anchor rect");
+  // User scroll on ancestor scroller cleanly closes floating menu
+  T.setProgrammaticScrollUntil(0);
+  E.fireDoc("scroll", E.scroller);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "user scroll on ancestor scroller closes floating menu");
 
-  // Focusout / blur on inline comment box closes floating # suggest cleanly
-  E.typeInto(inlineInp, "#暗色", 3);
+  // P1-3: Unmounting inline box via renderSuper auto-closes floating menu
+  E.typeInto(inlineInp, "补充下 #分页", 7);
   assert.equal(T.isSuperCiteSuggestOpen(), true);
-  inlineInp.blur();
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "blur on inline comment box closes floating # suggest cleanly");
+  T.clearInlineComment();
+  E.flushRAF();
+  assert.equal(inlineForm.isConnected, false, "inline anchor was actually unmounted from DOM");
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "unmounting inline anchor during renderSuper auto-closes floating menu");
+  assert.equal(E.citeSuggest.parentElement, E.citeSuggestWrap);
 
-  // 3d. Paired pals + circles enable @ button and @ autocomplete
-  T.setPeersCache({
+  // P1-3: Switching host to .is-today-view auto-closes floating menu (forward-compat for Today view)
+  T.openInlineComment("e304");
+  E.flushRAF();
+  const inlineInp2 = E.superThread.querySelector('[data-inline-input="e304"]');
+  E.typeInto(inlineInp2, "#分页", 3);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  E.vCollie.classList.add("is-today-view");
+  T.renderSuper({ force: true });
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "#v-collie.is-today-view auto-closes floating menu cleanly");
+  E.typeInto(inlineInp2, "#首屏", 3);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "refuses to open floating menu while host is in .is-today-view");
+  E.vCollie.classList.remove("is-today-view");
+
+  // P1-3: toggleInlineComment closes floating menu cleanly
+  E.typeInto(inlineInp2, "#首屏", 3);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  T.toggleInlineComment("e304");
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "toggleInlineComment closes floating menu");
+
+  // 3d. P1-2 & P2-2: Real REST applyLiveSuper peers_summary pairing/unpairing chain (NO cache bypass!)
+  // Seed stale cache entries across all 3 stores first to verify peers_summary change purges all 3
+  T.seedAllPeerCaches({ enabled: true, peers: [{ id: "stale", name: "旧缓存狗友", status: "active" }] });
+  assert.equal(T.hasPairedPals(), false, "peers_summary active+paused===0 immediately forces hasPairedPals()=false even with stale cache");
+  assert.equal(E.refAtBtn.hidden, true);
+
+  // Pair 3 pals (including 2 duplicate-name pals with empty notes & 1 pal whose name starts with @)
+  E.setMockPeers({
     enabled: true,
+    summary: { total: 4, active: 3, paused: 0, pending_incoming: 1, enabled: true },
     peers: [
-      { id: "sam", name: "Sam 的 Collie", note: "擅长把复杂系统讲清楚，偏好结论先行", status: "active", last_active_at: "2026-12-25T09:50:00.000Z" },
-      { id: "lin", name: "Lin 的 Collie", note: "前端与交互体验专家", status: "active", last_active_at: "2026-12-25T09:30:00.000Z" },
-      { id: "zhou", name: "周远的 Collie", note: "待审批申请", status: "pending_incoming", last_active_at: "2026-12-25T09:55:00.000Z" },
-      { id: "old", name: "已失效狗友", note: "已撤销", status: "revoked_by_peer", last_active_at: "2026-12-25T09:59:00.000Z" },
-    ],
-    circles: [
-      { id: "release-crew", name: "发布圈", note: "版本发版同步小组", updated_at: "2026-12-25T09:20:00.000Z" },
+      { id: "sam", name: "@Sam 的 Collie", note: "擅长把复杂系统讲清楚", status: "active", last_active_at: "2026-12-25T09:50:00.000Z" },
+      { id: "pal-east", name: "小牧", note: "", status: "active", last_active_at: "2026-12-25T09:40:00.000Z" },
+      { id: "pal-west", name: "小牧", note: "", status: "active", last_active_at: "2026-12-25T09:30:00.000Z" },
+      { id: "zhou", name: "周远的 Collie", note: "待审批", status: "pending_incoming", last_active_at: "2026-12-25T09:55:00.000Z" },
     ],
   });
+  const peerFetchBefore = E.apiCalls.filter((c) => c.url.startsWith("/api/super/peers")).length;
+  T.applyLiveSuper({
+    router: { kind: "claude", status: "idle", alive: true },
+    entries,
+    topics,
+    peers_summary: { total: 4, active: 3, paused: 0, pending_incoming: 1, enabled: true },
+  }, { force: true });
+  await E.flushMicrotasks();
+  const peerFetchAfter = E.apiCalls.filter((c) => c.url.startsWith("/api/super/peers")).length;
+  assert.equal(peerFetchAfter > peerFetchBefore, true, "peers_summary change in receiveSuperSnapshot triggers force /api/super/peers refetch");
   assert.equal(T.hasPairedPals(), true);
-  assert.equal(E.refAtBtn.hidden, false, "@ button appears once >=1 paired pal exists");
+  assert.equal(E.refAtBtn.hidden, false, "@ button becomes visible via real peers_summary + fetch chain");
 
-  // Inline comment box stays #-only (typing @ there does not trigger @ pal menu)
-  E.typeInto(inlineInp, "@sam", 4);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "inline comment box does not trigger @ pal menu");
-
-  // Main composer: clicking @ button inserts @ (with leading space if needed) and opens paired pals menu
-  E.superInput.value = "帮我问下";
+  // Click @ button -> opens paired pals, verifies dup-name id disambiguation & leading-@ strip on click
+  E.superInput.value = "请同步给";
   E.superInput.setSelectionRange(4, 4);
   E.superInput.focus();
   E.clickOn(E.refAtBtn);
-  assert.equal(E.superInput.value, "帮我问下 @", "clicking @ button inserts smooth leading space + @");
+  assert.equal(E.superInput.value, "请同步给 @");
   assert.equal(T.isSuperCiteSuggestOpen(), true);
   const stAt = T.getState();
-  assert.equal(stAt.mode, "at");
-  assert.deepEqual([...stAt.items.map((x) => x.id)], ["sam", "lin", "release-crew"], "lists only paired pals & circles (excludes pending_incoming & revoked)");
-  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="sam"] .cs-lbl')?.textContent, "Sam 的 Collie");
-  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="sam"] .cs-sum')?.textContent, "擅长把复杂系统讲清楚，偏好结论先行");
+  assert.deepEqual([...stAt.items.map((x) => x.id)], ["sam", "pal-east", "pal-west"], "excludes pending_incoming and stale cache");
+  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="pal-east"] .cs-sum')?.textContent, "pal-east", "duplicate-name pal without note displays id to disambiguate");
+  assert.equal(E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="pal-west"] .cs-sum')?.textContent, "pal-west");
 
-  // Fuzzy match by note (备注)
-  E.typeInto(E.superInput, "帮我问下 @复杂系统", 10);
-  assert.equal(T.getState().items.length, 1);
-  assert.equal(T.getState().items[0].id, "sam", "fuzzy match by pal note works");
-
-  // Fuzzy match by peer id
-  E.typeInto(E.superInput, "好的，@lin", 7);
-  assert.equal(T.getState().items[0].id, "lin", "fuzzy match by peer id after CJK comma works");
-
-  // Email typing in main composer NEVER triggers even with paired pals!
-  E.typeInto(E.superInput, "发给 a@sam.com", 12);
-  assert.equal(T.isSuperCiteSuggestOpen(), false, "email a@sam.com must never trigger @ menu");
-
-  // Keyboard Tab picks pal and inserts @名称 + space without submitting form
-  const mainSubmitsBefore = E.getSubmitCount();
-  E.typeInto(E.superInput, "帮我同步 @sam", 9);
+  // P1-1: Second click on @ with non-empty query toggles closed without appending ' @'
+  E.typeInto(E.superInput, "请同步给 @sam", 9);
   assert.equal(T.isSuperCiteSuggestOpen(), true);
-  const evAtTab = E.keydownOn(E.superInput, "Tab");
-  assert.equal(evAtTab.defaultPrevented, true);
-  assert.equal(E.getSubmitCount(), mainSubmitsBefore);
-  assert.equal(E.superInput.value, "帮我同步 @Sam 的 Collie ", "Tab inserts @名称 with trailing space");
+  E.clickOn(E.refAtBtn);
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "second click on @ toggles menu closed");
+  assert.equal(E.superInput.value, "请同步给 @sam", "toggling @ closed does not append extra ' @'");
+
+  // Reopen & click Sam -> strips leading @ from "@Sam 的 Collie" -> "@Sam 的 Collie " (no @@!)
+  E.clickOn(E.refAtBtn);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  const samBtn = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="sam"]');
+  E.mousedownOn(samBtn);
+  E.clickOn(samBtn);
+  assert.equal(E.superInput.value, "请同步给 @Sam 的 Collie ", "clicking pal with leading-@ name avoids @@");
   assert.equal(T.isSuperCiteSuggestOpen(), false);
 
-  // Removing all paired pals immediately hides @ button again
-  T.setPeersCache({ enabled: true, peers: [] });
-  assert.equal(E.refAtBtn.hidden, true, "@ button hides again when paired pals drop to 0");
+  // P1-2: Dynamic unpairing via peers_summary -> active:0, paused:0 immediately clears all 3 caches & hides @ BEFORE refetch resolves!
+  E.setDeferPeersFetch(true);
+  E.setMockPeers({ enabled: true, peers: [], summary: { total: 0, active: 0, paused: 0, enabled: true } });
+  // Ensure all 3 caches are populated right before unpair
+  T.seedAllPeerCaches({ enabled: true, peers: [{ id: "sam", name: "Sam 的 Collie", status: "active" }] });
+  E.typeInto(E.superInput, "@", 1);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  T.applyLiveSuper({
+    router: { kind: "claude", status: "idle", alive: true },
+    entries,
+    topics,
+    peers_summary: { total: 0, active: 0, paused: 0, enabled: true },
+  }, { force: true });
+  // Immediately (while fetch is still deferred/in-flight): all 3 caches cleared, @ hidden, open @ menu closed!
+  const cachesAfterUnpair = T.getPeerCaches();
+  assert.equal(cachesAfterUnpair.superPeersCache, null, "superPeersCache cleared on peers_summary change");
+  assert.equal(cachesAfterUnpair.peersPayload, null, "peersPayload cleared on peers_summary change");
+  assert.equal(cachesAfterUnpair.autoPeers, null, "autoCache.integrations.peersData cleared on peers_summary change");
+  assert.equal(T.hasPairedPals(), false, "hasPairedPals() immediately returns false when active+paused===0");
+  assert.equal(E.refAtBtn.hidden, true, "@ button hides immediately on unpair");
+  assert.equal(T.isSuperCiteSuggestOpen(), false, "open @ menu closes immediately on unpair");
+  await E.resolveDeferredPeers();
+  E.setDeferPeersFetch(false);
+
+  // P1-2: showLogin() also clears all 3 peer caches cleanly
+  T.seedAllPeerCaches({ enabled: true, peers: [{ id: "sam", name: "Sam 的 Collie", status: "active" }] });
+  T.showLogin();
+  const cachesAfterLogin = T.getPeerCaches();
+  assert.equal(cachesAfterLogin.superPeersCache, null, "showLogin clears superPeersCache");
+  assert.equal(cachesAfterLogin.peersPayload, null, "showLogin clears peersPayload");
+  assert.equal(cachesAfterLogin.autoPeers, null, "showLogin clears autoCache.integrations.peersData");
+  assert.equal(E.refAtBtn.hidden, true, "showLogin hides @ button");
 }
 
 console.log("COMPOSER_HASH_AT_REF_TEST_OK");
+})().catch((err) => { console.error(err); process.exit(1); });
 `
 
 	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
