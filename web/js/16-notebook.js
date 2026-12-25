@@ -1060,6 +1060,11 @@
     col?.classList?.remove?.("is-notes-closing");
     for (const el of [notesPane, notesScrim]) { if (el) { el.classList?.remove?.("is-drag-dismissing"); clearSheetDismissMotion(el); } }
   }
+  function isTodaySuppressingNotebook(opts = null) {
+    return !!(opts?.suppressForToday
+      || (typeof todayViewActive !== "undefined" && todayViewActive)
+      || (typeof pendingOpenToday !== "undefined" && pendingOpenToday));
+  }
   function syncNotebookVisibility(opts = {}) {
     const col = $("#v-collie");
     if (!col || !notesPane) return;
@@ -1083,7 +1088,7 @@
     const wasHidden = notesPane.classList.contains("is-hidden"), hadNotes = col.classList.contains("has-notes");
     const wasNotesLeft = col.classList.contains("notes-left");
     let wantOpen = false, keepSlot = false;
-    const suppressedByToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const suppressedByToday = isTodaySuppressingNotebook(opts);
     if (view === "collie" && !blockedByDrawer && !suppressedByToday) {
       if (wideNotes) {
         sidePaneOverlay = "";
@@ -1486,7 +1491,7 @@
     fn(ret);
   }
   notesBtn?.addEventListener("click", () => {
-    if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
+    if (view !== "collie" || isTodaySuppressingNotebook()) return;
     clearDrawerReturnStack({ syncHistory: true });
     if (notesOpen) {
       if (isWideNotesViewport()) persistSidePanePref("none");
@@ -1661,13 +1666,13 @@
     }
   }
   _onSideExpandCloseNotebook = (opts = {}) => {
-    if (view !== "collie" || !isWideNotesViewport() || !isAnyRightDrawerOpen()) return;
+    if (view !== "collie" || !isWideNotesViewport() || !isAnyRightDrawerOpen() || isTodaySuppressingNotebook()) return;
     syncNotebookVisibility({ immediate: !!opts.immediate, fromSidebar: true, sideExitDx: opts.exitDx, skipScrollAnchor: !!opts.skipScrollAnchor });
   };
-  _canRecallLeftNotes = () => sidePanePref !== "none";
+  _canRecallLeftNotes = () => sidePanePref !== "none" && !isTodaySuppressingNotebook();
   _onSideCollapseRecallNotebook = (opts = {}) => {
     if (view !== "collie" || !isWideNotesViewport() || !isAnyRightDrawerOpen()) return false;
-    if (sidePanePref === "none") return false;
+    if (sidePanePref === "none" || isTodaySuppressingNotebook()) return false;
     setDrawerLeftSlot("notes");
     syncNotebookVisibility({ immediate: !!opts.immediate, fromSidebar: true, fromSideCollapseRecall: !opts.immediate, skipScrollAnchor: !!opts.skipScrollAnchor });
     return true;

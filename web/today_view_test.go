@@ -442,6 +442,7 @@ const pad2 = (n) => String(n).padStart(2, "0");
 const nowD = new Date();
 const fmtYMD = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
 const todayStr = fmtYMD(nowD);
+const tomorrowStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() + 1));
 const ydayStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 1));
 const prev2Str = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 2));
 
@@ -457,8 +458,30 @@ const todayPayload = {
   ],
   remaining_timers: [
     { id: "tm2", time: "18:00", next_run: nowD.toISOString(), title: "Cut v0.5.1 release candidate", spec: "at 18:00", topic: "Release Audit", root_id: "e20" },
+    { id: "tm3", time: "18:30", next_run: nowD.toISOString(), title: "Check smoke suite", spec: "in 30m", topic: "Query Planner", root_id: "e10" },
   ],
-  stats: { recent_count: 1, done_count: 1, artifact_count: 1, remaining_timer_count: 1, open_pending_count: 0, active_worker_count: 0, wrapped_up: true },
+  stats: { recent_count: 1, done_count: 1, artifact_count: 1, remaining_timer_count: 2, open_pending_count: 0, active_worker_count: 0, wrapped_up: true },
+};
+const tzAheadTodayPayload = {
+  date: tomorrowStr,
+  is_today: true,
+  prev_date: todayStr,
+  recent: [
+    { topic: "Server Tomorrow", title: "Server Tomorrow", root_id: "etz1", latest_id: "etz1", latest_at: nowD.toISOString(), time: "01:15", summary: "Server crossed midnight ahead of browser.", status: "active" },
+  ],
+  done: [],
+  remaining_timers: [],
+  stats: { recent_count: 1, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
+};
+const tzAheadYdayPayload = {
+  date: todayStr,
+  is_today: false,
+  prev_date: ydayStr,
+  next_date: tomorrowStr,
+  recent: [],
+  done: [],
+  remaining_timers: [],
+  stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
 };
 const busyDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 4));
 const busyPayload = {
@@ -496,6 +519,7 @@ const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.ge
 const apiCalls = [];
 let copiedText = "";
 let failNextTodayDate = "";
+let serverTzAheadMode = false;
 const lsMap = new Map();
 const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
 const sandbox = {
@@ -534,9 +558,14 @@ const sandbox = {
       if (failNextTodayDate && u.includes("date=" + failNextTodayDate)) {
         return { ok: false, status: 500, headers: { get: () => "application/json" }, text: async () => '{"error":"boom"}', json: async () => ({ error: "boom" }) };
       }
-      const data = u.includes("date=" + ydayStr)
-        ? ydayPayload
-        : (u.includes("date=" + busyDateStr) ? busyPayload : todayPayload);
+      let data;
+      if (serverTzAheadMode) {
+        data = u.includes("date=" + todayStr) ? tzAheadYdayPayload : tzAheadTodayPayload;
+      } else {
+        data = u.includes("date=" + ydayStr)
+          ? ydayPayload
+          : (u.includes("date=" + busyDateStr) ? busyPayload : todayPayload);
+      }
       return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
     }
     if (u.startsWith("/api/super/topics/view")) {
@@ -564,11 +593,34 @@ const hookSrc = [
   "    ];",
   "    syncTopicStageUI();",
   "  },",
-  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true), notesOpen, sidePanePref }),",
+  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true), notesOpen, sidePanePref, drawerLeftSlot, serverTodayYMD: _todayServerTodayYMD }),",
   "  setNotesPref(pref) {",
   "    persistSidePanePref(pref);",
   "    syncNotebookVisibility({ immediate: true });",
   "  },",
+  "  resetForBootSim() {",
+  "    view = undefined;",
+  "    todayViewActive = false;",
+  "    todayViewDate = '';",
+  "    pendingOpenToday = null;",
+  "    notebookData = null;",
+  "    notebookFetching = false;",
+  "    collieBgHydrated = false;",
+  "    _todayCache.clear();",
+  "    _todayServerTodayYMD = '';",
+  "    _todayData = null;",
+  "    notesOpen = false;",
+  "    $('#notes-pane').className = 'notepane is-hidden';",
+  "    $('#v-collie').classList.remove('has-notes', 'is-today-view');",
+  "  },",
+  "  clearTodayCache() {",
+  "    _todayCache.clear();",
+  "    _todayServerTodayYMD = '';",
+  "    _todayData = null;",
+  "  },",
+  "  setDrawerSlot(slot) { setDrawerLeftSlot(slot); },",
+  "  canRecallLeftNotes: () => (typeof _canRecallLeftNotes === 'function' ? _canRecallLeftNotes() : null),",
+  "  recallLeftNotes: () => (typeof _onSideCollapseRecallNotebook === 'function' ? _onSideCollapseRecallNotebook({ immediate: true }) : null),",
   "  syncNotebookVisibility,",
   "  setGates: (onb, preAuth) => {",
   "    const inp = $('#super-input');",
@@ -645,7 +697,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecTimers.hidden, false);
   assert.equal(tdCntRecent.textContent, "01");
   assert.equal(tdCntDone.textContent, "01");
-  assert.equal(tdCntTimers.textContent, "01");
+  assert.equal(tdCntTimers.textContent, "02");
   assert.ok(tdEyebrow.textContent.includes("年") && tdEyebrow.textContent.includes("周"), "masthead eyebrow displays year-month and weekday");
   assert.ok(tdDateSub.innerHTML.includes("已落袋 <strong>1</strong> 项成果"), "masthead subtitle emphasizes real section counts");
   assert.equal(tdNavSep.hidden, true, "single-button nav on today hides separator");
@@ -658,6 +710,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.ok(tdListDone.innerHTML.includes("td-done-card") && tdListDone.innerHTML.includes("td-card-check"), "done item renders 2-col editorial card with emerald check");
   assert.ok(tdListDone.innerHTML.includes("td-art-dot is-ok") && tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done card renders ext-coded artifact chip");
   assert.ok(tdListTimers.innerHTML.includes("td-sched-bar") && tdListTimers.innerHTML.includes("单次"), "remaining timer renders ochre bar and cadence label");
+  assert.equal((tdListTimers.innerHTML.match(/单次/g) || []).length, 2, "both 'at 18:00' and 'in 30m' timers must be labeled as single-shot (单次), not routine (P2-4)");
+  assert.ok(!tdListTimers.innerHTML.includes("例行"), "in 30m timer must not be mislabeled as routine (例行)");
   assert.equal(tdMoreRecent.hidden, true, "single item must hide expand toggle");
   assert.equal(tdMoreDone.hidden, true, "single item must hide expand toggle");
   assert.equal(tdMoreTimers.hidden, true, "single item must hide expand toggle");
@@ -890,6 +944,105 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().notesOpen, false, "user-closed Notebook must stay closed after leaving Today");
   assert.equal(notesPaneEl.classList.contains("is-hidden"), true);
   assert.equal(openNotesBtnEl.hidden, false);
+
+  // 13. P1-2: Cross-timezone server ahead of browser across midnight (server today = tomorrowStr, browser local = todayStr)
+  // Clicking ‹ 昨天 must NOT loop back to server today or contaminate server yesterday's cache.
+  T.clearTodayCache();
+  serverTzAheadMode = true;
+  apiCalls.length = 0;
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayData?.date, tomorrowStr, "server today date (UTC+8 ahead) must render verbatim");
+  assert.equal(T.getState().serverTodayYMD, tomorrowStr, "server anchor date must record server today, not browser local date");
+  assert.equal(tdPrevBtn.dataset.tdDate, todayStr, "yesterday button points to server prev_date (which equals browser local today)");
+
+  apiCalls.length = 0;
+  tdPrevBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewDate, todayStr, "clicking yesterday when server is ahead must preserve server yesterday date instead of resetting to empty");
+  assert.ok(apiCalls.some((u) => u === "/api/super/today?date=" + todayStr), "must request explicit ?date=<server-yesterday> without looping back to bare /api/super/today");
+  assert.equal(T.getState().todayData?.date, todayStr, "must render server yesterday payload without cache contamination from server today");
+  assert.equal(T.getState().todayData?.is_today, false);
+  assert.equal(tdEmpty.hidden, false, "empty server yesterday renders empty state (not contaminated server today items)");
+  assert.equal(tdNextBtn.hidden, false, "server yesterday displays next button back to server today");
+  assert.ok(tdNextBtn.textContent.includes("今天"), "next button matching server today is labeled 今天");
+  assert.ok(tdEmpty.innerHTML.includes('data-td-go-date="' + tomorrowStr + '"'), "empty state back-to-today CTA targets server today date");
+
+  // Clicking 今天 › returns to server live today (todayViewDate === "")
+  apiCalls.length = 0;
+  tdNextBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewDate, "", "navigating to server today normalizes todayViewDate to empty");
+  assert.ok(apiCalls.some((u) => u === "/api/super/today"), "returning to server today fetches bare /api/super/today");
+  assert.equal(T.getState().todayData?.date, tomorrowStr);
+  serverTzAheadMode = false;
+  T.clearTodayCache();
+
+  // 14. P2-4b: Opening right file drawer in Today view + collapsing sidebar must NOT recall phantom left-docked Notebook or pollute drawerLeftSlot
+  T.setNotesPref("threads");
+  T.setDrawerSlot("sidebar");
+  appEl.classList.add("has-file", "has-drawer");
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(T.canRecallLeftNotes(), false, "_canRecallLeftNotes must be false while Today view is active");
+  assert.equal(T.recallLeftNotes(), false, "_onSideCollapseRecallNotebook must no-op while Today view is active");
+  assert.equal(T.getState().drawerLeftSlot, "sidebar", "sidebar collapse in Today view must NOT mutate drawerLeftSlot to notes");
+  assert.equal(T.getState().notesOpen, false, "Notebook must remain hidden after sidebar collapse in Today view");
+  T.exitTodayView({ immediate: true });
+  assert.equal(T.canRecallLeftNotes(), true, "_canRecallLeftNotes resumes true after leaving Today view");
+  appEl.classList.remove("has-file", "has-drawer");
+
+  // 15. P1-3: Boot/refresh on #/collie?view=today (both cachePreAuth snapCache AND cold boot) must NEVER flash Notebook or fire redundant /api/super/notebook
+  let notebookFlashCount = 0;
+  const origRemove = notesPaneEl.classList.remove;
+  const origToggle = notesPaneEl.classList.toggle;
+  notesPaneEl.classList.remove = (...cs) => {
+    if (cs.includes("is-hidden")) notebookFlashCount++;
+    return origRemove(...cs);
+  };
+  notesPaneEl.classList.toggle = (c, f) => {
+    if (c === "is-hidden" && f === false) notebookFlashCount++;
+    return origToggle(c, f);
+  };
+
+  // 15a. snapCache pre-auth boot on #/collie?view=today
+  T.setNotesPref("threads");
+  T.resetForBootSim();
+  notebookFlashCount = 0;
+  apiCalls.length = 0;
+  T.setGates(false, true);
+  loc.hash = "#/collie?view=today";
+  T.route();
+  assert.equal(notebookFlashCount, 0, "snapCache pre-auth route() to #/collie?view=today must NEVER flash #notes-pane visible");
+  assert.equal(vCollie.classList.contains("has-notes"), false, "snapCache pre-auth route() must NEVER add .has-notes shift");
+  assert.equal(openNotesBtnEl.hidden, true, "snapCache pre-auth route() must hide #open-notes-btn from frame 0");
+  assert.ok(T.getState().pendingOpenToday, "snapCache pre-auth route() queues pendingOpenToday");
+  assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 0, "snapCache pre-auth boot must NOT fetch /api/super/notebook");
+
+  // 15b. Cold non-cached boot on #/collie?view=today -> zero flash, zero /api/super/notebook fetch until leaving Today
+  T.resetForBootSim();
+  notebookFlashCount = 0;
+  apiCalls.length = 0;
+  T.setGates(false, false);
+  loc.hash = "#/collie?view=today";
+  T.route();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true, "cold boot on #/collie?view=today enters Today view directly");
+  assert.equal(notebookFlashCount, 0, "cold boot to #/collie?view=today must NEVER flash #notes-pane visible");
+  assert.equal(vCollie.classList.contains("has-notes"), false);
+  assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 0, "cold boot to #/collie?view=today must NOT fire redundant /api/super/notebook");
+
+  // Leaving Today to Main restores Notebook AND hydrates /api/super/notebook seamlessly
+  tcMainBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().notesOpen, true, "leaving direct-boot Today view restores user Notebook");
+  assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 1, "leaving direct-boot Today view hydrates /api/super/notebook once");
+
+  notesPaneEl.classList.remove = origRemove;
+  notesPaneEl.classList.toggle = origToggle;
 })().catch((err) => {
   console.error(err);
   process.exit(1);

@@ -2359,7 +2359,10 @@
     }
     if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
-      if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
+      if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined" && pendingOpenToday) {
+        pendingOpenToday = null;
+        syncNotebookVisibility({ immediate: true });
+      }
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
         autoTab = autoHashTab;
@@ -2388,6 +2391,7 @@
       } else if (next === "collie" && collieHashToday && typeof enterTodayView === "function") {
         if (cachePreAuth) {
           pendingOpenToday = { date: collieHashDate };
+          syncNotebookVisibility({ immediate: true, suppressForToday: true });
         } else {
           pendingOpenToday = null;
           enterTodayView(collieHashDate, { skipHash: true });
@@ -2479,10 +2483,17 @@
     ensureDockedSidebarInteractive();
     const colEl = $("#v-collie");
     const wasCollieParked = !!colEl?.classList?.contains("is-parked");
+    const willOpenToday = next === "collie" && (
+      !!collieHashToday
+      || (!cachePreAuth && typeof pendingOpenToday !== "undefined" && !!pendingOpenToday)
+    );
     // Sync notebook state before showing #v-collie to avoid layout flash.
     if (next === "collie") {
-      if (typeof armNotebookColdLoad === "function") armNotebookColdLoad();
-      syncNotebookVisibility({ immediate: true });
+      if (collieHashToday && cachePreAuth && typeof pendingOpenToday !== "undefined") {
+        pendingOpenToday = { date: collieHashDate };
+      }
+      if (!willOpenToday && typeof armNotebookColdLoad === "function") armNotebookColdLoad();
+      syncNotebookVisibility({ immediate: true, suppressForToday: willOpenToday });
     }
     setCollieParked(next !== "collie");
     if (typeof messageActions !== "undefined") messageActions.syncView();
@@ -2562,12 +2573,14 @@
             collieBgRAF = 0;
             if (view !== "collie" || cachePreAuth) return;
             renderTarget(true);
-            loadNotebook(false);
+            if (!(typeof todayViewActive !== "undefined" && todayViewActive) && !(typeof pendingOpenToday !== "undefined" && pendingOpenToday)) {
+              loadNotebook(false);
+            }
           });
         } else {
           collieBgHydrated = true;
           renderTarget(true);
-          loadNotebook(false);
+          if (!willOpenToday) loadNotebook(false);
         }
       }
       if (wantWorker) {

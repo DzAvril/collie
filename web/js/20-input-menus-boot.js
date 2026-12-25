@@ -3901,13 +3901,13 @@
       if (view === "collie") {
         collieBgHydrated = true;
         renderTarget(true);
-        loadNotebook(false);
         if (typeof pendingOpenToday !== "undefined" && pendingOpenToday && typeof enterTodayView === "function") {
           const wantToday = pendingOpenToday;
           pendingOpenToday = null;
           enterTodayView(wantToday.date || "", { skipHash: true, immediate: true });
-        } else if (typeof syncTopicStageUI === "function") {
-          syncTopicStageUI();
+        } else {
+          loadNotebook(false);
+          if (typeof syncTopicStageUI === "function") syncTopicStageUI();
         }
       } else if (view) {
         view = undefined;

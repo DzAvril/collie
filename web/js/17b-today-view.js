@@ -2,6 +2,8 @@
   var todayViewActive = false;
   var todayViewDate = "";
   var pendingOpenToday = null;
+  var TODAY_LIVE_KEY = "__today__";
+  var _todayServerTodayYMD = "";
   var _todayData = null;
   var _todayCache = new Map();
   var _todayReqSeq = 0;
@@ -65,6 +67,15 @@
     const m = String(d.getMonth() + 1).padStart(2, "0");
     const day = String(d.getDate()).padStart(2, "0");
     return `${y}-${m}-${day}`;
+  }
+
+  function isServerTodayYMD(d) {
+    const s = String(d || "").trim();
+    return !s || s === TODAY_LIVE_KEY || (!!_todayServerTodayYMD && s === _todayServerTodayYMD);
+  }
+
+  function todayDisplayAnchorYMD() {
+    return _todayServerTodayYMD || todayLocalYMD();
   }
 
   function parseYMDLocal(ymd) {
@@ -239,7 +250,7 @@
   function formatTimerCadence(spec) {
     const s = String(spec || "").trim();
     if (!s) return "";
-    if (/^at\b/i.test(s) || /^\d{4}-\d{2}-\d{2}/.test(s)) return tx("today.cadenceOnce");
+    if (/^(?:at|in)\b/i.test(s) || /^\d{4}-\d{2}-\d{2}/.test(s)) return tx("today.cadenceOnce");
     return tx("today.cadenceRepeat");
   }
 
@@ -399,12 +410,15 @@
     const hide = topbarGated || todayViewActive || !!activeThreadRoot;
     todayMobBarEl.hidden = hide;
     if (hide) return;
-    const cachedToday = todayPayload || _todayCache.get(todayLocalYMD()) || (_todayData?.is_today ? _todayData : null);
+    const cachedToday = todayPayload
+      || _todayCache.get(TODAY_LIVE_KEY)
+      || (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null)
+      || (_todayData?.is_today ? _todayData : null);
     let doneN = cachedToday?.stats?.done_count || 0;
     let recentN = cachedToday?.stats?.recent_count || 0;
     let timerN = cachedToday?.stats?.remaining_timer_count || 0;
     if (!cachedToday && Array.isArray(sup?.topics)) {
-      const todayKey = todayLocalYMD();
+      const todayKey = todayDisplayAnchorYMD();
       for (const tp of sup.topics) {
         if (!tp?.latest_at) continue;
         const dt = new Date(tp.latest_at);
@@ -421,7 +435,7 @@
   }
 
   function syncTodayHeaderNav(dateStr, isToday, prevDate, nextDate) {
-    const todayYMD = todayLocalYMD();
+    const todayYMD = todayDisplayAnchorYMD();
     const { eyebrow, main } = splitTodayDateParts(dateStr);
     if (todayEyebrowEl) todayEyebrowEl.textContent = eyebrow;
     if (todayDateTitleEl) todayDateTitleEl.textContent = main;
@@ -453,8 +467,7 @@
   function scheduleTodayBoundaryRefresh(data = null) {
     clearTodayBoundaryTimer();
     if (!todayViewActive || view !== "collie" || cachePreAuth) return;
-    const todayYMD = todayLocalYMD();
-    const isLiveToday = !todayViewDate || todayViewDate === todayYMD || !!data?.is_today;
+    const isLiveToday = isServerTodayYMD(todayViewDate) || !!data?.is_today;
     if (!isLiveToday) return;
     const now = new Date();
     const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2, 0);
@@ -470,8 +483,7 @@
     _todayBoundaryTimer = setTimeout(() => {
       _todayBoundaryTimer = 0;
       if (!todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
-      const curToday = todayLocalYMD();
-      if (todayViewDate && todayViewDate === curToday) todayViewDate = "";
+      if (isServerTodayYMD(todayViewDate)) todayViewDate = "";
       loadTodayView(todayViewDate, { silent: true });
     }, waitMs);
   }
@@ -501,6 +513,7 @@
     if (dateKey && dateKey !== _todayExpandedDate) resetTodayExpanded(dateKey);
     _todayData = data;
     const isToday = !!data.is_today;
+    if (isToday && dateKey) _todayServerTodayYMD = dateKey;
     syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
     const recent = Array.isArray(data.recent) ? data.recent : [];
@@ -541,7 +554,7 @@
         const actBtn = isToday && data.prev_date
           ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
           : (!isToday
-            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(todayLocalYMD())}">${esc(tx("today.backToday"))} ›</button>`
+            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(_todayServerTodayYMD || TODAY_LIVE_KEY)}">${esc(tx("today.backToday"))} ›</button>`
             : "");
         todayEmptyEl.innerHTML = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${subLine}${actBtn}`;
       } else {
@@ -576,26 +589,28 @@
     if (view !== "collie" || typeof replaceHash !== "function") return;
     const d = String(dateStr || "").trim();
     const target = todayViewActive
-      ? (d && d !== todayLocalYMD() ? `#/collie?view=today&date=${encodeURIComponent(d)}` : "#/collie?view=today")
+      ? (d && !isServerTodayYMD(d) ? `#/collie?view=today&date=${encodeURIComponent(d)}` : "#/collie?view=today")
       : "#/collie";
     if (location.hash !== target) replaceHash(target);
   }
 
   async function loadTodayView(dateStr = "", opts = {}) {
     const cleanDate = String(dateStr || "").trim();
-    const todayYMD = todayLocalYMD();
-    const cacheKey = cleanDate || todayYMD;
+    const reqLiveToday = isServerTodayYMD(cleanDate);
+    const reqDate = reqLiveToday ? "" : cleanDate;
+    const cacheKey = reqDate || TODAY_LIVE_KEY;
     const seq = ++_todayReqSeq;
-    const cached = _todayCache.get(cacheKey);
+    const cached = _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
     if (todayViewActive && !opts.silent) {
       if (cached) {
         renderTodayView(cached);
       } else {
         _todayData = null;
-        const targetIsToday = cacheKey === todayYMD;
-        const prevFallback = shiftYMDLocal(cacheKey, -1);
-        const nextFallback = cacheKey < todayYMD ? shiftYMDLocal(cacheKey, 1) : "";
-        syncTodayHeaderNav(cacheKey, targetIsToday, prevFallback, nextFallback);
+        const anchorYMD = todayDisplayAnchorYMD();
+        const dispDate = reqDate || anchorYMD;
+        const prevFallback = shiftYMDLocal(dispDate, -1);
+        const nextFallback = !reqLiveToday && dispDate < anchorYMD ? shiftYMDLocal(dispDate, 1) : "";
+        syncTodayHeaderNav(dispDate, reqLiveToday, prevFallback, nextFallback);
         if (todayDateSubEl) todayDateSubEl.innerHTML = "";
         if (todayCopyBtn) todayCopyBtn.hidden = true;
         if (todayCopyTip) todayCopyTip.textContent = "";
@@ -609,17 +624,26 @@
         if (todayEmptyEl) todayEmptyEl.hidden = true;
       }
     }
-    const url = cleanDate ? `/api/super/today?date=${encodeURIComponent(cleanDate)}` : "/api/super/today";
+    const url = reqDate ? `/api/super/today?date=${encodeURIComponent(reqDate)}` : "/api/super/today";
     try {
       const data = await api(url);
       if (!data || typeof data !== "object") return null;
-      _todayCache.set(data.date || cacheKey, data);
+      const respDate = String(data.date || "").trim();
+      if (respDate) _todayCache.set(respDate, data);
       if (data.is_today) {
-        _todayCache.set(todayLocalYMD(), data);
+        if (respDate) _todayServerTodayYMD = respDate;
+        _todayCache.set(TODAY_LIVE_KEY, data);
         _todayMobFetchedAt = Date.now();
         syncTodayMobBar(data);
+      } else if (respDate && _todayServerTodayYMD === respDate) {
+        _todayServerTodayYMD = "";
+        _todayCache.delete(TODAY_LIVE_KEY);
       }
       if (todayViewActive && seq === _todayReqSeq) {
+        if (data.is_today && respDate && todayViewDate === respDate) {
+          todayViewDate = "";
+          syncTodayHash("");
+        }
         renderTodayView(data);
       }
       return data;
@@ -645,7 +669,7 @@
       }
     }
     todayViewActive = true;
-    todayViewDate = cleanDate === todayLocalYMD() ? "" : cleanDate;
+    todayViewDate = isServerTodayYMD(cleanDate) ? "" : cleanDate;
     const vCollieEl = $("#v-collie");
     vCollieEl?.classList?.add?.("is-today-view");
     todayPaneEl.hidden = false;
@@ -672,11 +696,14 @@
       syncTopicStageUI();
     }
     syncTodayMobBar();
-    const key = todayViewDate || todayLocalYMD();
-    if (_todayCache.has(key)) {
-      renderTodayView(_todayCache.get(key));
+    const key = todayViewDate || TODAY_LIVE_KEY;
+    const cached = _todayCache.get(key) || (!todayViewDate && _todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null);
+    if (cached) {
+      renderTodayView(cached);
     } else if (todayDateTitleEl) {
-      syncTodayHeaderNav(key, !todayViewDate, shiftYMDLocal(key, -1), todayViewDate && todayViewDate < todayLocalYMD() ? shiftYMDLocal(key, 1) : "");
+      const anchorYMD = todayDisplayAnchorYMD();
+      const dispDate = todayViewDate || anchorYMD;
+      syncTodayHeaderNav(dispDate, !todayViewDate, shiftYMDLocal(dispDate, -1), todayViewDate && dispDate < anchorYMD ? shiftYMDLocal(dispDate, 1) : "");
     }
     loadTodayView(todayViewDate);
   }
@@ -695,6 +722,11 @@
     }
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    if (!cachePreAuth && view === "collie" && typeof loadNotebook === "function"
+      && typeof notesOpen !== "undefined" && notesOpen
+      && (typeof notebookData === "undefined" || !notebookData)) {
+      loadNotebook(false);
+    }
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI();
@@ -724,7 +756,7 @@
     const sigChanged = !!sig && sig !== _todayLastSig;
     if (sig) _todayLastSig = sig;
     const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
-    const wantLiveToday = todayViewActive && (!todayViewDate || todayViewDate === todayLocalYMD());
+    const wantLiveToday = todayViewActive && isServerTodayYMD(todayViewDate);
     const wantMobWarm = !todayViewActive && isNarrow && (sigChanged || Date.now() - _todayMobFetchedAt > 30000);
     if (!wantLiveToday && !wantMobWarm) return;
     if (wantMobWarm && !_todayMobFetchedAt) {
@@ -736,7 +768,7 @@
     _todayRefreshTimer = setTimeout(() => {
       _todayRefreshTimer = 0;
       if (view !== "collie" || cachePreAuth) return;
-      if (todayViewActive && (!todayViewDate || todayViewDate === todayLocalYMD())) {
+      if (todayViewActive && isServerTodayYMD(todayViewDate)) {
         loadTodayView("", { silent: true });
       } else if (!todayViewActive && (typeof narrow === "function" ? narrow() : false)) {
         loadTodayView("", { silent: true });
@@ -764,7 +796,7 @@
     stopEv(e);
     const d = String(todayPrevBtn.dataset?.tdDate || "").trim();
     if (!d) return;
-    todayViewDate = d === todayLocalYMD() ? "" : d;
+    todayViewDate = isServerTodayYMD(d) ? "" : d;
     _todayNeedScrollTop = true;
     const sc = viewScroller("collie");
     if (sc) sc.scrollTop = 0;
@@ -775,7 +807,7 @@
     stopEv(e);
     const d = String(todayNextBtn.dataset?.tdDate || "").trim();
     if (!d) return;
-    todayViewDate = d === todayLocalYMD() ? "" : d;
+    todayViewDate = isServerTodayYMD(d) ? "" : d;
     _todayNeedScrollTop = true;
     const sc = viewScroller("collie");
     if (sc) sc.scrollTop = 0;
@@ -808,7 +840,7 @@
       stopEv(e);
       const d = String(goDateBtn.dataset?.tdGoDate || "").trim();
       if (d) {
-        todayViewDate = d === todayLocalYMD() ? "" : d;
+        todayViewDate = isServerTodayYMD(d) ? "" : d;
         syncTodayHash(todayViewDate);
         loadTodayView(todayViewDate);
       }
@@ -895,12 +927,7 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;
-    const curToday = todayLocalYMD();
-    if (_todayData?.is_today && _todayData.date && _todayData.date !== curToday) {
-      todayViewDate = "";
-      syncTodayHash("");
-    }
-    if (!todayViewDate || todayViewDate === curToday) {
+    if (isServerTodayYMD(todayViewDate)) {
       loadTodayView("", { silent: true });
     } else {
       scheduleTodayBoundaryRefresh(_todayData);

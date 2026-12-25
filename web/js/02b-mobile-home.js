@@ -8,7 +8,7 @@
   var _mobHomeLastStats = { totalLive: 0, errLive: 0, recentTotal: 0, recentFindOpen: false };
 
   function mobHomeHasTodayView() {
-    return typeof enterTodayView === "function" || !!$("#today-pane");
+    return typeof enterTodayView === "function" && !!$("#today-pane");
   }
 
   function isMobilePendingOverviewVisible() {
