@@ -2479,7 +2479,7 @@
     $("#v-file").hidden = next !== "file";
     resetWideKeyboardInsetsOnRoute();
     if (prevView === "collie" && next !== "collie") syncNotebookVisibility({ immediate: true });
-    if (!sideRenderedOnce || !syncSideActive()) {
+    if (!sideRenderedOnce || !syncSideActive() || (narrow() && !next && prevView)) {
       renderSide();
     }
     if (next === "collie") {

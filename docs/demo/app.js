@@ -10848,7 +10848,7 @@
     $("#v-file").hidden = next !== "file";
     resetWideKeyboardInsetsOnRoute();
     if (prevView === "collie" && next !== "collie") syncNotebookVisibility({ immediate: true });
-    if (!sideRenderedOnce || !syncSideActive()) {
+    if (!sideRenderedOnce || !syncSideActive() || (narrow() && !next && prevView)) {
       renderSide();
     }
     if (next === "collie") {
@@ -11025,10 +11025,6 @@
 
   function mobHomeChevronSVG() {
     return '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>';
-  }
-
-  function mobHomeTodoRingSVG() {
-    return '<svg class="mh-todo-ring" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.65"/></svg>';
   }
 
   function mobHomeTodayAtmo(hour) {
@@ -11312,13 +11308,13 @@
         const listEl = $("#mob-pending-list");
         if (listEl) {
           listEl.innerHTML = shownPending.map((p) => {
-            const lead = p.isDecision ? '<span class="mh-dot is-warn" aria-hidden="true"></span>' : mobHomeTodoRingSVG();
+            const lead = p.isDecision ? '<span class="mh-dot is-warn" aria-hidden="true"></span>' : "";
             const rowCls = p.isDecision ? "mh-row is-strong" : "mh-row";
             const cueCls = p.isDecision ? "mh-cue is-warn" : "mh-cue";
             const attrs = p.kind === "ask"
               ? `data-mob-ask-pane="${esc(p.paneId)}"`
               : `data-mob-pending-id="${esc(p.id)}"`;
-            return `<li class="mh-item"><button type="button" class="${rowCls}" ${attrs}><span class="mh-lead">${lead}</span><span class="mh-title">${esc(p.title)}</span>${p.cue ? `<span class="${cueCls}">${esc(p.cue)}</span>` : ""}</button></li>`;
+            return `<li class="mh-item"><button type="button" class="${rowCls}" ${attrs}><span class="mh-lead" aria-hidden="true">${lead}</span><span class="mh-title">${esc(p.title)}</span>${p.cue ? `<span class="${cueCls}">${esc(p.cue)}</span>` : ""}</button></li>`;
           }).join("");
         }
         const moreEl = $("#mob-pending-more");
@@ -11339,14 +11335,18 @@
         const listEl = $("#mob-topics-list");
         if (listEl) {
           listEl.innerHTML = shownTopics.map((t) => {
-            const lead = t.ind === "spin"
-              ? '<span class="mh-spin" aria-hidden="true"></span>'
-              : `<span class="mh-dot is-${t.ind}" aria-hidden="true"></span>`;
+            const hasSpin = t.ind === "spin";
+            const lead = (t.ind === "warn" || t.ind === "ok" || t.ind === "info")
+              ? `<span class="mh-dot is-${t.ind}" aria-hidden="true"></span>`
+              : "";
             const rowCls = t.rowCls ? `mh-row ${t.rowCls}` : "mh-row";
-            const cueCls = t.cueCls ? `mh-cue ${t.cueCls}` : "mh-cue";
+            const cueCls = `${t.cueCls ? `mh-cue ${t.cueCls}` : "mh-cue"}${hasSpin ? " has-spin" : ""}`;
+            const cueInner = hasSpin
+              ? `<span class="mh-cue-spin" aria-hidden="true"></span><span>${esc(t.cue)}</span>`
+              : esc(t.cue);
             const rootAttr = t.rootId ? ` data-mob-topic-root="${esc(t.rootId)}"` : "";
             const focusAttr = t.focusId ? ` data-mob-topic-focus="${esc(t.focusId)}"` : "";
-            return `<li class="mh-item"><button type="button" class="${rowCls}"${rootAttr}${focusAttr} data-mob-topic-name="${esc(t.topicName)}"><span class="mh-lead">${lead}</span><span class="mh-title">${esc(t.topicName)}</span>${t.cue ? `<span class="${cueCls}">${esc(t.cue)}</span>` : ""}</button></li>`;
+            return `<li class="mh-item"><button type="button" class="${rowCls}"${rootAttr}${focusAttr} data-mob-topic-name="${esc(t.topicName)}"><span class="mh-lead" aria-hidden="true">${lead}</span><span class="mh-title">${esc(t.topicName)}</span>${t.cue ? `<span class="${cueCls}">${cueInner}</span>` : ""}</button></li>`;
           }).join("");
         }
         const moreEl = $("#mob-topics-more");
@@ -11459,12 +11459,12 @@
         if (qLen >= 2) {
           pendingOpen = true;
           if (location.hash === "#/collie") {
-            if (view === "collie" && typeof renderPendingBar === "function") renderPendingBar();
-            else route();
+            if (view !== "collie") route();
           } else {
             location.hash = "#/collie";
             if (view !== "collie") route();
           }
+          if (view === "collie" && typeof renderPendingBar === "function") renderPendingBar();
         } else {
           openMobileHomeNotebook("threads");
         }

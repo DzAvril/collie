@@ -67,15 +67,19 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 	for _, pair := range [][2]string{{"web/app.css", webCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, css := pair[0], pair[1]
 		for _, want := range []string{
+			"@media (min-width: 760.02px)",
 			".mob-home-only { display: none; }",
 			"border-radius: 15px;",
 			".mob-home-card {",
 			"border: 1px solid var(--mh-card-border);",
 			"background: var(--mh-card-bg);",
-			".mh-sec-ico.is-warn { color: var(--sem-warn-dot); }",
-			".mh-sec-ico.is-info { color: var(--sem-info-dot); }",
-			"--sem-warn-bg",
-			"--sem-info-bg",
+			".mob-home-stream {",
+			"background: transparent;",
+			"box-shadow: none;",
+			".mh-cue-spin {",
+			"flex: 1 1 auto;",
+			"--sem-warn-dot",
+			"--sem-info-dot",
 			"--sem-ok-dot",
 			"#live-group::details-content",
 			".mob-home-dock",
@@ -85,13 +89,16 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 				t.Fatalf("%s missing required mobile home CSS contract %q", label, want)
 			}
 		}
-		// R4 aesthetic guardrail: no colored box borders/fills on outer cards.
+		// R4 editorial guardrail: no colored card boxes, no left-column hollow todo circles,
+		// and no 4-col grid leaving a trailing gap when #mob-live-err is hidden.
 		for _, forbid := range []string{
 			".mob-home-card.is-pending",
 			".mob-home-card.is-topics",
+			".mh-todo-ring",
+			"grid-template-columns: minmax(0, 1fr) auto auto auto;",
 		} {
 			if strings.Contains(css, forbid) {
-				t.Fatalf("%s must keep outer cards neutral (no colored card box selector %q)", label, forbid)
+				t.Fatalf("%s must preserve frameless editorial hierarchy (forbidden CSS %q)", label, forbid)
 			}
 		}
 	}
@@ -270,8 +277,11 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     ? "  function enterTodayView(dateStr) { globalThis.__todayCalls.push(String(dateStr || '')); }\n"
     : "";
   ctx.__todayCalls = todayCalls;
+  ctx.__superRenderCalls = 0;
   const expose = [
     todayStub,
+    "  const _origRenderSuper = renderSuper;",
+    "  renderSuper = function(...args) { globalThis.__superRenderCalls++; return _origRenderSuper.apply(this, args); };",
     "  globalThis.__mh = {",
     "    setState: (s) => { state = s; },",
     "    setSup: (s) => { sup = normSup(s); },",
@@ -283,7 +293,7 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     "    getPendingJump: () => pendingJumpEntry,",
     "    getPendingThread: () => pendingOpenThread,",
     "    setReadCursor: (id) => { readCursorId = id; },",
-    "    renderSide, syncResponsiveSidebarGroupOpen, openMobileTodayEntry,",
+    "    route, renderSide, syncResponsiveSidebarGroupOpen, openMobileTodayEntry,",
     "  };",
     "})();",
   ].join("\n");
@@ -501,6 +511,81 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.T.getPendingOpen(), true, label + ": clicking pending overflow expands pending queue");
     assert.equal(E.ctx.location.hash, "#/collie", label + ": clicking pending overflow navigates to #/collie");
     assert.equal(E.T.getView(), "collie", label + ": clicking pending overflow switches view to collie");
+  }
+
+  // E) P1 regression (#t97892): tapping [data-mob-pending-more] (qLen>=2) when #v-collie is
+  // already parked hits route()'s canSkipSuperRender fast path and MUST still expand #pending-list on first tap.
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: false });
+    const entries = [
+      { id: "e300", role: "collie", text: "Confirm CI matrix", topic: "CI", at: ago(8), options: ["Keep", "Trim"] },
+      { id: "e301", role: "collie", text: "Confirm release notes", topic: "Release", at: ago(6), options: ["Publish", "Hold"] },
+      { id: "e302", role: "collie", text: "Confirm cache TTL", topic: "Cache", at: ago(4), options: ["60m", "15m"] },
+    ];
+    const pending = [
+      { id: "e300", at: ago(8), summary: "Confirm CI matrix", kind: "opt", topic: "CI", options: ["Keep", "Trim"] },
+      { id: "e301", at: ago(6), summary: "Confirm release notes", kind: "opt", topic: "Release", options: ["Publish", "Hold"] },
+      { id: "e302", at: ago(4), summary: "Confirm cache TTL", kind: "opt", topic: "Cache", options: ["60m", "15m"] },
+    ];
+    const todos = [{ id: "e303", at: ago(2), summary: "Double-check changelog" }];
+    E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers: [], topics: [], pending, todos, pinned: [] });
+    E.T.setReadCursor("e302");
+
+    // 1) Visit #/collie so #super-thread and lastSuperFastSig hydrate with pending bar collapsed.
+    E.ctx.location.hash = "#/collie";
+    E.T.route();
+    assert.equal(E.T.getView(), "collie", label + ": initial visit enters collie");
+    assert.equal(E.getEl("#pending-wrap").classList.contains("open"), false, label + ": pending bar starts collapsed");
+    assert.equal(E.getEl("#pending-list").hidden, true, label + ": pending list starts hidden");
+
+    // 2) Return to mobile home -> #v-collie becomes parked.
+    E.ctx.location.hash = "";
+    E.T.route();
+    assert.equal(E.T.getView(), null, label + ": returning to mobile home sets view=null");
+    assert.equal(E.getEl("#v-collie").classList.contains("is-parked"), true, label + ": #v-collie is parked while on mobile home");
+
+    // 3) Tap [data-mob-pending-more] -> route() takes canSkipSuperRender (0 renderSuper calls),
+    // yet #pending-wrap opens and #pending-list un-hides with rendered rows on the very first tap.
+    const superCallsBefore = E.ctx.__superRenderCalls;
+    E.getEl("#mob-pending").dispatch("click", {
+      target: { closest(sel) { return sel === "[data-mob-pending-more]" ? { dataset: { mobPendingMore: "1" } } : null; } },
+    });
+    assert.equal(E.T.getView(), "collie", label + ": parked pending-more returns to collie");
+    assert.equal(E.ctx.__superRenderCalls, superCallsBefore, label + ": parked #v-collie took canSkipSuperRender fast path");
+    assert.equal(E.T.getPendingOpen(), true, label + ": parked pending-more keeps pendingOpen=true");
+    assert.equal(E.getEl("#pending-wrap").classList.contains("open"), true, label + ": parked pending-more opens #pending-wrap on first tap");
+    assert.equal(E.getEl("#pending-list").hidden, false, label + ": parked pending-more reveals #pending-list on first tap");
+    assert.ok(E.getEl("#pending-list").innerHTML.includes("pending-item"), label + ": parked pending-more renders pending queue items");
+  }
+
+  // F) P2 regression (#t97892): advancing readCursorId inside #/collie and returning to mobile home
+  // must refresh #nav-collie-sub even when syncSideActive() returns true.
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: false });
+    const entries = [
+      { id: "e400", role: "collie", text: "Older unread summary waiting for you", topic: "Summary", at: ago(120) },
+    ];
+    E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers: [], topics: [], pending: [], todos: [], pinned: [] });
+    E.T.setReadCursor("e390");
+
+    // 1) On mobile home (initial render): old (>30m) unread reply shows preview.
+    E.ctx.location.hash = "";
+    E.T.renderSide();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), true, label + ": unread old reply shows preview on mobile home");
+    assert.ok(E.getEl("#nav-collie-sub").textContent.includes("Older unread summary"), label + ": preview shows reply snippet");
+
+    // 2) Enter #/collie and mark read (advance readCursorId past e400) without an SSE tick.
+    E.ctx.location.hash = "#/collie";
+    E.T.route();
+    E.T.setReadCursor("e400");
+
+    // 3) Return to mobile home -> route() must re-render sidebar and clear stale preview.
+    E.ctx.location.hash = "";
+    E.T.route();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": returning to mobile home clears stale unread preview");
+    assert.equal(E.getEl("#nav-collie-sub").textContent, "在线", label + ": returning to mobile home restores calm Online subtitle");
   }
 }
 
