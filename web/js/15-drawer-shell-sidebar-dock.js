@@ -3864,6 +3864,7 @@
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
+        || (typeof todayViewActive !== "undefined" && !!todayViewActive)
         || (typeof document.hasFocus === "function" && !document.hasFocus())
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
@@ -3885,6 +3886,9 @@
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
+      if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+      }
       if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },

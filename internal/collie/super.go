@@ -2261,12 +2261,21 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	}
 	if sumClean := cleanTopicSummary(summary); sumClean != "" {
 		metaKey := cleanTopicMetaKey(effectiveTopic)
-		if metaKey == "" {
-			if backbindID != "" {
-				metaKey = cleanTopicMetaKey(backbindID)
-			} else if e.ID != "" {
-				metaKey = cleanTopicMetaKey(e.ID)
+		if metaKey == "" && normalizeThreadID(thread) == mainThread {
+			startID := backbindID
+			if startID == "" {
+				startID = e.ID
 			}
+			var rootID string
+			if startID != "" {
+				if startEntry := sp.findEntryLocked(startID); startEntry != nil {
+					rootID = resolveTodayEntryRoot(startEntry, sp.findEntryLocked)
+				}
+				if rootID == "" {
+					rootID = startID
+				}
+			}
+			metaKey = cleanTopicMetaKey(rootID)
 		}
 		if metaKey != "" {
 			if sp.st.TopicMeta == nil {

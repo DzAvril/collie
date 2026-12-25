@@ -1,11 +1,14 @@
   // ───────────────────────────── Today View (#today-pane · KISS 3-section daily paper)
   var todayViewActive = false;
   var todayViewDate = "";
+  var pendingOpenToday = null;
   var _todayData = null;
   var _todayCache = new Map();
   var _todayReqSeq = 0;
   var _todaySavedMainPos = null;
+  var _todayNeedScrollTop = false;
   var _todayRefreshTimer = 0;
+  var _todayBoundaryTimer = 0;
   var _todayLastSig = "";
   var _todayMobFetchedAt = 0;
   var _todayCopyTimer = 0;
@@ -48,6 +51,13 @@
     const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return null;
     return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+
+  function shiftYMDLocal(ymd, deltaDays) {
+    const dt = parseYMDLocal(ymd);
+    if (!dt) return "";
+    dt.setDate(dt.getDate() + deltaDays);
+    return todayLocalYMD(dt);
   }
 
   function formatTodayDateHeading(ymd) {
@@ -257,7 +267,9 @@
 
   function syncTodayMobBar(todayPayload = null) {
     if (!todayMobBarEl) return;
-    const hide = todayViewActive || !!activeThreadRoot;
+    const superInp = $("#super-input");
+    const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
+    const hide = topbarGated || todayViewActive || !!activeThreadRoot;
     todayMobBarEl.hidden = hide;
     if (hide) return;
     const cachedToday = todayPayload || _todayCache.get(todayLocalYMD()) || (_todayData?.is_today ? _todayData : null);
@@ -281,9 +293,65 @@
     if (todayMobDotEl) todayMobDotEl.className = `today-mob-dot${doneN > 0 ? " is-done" : (recentN > 0 ? " is-active" : "")}`;
   }
 
+  function syncTodayHeaderNav(dateStr, isToday, prevDate, nextDate) {
+    const todayYMD = todayLocalYMD();
+    if (todayDateTitleEl) todayDateTitleEl.textContent = formatTodayDateHeading(dateStr);
+    if (todayPrevBtn) {
+      const prev = String(prevDate || "");
+      todayPrevBtn.hidden = !prev;
+      todayPrevBtn.dataset.tdDate = prev;
+      todayPrevBtn.textContent = isToday ? `‹ ${tx("today.yesterday")}` : `‹ ${formatTodayShortDate(prev)}`;
+    }
+    if (todayNextBtn) {
+      const next = String(nextDate || "");
+      todayNextBtn.hidden = !next;
+      todayNextBtn.dataset.tdDate = next;
+      if (next) {
+        todayNextBtn.textContent = next === todayYMD ? `${tx("today.today")} ›` : `${formatTodayShortDate(next)} ›`;
+      }
+    }
+    if (todayCopyLbl) todayCopyLbl.textContent = tx(isToday ? "today.copyBrief" : "today.copyDayBrief");
+  }
+
+  function clearTodayBoundaryTimer() {
+    if (_todayBoundaryTimer) {
+      clearTimeout(_todayBoundaryTimer);
+      _todayBoundaryTimer = 0;
+    }
+  }
+
+  function scheduleTodayBoundaryRefresh(data = null) {
+    clearTodayBoundaryTimer();
+    if (!todayViewActive || view !== "collie" || cachePreAuth) return;
+    const todayYMD = todayLocalYMD();
+    const isLiveToday = !todayViewDate || todayViewDate === todayYMD || !!data?.is_today;
+    if (!isLiveToday) return;
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2, 0);
+    let waitMs = nextMidnight.getTime() - now.getTime();
+    const timers = Array.isArray(data?.remaining_timers) ? data.remaining_timers : [];
+    for (const tm of timers) {
+      if (!tm?.next_run) continue;
+      const fireMs = new Date(tm.next_run).getTime() + 1500 - now.getTime();
+      if (Number.isFinite(fireMs) && fireMs > 0 && fireMs < waitMs) waitMs = fireMs;
+    }
+    if (!Number.isFinite(waitMs) || waitMs <= 0) waitMs = 1500;
+    waitMs = Math.max(1000, Math.min(waitMs, 24 * 60 * 60 * 1000 + 5000));
+    _todayBoundaryTimer = setTimeout(() => {
+      _todayBoundaryTimer = 0;
+      if (!todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+      const curToday = todayLocalYMD();
+      if (todayViewDate && todayViewDate === curToday) todayViewDate = "";
+      loadTodayView(todayViewDate, { silent: true });
+    }, waitMs);
+  }
+
   function renderTodayView(data, errText = "") {
     if (!todayPaneEl) return;
     if (errText && !data) {
+      _todayData = null;
+      if (todayCopyBtn) todayCopyBtn.hidden = true;
+      if (todayCopyTip) todayCopyTip.textContent = "";
       if (todaySecRecent) todaySecRecent.hidden = true;
       if (todaySecDone) todaySecDone.hidden = true;
       if (todaySecTimers) todaySecTimers.hidden = true;
@@ -297,23 +365,7 @@
     if (!data) return;
     _todayData = data;
     const isToday = !!data.is_today;
-    const todayYMD = todayLocalYMD();
-    if (todayDateTitleEl) todayDateTitleEl.textContent = formatTodayDateHeading(data.date);
-    if (todayPrevBtn) {
-      const prev = String(data.prev_date || "");
-      todayPrevBtn.hidden = !prev;
-      todayPrevBtn.dataset.tdDate = prev;
-      todayPrevBtn.textContent = isToday ? `‹ ${tx("today.yesterday")}` : `‹ ${formatTodayShortDate(prev)}`;
-    }
-    if (todayNextBtn) {
-      const next = String(data.next_date || "");
-      todayNextBtn.hidden = !next;
-      todayNextBtn.dataset.tdDate = next;
-      if (next) {
-        todayNextBtn.textContent = next === todayYMD ? `${tx("today.today")} ›` : `${formatTodayShortDate(next)} ›`;
-      }
-    }
-    if (todayCopyLbl) todayCopyLbl.textContent = tx(isToday ? "today.copyBrief" : "today.copyDayBrief");
+    syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const done = Array.isArray(data.done) ? data.done : [];
@@ -333,6 +385,8 @@
     }
 
     const allEmpty = recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = allEmpty;
+    if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
     if (todayEmptyEl) {
       todayEmptyEl.hidden = !allEmpty;
       if (allEmpty) {
@@ -357,6 +411,14 @@
     }
 
     if (isToday) syncTodayMobBar(data);
+    if (todayViewActive) {
+      if (_todayNeedScrollTop) {
+        _todayNeedScrollTop = false;
+        const sc = viewScroller("collie");
+        if (sc) sc.scrollTop = 0;
+      }
+      scheduleTodayBoundaryRefresh(data);
+    }
   }
 
   function syncTodayHash(dateStr = "") {
@@ -370,11 +432,27 @@
 
   async function loadTodayView(dateStr = "", opts = {}) {
     const cleanDate = String(dateStr || "").trim();
-    const cacheKey = cleanDate || todayLocalYMD();
+    const todayYMD = todayLocalYMD();
+    const cacheKey = cleanDate || todayYMD;
     const seq = ++_todayReqSeq;
     const cached = _todayCache.get(cacheKey);
-    if (cached && todayViewActive && !opts.silent) {
-      renderTodayView(cached);
+    if (todayViewActive && !opts.silent) {
+      if (cached) {
+        renderTodayView(cached);
+      } else {
+        _todayData = null;
+        const targetIsToday = cacheKey === todayYMD;
+        const prevFallback = shiftYMDLocal(cacheKey, -1);
+        const nextFallback = cacheKey < todayYMD ? shiftYMDLocal(cacheKey, 1) : "";
+        syncTodayHeaderNav(cacheKey, targetIsToday, prevFallback, nextFallback);
+        if (todayCopyBtn) todayCopyBtn.hidden = true;
+        if (todayCopyTip) todayCopyTip.textContent = "";
+        if (todaySecRecent) todaySecRecent.hidden = true;
+        if (todaySecDone) todaySecDone.hidden = true;
+        if (todaySecTimers) todaySecTimers.hidden = true;
+        if (todayPawFootEl) todayPawFootEl.hidden = true;
+        if (todayEmptyEl) todayEmptyEl.hidden = true;
+      }
     }
     const url = cleanDate ? `/api/super/today?date=${encodeURIComponent(cleanDate)}` : "/api/super/today";
     try {
@@ -422,9 +500,15 @@
     }
     const jumpBtn = $("#super-jump");
     if (jumpBtn) jumpBtn.hidden = true;
-    if (typeof ScrollController !== "undefined") ScrollController.releaseBottomStick?.();
+    if (typeof ScrollController !== "undefined") {
+      ScrollController.cancelAnchors?.();
+      ScrollController.releaseBottomStick?.({ clearRestore: true, cancelRAF: true });
+    }
     const sc = viewScroller("collie");
-    if (sc && !wasActive) sc.scrollTop = 0;
+    if (!wasActive) {
+      _todayNeedScrollTop = true;
+      if (sc) sc.scrollTop = 0;
+    }
     if (!opts.skipHash) syncTodayHash(todayViewDate);
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
@@ -444,6 +528,8 @@
     if (!todayViewActive) return;
     todayViewActive = false;
     todayViewDate = "";
+    _todayNeedScrollTop = false;
+    clearTodayBoundaryTimer();
     const vCollieEl = $("#v-collie");
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
@@ -456,7 +542,7 @@
       syncTopicStageUI();
     }
     syncTodayMobBar();
-    if (!opts.enteringTopic && view === "collie") {
+    if (!opts.enteringTopic && opts.rerender !== false && view === "collie") {
       const saved = _todaySavedMainPos;
       _todaySavedMainPos = null;
       if (opts.skipRestoreMain) {
@@ -505,7 +591,6 @@
     const rootId = String(row.dataset?.tdRoot || "").trim();
     const latestId = String(row.dataset?.tdLatest || rootId).trim();
     const topic = String(row.dataset?.tdTopic || "").trim();
-    exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
     if (rootId) {
       enterTopicFilter(rootId, latestId, latestId, { fallbackTopic: topic });
     } else if (topic) {
@@ -522,6 +607,9 @@
     const d = String(todayPrevBtn.dataset?.tdDate || "").trim();
     if (!d) return;
     todayViewDate = d === todayLocalYMD() ? "" : d;
+    _todayNeedScrollTop = true;
+    const sc = viewScroller("collie");
+    if (sc) sc.scrollTop = 0;
     syncTodayHash(todayViewDate);
     loadTodayView(todayViewDate);
   });
@@ -530,6 +618,9 @@
     const d = String(todayNextBtn.dataset?.tdDate || "").trim();
     if (!d) return;
     todayViewDate = d === todayLocalYMD() ? "" : d;
+    _todayNeedScrollTop = true;
+    const sc = viewScroller("collie");
+    if (sc) sc.scrollTop = 0;
     syncTodayHash(todayViewDate);
     loadTodayView(todayViewDate);
   });
@@ -598,12 +689,10 @@
       const rootId = String(timerBtn.dataset?.tdRoot || "").trim();
       const topic = String(timerBtn.dataset?.tdTopic || "").trim();
       if (rootId) {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
         enterTopicFilter(rootId, "", rootId, { defaultBottom: true, fallbackTopic: topic });
         return;
       }
       if (topic) {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
         openTopicByTitle(topic, { fromSearch: false });
         return;
       }
@@ -635,6 +724,19 @@
   window.addEventListener?.("collie:lang", () => {
     if (todayViewActive && _todayData) renderTodayView(_todayData);
     syncTodayMobBar();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;
+    const curToday = todayLocalYMD();
+    if (_todayData?.is_today && _todayData.date && _todayData.date !== curToday) {
+      todayViewDate = "";
+      syncTodayHash("");
+    }
+    if (!todayViewDate || todayViewDate === curToday) {
+      loadTodayView("", { silent: true });
+    } else {
+      scheduleTodayBoundaryRefresh(_todayData);
+    }
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.isComposing || ev.keyCode === 229 || ev.key !== "Escape" || ev.defaultPrevented) return;

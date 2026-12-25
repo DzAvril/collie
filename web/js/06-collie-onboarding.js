@@ -1149,6 +1149,7 @@
     const input = $("#super-input");
     if (!form || !input) return;
     const send = (typeof $(".send", form) === "object" && $(".send", form)) || (form.querySelector ? form.querySelector(".send") : null);
+    const prevGated = input.dataset?.onbGated === "1";
     const gated = phase === "pick" || phase === "none" || phase === "fail";
     if (gated) {
       const ph = ONB_COMPOSER_PH[phase];
@@ -1171,6 +1172,10 @@
       if (form.classList && form.classList.remove) form.classList.remove("is-onb-gated");
     } else if (form.classList && form.classList.remove) {
       form.classList.remove("is-onb-gated");
+    }
+    if (prevGated !== gated) {
+      if (typeof syncTopicStageUI === "function") syncTopicStageUI();
+      else if (typeof syncTodayMobBar === "function") syncTodayMobBar();
     }
   }
 

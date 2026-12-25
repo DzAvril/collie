@@ -147,6 +147,7 @@ type superUrgentDigest struct {
 	entriesHash          [16]byte
 	lastReadEntryID      string
 	pinsHash             [16]byte
+	timersHash           [16]byte
 	settingsHash         [16]byte
 	dismissedLen         int
 	pendingIDsLen        int
@@ -433,6 +434,7 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 		}
 	}
 	copy(d.pinsHash[:], ph.Sum(nil)[:16])
+	d.timersHash = computeEnabledTimersHash(sp.st.Timers)
 
 	sh := sha256.New()
 	st := sp.st.Settings
@@ -469,6 +471,44 @@ func (s *Server) computeSuperUrgentDigestLocked(now time.Time) superUrgentDigest
 	sh.Write([]byte(st.RouterEffort))
 	copy(d.settingsHash[:], sh.Sum(nil)[:16])
 	return d
+}
+
+// computeEnabledTimersHash digests the key fields of enabled timers in
+// deterministic order so timer edits, reschedules, and fires trigger SSE and
+// cache invalidation immediately (including Today view's remaining timers).
+func computeEnabledTimersHash(timers []*Timer) [16]byte {
+	var out [16]byte
+	if len(timers) == 0 {
+		return out
+	}
+	active := make([]*Timer, 0, len(timers))
+	for _, t := range timers {
+		if t != nil && t.Enabled {
+			active = append(active, t)
+		}
+	}
+	if len(active) == 0 {
+		return out
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].ID < active[j].ID })
+	h := sha256.New()
+	var buf [8]byte
+	for _, t := range active {
+		h.Write([]byte(t.ID))
+		h.Write([]byte{0})
+		binary.LittleEndian.PutUint64(buf[:], uint64(t.NextRun.UTC().UnixNano()))
+		h.Write(buf[:])
+		h.Write([]byte(t.Text))
+		h.Write([]byte{0})
+		h.Write([]byte(t.Topic))
+		h.Write([]byte{0})
+		h.Write([]byte(t.Thread))
+		h.Write([]byte{0})
+		h.Write([]byte(t.For))
+		h.Write([]byte{'\n'})
+	}
+	copy(out[:], h.Sum(nil)[:16])
+	return out
 }
 
 func endedWorkerIndexEqual(a, b []EndedWorkerIndexEntry) bool {

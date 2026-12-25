@@ -1449,14 +1449,15 @@
     }
     const todayActive = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const hasTodayAnchor = !!(tcTodayBtn && tcTrackEl && tcTodayBtn.parentNode === tcTrackEl);
+    const topbarGated = onbGated === "1" || !!cachePreAuth;
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
-    const showCrumb = active || todayActive || topPins.length > 0 || editing || hasTodayAnchor;
+    const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || editing || hasTodayAnchor);
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${renValid ? 1 : 0}` : "";
     const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
     const sig = active
-      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${itemsSig}`
-      : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${itemsSig}`;
+      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`
+      : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
       return;
@@ -1476,7 +1477,12 @@
       if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
       else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
     }
-    if (tsbMobBackBtn) tsbMobBackBtn.hidden = !(active || todayActive);
+    if (tsbMobBackBtn) {
+      tsbMobBackBtn.hidden = !(active || todayActive);
+      const backAria = tx(todayActive ? "today.backMainAria" : "topic.exitFilterAria");
+      nbSetAttr(tsbMobBackBtn, "aria-label", backAria);
+      nbSetProp(tsbMobBackBtn, "title", backAria);
+    }
     const skipGlide = _justExitedStageRename;
     _justExitedStageRename = false;
     if (editing) {
@@ -1963,7 +1969,16 @@
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
-    if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
+    const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (wasToday) {
+      if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
+        _topicFilterSavedMainPos = _todaySavedMainPos;
+      }
+      if (typeof exitTodayView === "function") {
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
+      }
+    }
+    if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);

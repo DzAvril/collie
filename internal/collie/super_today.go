@@ -81,11 +81,10 @@ const (
 var (
 	todayDetailsBlockRe = regexp.MustCompile(`(?is)<details\b[^>]*>.*?</details>`)
 	todaySVGBlockRe     = regexp.MustCompile(`(?is)<svg\b[^>]*>.*?</svg>`)
-	todayHTMLTagRe      = regexp.MustCompile(`<[^>]+>`)
+	todayHTMLBreakRe    = regexp.MustCompile(`(?i)</?(?:br|p|div|li|tr|td|th|h[1-6])(?:\s[^<>]*)?/?>`)
+	todayHTMLTagRe      = regexp.MustCompile(`</?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?/?>`)
 	todayRichBadgeRe    = regexp.MustCompile(`\[!(?:ok|warn|danger|info):([^\]]+)\]`)
 	todayHighlightRe    = regexp.MustCompile(`==([^=\n]+)==`)
-	todayMDImageRe      = regexp.MustCompile(`!\[([^\]]*)\]\([^)]+\)`)
-	todayMDLinkRe       = regexp.MustCompile(`\[([^\]]+)\]\((?:https?://|/|~/)[^)]+\)`)
 	todayHeadingRe      = regexp.MustCompile(`^\s*#{1,6}\s+`)
 	todayQuoteRe        = regexp.MustCompile(`^\s*>\s*`)
 	todayListPrefixRe   = regexp.MustCompile(`^\s*(?:[-*+•]\s*(?:\[[ xX~/!]\]\s*)?|\d+[.)]\s+)`)
@@ -150,6 +149,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	closedTopics := normalizeClosedTopics(sp.st.ClosedTopics)
 	topicMeta := normalizeTopicMeta(sp.st.TopicMeta)
 	readFloor := effectiveTopicReadFloor(sp.st)
+	hasReadState := readFloor > 0 || idNum(sp.st.LastReadEntryID) > 0
 	readCursors := cloneStringMap(sp.st.TopicReadCursors)
 	workers := make([]*Worker, 0, len(sp.st.Workers))
 	for _, wk := range sp.st.Workers {
@@ -162,11 +162,15 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		if tm == nil || !tm.Enabled || tm.NextRun.IsZero() || strings.TrimSpace(tm.For) != "" {
 			continue
 		}
+		if tmThread := strings.TrimSpace(tm.Thread); tmThread != "" && normalizeThreadID(tmThread) != mainThread {
+			continue
+		}
 		timers = append(timers, &Timer{
 			ID:      tm.ID,
 			Spec:    tm.Spec,
 			Text:    tm.Text,
 			For:     tm.For,
+			Thread:  tm.Thread,
 			NextRun: tm.NextRun,
 			Target:  tm.Target,
 			Topic:   tm.Topic,
@@ -303,6 +307,15 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		}
 		tp := hr.topic(e)
 		if tp == "" {
+			if e.Role == "user" || e.Role == "collie" {
+				if root := resolveTodayEntryRoot(e, hr.entry); root != "" {
+					if rk := cleanClosedTopicKey(root); rk != "" {
+						if n := idNum(e.ID); n > maxChatEntryByTopic[rk] {
+							maxChatEntryByTopic[rk] = n
+						}
+					}
+				}
+			}
 			return
 		}
 		tk := normalizeTopicKey(tp)
@@ -346,18 +359,21 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	}
 
 	type todayBucket struct {
-		key            string
-		topic          string
-		topicKey       string
-		rootID         string
-		latestID       string
-		latestAt       time.Time
-		latestChatID   string
-		entries        []*Entry
-		hasCollieReply bool
-		hasUserMsg     bool
-		closedExplicit bool
-		closedAt       time.Time
+		key                 string
+		topic               string
+		topicKey            string
+		rootID              string
+		latestID            string
+		latestAt            time.Time
+		latestChatID        string
+		latestChatRole      string
+		latestChatAt        time.Time
+		latestChatSilentAck bool
+		entries             []*Entry
+		hasCollieReply      bool
+		hasUserMsg          bool
+		closedExplicit      bool
+		closedAt            time.Time
 	}
 
 	buckets := map[string]*todayBucket{}
@@ -413,6 +429,9 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		}
 		if (e.Role == "user" || e.Role == "collie") && idNum(e.ID) > idNum(b.latestChatID) {
 			b.latestChatID = e.ID
+			b.latestChatRole = e.Role
+			b.latestChatAt = e.At
+			b.latestChatSilentAck = e.SilentAck
 		}
 	}
 
@@ -469,6 +488,33 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		if refEntry != nil {
 			b.entries = append(b.entries, refEntry)
 		}
+	}
+
+	// Load cold SQLite entries for any legacy closed topics (no ClosedAt) present
+	// in today's buckets so we can check whether their closedID belongs to this day.
+	var legacyClosedIDs []string
+	for _, bKey := range bucketOrder {
+		b := buckets[bKey]
+		if b == nil || b.closedExplicit {
+			continue
+		}
+		checkKey := b.topicKey
+		if checkKey == "" {
+			checkKey = cleanClosedTopicKey(b.rootID)
+		}
+		closedID, ok := closedTopics[checkKey]
+		if !ok || closedID == "" {
+			continue
+		}
+		if m, hasM := topicMeta[checkKey]; hasM && !m.ClosedAt.IsZero() {
+			continue
+		}
+		if hr.entry(closedID) == nil {
+			legacyClosedIDs = append(legacyClosedIDs, closedID)
+		}
+	}
+	if len(legacyClosedIDs) > 0 {
+		_ = h.loadEntryLinks(ctx, rdb, st, legacyClosedIDs)
 	}
 
 	recent := make([]todayTopicItem, 0, len(bucketOrder))
@@ -575,9 +621,12 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 				if hasMeta && !meta.ClosedAt.IsZero() {
 					ca := meta.ClosedAt.In(loc)
 					closed = !ca.Before(dayStart) && ca.Before(dayEnd)
-				} else {
-					// Legacy closed topic without ClosedAt: treat as closed on its latest entry's day.
-					closed = true
+				} else if closedID := closedTopics[checkKey]; closedID != "" {
+					// Legacy closed topic without ClosedAt: verify closedID's timestamp belongs to this day.
+					if ce := hr.entry(closedID); ce != nil && !ce.At.IsZero() {
+						ca := ce.At.In(loc)
+						closed = !ca.Before(dayStart) && ca.Before(dayEnd)
+					}
 				}
 			}
 		}
@@ -586,21 +635,14 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 		hasActiveWorker := b.topicKey != "" && activeWorkersByTopic[b.topicKey]
 		hasBlockedWorker := b.topicKey != "" && blockedWorkersByTopic[b.topicKey]
 
-		// Unread check (only meaningful for today).
+		// Unread check aligned with projectTopicsWithBusy (super_topics.go:2825,2896):
+		// requires latest chat entry from collie (non-silent-ack), established read state,
+		// within read cursor max age, and newer than effective read cursor/floor.
 		unread := false
-		if isToday && !closed {
-			latestCollieN := int64(0)
-			for _, e := range b.entries {
-				if e != nil && e.Role == "collie" && !e.SilentAck {
-					if n := idNum(e.ID); n > latestCollieN {
-						latestCollieN = n
-					}
-				}
-			}
-			if latestCollieN > 0 {
-				cursorN := max(readFloor, lookupTopicReadCursorNum(readCursors, b.topic, b.rootID))
-				unread = latestCollieN > cursorN
-			}
+		if isToday && !closed && hasReadState && b.latestChatRole == "collie" && !b.latestChatSilentAck && b.latestChatID != "" {
+			inReadAge := b.latestChatAt.IsZero() || now.IsZero() || now.Sub(b.latestChatAt) <= topicReadCursorMaxAge
+			cursorN := max(readFloor, lookupTopicReadCursorNum(readCursors, b.topic, b.rootID))
+			unread = inReadAge && idNum(b.latestChatID) > cursorN
 		}
 
 		displayAt := b.latestAt
@@ -705,7 +747,14 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	} else {
 		activeWorkerCount = 0
 	}
-	wrappedUp := len(done) > 0 && openPendingCount == 0 && activeWorkerCount == 0
+	hasActionableRecent := false
+	for _, it := range recent {
+		if it.Unread || it.Status == "unread" || it.Status == "attn" || it.Status == "running" {
+			hasActionableRecent = true
+			break
+		}
+	}
+	wrappedUp := isToday && len(done) > 0 && openPendingCount == 0 && activeWorkerCount == 0 && len(remainingTimers) == 0 && !hasActionableRecent
 
 	return todayView{
 		Date:            dateStr,
@@ -841,12 +890,163 @@ func isTodayShortReceipt(raw string) bool {
 	if exact[low] {
 		return true
 	}
-	for _, pref := range []string{"收到，", "收到,", "好的，", "好的,", "明白，", "明白,", "got it,", "ok,", "okay,"} {
-		if strings.HasPrefix(low, pref) && n <= 14 {
-			return true
+	receiptTails := map[string]bool{
+		"马上看": true, "马上看下": true, "看下": true, "我来看看": true, "来看看": true,
+		"正在看": true, "马上处理": true, "我来处理": true, "处理中": true, "正在处理": true,
+		"我去查": true, "我去查一下": true, "我查一下": true, "查一下": true, "已开始": true,
+		"已派发": true, "已启动": true, "已安排": true, "在做了": true, "稍等": true,
+		"稍后回复": true, "马上去看": true, "我去看下": true,
+		"on it": true, "checking": true, "checking now": true, "looking into it": true,
+		"working on it": true, "will do": true, "will check": true, "started": true,
+		"dispatched": true, "in progress": true, "one sec": true, "one moment": true,
+	}
+	for _, pref := range []string{"收到，", "收到,", "好的，", "好的,", "明白，", "明白,", "了解，", "了解,", "got it,", "ok,", "okay,"} {
+		if strings.HasPrefix(low, pref) {
+			tail := strings.TrimSpace(strings.TrimPrefix(low, pref))
+			if receiptTails[tail] {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func isASCIIAlnumByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// stripMarkdownLinksAndImages converts inline Markdown links `[label](dest)`
+// and images `![alt](dest)` to their visible text, supporting relative paths
+// and balanced parentheses inside destinations (e.g. `Foo_(bar)`).
+func stripMarkdownLinksAndImages(s string) string {
+	if !strings.Contains(s, "](") {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		isImg := s[i] == '!' && i+1 < len(s) && s[i+1] == '['
+		isLink := s[i] == '[' && (i == 0 || !isASCIIAlnumByte(s[i-1]))
+		if !isImg && !isLink {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		labelStart := i + 1
+		if isImg {
+			labelStart = i + 2
+		}
+		// Find matching ']' for the label (nesting-safe for brackets inside label).
+		bracketDepth := 1
+		j := labelStart
+		for j < len(s) && bracketDepth > 0 {
+			if s[j] == '\\' && j+1 < len(s) {
+				j += 2
+				continue
+			}
+			if s[j] == '[' {
+				bracketDepth++
+			} else if s[j] == ']' {
+				bracketDepth--
+				if bracketDepth == 0 {
+					break
+				}
+			}
+			j++
+		}
+		if bracketDepth != 0 || j+1 >= len(s) || s[j+1] != '(' {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		// Find matching ')' for the destination with balanced parentheses.
+		parenDepth := 1
+		k := j + 2
+		for k < len(s) && parenDepth > 0 {
+			if s[k] == '\\' && k+1 < len(s) {
+				k += 2
+				continue
+			}
+			if s[k] == '(' {
+				parenDepth++
+			} else if s[k] == ')' {
+				parenDepth--
+				if parenDepth == 0 {
+					break
+				}
+			}
+			k++
+		}
+		if parenDepth != 0 {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		label := s[labelStart:j]
+		out.WriteString(label)
+		i = k + 1
+	}
+	return out.String()
+}
+
+// stripPairedAsteriskItalics removes paired single-asterisk Markdown italic
+// delimiters (`*word*`) while preserving globs (`*.go`), math (`2*3`, `a * b`),
+// and unmatched asterisks.
+func stripPairedAsteriskItalics(s string) string {
+	if !strings.ContainsRune(s, '*') {
+		return s
+	}
+	var out strings.Builder
+	out.Grow(len(s))
+	i := 0
+	for i < len(s) {
+		if s[i] != '*' {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		// Reject opening '*' if adjacent to ASCII alnum on the left, followed by
+		// space/'*'/EOS, or starting a file-glob extension like `*.go`.
+		prevAlnum := i > 0 && isASCIIAlnumByte(s[i-1])
+		nextSpaceOrStar := i+1 >= len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '*'
+		nextGlobExt := i+2 < len(s) && s[i+1] == '.' && isASCIIAlnumByte(s[i+2])
+		if prevAlnum || nextSpaceOrStar || nextGlobExt {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		// Search for a valid closing '*'.
+		closeIdx := -1
+		for j := i + 1; j < len(s); j++ {
+			if s[j] != '*' {
+				continue
+			}
+			// Closing '*' must not be preceded by whitespace or '*'.
+			if s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '*' {
+				continue
+			}
+			// Closing '*' must not be immediately followed by ASCII alnum or a file-glob extension (`.ext`).
+			if j+1 < len(s) {
+				if isASCIIAlnumByte(s[j+1]) {
+					continue
+				}
+				if s[j+1] == '.' && j+2 < len(s) && isASCIIAlnumByte(s[j+2]) {
+					continue
+				}
+			}
+			closeIdx = j
+			break
+		}
+		if closeIdx > i+1 {
+			out.WriteString(s[i+1 : closeIdx])
+			i = closeIdx + 1
+			continue
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
 }
 
 // extractFirstSentenceSummary strips Markdown/HTML/code noise and returns a
@@ -886,11 +1086,11 @@ func extractFirstSentenceSummary(raw string, maxRunes int) string {
 		// Clean inline Markdown and HTML tags.
 		line = todayRichBadgeRe.ReplaceAllString(line, "$1")
 		line = todayHighlightRe.ReplaceAllString(line, "$1")
-		line = todayMDImageRe.ReplaceAllString(line, "$1")
-		line = todayMDLinkRe.ReplaceAllString(line, "$1")
-		line = todayHTMLTagRe.ReplaceAllString(line, " ")
+		line = stripMarkdownLinksAndImages(line)
+		line = todayHTMLBreakRe.ReplaceAllString(line, " ")
+		line = todayHTMLTagRe.ReplaceAllString(line, "")
 		line = todayEmphStripper.Replace(line)
-		line = strings.ReplaceAll(line, "*", "")
+		line = stripPairedAsteriskItalics(line)
 		line = strings.Join(strings.Fields(line), " ")
 		line = trimLeadingDecorEmoji(line)
 		// Drop markdown table pipes at line edges.

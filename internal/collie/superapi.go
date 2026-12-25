@@ -868,6 +868,7 @@ type superStateRev struct {
 	triggersLen          int
 	workersLen           int
 	timersLen            int
+	timersHash           [16]byte
 	pinnedLen            int
 	pinnedTopicsLen      int
 	closedTopicsLen      int
@@ -1021,6 +1022,7 @@ func (s *Server) computeSuperStateRevLocked(ext superExternalSummaries, allWorke
 		rev.triggersLen = len(sp.st.Triggers)
 		rev.workersLen = len(sp.st.Workers)
 		rev.timersLen = len(sp.st.Timers)
+		rev.timersHash = computeEnabledTimersHash(sp.st.Timers)
 		rev.pinnedLen = len(sp.st.Pinned)
 		rev.pinnedTopicsLen = len(sp.st.PinnedTopics)
 		rev.closedTopicsLen = len(sp.st.ClosedTopics)

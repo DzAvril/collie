@@ -57,6 +57,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			`id="tc-track"`,
 			`id="tc-thumb"`,
 			`id="tc-main-btn"`,
+			`id="tc-today-btn"`,
 			`id="tc-main-sep"`,
 			`id="tc-head-acts"`,
 			`id="tsb-more-btn"`,
@@ -413,9 +414,20 @@ tcMainTxt.className = "tc-pin-txt";
 tcMainTxt.textContent = "主对话";
 tcMainLbl.appendChild(tcMainTxt);
 tcMainBtn.appendChild(tcMainLbl);
+const tcTodayBtn = getEl("tc-today-btn", "BUTTON");
+tcTodayBtn.className = "tc-seg-item tc-today-item";
+tcTodayBtn.dataset.tcToday = "1";
+const tcTodayLbl = makeEl("", "SPAN");
+tcTodayLbl.className = "tc-pin-lbl";
+tcTodayLbl.setAttribute("data-lbl", "今日");
+const tcTodayTxt = makeEl("", "SPAN");
+tcTodayTxt.className = "tc-pin-txt";
+tcTodayTxt.textContent = "今日";
+tcTodayLbl.appendChild(tcTodayTxt);
+tcTodayBtn.appendChild(tcTodayLbl);
 const tcMainSep = getEl("tc-main-sep", "SPAN");
 tcMainSep.className = "tc-sep";
-tcTrack.append(tcThumb, tcMainBtn, tcMainSep);
+tcTrack.append(tcThumb, tcMainBtn, tcTodayBtn, tcMainSep);
 
 const tsbRenameForm = getEl("tsb-rename-form", "FORM");
 tsbRenameForm.hidden = true;
@@ -615,6 +627,14 @@ const hookCode = [
   "      _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = '';",
   "      syncTopicStageUI();",
   "    },",
+  "    setGates: (onb, preAuth) => {",
+  "      const inp = $('#super-input');",
+  "      if (onb) inp.dataset.onbGated = '1';",
+  "      else delete inp.dataset.onbGated;",
+  "      cachePreAuth = !!preAuth;",
+  "      _tsbUiSig = '';",
+  "      syncTopicStageUI();",
+  "    },",
   "    enterTopicFilter, exitTopicFilter, syncTopicStageUI, toggleTopicPin, toggleTopicClosed, renderCollieThreadsMenu,",
   "  };",
   "})();",
@@ -655,30 +675,41 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   const baseWorkers = [{ name: "wk-build", label: "构建助手", status: "working", topic: "发版规划" }];
   const basePending = [{ id: "e21", topic: "设计评审", summary: "拍板方案", kind: "opt", at: "2026-12-24T01:03:00Z" }];
 
-  // 1. 0 pinned topics: completely blank in main view; entering a topic shows [ 主对话 | 当前话题 ]
+  // 1. 0 pinned topics with real #tc-today-btn mounted: shows [ *主对话, 今日 ] with separator hidden;
+  //    onboarding gate & pre-auth gate must hide #topic-crumb completely!
   serverPins = [];
   T.setMainData({ entries: baseEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: [] });
-  assert.equal(topicCrumb.hidden, true, "0 pinned topics in main view must keep #topic-crumb completely hidden");
+  assert.equal(topicCrumb.hidden, false, "0 pinned topics with #tc-today-btn mounted shows [主对话, 今日]");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日"], "0-pin main view must show [*主对话, 今日]");
+  assert.equal(tcMainSep.hidden, true, "0 pinned topics hides divider after 今日");
   assert.equal(tcHeadActs.hidden, true, "right-side #tc-head-acts must stay hidden in main view");
   assert.equal(pinBtns().length, 0, "0 pinned topics must render 0 topic buttons");
 
+  T.setGates(true, false);
+  assert.equal(topicCrumb.hidden, true, "onbGated=1 must hide #topic-crumb even when #tc-today-btn is mounted");
+  T.setGates(false, true);
+  assert.equal(topicCrumb.hidden, true, "cachePreAuth=true must hide #topic-crumb even when #tc-today-btn is mounted");
+  T.setGates(false, false);
+  assert.equal(topicCrumb.hidden, false, "clearing onboarding & pre-auth gates restores #topic-crumb");
+
   T.enterTopicFilter("e40", "", "e41", { defaultBottom: true, fallbackTopic: "线上排障" });
-  assert.equal(topicCrumb.hidden, false, "entering topic with 0 pins must reveal compact [ Main | Current ] switcher");
-  assert.deepEqual(visibleOrder(), ["主对话", "*线上排障"], "0-pin topic view must show [主对话 | 当前话题] cleanly");
-  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider stays visible between Main and current topic");
+  assert.equal(topicCrumb.hidden, false, "entering topic with 0 pins must reveal compact [ Main, Today | Current ] switcher");
+  assert.deepEqual(visibleOrder(), ["主对话", "今日", "*线上排障"], "0-pin topic view must show [主对话, 今日 | 当前话题] cleanly");
+  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider stays visible between anchors and current topic");
   assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must show when topic is active");
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "clicking 主对话 returns to main view");
-  assert.equal(topicCrumb.hidden, true, "exiting back to 0-pin main view hides #topic-crumb cleanly");
+  assert.equal(topicCrumb.hidden, false, "exiting back to 0-pin main view keeps [主对话, 今日] visible");
+  assert.equal(tcMainSep.hidden, true, "exiting back to 0-pin main view hides topic divider");
 
   // 2. Main view with 3 pinned topics (running + pending + idle): Main selected, subtle divider visible, idle has ZERO dot
   serverPins = ["发版规划", "设计评审", "文档整理"];
   T.setMainData({ entries: baseEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: serverPins });
   assert.equal(topicCrumb.hidden, false, "pinned topics in main view must reveal #topic-crumb");
   assert.equal(tcHeadActs.hidden, true, "right-side topic actions must stay hidden in main view");
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"], "main view must show 主对话 selected + pinned topics in exact order");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理"], "main view must show 主对话 selected + 今日 + pinned topics in exact order");
   assert.equal(tcMainBtn.getAttribute("aria-pressed"), "true");
-  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider exists between Main and pinned topics");
+  assert.equal(tcMainSep.hidden, false, "subtle 1px x 12px divider exists between anchors and pinned topics");
   assert.equal(tcMainSep.classList.contains("is-muted"), false, "trayless soft-pill divider stays calmly visible without flickering");
 
   // Active-only dots: running (green), attn (amber), idle (NO dot element at all!)
@@ -689,28 +720,32 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(dot1?.className, "tc-pin-dot is-attn", "pending decision topic must show 5px attn dot");
   assert.equal(dot2, null, "idle topic must omit status dot completely (0px footprint)");
 
-  // Bold-width reservation data-lbl must match text on Main & every pinned pill for 0.0px shift
+  // Bold-width reservation data-lbl must match text on Main, Today & every pinned pill for 0.0px shift
   for (const btn of segBtns()) {
     assert.equal(btn.querySelector(".tc-pin-lbl")?.getAttribute("data-lbl"), segText(btn), "every pill must reserve bold width via data-lbl");
   }
 
-  // Language switch updates Main anchor text & bold-width data-lbl
+  // Language switch updates Main & Today anchor text & bold-width data-lbl
   sandbox.CollieI18n.setLang("en");
   T.syncTopicStageUI();
   assert.equal(segText(tcMainBtn), "Main");
   assert.equal(tcMainLbl.getAttribute("data-lbl"), "Main");
+  assert.equal(segText(tcTodayBtn), "Today");
+  assert.equal(tcTodayLbl.getAttribute("data-lbl"), "Today");
   sandbox.CollieI18n.setLang("zh");
   T.syncTopicStageUI();
   assert.equal(segText(tcMainBtn), "主对话");
   assert.equal(tcMainLbl.getAttribute("data-lbl"), "主对话");
+  assert.equal(segText(tcTodayBtn), "今日");
+  assert.equal(tcTodayLbl.getAttribute("data-lbl"), "今日");
 
   // 3. Clicking pinned topic #2 selects it in-place with ZERO child-count change (no embedded icons) and reveals only ··· menu trigger on right
   const beforeKidsCounts = segBtns().map((b) => b.children.length);
   pinBtns()[1].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e20", "clicking pinned item must enter topic filter");
-  assert.deepEqual(visibleOrder(), ["主对话", "发版规划", "*设计评审", "文档整理"], "selected topic highlights in-place symmetrically");
+  assert.deepEqual(visibleOrder(), ["主对话", "今日", "发版规划", "*设计评审", "文档整理"], "selected topic highlights in-place symmetrically");
   assert.deepEqual(segBtns().map((b) => b.children.length), beforeKidsCounts, "selecting a topic must NEVER insert icons or alter child structure inside switcher");
-  assert.equal(tcMainSep.hidden, false, "divider remains cleanly visible between Main and topics");
+  assert.equal(tcMainSep.hidden, false, "divider remains cleanly visible between anchors and topics");
   assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must appear when topic is active");
   assert.equal(tsbMoreBtn.hidden, false, "right-side ··· menu trigger must appear");
   assert.equal(tsbActPin.hidden, false, "··· menu must include pin/unpin action");
@@ -739,7 +774,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(escOutside.defaultPrevented, true, "Esc outside input must exit topic filter");
   assert.equal(T.getState().activeThreadRoot, null);
   assert.equal(tcHeadActs.hidden, true, "exiting topic hides right-side #tc-head-acts");
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"]);
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理"]);
 
   // 5. Far-left < back (#tsb-mob-back) exit
   pinBtns()[0].dispatchEvent({ type: "click" });
@@ -752,7 +787,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   // 6. Unpinned topic selected -> temporary isomorphic pill at rightmost end; ··· menu pin promotes & unpins cleanly; disappears on exit
   T.enterTopicFilter("e40", "", "e41", { defaultBottom: true, fallbackTopic: "线上排障" });
   assert.equal(T.getState().activeThreadRoot, "e40");
-  assert.deepEqual(visibleOrder(), ["主对话", "发版规划", "设计评审", "文档整理", "*线上排障"], "unpinned topic must appear temporarily at rightmost end");
+  assert.deepEqual(visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "*线上排障"], "unpinned topic must appear temporarily at rightmost end");
   assert.equal(pinBtns().at(-1).classList.contains("is-temp"), true, "unpinned active pill carries .is-temp");
   assert.equal(tsbActPin.textContent, "置顶话题");
 
@@ -773,18 +808,18 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "线上排障" && c.body?.pinned === false));
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null);
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理"], "temporary unpinned pill must vanish immediately on exit");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理"], "temporary unpinned pill must vanish immediately on exit");
 
   // 7. Capacity cap (>4 pinned topics): max 4 shown in topbar; selecting 5th pinned topic appends temporary segment cleanly
   serverPins = ["发版规划", "设计评审", "文档整理", "性能压测", "安全审计", "成本优化"];
   T.setMainData({ entries: baseEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: serverPins });
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理", "性能压测"], "desktop topbar must cap pinned strip to at most 4 items");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测"], "desktop topbar must cap pinned strip to at most 4 items");
 
   T.enterTopicFilter("e60", "", "e60", { defaultBottom: true, fallbackTopic: "安全审计" });
-  assert.deepEqual(visibleOrder(), ["主对话", "发版规划", "设计评审", "文档整理", "性能压测", "*安全审计"]);
+  assert.deepEqual(visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*安全审计"]);
   tcMainBtn.dispatchEvent({ type: "click" });
 
-  // 8. Pointer drag-to-reorder & Main anchor protection (Main NEVER draggable, NEVER right-clickable, always stays index 0)
+  // 8. Pointer drag-to-reorder & Main/Today anchor protection (NEVER draggable, NEVER right-clickable, stay at indices 0 & 1)
   apiCalls.length = 0;
   const mainRect = tcMainBtn.getBoundingClientRect();
   tcMainBtn.dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 10, clientX: mainRect.left + 20, clientY: 30 });
@@ -792,6 +827,12 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Main anchor must NEVER be draggable");
   tcMainBtn.dispatchEvent({ type: "contextmenu", clientX: mainRect.left + 20, clientY: 30 });
   assert.equal(T.getState().isTcCtxOpen, false, "right-clicking Main anchor must NEVER open topic context menu");
+  const todayRect = tcTodayBtn.getBoundingClientRect();
+  tcTodayBtn.dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 11, clientX: todayRect.left + 20, clientY: 30 });
+  doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 11, clientX: todayRect.left + 160, clientY: 30 });
+  assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Today anchor must NEVER be draggable");
+  tcTodayBtn.dispatchEvent({ type: "contextmenu", clientX: todayRect.left + 20, clientY: 30 });
+  assert.equal(T.getState().isTcCtxOpen, false, "right-clicking Today anchor must NEVER open topic context menu");
 
   // Touch pointer must NEVER initiate drag
   const r0 = pinBtns()[0].getBoundingClientRect(), r2 = pinBtns()[2].getBoundingClientRect();
@@ -811,9 +852,9 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Escape must cancel drag cleanly");
   assert.equal(topicCrumb.hasAttribute("data-drop"), false);
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理", "性能压测"]);
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测"]);
 
-  // Full drag commit: move "文档整理" (idx 2) before "发版规划" (idx 0) — Main anchor remains leftmost
+  // Full drag commit: move "文档整理" (idx 2) before "发版规划" (idx 0) — Main & Today anchors remain leftmost
   pinBtns()[2].dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 2, clientX: r2.left + 30, clientY: 30 });
   doc.dispatchEvent({ type: "pointermove", pointerType: "mouse", pointerId: 2, clientX: r0.left + 10, clientY: 30 });
   assert.equal(topicCrumb.getAttribute("data-drop"), "1");
@@ -822,7 +863,8 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   await new Promise((r) => setImmediate(r));
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false);
   assert.equal(segBtns()[0], tcMainBtn, "Main anchor must stay at index 0 after drag reorder");
-  assert.deepEqual(visibleOrder(), ["*主对话", "文档整理", "发版规划", "设计评审", "性能压测"], "committed pointer drag must reorder pinned topics");
+  assert.equal(segBtns()[1], tcTodayBtn, "Today anchor must stay at index 1 after drag reorder");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "文档整理", "发版规划", "设计评审", "性能压测"], "committed pointer drag must reorder pinned topics");
   const reorderCall = apiCalls.find((c) => c.url === "/api/super/topics/pin" && Array.isArray(c.body?.order));
   assert.ok(reorderCall && reorderCall.body.order[0] === "文档整理", "committed pointer drag must persist order via POST /api/super/topics/pin");
   // Trailing click right after drag must be suppressed

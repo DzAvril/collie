@@ -1722,6 +1722,17 @@ func (sp *Super) SetTopicClosed(ctx context.Context, topic string, closed bool) 
 	return sp.SetTopicClosedWithSummary(ctx, topic, closed, "")
 }
 
+func mergeTopicMetaKey(base map[string]TopicMeta, key string, update func(TopicMeta) TopicMeta) map[string]TopicMeta {
+	out := normalizeTopicMeta(base)
+	m := update(out[key])
+	if m.isEmpty() {
+		delete(out, key)
+	} else {
+		out[key] = m
+	}
+	return normalizeTopicMeta(out)
+}
+
 // SetTopicClosedWithSummary marks a topic closed or reopened while optionally
 // recording a one-line progress summary and ClosedAt timestamp in kv.topic_meta.
 func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, closed bool, summary string) (topicCloseResult, error) {
@@ -1756,30 +1767,31 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 			sp.mu.Unlock()
 			return topicCloseResult{OK: true, Topic: display, Closed: false, Summary: metaEntry.Summary, Changed: false}, nil
 		}
-		next := maps.Clone(cur)
-		delete(next, key)
-		nextMeta := cloneTopicMeta(curMeta)
-		if nextMeta == nil {
-			nextMeta = map[string]TopicMeta{}
+		now := sp.now().UTC()
+		applyClosed := func(base map[string]string) map[string]string {
+			out := normalizeClosedTopics(base)
+			delete(out, key)
+			return out
 		}
-		if metaNeedsChange {
-			m := nextMeta[key]
-			m.ClosedAt = time.Time{}
-			if sumClean != "" {
-				m.Summary = sumClean
-				m.UpdatedAt = sp.now().UTC()
-			}
-			if m.isEmpty() {
-				delete(nextMeta, key)
-			} else {
-				nextMeta[key] = m
-			}
-			nextMeta = normalizeTopicMeta(nextMeta)
+		applyMeta := func(base map[string]TopicMeta) map[string]TopicMeta {
+			return mergeTopicMetaKey(base, key, func(m TopicMeta) TopicMeta {
+				m.ClosedAt = time.Time{}
+				if sumClean != "" {
+					m.Summary = sumClean
+					m.UpdatedAt = now
+				}
+				return m
+			})
 		}
-		outSum := nextMeta[key].Summary
+		outSum := metaEntry.Summary
+		if sumClean != "" {
+			outSum = sumClean
+		}
 		if sp.db == nil {
-			sp.st.ClosedTopics = next
-			sp.st.TopicMeta = nextMeta
+			sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
+			if metaNeedsChange {
+				sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+			}
 			sp.changedLocked()
 			sp.mu.Unlock()
 			return topicCloseResult{OK: true, Topic: display, Closed: false, Summary: outSum, Changed: wasClosed || metaNeedsChange}, nil
@@ -1787,11 +1799,15 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 		sp.mu.Unlock()
 
 		err := sp.flushLocked(true, func(snap *State) {
-			snap.ClosedTopics = cloneStringMap(next)
-			snap.TopicMeta = cloneTopicMeta(nextMeta)
+			snap.ClosedTopics = applyClosed(snap.ClosedTopics)
+			if metaNeedsChange {
+				snap.TopicMeta = applyMeta(snap.TopicMeta)
+			}
 		}, func() {
-			sp.st.ClosedTopics = cloneStringMap(next)
-			sp.st.TopicMeta = cloneTopicMeta(nextMeta)
+			sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
+			if metaNeedsChange {
+				sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+			}
 			sp.dirtyGen++
 			sp.broadcastSSELocked()
 		})
@@ -1842,30 +1858,32 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 		sp.mu.Unlock()
 		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Summary: prevMeta.Summary, Changed: false}, nil
 	}
-	next := maps.Clone(cur)
-	next[key] = latestID
-	next = normalizeClosedTopics(next)
-	nextMeta := cloneTopicMeta(curMeta)
-	if nextMeta == nil {
-		nextMeta = map[string]TopicMeta{}
+	applyClosed := func(base map[string]string) map[string]string {
+		out := normalizeClosedTopics(base)
+		out[key] = latestID
+		return normalizeClosedTopics(out)
 	}
-	m := nextMeta[key]
-	if !alreadyClosed || m.ClosedAt.IsZero() {
-		m.ClosedAt = now
+	applyMeta := func(base map[string]TopicMeta) map[string]TopicMeta {
+		return mergeTopicMetaKey(base, key, func(m TopicMeta) TopicMeta {
+			if !alreadyClosed || m.ClosedAt.IsZero() {
+				m.ClosedAt = now
+			}
+			if sumClean != "" {
+				m.Summary = sumClean
+				m.UpdatedAt = now
+			}
+			return m
+		})
 	}
-	if sumClean != "" {
-		m.Summary = sumClean
-		m.UpdatedAt = now
-	}
-	nextMeta[key] = m
-	nextMeta = normalizeTopicMeta(nextMeta)
-	nextReadCursors := pruneTopicReadCursorsMap(sp.st.TopicReadCursors, next, sp.st.TopicReadFloor, 0)
 	changed := !alreadyClosed || prevID != latestID || summaryChanged
-	outSum := nextMeta[key].Summary
+	outSum := prevMeta.Summary
+	if sumClean != "" {
+		outSum = sumClean
+	}
 	if sp.db == nil {
-		sp.st.ClosedTopics = next
-		sp.st.TopicMeta = nextMeta
-		sp.st.TopicReadCursors = nextReadCursors
+		sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
+		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+		sp.st.TopicReadCursors = pruneTopicReadCursorsMap(sp.st.TopicReadCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, 0)
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return topicCloseResult{OK: true, Topic: display, Closed: true, EntryID: latestID, Summary: outSum, Changed: changed}, nil
@@ -1873,13 +1891,13 @@ func (sp *Super) SetTopicClosedWithSummary(ctx context.Context, topic string, cl
 	sp.mu.Unlock()
 
 	err := sp.flushLocked(true, func(snap *State) {
-		snap.ClosedTopics = cloneStringMap(next)
-		snap.TopicMeta = cloneTopicMeta(nextMeta)
-		snap.TopicReadCursors = cloneStringMap(nextReadCursors)
+		snap.ClosedTopics = applyClosed(snap.ClosedTopics)
+		snap.TopicMeta = applyMeta(snap.TopicMeta)
+		snap.TopicReadCursors = pruneTopicReadCursorsMap(snap.TopicReadCursors, snap.ClosedTopics, snap.TopicReadFloor, 0)
 	}, func() {
-		sp.st.ClosedTopics = cloneStringMap(next)
-		sp.st.TopicMeta = cloneTopicMeta(nextMeta)
-		sp.st.TopicReadCursors = cloneStringMap(nextReadCursors)
+		sp.st.ClosedTopics = applyClosed(sp.st.ClosedTopics)
+		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
+		sp.st.TopicReadCursors = pruneTopicReadCursorsMap(sp.st.TopicReadCursors, sp.st.ClosedTopics, sp.st.TopicReadFloor, 0)
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})
@@ -1925,30 +1943,24 @@ func (sp *Super) UpdateTopicSummary(ctx context.Context, topic, summary string) 
 		sp.mu.Unlock()
 		return topicUpdateResult{OK: true, Topic: display, Summary: prev.Summary, UpdatedAt: upd, Changed: false}, nil
 	}
-	next := cloneTopicMeta(cur)
-	if next == nil {
-		next = map[string]TopicMeta{}
+	applyMeta := func(base map[string]TopicMeta) map[string]TopicMeta {
+		return mergeTopicMetaKey(base, key, func(m TopicMeta) TopicMeta {
+			m.Summary = sumClean
+			if sumClean != "" {
+				m.UpdatedAt = now
+			} else {
+				m.UpdatedAt = time.Time{}
+			}
+			return m
+		})
 	}
-	m := prev
-	m.Summary = sumClean
-	if sumClean != "" {
-		m.UpdatedAt = now
-	} else {
-		m.UpdatedAt = time.Time{}
-	}
-	if m.isEmpty() {
-		delete(next, key)
-	} else {
-		next[key] = m
-	}
-	next = normalizeTopicMeta(next)
 	var upd *time.Time
-	if !m.UpdatedAt.IsZero() {
-		t := m.UpdatedAt
+	if sumClean != "" {
+		t := now
 		upd = &t
 	}
 	if sp.db == nil {
-		sp.st.TopicMeta = next
+		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 		sp.changedLocked()
 		sp.mu.Unlock()
 		return topicUpdateResult{OK: true, Topic: display, Summary: sumClean, UpdatedAt: upd, Changed: true}, nil
@@ -1956,9 +1968,9 @@ func (sp *Super) UpdateTopicSummary(ctx context.Context, topic, summary string) 
 	sp.mu.Unlock()
 
 	err := sp.flushLocked(true, func(snap *State) {
-		snap.TopicMeta = cloneTopicMeta(next)
+		snap.TopicMeta = applyMeta(snap.TopicMeta)
 	}, func() {
-		sp.st.TopicMeta = cloneTopicMeta(next)
+		sp.st.TopicMeta = applyMeta(sp.st.TopicMeta)
 		sp.dirtyGen++
 		sp.broadcastSSELocked()
 	})

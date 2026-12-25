@@ -1654,6 +1654,9 @@
       }
       return;
     }
+    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true });
+    }
     const sourceId = opts?.sourceId || rawId, candId = opts?.targetId || rawId;
     const findDirect = (id) => (isPendingChatDelete(rawId) || isPendingChatDelete(id)) ? null : document.querySelector(entrySelector(id));
     let targetId = findDirect(candId) ? candId : resolveVisibleEntryId(candId, allKnownEntries());

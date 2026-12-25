@@ -2752,7 +2752,9 @@
         sup.tasks_sig || "",
       ].join("|");
       scheduleNotebookRefresh(nbSig);
-      if (typeof scheduleTodayRefresh === "function") scheduleTodayRefresh(nbSig);
+      if (typeof scheduleTodayRefresh === "function") {
+        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}`);
+      }
     }
 
     const sgCtx = { entries: allEntries, knownEntries, activeTopicTh, onbActiveNow };

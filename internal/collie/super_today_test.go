@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -89,6 +91,8 @@ func TestSuperTodayAggregationCrossDaySummaryArtifactsAndTimers(t *testing.T) {
 		{ID: "tm5", Spec: "at 2026-12-25 17:00", Text: "Disabled job", Enabled: false, NextRun: time.Date(2026, 12, 25, 17, 0, 0, 0, loc)},
 		// Card-linked reminder timer today -> excluded.
 		{ID: "tm6", Spec: "in 1h", Text: "Remind decision", For: "e7", Enabled: true, NextRun: time.Date(2026, 12, 25, 15, 30, 0, 0, loc)},
+		// Non-main-thread timer today -> excluded.
+		{ID: "tm7", Spec: "at 2026-12-25 16:45", Text: "Peer follow-up", Thread: "peer:alice", Enabled: true, NextRun: time.Date(2026, 12, 25, 16, 45, 0, 0, loc)},
 	}
 	sp.mu.Unlock()
 	sp.flush()
@@ -166,8 +170,21 @@ func TestSuperTodayAggregationCrossDaySummaryArtifactsAndTimers(t *testing.T) {
 	if today.RemainingTimers[1].ID != "tm2" || today.RemainingTimers[1].Time != "18:00" || strings.Contains(today.RemainingTimers[1].Title, "**") {
 		t.Fatalf("second remaining timer = %+v, want tm2 at 18:00 with stripped title", today.RemainingTimers[1])
 	}
-	if !today.Stats.WrappedUp || today.Stats.DoneCount != 2 || today.Stats.ArtifactCount != 3 {
-		t.Fatalf("unexpected stats: %+v", today.Stats)
+	if today.Stats.WrappedUp || today.Stats.DoneCount != 2 || today.Stats.ArtifactCount != 3 || today.Stats.RemainingTimerCount != 2 {
+		t.Fatalf("expected wrapped_up=false while remaining timers & unread exist; got stats: %+v", today.Stats)
+	}
+
+	// 1b. ETag 304 Not Modified on unchanged /api/super/today.
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("GET /api/super/today must emit ETag header")
+	}
+	req304 := httptest.NewRequest(http.MethodGet, "/api/super/today", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	sp.s.superToday(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("GET /api/super/today with matching ETag = %d, want 304", rec304.Code)
 	}
 
 	// 2. Yesterday's view (?date=2026-12-24): next_date present, no remaining timers, no future summary leak!
@@ -341,5 +358,393 @@ func TestTodayActiveWorkOverridesArtifactDoneAndWrappedUp(t *testing.T) {
 	}
 	if tv.Stats.WrappedUp || tv.Stats.ActiveWorkerCount != 1 {
 		t.Fatalf("wrapped_up must be false while worker active: %+v", tv.Stats)
+	}
+}
+
+func TestSuperTodayETag304WrappedUpAndUnreadAlignment(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+	srv := sp.s
+
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 25, 17, 0, 0, 0, loc)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return fixedNow }
+	sp.st.Seq = 20
+	sp.st.Entries = append(sp.st.Entries,
+		// Topic A: collie replied e2, then user replied e3 -> latestRole == "user", so unread MUST be false.
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "User Replied", Text: "Start", At: fixedNow.Add(-90 * time.Minute)},
+		&Entry{ID: "e2", Role: "collie", Thread: mainThread, Topic: "User Replied", Re: &Quote{Entry: "e1"}, Text: "Ready for review.", At: fixedNow.Add(-80 * time.Minute)},
+		&Entry{ID: "e3", Role: "user", Thread: mainThread, Topic: "User Replied", Re: &Quote{Entry: "e2"}, Text: "Thanks, checking now.", At: fixedNow.Add(-70 * time.Minute)},
+		// Topic B: collie replied e5 -> unread only when hasReadState && idNum(e5) > cursor.
+		&Entry{ID: "e4", Role: "user", Thread: mainThread, Topic: "Collie Replied", Text: "Check build", At: fixedNow.Add(-60 * time.Minute)},
+		&Entry{ID: "e5", Role: "collie", Thread: mainThread, Topic: "Collie Replied", Re: &Quote{Entry: "e4"}, Text: "Build artifacts uploaded.", At: fixedNow.Add(-50 * time.Minute)},
+		// Topic C: closed today -> lands in done.
+		&Entry{ID: "e6", Role: "user", Thread: mainThread, Topic: "Done Item", Text: "Ship patch", At: fixedNow.Add(-40 * time.Minute)},
+		&Entry{ID: "e7", Role: "collie", Thread: mainThread, Topic: "Done Item", Re: &Quote{Entry: "e6"}, Text: "Patch merged to main.", At: fixedNow.Add(-30 * time.Minute)},
+	)
+	sp.st.ClosedTopics = map[string]string{"done item": "e7"}
+	sp.st.TopicMeta = map[string]TopicMeta{
+		"done item": {Summary: "Patch merged", UpdatedAt: fixedNow.Add(-25 * time.Minute).UTC(), ClosedAt: fixedNow.Add(-25 * time.Minute).UTC()},
+	}
+	// Fresh DB with NO read state: both recent topics must have unread=false -> wrapped_up=true!
+	sp.st.LastReadEntryID = ""
+	sp.st.TopicReadFloor = ""
+	sp.mu.Unlock()
+
+	rec1 := call(http.MethodGet, "/api/super/today", nil)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/today = %d: %s", rec1.Code, rec1.Body.String())
+	}
+	var tv1 todayView
+	if err := json.Unmarshal(rec1.Body.Bytes(), &tv1); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range tv1.Recent {
+		if r.Unread {
+			t.Fatalf("without read state (hasReadState=false), topic %q must not be unread: %+v", r.Topic, r)
+		}
+	}
+	if !tv1.Stats.WrappedUp {
+		t.Fatalf("expected wrapped_up=true when done>0 and no unread/pending/workers/timers, got %+v", tv1.Stats)
+	}
+
+	// Verify real HTTP ETag 304 Not Modified via srv.superToday.
+	etag := rec1.Header().Get("ETag")
+	if etag == "" {
+		t.Fatalf("missing ETag header on /api/super/today")
+	}
+	req304 := httptest.NewRequest(http.MethodGet, "/api/super/today", nil)
+	req304.Header.Set("If-None-Match", etag)
+	rec304 := httptest.NewRecorder()
+	srv.superToday(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match status = %d, want 304 Not Modified", rec304.Code)
+	}
+
+	// Establish read state at e1: Topic A latestRole=="user" stays unread=false; Topic B latestRole=="collie" becomes unread=true -> wrapped_up=false.
+	sp.mu.Lock()
+	sp.st.LastReadEntryID = "e1"
+	sp.st.TopicReadFloor = "e1"
+	sp.mu.Unlock()
+
+	rec2 := call(http.MethodGet, "/api/super/today", nil)
+	var tv2 todayView
+	if err := json.Unmarshal(rec2.Body.Bytes(), &tv2); err != nil {
+		t.Fatal(err)
+	}
+	recentByTopic := map[string]todayTopicItem{}
+	for _, r := range tv2.Recent {
+		recentByTopic[r.Topic] = r
+	}
+	if recentByTopic["User Replied"].Unread {
+		t.Fatalf("topic whose latest chat entry is from user must NOT be unread: %+v", recentByTopic["User Replied"])
+	}
+	if !recentByTopic["Collie Replied"].Unread || recentByTopic["Collie Replied"].Status != "unread" {
+		t.Fatalf("topic whose latest chat entry is from collie > readFloor must be unread: %+v", recentByTopic["Collie Replied"])
+	}
+	if tv2.Stats.WrappedUp {
+		t.Fatalf("wrapped_up must be false while an unread topic exists: %+v", tv2.Stats)
+	}
+}
+
+func TestSuperTodayColdSQLiteAndLegacyClosedDate(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+
+	loc := time.Local
+	fixedNow := time.Date(2026, 12, 25, 16, 0, 0, 0, loc)
+	yday := time.Date(2026, 12, 24, 15, 0, 0, 0, loc)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return fixedNow }
+	sp.st.Seq = 10
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Cold Legacy", Text: "Old task", At: yday.Add(-10 * time.Minute)},
+		&Entry{ID: "e2", Role: "collie", Thread: mainThread, Topic: "Cold Legacy", Re: &Quote{Entry: "e1"}, Text: "Finished cold task yesterday.", At: yday},
+		&Entry{ID: "e3", Role: "user", Thread: mainThread, Topic: "Cold Today", Text: "Today cold task", At: fixedNow.Add(-20 * time.Minute)},
+		&Entry{ID: "e4", Role: "collie", Thread: mainThread, Topic: "Cold Today", Re: &Quote{Entry: "e3"}, Text: "Completed today cold task.", At: fixedNow.Add(-10 * time.Minute)},
+	)
+	// Legacy closed topic WITHOUT ClosedAt in TopicMeta: closed watermark e2 belongs to Dec 24.
+	sp.st.ClosedTopics = map[string]string{"cold legacy": "e2"}
+	sp.changedLocked()
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Evict all entries from RAM to force cold SQLite read path.
+	sp.mu.Lock()
+	sp.st.Entries = nil
+	sp.mu.Unlock()
+
+	recToday := call(http.MethodGet, "/api/super/today", nil)
+	if recToday.Code != http.StatusOK {
+		t.Fatalf("GET cold today = %d: %s", recToday.Code, recToday.Body.String())
+	}
+	var tvToday todayView
+	if err := json.Unmarshal(recToday.Body.Bytes(), &tvToday); err != nil {
+		t.Fatal(err)
+	}
+	if len(tvToday.Recent) != 1 || tvToday.Recent[0].Topic != "Cold Today" {
+		t.Fatalf("expected Cold Today from cold SQLite, got %+v", tvToday.Recent)
+	}
+
+	recY := call(http.MethodGet, "/api/super/today?date=2026-12-24", nil)
+	var tvY todayView
+	if err := json.Unmarshal(recY.Body.Bytes(), &tvY); err != nil {
+		t.Fatal(err)
+	}
+	if len(tvY.Done) != 1 || tvY.Done[0].Topic != "Cold Legacy" || !tvY.Done[0].Closed {
+		t.Fatalf("legacy closed topic without ClosedAt should land in done on closedID's day (Dec 24): done=%+v recent=%+v", tvY.Done, tvY.Recent)
+	}
+	if tvY.Stats.WrappedUp {
+		t.Fatalf("historical day must never report wrapped_up=true: %+v", tvY.Stats)
+	}
+
+	// Add a Dec 25 non-chat done event on "Cold Legacy" (does not reopen closedID e2) —
+	// legacy topic without ClosedAt must NOT be marked closed on Dec 25 since e2's timestamp is Dec 24.
+	sp.mu.Lock()
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{ID: "e5", Role: "event", Tone: "done", Thread: mainThread, Topic: "Cold Legacy", Text: "Cleanup hook ran", At: fixedNow.Add(-5 * time.Minute)},
+	)
+	sp.mu.Unlock()
+	recToday2 := call(http.MethodGet, "/api/super/today", nil)
+	var tvToday2 todayView
+	if err := json.Unmarshal(recToday2.Body.Bytes(), &tvToday2); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range tvToday2.Done {
+		if it.Topic == "Cold Legacy" && it.Closed {
+			t.Fatalf("legacy topic closed on Dec 24 must not appear closed on Dec 25: %+v", it)
+		}
+	}
+}
+
+func TestSuperTodayUntaggedMultiTurnSummaryAndReopen(t *testing.T) {
+	t.Parallel()
+	sp, _, call := newPendingTestEnv(t)
+
+	fixedNow := time.Date(2026, 12, 25, 15, 0, 0, 0, time.Local)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return fixedNow }
+	sp.st.Seq = 10
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Text: "Investigate flaky test", At: fixedNow.Add(-40 * time.Minute)},
+		&Entry{ID: "e2", Role: "collie", Thread: mainThread, Re: &Quote{Entry: "e1"}, Text: "Reproduced timeout on CI.", At: fixedNow.Add(-35 * time.Minute)},
+		&Entry{ID: "e3", Role: "user", Thread: mainThread, Re: &Quote{Entry: "e2"}, Text: "Can we fix the race?", At: fixedNow.Add(-30 * time.Minute)},
+	)
+	sp.mu.Unlock()
+
+	// Reply to e3 with --summary on untagged multi-turn thread -> must trace back to root e1!
+	rec := call(http.MethodPost, "/api/super/reply", map[string]any{
+		"re":      "e3",
+		"text":    "Replaced wall-clock sleep with channel barrier.",
+		"summary": "Eliminated flaky race via channel barrier",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/super/reply = %d: %s", rec.Code, rec.Body.String())
+	}
+	var rResp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &rResp); err != nil {
+		t.Fatal(err)
+	}
+	e4ID, _ := rResp["entry"].(string)
+
+	// Non-main-thread untagged reply with --summary must NOT pollute TopicMeta.
+	recPeer := call(http.MethodPost, "/api/super/reply", map[string]any{
+		"thread":  "sub:worker-aux",
+		"text":    "Side-channel note",
+		"summary": "Should not pollute main TopicMeta",
+	})
+	if recPeer.Code != http.StatusOK {
+		t.Fatalf("POST side-thread reply = %d: %s", recPeer.Code, recPeer.Body.String())
+	}
+
+	sp.mu.Lock()
+	if got := sp.st.TopicMeta["e1"].Summary; got != "Eliminated flaky race via channel barrier" {
+		sp.mu.Unlock()
+		t.Fatalf("TopicMeta[e1].Summary = %q, want traced root summary (meta=%+v)", got, sp.st.TopicMeta)
+	}
+	if _, wrong := sp.st.TopicMeta["e3"]; wrong {
+		sp.mu.Unlock()
+		t.Fatalf("TopicMeta must NOT be keyed by mid-chain e3: %+v", sp.st.TopicMeta)
+	}
+	for k, v := range sp.st.TopicMeta {
+		if strings.Contains(v.Summary, "Should not pollute") {
+			sp.mu.Unlock()
+			t.Fatalf("non-main-thread untagged summary leaked into TopicMeta[%q]=%+v", k, v)
+		}
+	}
+	sp.mu.Unlock()
+
+	// Today view must pick up explicit summary on root e1.
+	recT1 := call(http.MethodGet, "/api/super/today", nil)
+	var tv1 todayView
+	if err := json.Unmarshal(recT1.Body.Bytes(), &tv1); err != nil {
+		t.Fatal(err)
+	}
+	if len(tv1.Recent) != 1 || tv1.Recent[0].RootID != "e1" || tv1.Recent[0].SummarySource != "explicit" || tv1.Recent[0].Summary != "Eliminated flaky race via channel barrier" {
+		t.Fatalf("untagged multi-turn explicit summary mismatch: %+v", tv1.Recent)
+	}
+
+	// Close untagged thread by rootID e1 (watermark e4ID) -> moves to done.
+	sp.mu.Lock()
+	sp.st.ClosedTopics = map[string]string{"e1": e4ID}
+	m := sp.st.TopicMeta["e1"]
+	m.ClosedAt = fixedNow.Add(-15 * time.Minute).UTC()
+	sp.st.TopicMeta["e1"] = m
+	sp.mu.Unlock()
+
+	recT2 := call(http.MethodGet, "/api/super/today", nil)
+	var tv2 todayView
+	if err := json.Unmarshal(recT2.Body.Bytes(), &tv2); err != nil {
+		t.Fatal(err)
+	}
+	if len(tv2.Done) != 1 || !tv2.Done[0].Closed || len(tv2.Recent) != 0 {
+		t.Fatalf("closed untagged thread must land in done: done=%+v recent=%+v", tv2.Done, tv2.Recent)
+	}
+
+	// Newer reply on the untagged thread (re: e4ID) must auto-reopen it (NOT stuck closed:true!).
+	sp.mu.Lock()
+	e5 := &Entry{ID: sp.st.nextID("e"), Role: "user", Thread: mainThread, Re: &Quote{Entry: e4ID}, Text: "Saw one more edge case", At: fixedNow.Add(-5 * time.Minute)}
+	e6 := &Entry{ID: sp.st.nextID("e"), Role: "collie", Thread: mainThread, Re: &Quote{Entry: e5.ID}, Text: "Investigating the second edge case now.", At: fixedNow.Add(-2 * time.Minute)}
+	sp.st.Entries = append(sp.st.Entries, e5, e6)
+	sp.mu.Unlock()
+
+	recT3 := call(http.MethodGet, "/api/super/today", nil)
+	var tv3 todayView
+	if err := json.Unmarshal(recT3.Body.Bytes(), &tv3); err != nil {
+		t.Fatal(err)
+	}
+	if len(tv3.Recent) != 1 || tv3.Recent[0].Closed || len(tv3.Done) != 0 {
+		t.Fatalf("reopened untagged thread must move back to recent with closed=false: recent=%+v done=%+v", tv3.Recent, tv3.Done)
+	}
+}
+
+func TestSuperTodayConcurrentTopicMetaWrites(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+
+	const n = 12
+	var wg sync.WaitGroup
+	errs := make(chan error, n*2)
+	for i := 0; i < n; i++ {
+		i := i
+		topic := "Topic-" + string(rune('A'+i))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := sp.UpdateTopicSummary(context.Background(), topic, "Summary for "+topic); err != nil {
+				errs <- err
+			}
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			altTopic := "ReplyTopic-" + string(rune('A'+i))
+			if _, _, _, _, err := sp.postReplyWithRemindAndSummary(mainThread, "Done "+altTopic, "", "", nil, false, nil, SourceMeta{}, false, false, altTopic, "Reply summary "+altTopic, nil, "", "", nil, approvalScope{}); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent TopicMeta write failed: %v", err)
+	}
+	sp.flush()
+
+	sp.mu.Lock()
+	for i := 0; i < n; i++ {
+		k1 := cleanTopicMetaKey("Topic-" + string(rune('A'+i)))
+		k2 := cleanTopicMetaKey("ReplyTopic-" + string(rune('A'+i)))
+		if sp.st.TopicMeta[k1].Summary == "" {
+			sp.mu.Unlock()
+			t.Fatalf("lost UpdateTopicSummary write for %q in RAM: %+v", k1, sp.st.TopicMeta)
+		}
+		if sp.st.TopicMeta[k2].Summary == "" {
+			sp.mu.Unlock()
+			t.Fatalf("lost postReply summary write for %q in RAM: %+v", k2, sp.st.TopicMeta)
+		}
+	}
+	sp.mu.Unlock()
+
+	reloaded, err := loadState(sp.db, sp.dir)
+	if err != nil {
+		t.Fatalf("loadState: %v", err)
+	}
+	for i := 0; i < n; i++ {
+		k1 := cleanTopicMetaKey("Topic-" + string(rune('A'+i)))
+		k2 := cleanTopicMetaKey("ReplyTopic-" + string(rune('A'+i)))
+		if reloaded.TopicMeta[k1].Summary == "" || reloaded.TopicMeta[k2].Summary == "" {
+			t.Fatalf("lost TopicMeta write after SQLite reload for %q/%q", k1, k2)
+		}
+	}
+}
+
+func TestTodayFallbackSummaryAndShortReceiptEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	// 1. Angle-bracket math/comparisons must NOT be swallowed by HTML tag stripper.
+	if got := extractFirstSentenceSummary("实测 p99 < 20ms，吞吐 > 1000 QPS。", 110); got != "实测 p99 < 20ms，吞吐 > 1000 QPS。" {
+		t.Fatalf("comparison operators corrupted: %q", got)
+	}
+	if got := extractFirstSentenceSummary("<b>Ready</b> and <span class=\"ok\">verified</span>.", 110); got != "Ready and verified." {
+		t.Fatalf("HTML tags not stripped cleanly: %q", got)
+	}
+
+	// 2. Short receipt filter must NOT swallow real concise outcomes.
+	for _, substantive := range []string{"好的，已合并到 main。", "OK, PR merged", "收到，已修复并回归通过", "OK, v0.5.1 tagged"} {
+		if isTodayShortReceipt(substantive) {
+			t.Fatalf("isTodayShortReceipt falsely skipped substantive outcome %q", substantive)
+		}
+	}
+	for _, receipt := range []string{"收到", "好的", "好的，马上看。", "收到，我来看看", "OK, on it", "Got it, checking"} {
+		if !isTodayShortReceipt(receipt) {
+			t.Fatalf("isTodayShortReceipt missed pure receipt %q", receipt)
+		}
+	}
+
+	// 3. Paired italic stripping preserves globs (`*.go`) and multiplication (`2*3*4`, `a * b`).
+	if got := extractFirstSentenceSummary("Updated *.go and 2*3*4 with *fast* path.", 110); got != "Updated *.go and 2*3*4 with fast path." {
+		t.Fatalf("asterisk handling corrupted globs/math: %q", got)
+	}
+	if got := extractFirstSentenceSummary("Matched *.go,*.js with a * b.", 110); got != "Matched *.go,*.js with a * b." {
+		t.Fatalf("adjacent globs corrupted: %q", got)
+	}
+
+	// 4. Relative paths and parenthesized URLs in Markdown links/images.
+	if got := extractFirstSentenceSummary("See [Spec](docs/guide_(v2).md) and [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)) now.", 110); got != "See Spec and Wiki now." {
+		t.Fatalf("markdown link stripping failed on relative/paren URLs: %q", got)
+	}
+}
+
+func TestStateBroadcasterDetectsTimerChanges(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	srv := sp.s
+	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
+
+	sp.mu.Lock()
+	sp.st.Timers = []*Timer{
+		{ID: "tm1", Spec: "at 16:00", Text: "First check", Enabled: true, NextRun: now.Add(2 * time.Hour)},
+	}
+	rev1 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev1 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+
+	// Mutating NextRun on the same enabled timer must change both urgent digest & state rev.
+	sp.st.Timers[0].NextRun = now.Add(3 * time.Hour)
+	rev2 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev2 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+
+	// Mutating Text on the same enabled timer must also change both.
+	sp.st.Timers[0].Text = "Updated check"
+	rev3 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev3 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+	sp.mu.Unlock()
+
+	if rev1.timersHash == rev2.timersHash || stateRev1.timersHash == stateRev2.timersHash {
+		t.Fatalf("changing enabled timer NextRun must invalidate broadcaster/state timer hash")
+	}
+	if rev2.timersHash == rev3.timersHash || stateRev2.timersHash == stateRev3.timersHash {
+		t.Fatalf("changing enabled timer Text must invalidate broadcaster/state timer hash")
 	}
 }

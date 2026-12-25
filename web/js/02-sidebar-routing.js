@@ -2359,6 +2359,7 @@
     }
     if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
+      if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
         autoTab = autoHashTab;
@@ -2384,8 +2385,13 @@
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
-      } else if (next === "collie" && collieHashToday && !cachePreAuth && typeof enterTodayView === "function") {
-        enterTodayView(collieHashDate, { skipHash: true });
+      } else if (next === "collie" && collieHashToday && typeof enterTodayView === "function") {
+        if (cachePreAuth) {
+          pendingOpenToday = { date: collieHashDate };
+        } else {
+          pendingOpenToday = null;
+          enterTodayView(collieHashDate, { skipHash: true });
+        }
       } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
         exitTodayView({ skipHash: true });
       } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
@@ -2447,6 +2453,7 @@
       else hideSearchPanel();
       closeCollieMenus();
       stopRouterHealthTick();
+      if (typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       drawerShell().closeAllForRouteLeave();
     }
     if (next !== "pane" || id !== current) disarmInterrupt("detail");
@@ -2492,11 +2499,19 @@
       renderSide();
     }
     if (next === "collie") {
+      if (!collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+      }
+      if (!collieHashToday && typeof pendingOpenToday !== "undefined" && !cachePreAuth) {
+        // Keep pendingOpenToday only if it was queued explicitly before auth completed.
+      }
       if (_lastCollieTopH <= 0) scheduleCollieLayoutBatch({ topHeight: true });
       const wantWorker = pendingOpenWorker;
       pendingOpenWorker = null;
       const wantThread = pendingOpenThread;
       pendingOpenThread = null;
+      const wantToday = (!cachePreAuth && typeof pendingOpenToday !== "undefined") ? pendingOpenToday : null;
+      if (!cachePreAuth && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       const wantEntry = pendingJumpEntry;
       const wantEntryOpts = pendingJumpOpts;
       pendingJumpEntry = null;
@@ -2570,8 +2585,14 @@
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
         }
-      } else if (collieHashToday && !cachePreAuth && typeof enterTodayView === "function") {
-        enterTodayView(collieHashDate, { skipHash: true, immediate: true });
+      } else if (collieHashToday && typeof enterTodayView === "function") {
+        if (cachePreAuth) {
+          pendingOpenToday = { date: collieHashDate };
+        } else {
+          enterTodayView(collieHashDate, { skipHash: true, immediate: true });
+        }
+      } else if (wantToday && !cachePreAuth && typeof enterTodayView === "function") {
+        enterTodayView(wantToday.date || "", { skipHash: true, immediate: true });
       } else if (collieHashTopic) {
         if (cachePreAuth) {
           pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };

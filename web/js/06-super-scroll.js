@@ -74,7 +74,7 @@
     };
 
     const reconcileCollieGeometry = (forceWidth = false) => {
-      if (!sc || view !== "collie" || isLayoutGliding() || isKbFlipActive()) return false;
+      if (!sc || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || isLayoutGliding() || isKbFlipActive()) return false;
       const w = sc.clientWidth, h = sc.clientHeight;
       if (w <= 0 || h <= 0) return false;
       const initializing = !collieResizeW && !collieResizeH;
@@ -350,7 +350,7 @@
       if (maxRange > 100 && dist < prefetchEdgePx(maxRange)) loadNewer();
     };
     sc?.addEventListener("scroll", () => {
-      if (view !== "collie") return;
+      if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (isThemeOrUnparkBusy()) {
         superJumpDeferredSettle = true;
         return;
@@ -441,6 +441,7 @@
     }, { passive: true });
     if ("onscrollend" in window) {
       sc?.addEventListener("scrollend", () => {
+        if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
         if (collieScrolling) {
           if (collieScrollEndTimer) clearTimeout(collieScrollEndTimer);
           collieScrollEndTimer = setTimeout(() => {
@@ -463,7 +464,7 @@
       }, { passive: true });
     }
     const onScrollKey = (e) => {
-      if (view !== "collie" || e.defaultPrevented) return;
+      if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || e.defaultPrevented) return;
       if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable || isMainOverlayBlocked()) return;

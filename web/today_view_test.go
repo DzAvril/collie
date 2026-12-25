@@ -80,6 +80,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 	for _, want := range []string{
 		`"today.tab": "今日"`,
 		`"today.tab": "Today"`,
+		`"today.backMainAria": "返回主对话"`,
+		`"today.backMainAria": "Back to Main"`,
 		`"today.copyBrief": "复制今日简报"`,
 		`"today.secRecent": "刚发生"`,
 		`"today.secDone": "今日已落袋"`,
@@ -92,17 +94,21 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
-			".tc-today-item.is-selected {",
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			".today-mob-bar {",
 			".td-art-chip {",
 			".td-paw-foot {",
+			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
+			"-webkit-line-clamp: 2;",
 			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today CSS rule %q", label, want)
 			}
+		}
+		if strings.Contains(src, ".tc-today-item.is-selected::after") {
+			t.Fatalf("%s must NOT define double-decoration .tc-today-item.is-selected::after underline", label)
 		}
 		kfIdx := strings.Index(src, "@keyframes today-fade-in")
 		if kfIdx >= 0 {
@@ -404,8 +410,10 @@ const ydayPayload = {
   stats: { recent_count: 0, done_count: 0, artifact_count: 0, remaining_timer_count: 0, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
 };
 
+const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 3));
 const apiCalls = [];
 let copiedText = "";
+let failNextTodayDate = "";
 const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
@@ -424,6 +432,7 @@ const sandbox = {
   HTMLElement: class {},
   CSS: { supports: () => false, escape: (s) => String(s) },
   innerWidth: 1440, innerHeight: 900,
+  onscrollend: null,
   performance: { now: () => Date.now() },
   Event: class { constructor(t) { this.type = t; } },
   CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
@@ -432,6 +441,9 @@ const sandbox = {
     const u = String(url);
     apiCalls.push(u);
     if (u.startsWith("/api/super/today")) {
+      if (failNextTodayDate && u.includes("date=" + failNextTodayDate)) {
+        return { ok: false, status: 500, headers: { get: () => "application/json" }, text: async () => '{"error":"boom"}', json: async () => ({ error: "boom" }) };
+      }
       const data = u.includes("date=" + ydayStr) ? ydayPayload : todayPayload;
       return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
     }
@@ -460,9 +472,20 @@ const hookSrc = [
   "    ];",
   "    syncTopicStageUI();",
   "  },",
-  "  getState: () => ({ todayViewActive, todayViewDate, activeThreadRoot, hash: location.hash, replyTo }),",
+  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true) }),",
+  "  setGates: (onb, preAuth) => {",
+  "    const inp = $('#super-input');",
+  "    if (onb) inp.dataset.onbGated = '1';",
+  "    else delete inp.dataset.onbGated;",
+  "    cachePreAuth = !!preAuth;",
+  "    _tsbUiSig = '';",
+  "    syncTopicStageUI();",
+  "  },",
+  "  route,",
+  "  jumpToEntry,",
   "  enterTodayView,",
   "  exitTodayView,",
+  "  loadTodayView,",
   "  copyTodayBrief,",
   "  formatTodayPlainBrief,",
   "  openRow(item) {",
@@ -539,7 +562,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdCopyBtn.hasAttribute("data-copied"), true);
   assert.equal(tdCopyTip.textContent.trim(), "已复制");
 
-  // 4. Navigate ‹ 昨天 -> empty day hides all 3 sections and shows empty state + 今天 › button
+  // 4. Navigate ‹ 昨天 -> empty day hides all 3 sections, hides Copy Brief button (V2), shows empty state + 今天 › button
   tdPrevBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -547,17 +570,40 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecRecent.hidden, true, "empty recent section must auto-hide");
   assert.equal(tdSecDone.hidden, true, "empty done section must auto-hide");
   assert.equal(tdSecTimers.hidden, true, "empty timers section must auto-hide");
+  assert.equal(tdCopyBtn.hidden, true, "empty day must hide Copy Brief button (V2)");
   assert.equal(tdEmpty.hidden, false, "all-empty day shows quiet empty state");
   assert.equal(tdPawFoot.hidden, true, "empty day hides wrapped-up paw footer");
   assert.equal(tdNextBtn.hidden, false, "yesterday shows next/today nav button");
   assert.ok(tdNextBtn.textContent.includes("今天"));
 
-  // Return to today via 今天 ›
+  // Return to today via 今天 › -> restores Copy Brief button
   tdNextBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.equal(tdNextBtn.hidden, true);
   assert.equal(tdSecRecent.hidden, false);
+  assert.equal(tdCopyBtn.hidden, false, "non-empty today shows Copy Brief button");
+
+  // 4b. Failed uncached date switch must clear stale _todayData, hide Copy Brief, and update heading to target date
+  failNextTodayDate = failDateStr;
+  copiedText = "";
+  await T.loadTodayView(failDateStr);
+  assert.equal(T.getState().todayData, null, "failed uncached date switch must clear stale _todayData");
+  assert.equal(tdCopyBtn.hidden, true, "error state must hide Copy Brief button");
+  assert.equal(tdEmpty.hidden, false, "error state shows retry notice");
+  assert.equal(await T.copyTodayBrief(), false, "copying on failed date must not emit stale previous-day brief");
+  failNextTodayDate = "";
+  await T.loadTodayView("");
+  assert.equal(tdCopyBtn.hidden, false);
+
+  // 4c. Today view scroll must mark main obscured & NEVER trigger /api/chat/read (P0-1)
+  apiCalls.length = 0;
+  assert.equal(T.getState().obscured, true, "isMainChatObscuredForRead must be true while Today view is active");
+  viewerEl.scrollTop = 560;
+  viewerEl.dispatchEvent({ type: "scroll" });
+  viewerEl.dispatchEvent({ type: "scrollend" });
+  await new Promise((r) => setTimeout(r, 320));
+  assert.ok(!apiCalls.some((u) => u.includes("/api/chat/read")), "scrolling in Today view must NEVER trigger /api/chat/read");
 
   // 5. Quoting a Today row populates composer reply context without leaving Today view; clicking row jumps into topic
   T.quoteRow(todayPayload.recent[0]);
@@ -569,25 +615,70 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().todayViewActive, false, "clicking a row exits Today view");
   assert.equal(T.getState().activeThreadRoot, "e10", "clicking a row opens the topic");
   assert.equal(todayPane.hidden, true);
+  assert.equal(tsbMobBack.getAttribute("aria-label"), "返回全部对话", "topic view mobile back button uses topic exit aria-label");
 
   // 6. Click 今日 again, then click 主对话 -> returns cleanly to Main
   tcTodayBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true);
   assert.equal(T.getState().activeThreadRoot, null);
+  assert.equal(tsbMobBack.getAttribute("aria-label"), "返回主对话", "Today view mobile back button uses explicit Back to Main aria-label (V4)");
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
   assert.equal(vCollie.classList.contains("is-today-view"), false);
   assert.equal(tcMainBtn.classList.contains("is-selected"), true);
   assert.equal(todayMobBar.hidden, false);
 
-  // 7. Mobile bar opens Today view too
+  // 7. Mobile bar opens Today view too; onboarding & pre-auth gates hide BOTH #topic-crumb and #today-mob-bar (P0-3)
+  T.setGates(true, false);
+  assert.equal(topicCrumb.hidden, true, "onbGated=1 must hide #topic-crumb");
+  assert.equal(todayMobBar.hidden, true, "onbGated=1 must hide #today-mob-bar");
+  T.setGates(false, true);
+  assert.equal(topicCrumb.hidden, true, "cachePreAuth=true must hide #topic-crumb");
+  assert.equal(todayMobBar.hidden, true, "cachePreAuth=true must hide #today-mob-bar");
+  T.setGates(false, false);
+  assert.equal(topicCrumb.hidden, false);
+  assert.equal(todayMobBar.hidden, false);
+
   todayMobBar.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true);
   assert.equal(tsbMobBack.hidden, false, "mobile back button shown in Today view");
   tsbMobBack.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
+
+  // 8. Cross-route leave & return (#/collie?view=today -> #/auto -> #/collie) must NEVER deadlock #today-pane (P0-2)
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  loc.hash = "#/auto";
+  T.route();
+  assert.equal(T.getState().todayViewActive, false, "leaving #/collie to #/auto must exit Today view");
+  assert.equal(todayPane.hidden, true, "#today-pane must be hidden after route leave");
+  loc.hash = "#/collie";
+  T.route();
+  assert.equal(T.getState().todayViewActive, false, "returning to #/collie must stay in Main without deadlocking #today-pane");
+  assert.equal(todayPane.hidden, true);
+
+  // 9. jumpToEntry from Today view exits Today view cleanly (P0-2)
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  await T.jumpToEntry("e11");
+  assert.equal(T.getState().todayViewActive, false, "jumpToEntry must exit Today view");
+  assert.equal(todayPane.hidden, true);
+
+  // 10. Cold reload #/collie?view=today while cachePreAuth=true queues pendingOpenToday and replays after auth (P1-10)
+  T.setGates(false, true);
+  loc.hash = "#/collie?view=today&date=" + ydayStr;
+  T.route();
+  assert.equal(T.getState().todayViewActive, false, "pre-auth must not enter Today view prematurely");
+  assert.equal(T.getState().pendingOpenToday?.date, ydayStr, "pre-auth must queue pendingOpenToday with requested date");
+  T.setGates(false, false);
+  T.route();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true, "post-auth route replay must enter Today view");
+  assert.equal(T.getState().todayViewDate, ydayStr, "post-auth replay must preserve requested historical date");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

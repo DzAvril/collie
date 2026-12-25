@@ -10683,7 +10683,7 @@
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
-    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "";
+    let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "", collieHashToday = false, collieHashDate = "";
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -10702,7 +10702,12 @@
     else if (h === "#/collie" || h.startsWith("#/collie?")) {
       next = "collie";
       if (h.startsWith("#/collie?")) {
-        try { collieHashTopic = String(new URLSearchParams(h.slice(9)).get("topic") || "").trim(); } catch {}
+        try {
+          const sp = new URLSearchParams(h.slice(9));
+          collieHashTopic = String(sp.get("topic") || "").trim();
+          collieHashToday = String(sp.get("view") || "").trim() === "today";
+          collieHashDate = String(sp.get("date") || "").trim();
+        } catch {}
       }
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
@@ -10723,6 +10728,7 @@
     }
     if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
     if (next === view && id === (next === "ext" ? extCur : current)) {
+      if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       if (next === "auto" && autoHashTab && autoHashTab !== autoTab) {
         if (performance.now() >= programmaticScrollUntil) captureViewScroll("auto", null, navCur);
         autoTab = autoHashTab;
@@ -10748,6 +10754,15 @@
         pendingJumpEntry = null;
         pendingJumpOpts = null;
         jumpToEntry(wantEntry, wantOpts || undefined);
+      } else if (next === "collie" && collieHashToday && typeof enterTodayView === "function") {
+        if (cachePreAuth) {
+          pendingOpenToday = { date: collieHashDate };
+        } else {
+          pendingOpenToday = null;
+          enterTodayView(collieHashDate, { skipHash: true });
+        }
+      } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ skipHash: true });
       } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !cachePreAuth) {
         if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
         else openTopicByTitle(collieHashTopic, { skipHash: true });
@@ -10807,6 +10822,7 @@
       else hideSearchPanel();
       closeCollieMenus();
       stopRouterHealthTick();
+      if (typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       drawerShell().closeAllForRouteLeave();
     }
     if (next !== "pane" || id !== current) disarmInterrupt("detail");
@@ -10852,11 +10868,19 @@
       renderSide();
     }
     if (next === "collie") {
+      if (!collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+      }
+      if (!collieHashToday && typeof pendingOpenToday !== "undefined" && !cachePreAuth) {
+        // Keep pendingOpenToday only if it was queued explicitly before auth completed.
+      }
       if (_lastCollieTopH <= 0) scheduleCollieLayoutBatch({ topHeight: true });
       const wantWorker = pendingOpenWorker;
       pendingOpenWorker = null;
       const wantThread = pendingOpenThread;
       pendingOpenThread = null;
+      const wantToday = (!cachePreAuth && typeof pendingOpenToday !== "undefined") ? pendingOpenToday : null;
+      if (!cachePreAuth && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
       const wantEntry = pendingJumpEntry;
       const wantEntryOpts = pendingJumpOpts;
       pendingJumpEntry = null;
@@ -10930,6 +10954,14 @@
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
         }
+      } else if (collieHashToday && typeof enterTodayView === "function") {
+        if (cachePreAuth) {
+          pendingOpenToday = { date: collieHashDate };
+        } else {
+          enterTodayView(collieHashDate, { skipHash: true, immediate: true });
+        }
+      } else if (wantToday && !cachePreAuth && typeof enterTodayView === "function") {
+        enterTodayView(wantToday.date || "", { skipHash: true, immediate: true });
       } else if (collieHashTopic) {
         if (cachePreAuth) {
           pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };
@@ -20039,6 +20071,9 @@
       }
       return;
     }
+    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true });
+    }
     const sourceId = opts?.sourceId || rawId, candId = opts?.targetId || rawId;
     const findDirect = (id) => (isPendingChatDelete(rawId) || isPendingChatDelete(id)) ? null : document.querySelector(entrySelector(id));
     let targetId = findDirect(candId) ? candId : resolveVisibleEntryId(candId, allKnownEntries());
@@ -25990,6 +26025,7 @@
     const input = $("#super-input");
     if (!form || !input) return;
     const send = (typeof $(".send", form) === "object" && $(".send", form)) || (form.querySelector ? form.querySelector(".send") : null);
+    const prevGated = input.dataset?.onbGated === "1";
     const gated = phase === "pick" || phase === "none" || phase === "fail";
     if (gated) {
       const ph = ONB_COMPOSER_PH[phase];
@@ -26012,6 +26048,10 @@
       if (form.classList && form.classList.remove) form.classList.remove("is-onb-gated");
     } else if (form.classList && form.classList.remove) {
       form.classList.remove("is-onb-gated");
+    }
+    if (prevGated !== gated) {
+      if (typeof syncTopicStageUI === "function") syncTopicStageUI();
+      else if (typeof syncTodayMobBar === "function") syncTodayMobBar();
     }
   }
 
@@ -28467,6 +28507,7 @@
     updateSuperJump({ dist: 0 });
     const set = scroller.scrollTop;
     if (!ScrollController.scheduleSuperRAF(() => {
+      if (typeof todayViewActive !== "undefined" && todayViewActive) return;
       const sh = scroller.scrollHeight;
       const dist = sh - scroller.scrollTop - scroller.clientHeight;
       let finalDist = dist;
@@ -28492,6 +28533,7 @@
   }
 
   function reconcileSuperScroll(scroller, box, ctx) {
+    if (typeof todayViewActive !== "undefined" && todayViewActive) return;
     if (ctx.shouldApplyUnreadAnchor) {
       applySuperUnreadAnchorScroll(scroller, box, ctx.allEntries, ctx.forceBottom);
       return;
@@ -28767,6 +28809,9 @@
         sup.tasks_sig || "",
       ].join("|");
       scheduleNotebookRefresh(nbSig);
+      if (typeof scheduleTodayRefresh === "function") {
+        scheduleTodayRefresh(`${nbSig}|${sup.timers_count || 0}|${sup.follow?.next || ""}`);
+      }
     }
 
     const sgCtx = { entries: allEntries, knownEntries, activeTopicTh, onbActiveNow };
@@ -28850,7 +28895,7 @@
 
     const rememberUserPosition = () => {
       collieResizeAnchorTimer = 0;
-      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return;
+      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0 || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (ScrollController.readingPosition && !collieScrolling) return;
       ScrollController.rememberReadingPosition(sc);
     };
@@ -28866,7 +28911,7 @@
       el.classList.contains("is-tf-prep") || el.classList.contains("is-tf-enter") || el.classList.contains("is-tf-exit") || el.classList.contains("is-tf-swap") || el.classList.contains("is-tf-pending")
     ));
     const restoreObservedGeometry = (viewportChanged, pinScreen = false) => {
-      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0) return false;
+      if (view !== "collie" || !sc || sc.clientHeight <= 0 || sc.scrollTop < 0 || (typeof todayViewActive !== "undefined" && todayViewActive)) return false;
       if (isLayoutGliding() || isKbFlipActive() || _inRenderSuper || _collieStreamAnchorDepth > 0) return false;
       if (collieInitialAnchor || activeJump || collieLayoutLock || ScrollController.smoothScrolling || sc._foldRevealDriving) return false;
       if (!viewportChanged && isTopicStageAnimating(box)) return false;
@@ -28912,7 +28957,7 @@
     };
 
     const reconcileCollieGeometry = (forceWidth = false) => {
-      if (!sc || view !== "collie" || isLayoutGliding() || isKbFlipActive()) return false;
+      if (!sc || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || isLayoutGliding() || isKbFlipActive()) return false;
       const w = sc.clientWidth, h = sc.clientHeight;
       if (w <= 0 || h <= 0) return false;
       const initializing = !collieResizeW && !collieResizeH;
@@ -28948,7 +28993,7 @@
     };
     reanchorCollieOnViewportChange = reconcileCollieGeometry;
     syncCollieResizeBaseline = () => {
-      if (!sc || sc.clientHeight <= 0 || view !== "collie") return;
+      if (!sc || sc.clientHeight <= 0 || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (collieResizeRestoreRAF) {
         cancelAnimationFrame(collieResizeRestoreRAF);
         collieResizeRestoreRAF = 0;
@@ -29188,7 +29233,7 @@
       if (maxRange > 100 && dist < prefetchEdgePx(maxRange)) loadNewer();
     };
     sc?.addEventListener("scroll", () => {
-      if (view !== "collie") return;
+      if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
       if (isThemeOrUnparkBusy()) {
         superJumpDeferredSettle = true;
         return;
@@ -29279,6 +29324,7 @@
     }, { passive: true });
     if ("onscrollend" in window) {
       sc?.addEventListener("scrollend", () => {
+        if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
         if (collieScrolling) {
           if (collieScrollEndTimer) clearTimeout(collieScrollEndTimer);
           collieScrollEndTimer = setTimeout(() => {
@@ -29301,7 +29347,7 @@
       }, { passive: true });
     }
     const onScrollKey = (e) => {
-      if (view !== "collie" || e.defaultPrevented) return;
+      if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || e.defaultPrevented) return;
       if (!["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
       const tag = e.target?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable || isMainOverlayBlocked()) return;
@@ -30874,6 +30920,9 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
+    if (!isPick && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true });
+    }
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
     const excerptText = re?.excerpt ? cleanSelectionQuoteText(re.text || "") : "";
@@ -54595,6 +54644,7 @@
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
+        || (typeof todayViewActive !== "undefined" && !!todayViewActive)
         || (typeof document.hasFocus === "function" && !document.hasFocus())
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
@@ -54616,6 +54666,9 @@
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
+      if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+      }
       if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
     },
@@ -57174,6 +57227,7 @@
   const [tsbEl, tcTrackRawEl, tcThumbEl, tcMainBtn, tcMainSep, tcHeadActsEl, tsbMobBackBtn, tsbTitleBtn, tsbRenameForm, tsbTitleInput, tsbRenameErrEl, tsbMoreBtn, tsbMoreMenu, tsbMoreList, tsbActPinBtn, tsbActRenameBtn, tsbActSep, tsbActCloseBtn] = [
     "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
+  var tcTodayBtn = $("#tc-today-btn");
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename"), tcCtxSep = $("#tc-ctx-sep"), tcCtxCloseBtn = $("#tc-ctx-close");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
@@ -57740,6 +57794,14 @@
       nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
       _setTcLabel(tcMainBtn, mainLbl);
     }
+    const todaySelected = !!opts?.todaySelected;
+    if (tcTodayBtn && tcTodayBtn.parentNode === tcTrackEl) {
+      const todayLbl = tx("today.tab");
+      nbSetCls(tcTodayBtn, "is-selected", todaySelected);
+      nbSetAttr(tcTodayBtn, "aria-pressed", todaySelected ? "true" : "false");
+      nbSetProp(tcTodayBtn, "title", todayLbl);
+      _setTcLabel(tcTodayBtn, todayLbl);
+    }
     const prevSepHidden = tcMainSep ? !!tcMainSep.hidden : false;
     if (tcMainSep) tcMainSep.hidden = items.length === 0;
     const sepChanged = tcMainSep ? (!!tcMainSep.hidden !== prevSepHidden) : false;
@@ -57752,7 +57814,7 @@
       }
     }
     const used = new Set(), entered = [];
-    let nextSel = mainSelected ? tcMainBtn : null, renamingBtn = null;
+    let nextSel = todaySelected ? tcTodayBtn : (mainSelected ? tcMainBtn : null), renamingBtn = null;
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
       if (!btn) {
@@ -57928,15 +57990,21 @@
         isSelected: true,
       });
     }
+    const todayActive = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const hasTodayAnchor = !!(tcTodayBtn && tcTrackEl && tcTodayBtn.parentNode === tcTrackEl);
+    const topbarGated = onbGated === "1" || !!cachePreAuth;
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
-    const showCrumb = active || topPins.length > 0 || editing;
+    const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || editing || hasTodayAnchor);
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${renValid ? 1 : 0}` : "";
     const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
     const sig = active
-      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${itemsSig}`
-      : `0|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${itemsSig}`;
-    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) return;
+      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`
+      : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
+    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
+      if (typeof syncTodayMobBar === "function") syncTodayMobBar();
+      return;
+    }
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
     syncSideActive();
@@ -57947,17 +58015,22 @@
     const wasHidden = !!tsbEl?.hidden;
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
-      for (const [c, v] of [["is-active", active], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
-      nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : "topic.pinnedStripAria"));
+      for (const [c, v] of [["is-active", active || todayActive], ["is-today-active", todayActive], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
+      nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : (todayActive ? "today.tab" : "topic.pinnedStripAria")));
       if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
       else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
     }
-    if (tsbMobBackBtn) tsbMobBackBtn.hidden = !active;
+    if (tsbMobBackBtn) {
+      tsbMobBackBtn.hidden = !(active || todayActive);
+      const backAria = tx(todayActive ? "today.backMainAria" : "topic.exitFilterAria");
+      nbSetAttr(tsbMobBackBtn, "aria-label", backAria);
+      nbSetProp(tsbMobBackBtn, "title", backAria);
+    }
     const skipGlide = _justExitedStageRename;
     _justExitedStageRename = false;
     if (editing) {
       if (tcTrackRawEl) {
-        syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb, skipGlide: true });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide: true, todaySelected: todayActive });
         const targetBtn = _findStageRenameBtn(tsbRenameState);
         const mountedInSlot = _mountStageRenameFormInSlot(targetBtn);
         if (mountedInSlot) {
@@ -58012,18 +58085,19 @@
       if (hideAnims.length) {
         _stopTcThumbGlide();
         _stopTcItemAnims();
-        const gen = _tcHideGen, snapItems = segItems, snapMain = !active;
+        const gen = _tcHideGen, snapItems = segItems, snapMain = !active && !todayActive, snapToday = todayActive;
         const finishHide = () => {
           if (_tcHideGen !== gen) return;
           if (_tcHideTimer) { clearTimeout(_tcHideTimer); _tcHideTimer = 0; }
-          if (tsbEl?.hidden) syncTopbarPinnedDom(snapItems, snapMain, { wasVisible: false, skipGlide: true });
+          if (tsbEl?.hidden) syncTopbarPinnedDom(snapItems, snapMain, { wasVisible: false, skipGlide: true, todaySelected: snapToday });
         };
         _tcHideTimer = setTimeout(finishHide, 220);
         Promise.allSettled(hideAnims.map(_nbAnimDone)).then(finishHide);
       } else {
-        syncTopbarPinnedDom(segItems, !active, { wasVisible: !wasHidden && showCrumb, skipGlide });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, todaySelected: todayActive });
       }
     }
+    if (typeof syncTodayMobBar === "function") syncTodayMobBar();
     if (!active) {
       if (!editing) clearStageTransient();
       else closeTsbMoreMenu();
@@ -58438,7 +58512,16 @@
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
-    if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot) saveViewScrollPos(sc, opts);
+    const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (wasToday) {
+      if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
+        _topicFilterSavedMainPos = _todaySavedMainPos;
+      }
+      if (typeof exitTodayView === "function") {
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
+      }
+    }
+    if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
@@ -59186,14 +59269,33 @@
   let _tcCtxRightDown = false, _tcCtxPending = null;
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
-  tsbMobBackBtn?.addEventListener("click", (e) => { e.preventDefault(); exitTopicFilter(); });
+  tsbMobBackBtn?.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+      exitTodayView();
+      return;
+    }
+    exitTopicFilter();
+  });
   tsbEl?.addEventListener("click", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
     if (_tcNoClick && performance.now() < _tcNoClick) { stopEv(e); return; }
     const mainHit = e.target?.closest?.(".tc-main-item");
     if (mainHit) {
       stopEv(e); closeTcCtxMenu();
+      if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView();
+        return;
+      }
       if (activeThreadRoot) exitTopicFilter();
+      return;
+    }
+    const todayHit = e.target?.closest?.(".tc-today-item");
+    if (todayHit) {
+      stopEv(e); closeTcCtxMenu();
+      if (typeof enterTodayView === "function" && !(typeof todayViewActive !== "undefined" && todayViewActive)) {
+        enterTodayView();
+      }
       return;
     }
     const pinBtn = e.target?.closest?.(".tc-pin-item");
@@ -59248,7 +59350,7 @@
   tsbEl?.addEventListener("contextmenu", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
     if (typeof matchMedia === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches) return;
-    if (e.target?.closest?.(".tc-main-item")) return;
+    if (e.target?.closest?.(".tc-main-item, .tc-today-item")) return;
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (!pinBtn) return;
     const target = _buildTcCtxTarget(pinBtn);
@@ -59377,6 +59479,757 @@
       || ($("#file-view") && !$("#file-view").hidden)) return;
     ev.preventDefault();
     exitTopicFilter();
+  });
+  // ───────────────────────────── Today View (#today-pane · KISS 3-section daily paper)
+  var todayViewActive = false;
+  var todayViewDate = "";
+  var pendingOpenToday = null;
+  var _todayData = null;
+  var _todayCache = new Map();
+  var _todayReqSeq = 0;
+  var _todaySavedMainPos = null;
+  var _todayNeedScrollTop = false;
+  var _todayRefreshTimer = 0;
+  var _todayBoundaryTimer = 0;
+  var _todayLastSig = "";
+  var _todayMobFetchedAt = 0;
+  var _todayCopyTimer = 0;
+  var _todayLastCopyMsg = "";
+
+  var todayPaneEl = $("#today-pane");
+  var todayDateTitleEl = $("#td-date-title");
+  var todayPrevBtn = $("#td-prev-btn");
+  var todayNextBtn = $("#td-next-btn");
+  var todayCopyBtn = $("#td-copy-btn");
+  var todayCopyLbl = $("#td-copy-lbl");
+  var todayCopyTip = $("#td-copy-tip");
+  var todaySecRecent = $("#td-sec-recent");
+  var todayListRecent = $("#td-list-recent");
+  var todaySecDone = $("#td-sec-done");
+  var todayListDone = $("#td-list-done");
+  var todaySecTimers = $("#td-sec-timers");
+  var todayListTimers = $("#td-list-timers");
+  var todayEmptyEl = $("#td-empty");
+  var todayPawFootEl = $("#td-paw-foot");
+  var todayMobBarEl = $("#today-mob-bar");
+  var todayMobTxtEl = $("#today-mob-txt");
+  var todayMobDotEl = $("#today-mob-dot");
+
+  var ICON_TD_CHECK = `<svg class="td-ico-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>`;
+  var ICON_TD_TIMER = `<svg class="td-ico-timer" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/></svg>`;
+  var ICON_TD_FILE = `<svg class="td-art-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.2h5l3.1 3.1v8.5a1 1 0 0 1-1 1H4.2a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z"/><path d="M9.2 2.2v3.1h3.1"/></svg>`;
+  var ICON_TD_LINK = `<svg class="td-art-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2l2.4-2.4M5.4 6.4L4 7.8a2.3 2.3 0 0 0 3.2 3.2l1.4-1.4M10.6 9.6L12 8.2A2.3 2.3 0 0 0 8.8 5L7.4 6.4"/></svg>`;
+  var ICON_TD_QUOTE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5v4.8A2.2 2.2 0 0 0 5.7 10.5h6.8"/><path d="M9.6 7.8L12.5 10.5 9.6 13.2"/></svg>`;
+  var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
+
+  function todayLocalYMD(d = new Date()) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function parseYMDLocal(ymd) {
+    const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+
+  function shiftYMDLocal(ymd, deltaDays) {
+    const dt = parseYMDLocal(ymd);
+    if (!dt) return "";
+    dt.setDate(dt.getDate() + deltaDays);
+    return todayLocalYMD(dt);
+  }
+
+  function formatTodayDateHeading(ymd) {
+    const dt = parseYMDLocal(ymd);
+    if (!dt) return String(ymd || "");
+    const zh = curLang() === "zh";
+    if (zh) {
+      const wd = ["日", "一", "二", "三", "四", "五", "六"][dt.getDay()];
+      return `${String(dt.getMonth() + 1).padStart(2, "0")}月${String(dt.getDate()).padStart(2, "0")}日 · 周${wd}`;
+    }
+    try {
+      const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(dt);
+      const weekday = new Intl.DateTimeFormat("en-US", { weekday: "short" }).format(dt);
+      return `${monthDay} · ${weekday}`;
+    } catch {
+      return ymd;
+    }
+  }
+
+  function formatTodayShortDate(ymd) {
+    const dt = parseYMDLocal(ymd);
+    if (!dt) return String(ymd || "");
+    if (curLang() === "zh") {
+      return `${dt.getMonth() + 1}月${dt.getDate()}日`;
+    }
+    try {
+      return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(dt);
+    } catch {
+      return ymd;
+    }
+  }
+
+  function splitFilenameParts(name) {
+    const raw = String(name || "").trim();
+    const dot = raw.lastIndexOf(".");
+    if (dot > 0 && dot < raw.length - 1 && raw.length - dot <= 8) {
+      return { stem: raw.slice(0, dot), ext: raw.slice(dot) };
+    }
+    return { stem: raw, ext: "" };
+  }
+
+  function renderArtifactCapsule(art) {
+    const label = String(art?.name || art?.title || "").trim();
+    if (!label) return "";
+    const isLink = art?.kind === "link" && /^https?:\/\//i.test(String(art?.url || ""));
+    if (isLink) {
+      const disp = String(art.title || art.name || "").trim();
+      return `<a class="td-art-chip is-link" href="${esc(art.url)}" target="_blank" rel="noopener noreferrer" data-td-url="1" title="${esc(art.url)}">${ICON_TD_LINK}<span class="td-art-name"><span>${esc(disp)}</span></span></a>`;
+    }
+    const fp = String(art?.path || "").trim();
+    if (!fp) return "";
+    const { stem, ext } = splitFilenameParts(label);
+    const nameHtml = ext ? `<span>${esc(stem)}</span>${esc(ext)}` : `<span>${esc(stem)}</span>`;
+    return `<button type="button" class="td-art-chip" data-td-file="${esc(fp)}" data-td-file-name="${esc(label)}" title="${esc(fp)}">${ICON_TD_FILE}<span class="td-art-name">${nameHtml}</span></button>`;
+  }
+
+  function renderTodayTopicRow(item, kind) {
+    const title = String(item?.title || item?.topic || item?.root_id || "").trim();
+    const summary = String(item?.summary || "").trim();
+    const timeStr = String(item?.time || "").trim();
+    const rootId = String(item?.root_id || "").trim();
+    const latestId = String(item?.latest_id || rootId).trim();
+    const topic = String(item?.topic || "").trim();
+    const status = String(item?.status || (kind === "done" ? "done" : "active"));
+    const quoteAria = tx("today.quoteRowAria");
+    const leadHtml = kind === "done"
+      ? `<span class="td-lead td-lead-done" aria-hidden="true">${ICON_TD_CHECK}</span>`
+      : `<span class="td-lead" aria-hidden="true"><span class="td-dot is-${esc(status)}"></span></span>`;
+    const arts = kind === "done" && Array.isArray(item?.artifacts) && item.artifacts.length
+      ? `<div class="td-artifacts">${item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")}</div>`
+      : "";
+    return `<li class="td-item">` +
+      `<div class="td-row is-${kind}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(summary)}">` +
+        leadHtml +
+        `<div class="td-main">` +
+          `<div class="td-row-top">` +
+            `<span class="td-title">${esc(title)}</span>` +
+            `<span class="td-row-meta">` +
+              `<button type="button" class="td-quote-btn" data-td-quote="1" title="${esc(quoteAria)}" aria-label="${esc(quoteAria)}">${ICON_TD_QUOTE}</button>` +
+              (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
+            `</span>` +
+          `</div>` +
+          (summary ? `<div class="td-summary">${esc(summary)}</div>` : "") +
+          arts +
+        `</div>` +
+      `</div>` +
+    `</li>`;
+  }
+
+  function renderTodayTimerRow(tm) {
+    const id = String(tm?.id || "").trim();
+    const timeStr = String(tm?.time || "").trim();
+    const title = String(tm?.title || tm?.topic || "").trim();
+    const topic = String(tm?.topic || "").trim();
+    const rootId = String(tm?.root_id || "").trim();
+    return `<li class="td-item">` +
+      `<button type="button" class="td-timer-row" data-td-timer="${esc(id)}" data-td-root="${esc(rootId)}" data-td-topic="${esc(topic)}">` +
+        `<span class="td-lead" aria-hidden="true">${ICON_TD_TIMER}</span>` +
+        `<span class="td-timer-time">${esc(timeStr)}</span>` +
+        `<span class="td-timer-title">${esc(title)}</span>` +
+      `</button>` +
+    `</li>`;
+  }
+
+  function formatTodayPlainBrief(data) {
+    if (!data) return "";
+    const zh = curLang() === "zh";
+    const lines = [formatTodayDateHeading(data.date)];
+    const recent = Array.isArray(data.recent) ? data.recent : [];
+    const done = Array.isArray(data.done) ? data.done : [];
+    const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+    const colon = zh ? "：" : ": ";
+    if (recent.length) {
+      lines.push("", tx("today.secRecent"));
+      for (const it of recent) {
+        const title = String(it.title || it.topic || "").trim();
+        const sum = String(it.summary || "").trim();
+        const tm = it.time ? (zh ? `（${it.time}）` : ` (${it.time})`) : "";
+        lines.push(`- ${title}${sum && sum !== title ? colon + sum : ""}${tm}`);
+      }
+    }
+    if (done.length) {
+      lines.push("", tx("today.secDone"));
+      for (const it of done) {
+        const title = String(it.title || it.topic || "").trim();
+        const sum = String(it.summary || "").trim();
+        const arts = Array.isArray(it.artifacts) && it.artifacts.length
+          ? " [" + it.artifacts.map((a) => a.name || a.title).filter(Boolean).join(", ") + "]"
+          : "";
+        lines.push(`- ✓ ${title}${sum && sum !== title ? colon + sum : ""}${arts}`);
+      }
+    }
+    if (timers.length) {
+      lines.push("", tx("today.secRemaining"));
+      for (const tm of timers) {
+        lines.push(`- ${tm.time} ${String(tm.title || tm.topic || "").trim()}`.trimEnd());
+      }
+    }
+    if (!recent.length && !done.length && !timers.length) {
+      lines.push("", tx(data.is_today ? "today.emptyToday" : "today.emptyPast"));
+    }
+    return lines.join("\n");
+  }
+
+  function legacyCopyText(text) {
+    if (typeof document === "undefined" || !document.body) return false;
+    const prevFocus = document.activeElement;
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.setAttribute("readonly", "");
+    field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+    document.body.append(field);
+    field.select();
+    try {
+      return !!document.execCommand?.("copy");
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+      try { prevFocus?.focus?.({ preventScroll: true }); } catch {}
+    }
+  }
+
+  function reportTodayCopy(ok) {
+    if (!todayCopyBtn || !todayCopyTip) return;
+    if (_todayCopyTimer) { clearTimeout(_todayCopyTimer); _todayCopyTimer = 0; }
+    todayCopyBtn.removeAttribute("data-copied");
+    todayCopyBtn.removeAttribute("data-failed");
+    let msg = tx(ok ? "today.copied" : "today.copyFailed");
+    if (msg === _todayLastCopyMsg) msg += "\u00A0";
+    _todayLastCopyMsg = msg;
+    todayCopyTip.textContent = "";
+    void todayCopyBtn.offsetWidth;
+    todayCopyBtn.setAttribute(ok ? "data-copied" : "data-failed", "");
+    const setTip = () => { if (todayCopyTip) todayCopyTip.textContent = msg; };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(setTip);
+    else setTip();
+    _todayCopyTimer = setTimeout(() => {
+      _todayCopyTimer = 0;
+      todayCopyBtn?.removeAttribute?.("data-copied");
+      todayCopyBtn?.removeAttribute?.("data-failed");
+      if (todayCopyTip) todayCopyTip.textContent = "";
+    }, 2000);
+  }
+
+  async function copyTodayBrief() {
+    const text = formatTodayPlainBrief(_todayData);
+    if (!text) return false;
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        reportTodayCopy(true);
+        return true;
+      }
+      if (!legacyCopyText(text)) throw new Error("copy failed");
+      reportTodayCopy(true);
+      return true;
+    } catch {
+      if (legacyCopyText(text)) {
+        reportTodayCopy(true);
+        return true;
+      }
+      reportTodayCopy(false);
+      return false;
+    }
+  }
+
+  function syncTodayMobBar(todayPayload = null) {
+    if (!todayMobBarEl) return;
+    const superInp = $("#super-input");
+    const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
+    const hide = topbarGated || todayViewActive || !!activeThreadRoot;
+    todayMobBarEl.hidden = hide;
+    if (hide) return;
+    const cachedToday = todayPayload || _todayCache.get(todayLocalYMD()) || (_todayData?.is_today ? _todayData : null);
+    let doneN = cachedToday?.stats?.done_count || 0;
+    let recentN = cachedToday?.stats?.recent_count || 0;
+    let timerN = cachedToday?.stats?.remaining_timer_count || 0;
+    if (!cachedToday && Array.isArray(sup?.topics)) {
+      const todayKey = todayLocalYMD();
+      for (const tp of sup.topics) {
+        if (!tp?.latest_at) continue;
+        const dt = new Date(tp.latest_at);
+        if (isNaN(dt.getTime()) || todayLocalYMD(dt) !== todayKey) continue;
+        if (tp.closed) doneN++;
+        else recentN++;
+      }
+    }
+    let label = tx("today.mobEntryEmpty");
+    if (doneN > 0) label = tx("today.mobEntryDone", "", { n: doneN });
+    else if (recentN + timerN > 0) label = tx("today.mobEntryActive", "", { n: recentN + timerN });
+    if (todayMobTxtEl && todayMobTxtEl.textContent !== label) todayMobTxtEl.textContent = label;
+    if (todayMobDotEl) todayMobDotEl.className = `today-mob-dot${doneN > 0 ? " is-done" : (recentN > 0 ? " is-active" : "")}`;
+  }
+
+  function syncTodayHeaderNav(dateStr, isToday, prevDate, nextDate) {
+    const todayYMD = todayLocalYMD();
+    if (todayDateTitleEl) todayDateTitleEl.textContent = formatTodayDateHeading(dateStr);
+    if (todayPrevBtn) {
+      const prev = String(prevDate || "");
+      todayPrevBtn.hidden = !prev;
+      todayPrevBtn.dataset.tdDate = prev;
+      todayPrevBtn.textContent = isToday ? `‹ ${tx("today.yesterday")}` : `‹ ${formatTodayShortDate(prev)}`;
+    }
+    if (todayNextBtn) {
+      const next = String(nextDate || "");
+      todayNextBtn.hidden = !next;
+      todayNextBtn.dataset.tdDate = next;
+      if (next) {
+        todayNextBtn.textContent = next === todayYMD ? `${tx("today.today")} ›` : `${formatTodayShortDate(next)} ›`;
+      }
+    }
+    if (todayCopyLbl) todayCopyLbl.textContent = tx(isToday ? "today.copyBrief" : "today.copyDayBrief");
+  }
+
+  function clearTodayBoundaryTimer() {
+    if (_todayBoundaryTimer) {
+      clearTimeout(_todayBoundaryTimer);
+      _todayBoundaryTimer = 0;
+    }
+  }
+
+  function scheduleTodayBoundaryRefresh(data = null) {
+    clearTodayBoundaryTimer();
+    if (!todayViewActive || view !== "collie" || cachePreAuth) return;
+    const todayYMD = todayLocalYMD();
+    const isLiveToday = !todayViewDate || todayViewDate === todayYMD || !!data?.is_today;
+    if (!isLiveToday) return;
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 2, 0);
+    let waitMs = nextMidnight.getTime() - now.getTime();
+    const timers = Array.isArray(data?.remaining_timers) ? data.remaining_timers : [];
+    for (const tm of timers) {
+      if (!tm?.next_run) continue;
+      const fireMs = new Date(tm.next_run).getTime() + 1500 - now.getTime();
+      if (Number.isFinite(fireMs) && fireMs > 0 && fireMs < waitMs) waitMs = fireMs;
+    }
+    if (!Number.isFinite(waitMs) || waitMs <= 0) waitMs = 1500;
+    waitMs = Math.max(1000, Math.min(waitMs, 24 * 60 * 60 * 1000 + 5000));
+    _todayBoundaryTimer = setTimeout(() => {
+      _todayBoundaryTimer = 0;
+      if (!todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+      const curToday = todayLocalYMD();
+      if (todayViewDate && todayViewDate === curToday) todayViewDate = "";
+      loadTodayView(todayViewDate, { silent: true });
+    }, waitMs);
+  }
+
+  function renderTodayView(data, errText = "") {
+    if (!todayPaneEl) return;
+    if (errText && !data) {
+      _todayData = null;
+      if (todayCopyBtn) todayCopyBtn.hidden = true;
+      if (todayCopyTip) todayCopyTip.textContent = "";
+      if (todaySecRecent) todaySecRecent.hidden = true;
+      if (todaySecDone) todaySecDone.hidden = true;
+      if (todaySecTimers) todaySecTimers.hidden = true;
+      if (todayPawFootEl) todayPawFootEl.hidden = true;
+      if (todayEmptyEl) {
+        todayEmptyEl.hidden = false;
+        todayEmptyEl.innerHTML = `<p class="td-empty-txt">${esc(errText)}</p><button type="button" class="td-empty-act" data-td-retry="1">${esc(tx("today.retry"))}</button>`;
+      }
+      return;
+    }
+    if (!data) return;
+    _todayData = data;
+    const isToday = !!data.is_today;
+    syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
+
+    const recent = Array.isArray(data.recent) ? data.recent : [];
+    const done = Array.isArray(data.done) ? data.done : [];
+    const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+
+    if (todaySecRecent && todayListRecent) {
+      todaySecRecent.hidden = recent.length === 0;
+      todayListRecent.innerHTML = recent.length ? recent.map((it) => renderTodayTopicRow(it, "recent")).join("") : "";
+    }
+    if (todaySecDone && todayListDone) {
+      todaySecDone.hidden = done.length === 0;
+      todayListDone.innerHTML = done.length ? done.map((it) => renderTodayTopicRow(it, "done")).join("") : "";
+    }
+    if (todaySecTimers && todayListTimers) {
+      todaySecTimers.hidden = timers.length === 0;
+      todayListTimers.innerHTML = timers.length ? timers.map(renderTodayTimerRow).join("") : "";
+    }
+
+    const allEmpty = recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = allEmpty;
+    if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
+    if (todayEmptyEl) {
+      todayEmptyEl.hidden = !allEmpty;
+      if (allEmpty) {
+        const yestAct = isToday && data.prev_date
+          ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
+          : "";
+        todayEmptyEl.innerHTML = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${yestAct}`;
+      } else {
+        todayEmptyEl.innerHTML = "";
+      }
+    }
+
+    const showPaw = !!data.stats?.wrapped_up && done.length > 0;
+    if (todayPawFootEl) {
+      todayPawFootEl.hidden = !showPaw;
+      if (showPaw) {
+        const msg = tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length });
+        todayPawFootEl.innerHTML = `${ICON_TD_PAW}<span>${esc(msg)}</span>`;
+      } else {
+        todayPawFootEl.innerHTML = "";
+      }
+    }
+
+    if (isToday) syncTodayMobBar(data);
+    if (todayViewActive) {
+      if (_todayNeedScrollTop) {
+        _todayNeedScrollTop = false;
+        const sc = viewScroller("collie");
+        if (sc) sc.scrollTop = 0;
+      }
+      scheduleTodayBoundaryRefresh(data);
+    }
+  }
+
+  function syncTodayHash(dateStr = "") {
+    if (view !== "collie" || typeof replaceHash !== "function") return;
+    const d = String(dateStr || "").trim();
+    const target = todayViewActive
+      ? (d && d !== todayLocalYMD() ? `#/collie?view=today&date=${encodeURIComponent(d)}` : "#/collie?view=today")
+      : "#/collie";
+    if (location.hash !== target) replaceHash(target);
+  }
+
+  async function loadTodayView(dateStr = "", opts = {}) {
+    const cleanDate = String(dateStr || "").trim();
+    const todayYMD = todayLocalYMD();
+    const cacheKey = cleanDate || todayYMD;
+    const seq = ++_todayReqSeq;
+    const cached = _todayCache.get(cacheKey);
+    if (todayViewActive && !opts.silent) {
+      if (cached) {
+        renderTodayView(cached);
+      } else {
+        _todayData = null;
+        const targetIsToday = cacheKey === todayYMD;
+        const prevFallback = shiftYMDLocal(cacheKey, -1);
+        const nextFallback = cacheKey < todayYMD ? shiftYMDLocal(cacheKey, 1) : "";
+        syncTodayHeaderNav(cacheKey, targetIsToday, prevFallback, nextFallback);
+        if (todayCopyBtn) todayCopyBtn.hidden = true;
+        if (todayCopyTip) todayCopyTip.textContent = "";
+        if (todaySecRecent) todaySecRecent.hidden = true;
+        if (todaySecDone) todaySecDone.hidden = true;
+        if (todaySecTimers) todaySecTimers.hidden = true;
+        if (todayPawFootEl) todayPawFootEl.hidden = true;
+        if (todayEmptyEl) todayEmptyEl.hidden = true;
+      }
+    }
+    const url = cleanDate ? `/api/super/today?date=${encodeURIComponent(cleanDate)}` : "/api/super/today";
+    try {
+      const data = await api(url);
+      if (!data || typeof data !== "object") return null;
+      _todayCache.set(data.date || cacheKey, data);
+      if (data.is_today) {
+        _todayCache.set(todayLocalYMD(), data);
+        _todayMobFetchedAt = Date.now();
+        syncTodayMobBar(data);
+      }
+      if (todayViewActive && seq === _todayReqSeq) {
+        renderTodayView(data);
+      }
+      return data;
+    } catch {
+      if (todayViewActive && seq === _todayReqSeq && !cached && !opts.silent) {
+        renderTodayView(null, tx("today.loadFailed"));
+      }
+      return null;
+    }
+  }
+
+  function enterTodayView(dateStr = "", opts = {}) {
+    if (!todayPaneEl) return;
+    const cleanDate = String(dateStr || "").trim();
+    const wasActive = todayViewActive;
+    if (activeThreadRoot) {
+      exitTopicFilter({ rerender: false, skipHash: true, immediate: true });
+    } else if (!wasActive && view === "collie") {
+      const sc = viewScroller("collie");
+      if (sc && sc.clientHeight > 0 && typeof captureColliePos === "function") {
+        _todaySavedMainPos = captureColliePos(sc);
+      }
+    }
+    todayViewActive = true;
+    todayViewDate = cleanDate === todayLocalYMD() ? "" : cleanDate;
+    const vCollieEl = $("#v-collie");
+    vCollieEl?.classList?.add?.("is-today-view");
+    todayPaneEl.hidden = false;
+    if (!wasActive && !opts.immediate) {
+      todayPaneEl.classList?.remove?.("is-today-in");
+      void todayPaneEl.offsetWidth;
+      todayPaneEl.classList?.add?.("is-today-in");
+    }
+    const jumpBtn = $("#super-jump");
+    if (jumpBtn) jumpBtn.hidden = true;
+    if (typeof ScrollController !== "undefined") {
+      ScrollController.cancelAnchors?.();
+      ScrollController.releaseBottomStick?.({ clearRestore: true, cancelRAF: true });
+    }
+    const sc = viewScroller("collie");
+    if (!wasActive) {
+      _todayNeedScrollTop = true;
+      if (sc) sc.scrollTop = 0;
+    }
+    if (!opts.skipHash) syncTodayHash(todayViewDate);
+    if (typeof syncTopicStageUI === "function") {
+      _tsbUiSig = "";
+      syncTopicStageUI();
+    }
+    syncTodayMobBar();
+    const key = todayViewDate || todayLocalYMD();
+    if (_todayCache.has(key)) {
+      renderTodayView(_todayCache.get(key));
+    } else if (todayDateTitleEl) {
+      todayDateTitleEl.textContent = formatTodayDateHeading(key);
+    }
+    loadTodayView(todayViewDate);
+  }
+
+  function exitTodayView(opts = {}) {
+    if (!todayViewActive) return;
+    todayViewActive = false;
+    todayViewDate = "";
+    _todayNeedScrollTop = false;
+    clearTodayBoundaryTimer();
+    const vCollieEl = $("#v-collie");
+    vCollieEl?.classList?.remove?.("is-today-view");
+    if (todayPaneEl) {
+      todayPaneEl.hidden = true;
+      todayPaneEl.classList?.remove?.("is-today-in");
+    }
+    if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+    if (typeof syncTopicStageUI === "function") {
+      _tsbUiSig = "";
+      syncTopicStageUI();
+    }
+    syncTodayMobBar();
+    if (!opts.enteringTopic && opts.rerender !== false && view === "collie") {
+      const saved = _todaySavedMainPos;
+      _todaySavedMainPos = null;
+      if (opts.skipRestoreMain) {
+        renderSuper({ force: true, noEnterAnim: true });
+      } else {
+        renderSuper({
+          force: true,
+          noEnterAnim: true,
+          ...(saved && !saved.atBottom ? { restore: saved } : { scrollBottom: true }),
+        });
+      }
+      const box = $("#super-thread");
+      if (!opts.immediate && typeof playTfAnim === "function") playTfAnim(box, "is-tf-exit", 140);
+    } else {
+      _todaySavedMainPos = null;
+    }
+  }
+
+  function scheduleTodayRefresh(sig = "") {
+    syncTodayMobBar();
+    const sigChanged = !!sig && sig !== _todayLastSig;
+    if (sig) _todayLastSig = sig;
+    const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
+    const wantLiveToday = todayViewActive && (!todayViewDate || todayViewDate === todayLocalYMD());
+    const wantMobWarm = !todayViewActive && isNarrow && (sigChanged || Date.now() - _todayMobFetchedAt > 30000);
+    if (!wantLiveToday && !wantMobWarm) return;
+    if (wantMobWarm && !_todayMobFetchedAt) {
+      _todayMobFetchedAt = Date.now();
+      loadTodayView("", { silent: true });
+      return;
+    }
+    if (_todayRefreshTimer) return;
+    _todayRefreshTimer = setTimeout(() => {
+      _todayRefreshTimer = 0;
+      if (view !== "collie" || cachePreAuth) return;
+      if (todayViewActive && (!todayViewDate || todayViewDate === todayLocalYMD())) {
+        loadTodayView("", { silent: true });
+      } else if (!todayViewActive && (typeof narrow === "function" ? narrow() : false)) {
+        loadTodayView("", { silent: true });
+      }
+    }, 900);
+  }
+
+  function activateTodayRow(row) {
+    if (!row) return;
+    const rootId = String(row.dataset?.tdRoot || "").trim();
+    const latestId = String(row.dataset?.tdLatest || rootId).trim();
+    const topic = String(row.dataset?.tdTopic || "").trim();
+    if (rootId) {
+      enterTopicFilter(rootId, latestId, latestId, { fallbackTopic: topic });
+    } else if (topic) {
+      openTopicByTitle(topic, { fromSearch: false });
+    }
+  }
+
+  todayMobBarEl?.addEventListener("click", (e) => {
+    stopEv(e);
+    enterTodayView();
+  });
+  todayPrevBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    const d = String(todayPrevBtn.dataset?.tdDate || "").trim();
+    if (!d) return;
+    todayViewDate = d === todayLocalYMD() ? "" : d;
+    _todayNeedScrollTop = true;
+    const sc = viewScroller("collie");
+    if (sc) sc.scrollTop = 0;
+    syncTodayHash(todayViewDate);
+    loadTodayView(todayViewDate);
+  });
+  todayNextBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    const d = String(todayNextBtn.dataset?.tdDate || "").trim();
+    if (!d) return;
+    todayViewDate = d === todayLocalYMD() ? "" : d;
+    _todayNeedScrollTop = true;
+    const sc = viewScroller("collie");
+    if (sc) sc.scrollTop = 0;
+    syncTodayHash(todayViewDate);
+    loadTodayView(todayViewDate);
+  });
+  todayCopyBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    copyTodayBrief();
+  });
+  todayPaneEl?.addEventListener("click", (e) => {
+    const retryBtn = e.target?.closest?.("[data-td-retry]");
+    if (retryBtn) {
+      stopEv(e);
+      loadTodayView(todayViewDate);
+      return;
+    }
+    const goDateBtn = e.target?.closest?.("[data-td-go-date]");
+    if (goDateBtn) {
+      stopEv(e);
+      const d = String(goDateBtn.dataset?.tdGoDate || "").trim();
+      if (d) {
+        todayViewDate = d === todayLocalYMD() ? "" : d;
+        syncTodayHash(todayViewDate);
+        loadTodayView(todayViewDate);
+      }
+      return;
+    }
+    const urlEl = e.target?.closest?.("[data-td-url]");
+    if (urlEl) {
+      e.stopPropagation();
+      return;
+    }
+    const fileBtn = e.target?.closest?.("[data-td-file]");
+    if (fileBtn) {
+      stopEv(e);
+      const fp = String(fileBtn.dataset?.tdFile || "").trim();
+      const fn = String(fileBtn.dataset?.tdFileName || "").trim();
+      if (fp) {
+        if (typeof IMG_EXT !== "undefined" && IMG_EXT.test(fp) && typeof openLightbox === "function") {
+          openLightbox([{ path: fp, alt: fn || fp }], 0);
+        } else if (typeof openFile === "function") {
+          openFile(fp);
+        }
+      }
+      return;
+    }
+    const quoteBtn = e.target?.closest?.("[data-td-quote]");
+    if (quoteBtn) {
+      stopEv(e);
+      const row = quoteBtn.closest?.(".td-row");
+      if (!row) return;
+      const latestId = String(row.dataset?.tdLatest || row.dataset?.tdRoot || "").trim();
+      const title = String(row.dataset?.tdTitle || "").trim();
+      const topic = String(row.dataset?.tdTopic || "").trim();
+      const summary = String(row.dataset?.tdSummary || title).trim();
+      if (typeof setReply === "function" && latestId) {
+        const entryObj = (typeof findChatEntryById === "function" && findChatEntryById(latestId))
+          || { id: latestId, role: "collie", text: summary, ...(topic ? { topic } : {}) };
+        setReply(entryObj, { mode: "quote", ...(topic ? { topic } : {}), ...(summary ? { excerptText: summary } : {}) });
+        focusNS($("#super-input"));
+      }
+      return;
+    }
+    const timerBtn = e.target?.closest?.("[data-td-timer]");
+    if (timerBtn) {
+      stopEv(e);
+      const tmId = String(timerBtn.dataset?.tdTimer || "").trim();
+      const rootId = String(timerBtn.dataset?.tdRoot || "").trim();
+      const topic = String(timerBtn.dataset?.tdTopic || "").trim();
+      if (rootId) {
+        enterTopicFilter(rootId, "", rootId, { defaultBottom: true, fallbackTopic: topic });
+        return;
+      }
+      if (topic) {
+        openTopicByTitle(topic, { fromSearch: false });
+        return;
+      }
+      pendingFocusTimerId = tmId;
+      autoTab = "timers";
+      store.set("autoTab", autoTab);
+      if (location.hash === "#/auto") openAuto();
+      else {
+        location.hash = "#/auto";
+        if (view !== "auto") route();
+      }
+      return;
+    }
+    const row = e.target?.closest?.(".td-row[data-td-open]");
+    if (row) {
+      const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
+      if (sel && !sel.isCollapsed && row.contains?.(sel.anchorNode)) return;
+      stopEv(e);
+      activateTodayRow(row);
+    }
+  });
+  todayPaneEl?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const row = e.target?.closest?.(".td-row[data-td-open]");
+    if (!row || e.target !== row) return;
+    stopEv(e);
+    activateTodayRow(row);
+  });
+  window.addEventListener?.("collie:lang", () => {
+    if (todayViewActive && _todayData) renderTodayView(_todayData);
+    syncTodayMobBar();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;
+    const curToday = todayLocalYMD();
+    if (_todayData?.is_today && _todayData.date && _todayData.date !== curToday) {
+      todayViewDate = "";
+      syncTodayHash("");
+    }
+    if (!todayViewDate || todayViewDate === curToday) {
+      loadTodayView("", { silent: true });
+    } else {
+      scheduleTodayBoundaryRefresh(_todayData);
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.isComposing || ev.keyCode === 229 || ev.key !== "Escape" || ev.defaultPrevented) return;
+    if (view !== "collie" || !todayViewActive) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
+    if (document.querySelector?.("dialog[open]") || superSearchOpen || pickOpen || dirCtx || chpOpen || sideOverlayOpen
+      || activeWorkerKey || $("#app")?.classList?.contains("has-worker") || $("#app")?.classList?.contains("has-file")
+      || ($("#file-view") && !$("#file-view").hidden)) return;
+    ev.preventDefault();
+    exitTodayView();
   });
   // ───────────────────────────── worker drawer lightweight cold-start core + lazy stubs
   var wdDrawer = $("#worker-drawer");
@@ -68664,6 +69517,13 @@
         collieBgHydrated = true;
         renderTarget(true);
         loadNotebook(false);
+        if (typeof pendingOpenToday !== "undefined" && pendingOpenToday && typeof enterTodayView === "function") {
+          const wantToday = pendingOpenToday;
+          pendingOpenToday = null;
+          enterTodayView(wantToday.date || "", { skipHash: true, immediate: true });
+        } else if (typeof syncTopicStageUI === "function") {
+          syncTopicStageUI();
+        }
       } else if (view) {
         view = undefined;
         route();
