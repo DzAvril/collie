@@ -1545,6 +1545,7 @@
     stickyRenderedQuotes.clear();
     _lastRenderedSuperEntries = null;
     if (typeof clearTopicSliceLRU === "function") clearTopicSliceLRU();
+    if (typeof tdRootFetchTried !== "undefined" && tdRootFetchTried?.clear) tdRootFetchTried.clear();
     const hasDeletes = Array.isArray(s.deleted_entries) && s.deleted_entries.length > 0;
     const contiguous = (sup.chat_revision || 0) + 1 === s.chat_revision && hasDeletes;
     const gone = new Set(s.deleted_entries || []);
