@@ -2190,6 +2190,7 @@
       openInlineDecisionId || "",
       activeThreadRoot || "",
       superAsksGen,
+      typeof superBusyFastSig === "function" ? superBusyFastSig() : "",
       dayBounds(),
     ].join("|");
   }

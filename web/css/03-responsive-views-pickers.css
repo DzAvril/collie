@@ -2706,6 +2706,9 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
 #v-collie .working-row.say > .avatar { margin-top: 0; }
 .working-row.say .wk-wrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; justify-self: start; width: fit-content; max-width: 100%; transition: opacity 160ms ease; }
 .working-row.say .wk-t { display: inline-block; justify-self: start; width: fit-content; }
+/* Lock active thinking / waking / silent-ack copy to one line so rotating phrases never change row height. */
+.working-row.say:is(.working, .starting, .is-ack-flash) .wk-wrap { flex-wrap: nowrap; min-width: 0; }
+.working-row.say:is(.working, .starting, .is-ack-flash) .wk-t { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working-row.say.is-blocked-term .wk-t { color: var(--fg-2); }
 .working-row.say.is-health-slow .wk-t { color: var(--attn); background: none; -webkit-background-clip: border-box; background-clip: border-box; animation: none; font-weight: 500; }
 .working-row.say.is-health-stuck .wk-t { color: var(--danger); background: none; -webkit-background-clip: border-box; background-clip: border-box; animation: none; font-weight: 550; }
@@ -2842,6 +2845,12 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
      change inside the same 200ms window so it never steps in one frame */
   #v-collie .thread:has(+ .working-row.is-ack-collapsing) {
     padding-bottom: 26px;
+    transition: padding-bottom 200ms ease;
+  }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  #v-collie > .viewer.chatbg > #super-thread:has(+ .working-row.is-ack-collapsing) {
+    padding-bottom: 52px;
     transition: padding-bottom 200ms ease;
   }
 }

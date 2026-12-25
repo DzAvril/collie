@@ -19,8 +19,9 @@
       });
     }
     const prevCollieId = superLastCollieId;
+    const hadBusyBefore = !!superBusyShown;
     const rawBusyInfo = resolveSuperBusy(r, allEntries, opts || {}, ctx);
-    const gotNewCollieReply = !!(superLastCollieId && prevCollieId && superLastCollieId !== prevCollieId);
+    const gotNewCollieReply = !!(superLastCollieId && (prevCollieId ? superLastCollieId !== prevCollieId : hadBusyBefore));
     const busyInfo = anchorWin ? null : rawBusyInfo;
     const busy = busyInfo?.text || null;
     const wasWkHidden = !!wk.hidden;
@@ -2453,6 +2454,7 @@
       const dist = sh - scroller.scrollTop - scroller.clientHeight;
       let finalDist = dist;
       if (dist > 1 && ScrollController.stickBottom && !isCollieAutoScrollLocked($("#super-thread"))
+        && !isSuperRowFlipActive()
         && (ScrollController.initialAnchor?.mode === "bottom" || ScrollController.isForceBottomActive() || scroller.scrollTop === set)) {
         ScrollController.restoreGeometry(scroller, { atBottom: true });
         finalDist = 0;
@@ -2762,13 +2764,12 @@
         renderPendingBar({ skipJump: true, entries: knownEntries, threadInfo: knownThreadInfo });
         syncActiveFileMarks(box, openFilePathNow);
         syncCitePillMarks(box);
-        if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom) {
-          syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
+        syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
+        const sgMut = syncComposerSuggest(sgCtx);
+        if (!busyChanged && !topBarChanged && !shouldApplyUnreadAnchor && !holdRestore && !forceBottom && !sgMut) {
           updateSuperJump(pre.ch > 0 ? { dist: pre.dist } : undefined);
-          syncComposerSuggest(sgCtx);
           return;
         }
-        syncActiveThreadMarks(knownThreadInfo, { skipMenu: true });
       } else {
         const items = buildSuperThreadItems({
           r, allEntries, knownEntries, onbActiveNow, isEmptyChat, curThreadInfo, knownThreadInfo,
@@ -2815,7 +2816,6 @@
       if (!isEmptyChat && !(shouldApplyUnreadAnchor && !unreadAnchorApplied) && (_hasAnyTopicUnread || _topicDwellTimers.size)) {
         scheduleTopicReadSync({ allowDwellArm: true });
       }
-      syncComposerSuggest(sgCtx);
       if (typeof reconcileFloatingRefSuggest === "function") reconcileFloatingRefSuggest();
     }
   }

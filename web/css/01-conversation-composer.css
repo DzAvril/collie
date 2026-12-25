@@ -4228,6 +4228,9 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   #v-collie > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {
     padding-bottom: 52px;
   }
+  #v-collie > .viewer.chatbg > #super-thread:has(+ .working-row:not([hidden]):not(.is-ack-collapsing)) {
+    padding-bottom: 22px;
+  }
   @starting-style {
     .super-jump {
       opacity: 0;

@@ -164,17 +164,16 @@
   }
   function appendWorkingFlipTargets(active, wk, dy) {
     if (!wk || wk.hidden || !dy || Math.abs(dy) < 2) return;
-    if (dy > 0) {
-      // Positive translateY on #super-working itself extends past .viewer.chatbg's
-      // bottom overflow edge and inflates scrollHeight (bouncing superScrollRAF).
-      // Clip #super-working and translate its inner children in lockstep instead.
-      const kids = wk.children ? [...wk.children].filter((c) => c && c.style) : [];
-      if (kids.length) {
-        for (let i = 0; i < kids.length; i++) {
-          active.push({ el: kids[i], dy, clipHost: wk });
-        }
-        return;
+    // Translate #super-working's inner children instead of #super-working itself:
+    // positive dy on #super-working inflates .viewer.chatbg's scrollHeight, and
+    // any inline transform on #super-working clobbers #v-collie.has-notes translateX().
+    const kids = wk.children ? [...wk.children].filter((c) => c && c.style) : [];
+    if (kids.length) {
+      const clipHost = dy > 0 ? wk : null;
+      for (let i = 0; i < kids.length; i++) {
+        active.push({ el: kids[i], dy, clipHost });
       }
+      return;
     }
     if (wk.style) active.push({ el: wk, dy, clipHost: null });
   }
@@ -422,7 +421,8 @@
     const wkRect = typeof wk.getBoundingClientRect === "function" ? wk.getBoundingClientRect() : null;
     const wkH = (wkRect && wkRect.height > 0) ? wkRect.height : (wk.offsetHeight || 0);
     if (wkH < 2) return 0;
-    const maxShift = wkH + 16;
+    const maxUp = wkH + AT_BOTTOM_PX + 24;
+    const maxDown = wkH + 16;
     const active = [];
     let leadDy = 0;
     for (let i = 0; i < snap.rows.length; i++) {
@@ -433,8 +433,10 @@
       const r = el.getBoundingClientRect();
       if (r.bottom < sr.top - 40 || r.top > sr.bottom + 40) continue;
       const rawDy = info.beforeTop - r.top;
-      if (rawDy < 2) continue;
-      const dy = Math.min(rawDy, maxShift);
+      let dy = 0;
+      if (rawDy >= 2) dy = Math.min(rawDy, maxUp);
+      else if (rawDy <= -2) dy = Math.max(rawDy, -maxDown);
+      else continue;
       if (!leadDy) leadDy = dy;
       active.push({ el, dy, clipHost: null });
     }
@@ -1009,7 +1011,9 @@
   const SUPER_WK_ROTATE_MS = 3500;
   const SUPER_WK_FADE_MS = 160;
   var SUPER_LOCAL_SEND_TTL_MS = 5000;
-  let superBusyShown = null;
+  const SUPER_LOCAL_SEND_HANDOFF_MS = 1200;
+  var superBusyShown = null;
+  var superBusyTimerSeq = 0;
   let superBusyShowTimer = 0;
   let superBusyHideTimer = 0;
   let superLastCollieId = "";
@@ -1020,7 +1024,7 @@
   const SUPER_SILENT_ACK_COLLAPSE_MS = 200;
   let superSilentAckSeeded = false;
   let superSilentAckSeq = 0;
-  let superSilentAckUntil = 0;
+  var superSilentAckUntil = 0;
   let superSilentAckEntries = [];
   let superSilentAckTimer = 0;
   let superSilentAckLeaveTimer = 0;
@@ -1055,17 +1059,57 @@
     if (superLocalSend?.timer) clearTimeout(superLocalSend.timer);
     superLocalSend = null;
   }
+  function clearStaleSuperWorkingOffView() {
+    const r = sup?.router || {};
+    const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
+    const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
+    const networkBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "network");
+    const errBlocked = authBlocked || regionBlocked || networkBlocked;
+    const persistentState = r.status === "blocked" || r.status === "dreaming";
+    const serverBusy = persistentState || (!errBlocked && !sup?.paused && (!!r.queued_chat || (!r.replied && r.status === "working" && isWaitingCollieReply(r))));
+    if (!serverBusy) {
+      if (superBusyHideTimer) { clearTimeout(superBusyHideTimer); superBusyHideTimer = 0; }
+      if (superBusyShowTimer) { clearTimeout(superBusyShowTimer); superBusyShowTimer = 0; }
+      superBusyShown = null;
+      superWorkingTurnActive = false;
+      stopSuperWorkingRotate();
+      stopRouterHealthTick();
+      const wk = $("#super-working");
+      if (wk) {
+        cancelSuperSilentAckCollapse(wk);
+        wk.classList?.remove("is-ack-leaving", "is-ack-flash", "is-jump-clear");
+        wk.hidden = true;
+      }
+      const st = $("#router-status");
+      if (st) st.hidden = false;
+    }
+    superBusyTimerSeq++;
+  }
+  function expireSuperLocalSend(token) {
+    if (!superLocalSend || superLocalSend.token !== token) return;
+    superLocalSend = null;
+    if (typeof syncAnimPowerState === "function") syncAnimPowerState();
+    if (view === "collie") renderSuper({ busyTimer: true });
+    else clearStaleSuperWorkingOffView();
+  }
+  function armSuperLocalSendHandoff(ls = superLocalSend) {
+    if (!ls || ls.handoffArmed) return;
+    ls.handoffArmed = true;
+    if (ls.timer) clearTimeout(ls.timer);
+    const tok = ls.token;
+    ls.timer = setTimeout(() => expireSuperLocalSend(tok), SUPER_LOCAL_SEND_HANDOFF_MS);
+  }
+  function superBusyFastSig() {
+    const ls = superLocalSend;
+    const wkHidden = $("#super-working")?.hidden ? 1 : 0;
+    const phase = superBusyShown?.phase || "";
+    return `${superBusyTimerSeq}:${ls ? `${ls.token}:${ls.handoffArmed ? 1 : 0}` : 0}:${phase}:${wkHidden}:${superSilentAckUntil > 0 ? 1 : 0}`;
+  }
   function beginSuperLocalSend(opts = {}) {
     clearSuperLocalSend();
     if (sup.paused) return 0;
     const token = ++superLocalSendSeq;
-    const timer = setTimeout(() => {
-      if (superLocalSend && superLocalSend.token === token) {
-        superLocalSend = null;
-        if (typeof syncAnimPowerState === "function") syncAnimPowerState();
-        if (view === "collie") renderSuper({ busyTimer: true });
-      }
-    }, SUPER_LOCAL_SEND_TTL_MS);
+    const timer = setTimeout(() => expireSuperLocalSend(token), SUPER_LOCAL_SEND_TTL_MS);
     const curEntries = chatEntries(), topicKey = normalizeTopicKey(opts.topic || "");
     const rootId = String(opts.rootId || "").trim(), reEntry = String(opts.reEntry || "").trim();
     const ls = {
@@ -1085,16 +1129,40 @@
     if (!superLocalSend || superLocalSend.token !== token) return;
     if (entryId) superLocalSend.entryId = String(entryId);
     superLocalSend.ackedAt = Date.now();
+    // If SSE already delivered our entry before the POST response returned,
+    // converge the 5000ms fallback TTL down to the 1200ms handoff window now.
+    if (superLocalSend.entryId && !superLocalSend.isPick) {
+      const entries = Array.isArray(sup?.entries) ? sup.entries : [];
+      if (entries.some((e) => e && e.id === superLocalSend.entryId)) {
+        armSuperLocalSendHandoff(superLocalSend);
+      }
+    }
   }
   function cancelSuperLocalSend(token) {
     if (!superLocalSend || (token && superLocalSend.token !== token)) return;
     clearSuperLocalSend();
+    const r = sup?.router || {};
+    const serverBusy = !!(r.queued_chat || (r.status === "working" && r.turn_kind === "chat" && !r.replied));
+    if (!serverBusy && superBusyShown && (superBusyShown.phase === "queued" || superBusyShown.phase === "waking")) {
+      if (superBusyHideTimer) { clearTimeout(superBusyHideTimer); superBusyHideTimer = 0; }
+      superBusyShown = null;
+      if (view !== "collie") clearStaleSuperWorkingOffView();
+    }
   }
   function entryMatchesLocalSend(e, ls = superLocalSend) {
     if (!e || !ls) return false;
     if (ls.topicKey && normalizeTopicKey(e.topic || "") === ls.topicKey) return true;
     const reId = String(e.re?.entry || "").trim();
     return !!(reId && (reId === ls.entryId || reId === ls.reEntry || reId === ls.rootId));
+  }
+  function hasUnscopedCollieReply(entries, ls = superLocalSend) {
+    if (!ls) return false;
+    const curCollie = latestCollieEntryId(entries);
+    if (!curCollie) return false;
+    if (ls.baseCollieId) return curCollie !== ls.baseCollieId;
+    const curN = entryIdNum(curCollie);
+    const afterN = ls.afterNum || 0;
+    return curN > 0 ? curN > afterN : true;
   }
   function hasScopedCollieReply(entries, ls = superLocalSend) {
     const afterNum = ls?.afterNum || 0;
@@ -1116,8 +1184,7 @@
       if (hasScopedCollieReply(entries, superLocalSend)) { clearSuperLocalSend(); return false; }
       return true;
     }
-    const curCollie = latestCollieEntryId(entries);
-    if (curCollie && superLocalSend.baseCollieId && curCollie !== superLocalSend.baseCollieId) { clearSuperLocalSend(); return false; }
+    if (hasUnscopedCollieReply(entries, superLocalSend)) { clearSuperLocalSend(); return false; }
     return true;
   }
   function resolveActiveTopicScope(activeTopicTh = null, allEntries = null) {
@@ -1179,10 +1246,14 @@
       if (!scoped || !saIds.length || saIds.some((id) => id && lsScope.ids.has(String(id)))) { clearSuperLocalSend(); return; }
     }
     const entries = Array.isArray(nextSup?.entries) ? nextSup.entries : [];
-    if (scoped ? hasScopedCollieReply(entries, ls) : (latestCollieEntryId(entries) && ls.baseCollieId && latestCollieEntryId(entries) !== ls.baseCollieId)) {
+    if (scoped ? hasScopedCollieReply(entries, ls) : hasUnscopedCollieReply(entries, ls)) {
       clearSuperLocalSend(); return;
     }
-    if (ls.entryId && !ls.isPick && entries.some((e) => e && e.id === ls.entryId)) clearSuperLocalSend();
+    if (ls.entryId && !ls.isPick && entries.some((e) => e && e.id === ls.entryId)) {
+      // Keep the local handoff alive briefly across the say-entry -> queued_chat/working
+      // SSE gap instead of tearing down #super-working for one cycle (which bounces the feed).
+      armSuperLocalSendHandoff(ls);
+    }
   }
   function isWaitingCollieReply(r) {
     return !!(r && !r.replied && r.turn_kind === "chat");
@@ -1501,7 +1572,7 @@
     const scopeChanged = scopeKey !== superBusyLastScopeKey;
     superBusyLastScopeKey = scopeKey;
     const collieId = latestCollieEntryId(allEntries);
-    const gotNewCollieReply = !scopeChanged && !!(collieId && superLastCollieId && collieId !== superLastCollieId);
+    const gotNewCollieReply = !scopeChanged && !!(collieId && (superLastCollieId ? collieId !== superLastCollieId : !!superBusyShown));
     if (collieId || scopeChanged) superLastCollieId = collieId || "";
     const authBlocked = !!(!r.alive && r.status !== "starting" && r.error?.code === "auth");
     const regionBlocked = !!(r.status !== "starting" && r.status !== "working" && r.error?.code === "region");
@@ -1533,6 +1604,7 @@
           superSilentAckTimer = 0;
           superSilentAckUntil = 0;
           if (view === "collie") renderSuper({ busyTimer: true, silentAckDone: true });
+          else clearStaleSuperWorkingOffView();
         }, SUPER_SILENT_ACK_MS);
       }
     }
@@ -1620,6 +1692,7 @@
         superBusyShowTimer = setTimeout(() => {
           superBusyShowTimer = 0;
           if (view === "collie") renderSuper({ busyTimer: true });
+          else superBusyTimerSeq++;
         }, SUPER_BUSY_SHOW_MS);
       }
       return superBusyShown;
@@ -1704,6 +1777,8 @@
       return null;
     }
     const wasWorking = superBusyShown.phase === "working";
+    const wasQueuedHandoff = (superBusyShown.phase === "queued" || superBusyShown.phase === "waking")
+      && (r.status === "working" || r.status === "starting" || r.status === "waiting");
     const unknownTurnKind = !r.turn_kind || (r.turn_kind !== "chat" && r.turn_kind !== "background");
     const terminalStatus = r.status === "asleep" || r.status === "failed";
     const hideNow = !!r.replied
@@ -1711,7 +1786,7 @@
       || scopeChanged
       || scopedOut
       || r.turn_kind === "background"
-      || !wasWorking
+      || (!wasWorking && !wasQueuedHandoff)
       || !unknownTurnKind
       || terminalStatus
       || !!sup.paused
@@ -1729,6 +1804,7 @@
       superBusyHideTimer = setTimeout(() => {
         superBusyHideTimer = 0;
         if (view === "collie") renderSuper({ busyTimer: true });
+        else clearStaleSuperWorkingOffView();
       }, SUPER_BUSY_HIDE_MS);
     }
     return superBusyShown;
