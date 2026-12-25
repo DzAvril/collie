@@ -55,7 +55,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`data-tc-today="1"`,
 			`id="today-mob-bar"`,
 			`id="today-pane"`,
-			`id="td-atmo"`,
+			`id="td-eyebrow"`,
 			`id="td-date-title"`,
 			`id="td-date-sub"`,
 			`id="td-prev-btn"`,
@@ -65,16 +65,22 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`id="td-copy-tip"`,
 			`id="td-sec-recent"`,
 			`id="td-cnt-recent"`,
+			`id="td-more-recent"`,
 			`id="td-sec-done"`,
 			`id="td-cnt-done"`,
+			`id="td-more-done"`,
 			`id="td-sec-timers"`,
 			`id="td-cnt-timers"`,
+			`id="td-more-timers"`,
 			`id="td-empty"`,
 			`id="td-paw-foot"`,
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today view markup %q", label, want)
 			}
+		}
+		if strings.Contains(src, `id="td-atmo"`) {
+			t.Fatalf("%s must NOT contain removed #td-atmo square box", label)
 		}
 		mainIdx := strings.Index(src, `id="tc-main-btn"`)
 		todayIdx := strings.Index(src, `id="tc-today-btn"`)
@@ -92,6 +98,10 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.secRecent": "刚发生"`,
 		`"today.secDone": "今日已落袋"`,
 		`"today.secRemaining": "今天还剩"`,
+		`"today.showMore": "展开其余 {n} 项"`,
+		`"today.showLess": "收起"`,
+		`"today.cadenceOnce": "单次"`,
+		`"today.cadenceRepeat": "例行"`,
 	} {
 		if !strings.Contains(i18nSrc, want) {
 			t.Fatalf("web/i18n.js missing %q", want)
@@ -103,10 +113,16 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			".today-mob-bar {",
+			".td-date {\n  margin: 0;\n  font: 680 34px/1.12 var(--sans);",
+			".td-stream {",
+			".td-stream-node {",
+			".td-done-grid {",
+			".td-done-card {",
 			".td-art-chip {",
 			".td-art-chip.is-link {",
-			".td-done-badge {",
-			".td-timer-time {",
+			".td-sched-ribbon {",
+			".td-sched-bar {",
+			".td-more-btn {",
 			".td-paw-foot {",
 			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
 			"-webkit-line-clamp: 2;",
@@ -119,6 +135,18 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		}
 		if strings.Contains(src, ".tc-today-item.is-selected::after") {
 			t.Fatalf("%s must NOT define double-decoration .tc-today-item.is-selected::after underline", label)
+		}
+		todayBlockIdx := strings.Index(src, "/* ─── Today view")
+		if todayBlockIdx >= 0 {
+			todayCSS := src[todayBlockIdx:]
+			if endIdx := strings.Index(todayCSS, ".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item { border-color: CanvasText; }\n}"); endIdx > 0 {
+				todayCSS = todayCSS[:endIdx+len(".td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item { border-color: CanvasText; }\n}")]
+			}
+			for _, forbidden := range []string{"--font-serif", "Songti", "Georgia", "#fafaf7", "#171614", "#121214", "#e6e3dc"} {
+				if strings.Contains(todayCSS, forbidden) {
+					t.Fatalf("%s Today view CSS must reuse Collie global theme vars & sans-serif, forbidden token found: %q", label, forbidden)
+				}
+			}
 		}
 		kfIdx := strings.Index(src, "@keyframes today-fade-in")
 		if kfIdx >= 0 {
@@ -213,6 +241,7 @@ function makeEl(id = "", tag = "DIV") {
         if (part.startsWith("#") && this.id === part.slice(1)) return true;
         if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
         if (part === ".td-row[data-td-open]" && this.classList.contains("td-row") && this.dataset.tdOpen) return true;
+        if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
         if (part === "[data-td-quote]" && this.dataset.tdQuote) return true;
         if (part === "[data-td-file]" && this.dataset.tdFile) return true;
         if (part === "[data-td-go-date]" && this.dataset.tdGoDate) return true;
@@ -305,7 +334,7 @@ superWorking.hidden = true;
 const todayPane = getEl("today-pane", "SECTION");
 todayPane.className = "today-pane";
 todayPane.hidden = true;
-const tdAtmo = getEl("td-atmo", "SPAN");
+const tdEyebrow = getEl("td-eyebrow", "P");
 const tdDateTitle = getEl("td-date-title", "H2");
 const tdDateSub = getEl("td-date-sub", "P");
 const tdPrevBtn = getEl("td-prev-btn", "BUTTON");
@@ -318,16 +347,25 @@ const tdCopyLbl = getEl("td-copy-lbl", "SPAN");
 const tdCopyTip = getEl("td-copy-tip", "SPAN");
 const tdSecRecent = getEl("td-sec-recent", "SECTION");
 const tdCntRecent = getEl("td-cnt-recent", "SPAN");
-const tdListRecent = getEl("td-list-recent", "UL");
+const tdListRecent = getEl("td-list-recent", "OL");
+const tdMoreRecent = getEl("td-more-recent", "BUTTON");
+tdMoreRecent.setAttribute("data-td-toggle-sec", "recent");
+tdMoreRecent.hidden = true;
 const tdSecDone = getEl("td-sec-done", "SECTION");
 const tdCntDone = getEl("td-cnt-done", "SPAN");
-const tdListDone = getEl("td-list-done", "UL");
+const tdListDone = getEl("td-list-done", "DIV");
+const tdMoreDone = getEl("td-more-done", "BUTTON");
+tdMoreDone.setAttribute("data-td-toggle-sec", "done");
+tdMoreDone.hidden = true;
 const tdSecTimers = getEl("td-sec-timers", "SECTION");
 const tdCntTimers = getEl("td-cnt-timers", "SPAN");
-const tdListTimers = getEl("td-list-timers", "UL");
+const tdListTimers = getEl("td-list-timers", "OL");
+const tdMoreTimers = getEl("td-more-timers", "BUTTON");
+tdMoreTimers.setAttribute("data-td-toggle-sec", "timers");
+tdMoreTimers.hidden = true;
 const tdEmpty = getEl("td-empty", "DIV");
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-todayPane.append(tdAtmo, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdSecDone, tdCntDone, tdListDone, tdSecTimers, tdCntTimers, tdListTimers, tdEmpty, tdPawFoot);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdEmpty, tdPawFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -412,9 +450,30 @@ const todayPayload = {
     { topic: "Release Audit", title: "Release Audit", root_id: "e20", latest_id: "e21", latest_at: nowD.toISOString(), time: "11:15", summary: "Audit bundle compiled and verified.", status: "done", closed: true, done_reason: "closed", artifacts: [{ kind: "file", path: "/tmp/audit.md", name: "audit.md", title: "Audit", ext: "md" }] },
   ],
   remaining_timers: [
-    { id: "tm2", time: "18:00", next_run: nowD.toISOString(), title: "Cut v0.5.1 release candidate", topic: "Release Audit", root_id: "e20" },
+    { id: "tm2", time: "18:00", next_run: nowD.toISOString(), title: "Cut v0.5.1 release candidate", spec: "at 18:00", topic: "Release Audit", root_id: "e20" },
   ],
   stats: { recent_count: 1, done_count: 1, artifact_count: 1, remaining_timer_count: 1, open_pending_count: 0, active_worker_count: 0, wrapped_up: true },
+};
+const busyDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 4));
+const busyPayload = {
+  date: busyDateStr,
+  is_today: false,
+  prev_date: fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 5)),
+  next_date: fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 3)),
+  recent: Array.from({ length: 6 }, (_, i) => ({
+    topic: "Topic R" + (i + 1), title: "Topic R" + (i + 1), root_id: "er" + i, latest_id: "er" + i,
+    latest_at: nowD.toISOString(), time: "14:0" + i, summary: "Progress line " + (i + 1), status: i === 0 ? "unread" : "active",
+  })),
+  done: Array.from({ length: 6 }, (_, i) => ({
+    topic: "Done D" + (i + 1), title: "Done D" + (i + 1), root_id: "ed" + i, latest_id: "ed" + i,
+    latest_at: nowD.toISOString(), time: "11:0" + i, summary: "Delivered item " + (i + 1), status: "done", closed: true, done_reason: "closed",
+    artifacts: [{ kind: "file", path: "/tmp/out-" + (i + 1) + ".md", name: "out-" + (i + 1) + ".md", title: "Out", ext: "md" }],
+  })),
+  remaining_timers: Array.from({ length: 5 }, (_, i) => ({
+    id: "tmb" + i, time: "1" + (5 + i) + ":00", next_run: nowD.toISOString(),
+    title: "Scheduled check " + (i + 1), spec: i % 2 === 0 ? "at 18:00" : "daily 20:00",
+  })),
+  stats: { recent_count: 6, done_count: 6, artifact_count: 6, remaining_timer_count: 5, open_pending_count: 0, active_worker_count: 0, wrapped_up: false },
 };
 const ydayPayload = {
   date: ydayStr,
@@ -461,7 +520,9 @@ const sandbox = {
       if (failNextTodayDate && u.includes("date=" + failNextTodayDate)) {
         return { ok: false, status: 500, headers: { get: () => "application/json" }, text: async () => '{"error":"boom"}', json: async () => ({ error: "boom" }) };
       }
-      const data = u.includes("date=" + ydayStr) ? ydayPayload : todayPayload;
+      const data = u.includes("date=" + ydayStr)
+        ? ydayPayload
+        : (u.includes("date=" + busyDateStr) ? busyPayload : todayPayload);
       return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
     }
     if (u.startsWith("/api/super/topics/view")) {
@@ -563,19 +624,24 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecRecent.hidden, false);
   assert.equal(tdSecDone.hidden, false);
   assert.equal(tdSecTimers.hidden, false);
-  assert.equal(tdCntRecent.textContent, "1");
-  assert.equal(tdCntDone.textContent, "1");
-  assert.equal(tdCntTimers.textContent, "1");
-  assert.ok(tdDateSub.textContent.includes("1 项已落袋"), "masthead subtitle summarizes real section counts");
-  assert.ok(tdAtmo.innerHTML.includes("<svg"), "masthead renders monochrome time-of-day SVG emblem");
+  assert.equal(tdCntRecent.textContent, "01");
+  assert.equal(tdCntDone.textContent, "01");
+  assert.equal(tdCntTimers.textContent, "01");
+  assert.ok(tdEyebrow.textContent.includes("年") && tdEyebrow.textContent.includes("周"), "masthead eyebrow displays year-month and weekday");
+  assert.ok(tdDateSub.innerHTML.includes("已落袋 <strong>1</strong> 项成果"), "masthead subtitle emphasizes real section counts");
   assert.equal(tdNavSep.hidden, true, "single-button nav on today hides separator");
   assert.equal(tdEmpty.hidden, true);
-  assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display monochrome paw footer");
+  assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display borderless monochrome paw footer");
   assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico"), "paw footer uses monochrome SVG icon");
   assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
+  assert.ok(tdListRecent.innerHTML.includes("td-stream-node"), "recent row uses borderless left-rail timeline node");
   assert.ok(tdListRecent.innerHTML.includes("td-inl-num") && tdListRecent.innerHTML.includes("24ms"), "summary emphasizes metric tokens cleanly");
-  assert.ok(tdListDone.innerHTML.includes("td-done-badge"), "done row uses 20x20 soft-green circular checkmark badge");
-  assert.ok(tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done row renders artifact micro-chip");
+  assert.ok(tdListDone.innerHTML.includes("td-done-card") && tdListDone.innerHTML.includes("td-card-check"), "done item renders 2-col editorial card with emerald check");
+  assert.ok(tdListDone.innerHTML.includes("td-art-dot is-ok") && tdListDone.innerHTML.includes("audit") && tdListDone.innerHTML.includes(".md"), "done card renders ext-coded artifact chip");
+  assert.ok(tdListTimers.innerHTML.includes("td-sched-bar") && tdListTimers.innerHTML.includes("单次"), "remaining timer renders ochre bar and cadence label");
+  assert.equal(tdMoreRecent.hidden, true, "single item must hide expand toggle");
+  assert.equal(tdMoreDone.hidden, true, "single item must hide expand toggle");
+  assert.equal(tdMoreTimers.hidden, true, "single item must hide expand toggle");
 
   // 3. Copy Today Brief -> formats plain text cleanly, never disables button, updates role=status tip
   tdCopyBtn.dispatchEvent({ type: "click" });
@@ -704,6 +770,56 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true, "post-auth route replay must enter Today view");
   assert.equal(T.getState().todayViewDate, ydayStr, "post-auth replay must preserve requested historical date");
+
+  // 11. Multi-item overflow protection (>4 items): default compact slice + expand/collapse + full Copy Brief
+  const countMatches = (html, token) => (String(html).match(new RegExp(token, "g")) || []).length;
+  await T.loadTodayView(busyDateStr);
+  assert.equal(tdCntRecent.textContent, "06", "recent header counter shows full total");
+  assert.equal(tdCntDone.textContent, "06", "done header counter shows full total");
+  assert.equal(tdCntTimers.textContent, "05", "timers header counter shows full total");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "recent defaults to compact 4 items");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "done defaults to symmetrical 4 cards");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "timers defaults to compact 4 items");
+  assert.equal(tdMoreRecent.hidden, false);
+  assert.equal(tdMoreDone.hidden, false);
+  assert.equal(tdMoreTimers.hidden, false);
+  assert.equal(tdMoreRecent.getAttribute("aria-expanded"), "false");
+  assert.equal(tdMoreDone.getAttribute("aria-expanded"), "false");
+  assert.equal(tdMoreTimers.getAttribute("aria-expanded"), "false");
+  assert.ok(tdMoreRecent.innerHTML.includes("展开其余 2 项"));
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 2 项"));
+  assert.ok(tdMoreTimers.innerHTML.includes("展开其余 1 项"));
+
+  // Copy Brief while collapsed MUST include all overflow items
+  copiedText = "";
+  await T.copyTodayBrief();
+  assert.ok(copiedText.includes("Topic R6"), "Copy Brief includes collapsed recent item #6");
+  assert.ok(copiedText.includes("Done D6"), "Copy Brief includes collapsed done item #6");
+  assert.ok(copiedText.includes("Scheduled check 5"), "Copy Brief includes collapsed timer #5");
+
+  // Expand done section -> 6 cards, aria-expanded="true", label "收起"; recent/timers stay at 4
+  tdMoreDone.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 6, "clicking expand reveals all 6 done cards");
+  assert.equal(tdMoreDone.getAttribute("aria-expanded"), "true");
+  assert.ok(tdMoreDone.innerHTML.includes("收起"));
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "expanding done leaves recent collapsed");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "expanding done leaves timers collapsed");
+
+  // Collapse done section back to 4
+  tdMoreDone.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "clicking collapse returns done to 4 cards");
+  assert.equal(tdMoreDone.getAttribute("aria-expanded"), "false");
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 2 项"));
+
+  // Expand recent & timers, then switch date -> expansion state resets cleanly
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  tdMoreTimers.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 6);
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 5);
+  await T.loadTodayView(ydayStr);
+  await T.loadTodayView(busyDateStr);
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "switching dates resets expanded recent state");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "switching dates resets expanded timers state");
 })().catch((err) => {
   console.error(err);
   process.exit(1);
