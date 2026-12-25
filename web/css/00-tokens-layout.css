@@ -1776,7 +1776,7 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
 }
 .group summary { cursor: pointer; }
 .group summary::-webkit-details-marker { display: none; }
-.group summary h2 { padding: 0; display: inline; }
+.group summary :is(h2, .group-sum-title) { padding: 0; display: inline; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; }
 #live-group > summary { display: flex; align-items: center; justify-content: flex-start; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; transition: background .12s, color .12s; }
 #live-group > summary:hover { background: var(--bg-3); color: var(--fg-2); }
 #live-group > summary::after {

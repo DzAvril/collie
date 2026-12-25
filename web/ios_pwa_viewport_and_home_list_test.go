@@ -23,8 +23,9 @@ import (
 //  3. Leaving #/collie to mobile Home while #super-input remained focused runs
 //     resetWideKeyboardInsetsOnRoute() after #v-collie is parked, blurring it
 //     and reconciling the real viewport.
-//  4. Mobile home running counts (#nav-collie-sub "3 个任务在跑", #live-count
-//     "3 个在跑") and #live-list rendered rows stay 100% consistent across
+//  4. Mobile home running counts (#nav-collie-sub stays calm without repeating
+//     task count in v0.5.1, #live-count "3 个在跑", #live-group defaults
+//     collapsed) and #live-list rendered rows stay 100% consistent across
 //     initial and incremental renders.
 func TestIOSPWAViewportAndMobileHomeListRegression(t *testing.T) {
 	t.Parallel()
@@ -475,7 +476,8 @@ for (const [label, appSrc] of [["web/app.js", webJS], ["docs/demo/app.js", demoJ
     const liveCnt = E.getEl("#live-count").textContent;
     const liveHtml = E.getEl("#live-list").innerHTML;
     const liMatches = liveHtml.match(/<li><a class="item/g) || [];
-    assert.ok(navSub.includes("3 个任务在跑"), label + ": #nav-collie-sub must report 3 running tasks, got " + navSub);
+    assert.equal(navSub, "在线", label + ": #nav-collie-sub stays calm without duplicate running count on mobile home, got " + navSub);
+    assert.equal(E.getEl("#live-group").open, false, label + ": #live-group defaults collapsed on mobile home");
     assert.equal(liveCnt, "3 个在跑", label + ": #live-count must report 3 running tasks");
     assert.equal(liMatches.length, 3, label + ": #live-list must render all 3 running tasks, got " + liMatches.length);
     for (const want of ["Alpha Benchmark", "Beta Pipeline", "Gamma Verify"]) {

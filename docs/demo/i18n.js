@@ -488,6 +488,24 @@
       "side.liveMore": "展开其余 {n} 个",
       "side.liveEmpty": "目前没有运行中的任务，直接和 Collie 说就好。",
       "side.recentMore": "还有 {n} 个",
+      // ── Mobile Home v0.5.1 (#t96640)
+      "side.mobPending": "待我处理",
+      "side.mobTopics": "活跃话题",
+      "side.mobPendingMore": "查看全部 {n} 项",
+      "side.mobTopicsMore": "查看全部 {n} 个话题",
+      "side.mobLiveErr": "{n} 异常",
+      "side.mobTopicRunning": "{n} 个在跑",
+      "side.mobTopicDelivered": "刚完工 · {t}",
+      "side.mobTopicDeliveredNow": "刚完工",
+      "side.mobTopicUnread": "新进展 · {t}",
+      "side.mobTopicUnreadNow": "新进展",
+      "side.mobCollieOnline": "在线",
+      "side.mobCollieReady": "随时可聊",
+      "side.mobEmptyHint": "暂时没有待办或进行中的任务，随时和 Collie 聊聊",
+      "side.mobToday": "今日",
+      "side.mobTodayDone": "已落袋 {n} 项",
+      "side.mobTodayActive": "{n} 个话题有进展",
+      "side.mobTodaySub": "今日动态与回顾",
       // ── Plan A sidebar refinement (#t16992)
       "side.devNoun": "设备",
       "side.devLocalOnline": "本机在线",
@@ -3768,6 +3786,24 @@
       "side.liveMore": "Show {n} more",
       "side.liveEmpty": "No running tasks right now. Just tell Collie what you need.",
       "side.recentMore": "{n} more",
+      // ── Mobile Home v0.5.1 (#t96640)
+      "side.mobPending": "Needs you",
+      "side.mobTopics": "Active topics",
+      "side.mobPendingMore": "View all {n}",
+      "side.mobTopicsMore": "View all {n} topics",
+      "side.mobLiveErr": "{n} attention",
+      "side.mobTopicRunning": "{n} running",
+      "side.mobTopicDelivered": "Done · {t}",
+      "side.mobTopicDeliveredNow": "Done",
+      "side.mobTopicUnread": "Updated · {t}",
+      "side.mobTopicUnreadNow": "Updated",
+      "side.mobCollieOnline": "Online",
+      "side.mobCollieReady": "Ready to chat",
+      "side.mobEmptyHint": "Nothing waiting or running — chat with Collie anytime",
+      "side.mobToday": "Today",
+      "side.mobTodayDone": "{n} done today",
+      "side.mobTodayActive": "{n} active today",
+      "side.mobTodaySub": "Daily recap",
       // ── Plan A sidebar refinement (#t16992)
       "side.devNoun": "Devices",
       "side.devLocalOnline": "Local online",
@@ -6975,7 +7011,7 @@
     doc.querySelectorAll("[data-i18n-lead]").forEach((el) => {
       const k = el.getAttribute("data-i18n-lead");
       if (!k) return;
-      const target = el.tagName === "SUMMARY" ? (el.querySelector("h2") || el) : el;
+      const target = el.tagName === "SUMMARY" ? (el.querySelector("h2, .group-sum-title") || el) : el;
       setLeadingText(target, t(k));
     });
     // Preserve exact `<span>小本本</span>` markup in web/index.html for static contract tests

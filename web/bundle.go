@@ -35,6 +35,7 @@ var AppJSFiles = []string{
 	"js/01-auth-state-notify.js",
 	"js/01b-notify-triage.js",
 	"js/02-sidebar-routing.js",
+	"js/02b-mobile-home.js",
 	"js/03-collie-header.js",
 	"js/04-collie-chat.js",
 	"js/04b-collie-chat-receipts.js",

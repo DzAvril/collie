@@ -1,0 +1,505 @@
+package web
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestMobileHomeOverviewV051(t *testing.T) {
+	t.Parallel()
+
+	// 1) Static HTML, CSS, and docs/demo parity contracts.
+	rawHTML, err := rawFS.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("read web/index.html: %v", err)
+	}
+	demoHTMLBytes, err := os.ReadFile(filepath.Join("..", "docs", "demo", "index.html"))
+	if err != nil {
+		t.Fatalf("read docs/demo/index.html: %v", err)
+	}
+	for _, pair := range [][2]string{{"web/index.html", string(rawHTML)}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
+		label, html := pair[0], pair[1]
+		// Redline: #nav-auto remains in .side-nav right after #nav-collie (consistent with desktop).
+		navBlock := regexp.MustCompile(`(?s)<nav class="side-nav"[^>]*>.*?</nav>`).FindString(html)
+		if !strings.Contains(navBlock, `id="nav-collie"`) || !strings.Contains(navBlock, `id="nav-auto"`) {
+			t.Fatalf("%s: .side-nav must keep both #nav-collie and #nav-auto in place", label)
+		}
+		if strings.Index(navBlock, `id="nav-collie"`) > strings.Index(navBlock, `id="nav-auto"`) {
+			t.Fatalf("%s: #nav-auto must stay directly below #nav-collie inside .side-nav", label)
+		}
+		// Accessibility: never nest <h2> inside <summary> for #live-group / #shell-group.
+		if regexp.MustCompile(`(?is)<summary\b[^>]*>[^<]*<h[1-6]\b`).MatchString(html) {
+			t.Fatalf("%s: must not nest heading tags inside <summary>", label)
+		}
+		// Mobile home containers & reserved Today bottom dock exist and default hidden.
+		for _, want := range []string{
+			`id="mob-pending"`,
+			`id="mob-topics"`,
+			`id="mob-live-err"`,
+			`id="mob-home-quiet"`,
+			`id="mob-home-dock"`,
+			`id="mob-today-entry"`,
+			`href="#/collie?view=today"`,
+		} {
+			if !strings.Contains(html, want) {
+				t.Fatalf("%s missing required markup %q", label, want)
+			}
+		}
+		// Attention order inside .side-scroll: #mob-pending -> #mob-topics -> #live-group -> #recent-group -> #shell-group.
+		idxP := strings.Index(html, `id="mob-pending"`)
+		idxT := strings.Index(html, `id="mob-topics"`)
+		idxL := strings.Index(html, `id="live-group"`)
+		idxR := strings.Index(html, `id="recent-group"`)
+		idxS := strings.Index(html, `id="shell-group"`)
+		if !(idxP > 0 && idxP < idxT && idxT < idxL && idxL < idxR && idxR < idxS) {
+			t.Fatalf("%s: mobile home attention order mismatch (pending=%d topics=%d live=%d recent=%d shell=%d)", label, idxP, idxT, idxL, idxR, idxS)
+		}
+	}
+
+	webCSS := string(AppCSS())
+	demoCSSBytes, err := os.ReadFile(filepath.Join("..", "docs", "demo", "app.css"))
+	if err != nil {
+		t.Fatalf("read docs/demo/app.css: %v", err)
+	}
+	for _, pair := range [][2]string{{"web/app.css", webCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
+		label, css := pair[0], pair[1]
+		for _, want := range []string{
+			".mob-home-only { display: none; }",
+			"border-radius: 15px;",
+			".mob-home-card.is-pending",
+			".mob-home-card.is-topics",
+			"--sem-warn-bg",
+			"--sem-info-bg",
+			"--sem-ok-dot",
+			"#live-group::details-content",
+			".mob-home-dock",
+			".mob-today-btn",
+		} {
+			if !strings.Contains(css, want) {
+				t.Fatalf("%s missing required mobile home CSS contract %q", label, want)
+			}
+		}
+	}
+
+	// 2) Runtime VM behavioral tests across both web/app.js and docs/demo/app.js.
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	if err := os.WriteFile(appJSPath, AppJS(), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+	demoJSPath := filepath.Join("..", "docs", "demo", "app.js")
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const marker = "  boot();\n})();";
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add(...cs) { for (const c of cs) if (c) set.add(c); },
+    remove(...cs) { for (const c of cs) set.delete(c); },
+    toggle(c, f) { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+    contains(c) { return set.has(c); },
+    toString() { return Array.from(set).join(" "); },
+  };
+}
+
+function makeEl(id, tagName = "DIV") {
+  const listeners = new Map();
+  const attrs = new Map();
+  const cl = makeClassList();
+  let _className = "";
+  let _innerHTML = "";
+  const el = {
+    id, tagName, value: "", textContent: "",
+    get innerHTML() { return _innerHTML; },
+    set innerHTML(v) { _innerHTML = String(v); el._innerHTMLWrites++; },
+    _innerHTMLWrites: 0,
+    hidden: false, open: true, disabled: false, title: "",
+    dataset: {}, classList: cl, children: [],
+    scrollTop: 0, scrollHeight: 400, clientHeight: 400, clientWidth: 390,
+    offsetWidth: 390, offsetHeight: 40, offsetParent: {}, isConnected: true,
+    style: { setProperty() {}, getPropertyValue() { return ""; }, removeProperty() {} },
+    get className() { return _className || cl.toString(); },
+    set className(v) {
+      _className = String(v || "");
+      for (const c of cl.toString().split(/\s+/)) if (c) cl.remove(c);
+      for (const c of _className.split(/\s+/)) if (c) cl.add(c);
+    },
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+    removeEventListener(type, fn) { const l = listeners.get(type); if (!l) return; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    dispatch(type, ev = {}) {
+      const e = { type, target: el, currentTarget: el, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, composedPath() { return [el]; }, ...ev };
+      for (const fn of (listeners.get(type) || []).slice()) fn(e);
+      return e;
+    },
+    _qs: {},
+    querySelector(sel) {
+      if (Object.prototype.hasOwnProperty.call(el._qs, sel)) return el._qs[sel];
+      const c = makeEl(id + ":" + sel);
+      el._qs[sel] = c;
+      return c;
+    },
+    querySelectorAll() { return []; },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : ""; },
+    removeAttribute(k) { attrs.delete(k); },
+    hasAttribute(k) { return attrs.has(k); },
+    closest() { return null; },
+    contains() { return false; },
+    matches() { return false; },
+    append() {}, remove() {}, after() {}, focus() {}, click() {}, scrollIntoView() {},
+    getBoundingClientRect() { return { top: 0, bottom: 32, left: 0, right: 360, width: 360, height: 32 }; },
+  };
+  return el;
+}
+
+function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
+  const appSrc = fs.readFileSync(srcPath, "utf8");
+  assert.ok(appSrc.includes(marker), label + ": missing boot tail marker");
+
+  const storage = new Map();
+  const bySel = new Map();
+  const getEl = (sel) => {
+    if (!bySel.has(sel)) {
+      const el = makeEl(sel);
+      el.parentElement = makeEl(sel + ":parent");
+      bySel.set(sel, el);
+    }
+    return bySel.get(sel);
+  };
+  for (const id of [
+    "#mob-pending", "#mob-pending-cnt", "#mob-pending-list", "#mob-pending-more",
+    "#mob-topics", "#mob-topics-cnt", "#mob-topics-list", "#mob-topics-more",
+    "#mob-live-err", "#mob-home-quiet", "#mob-home-dock", "#mob-today-entry",
+    "#mob-today-ico", "#mob-today-sub", "#nav-collie-sub", "#nav-collie-dot", "#nav-pending",
+    "#live-group", "#live-list", "#live-count", "#recent-group", "#recent-list", "#shell-group", "#shells", "#shell-count",
+  ]) {
+    const el = getEl(id);
+    if (id.startsWith("#mob-")) el.hidden = true;
+  }
+
+  let mqListeners = [];
+  const doc = {
+    documentElement: makeEl("html", "HTML"),
+    body: makeEl("body", "BODY"),
+    hidden: false, hasFocus() { return true; },
+    createElement(tag) { return makeEl(tag, tag.toUpperCase()); },
+    getElementById(id) { return getEl("#" + id); },
+    querySelector(sel) {
+      if (sel === "#today-pane") return withTodayView ? getEl("#today-pane") : null;
+      if (sel === "dialog[open]") return null;
+      return getEl(sel);
+    },
+    querySelectorAll() { return []; },
+    addEventListener() {}, removeEventListener() {},
+  };
+
+  let curW = width;
+  const ctx = {
+    console, document: doc, window: null, globalThis: null,
+    location: { hash: "", search: "", pathname: "/", origin: "http://127.0.0.1:18080", href: "http://127.0.0.1:18080/" },
+    history: { state: {}, replaceState() {}, pushState() {}, back() {} },
+    navigator: { userAgent: "NodeTest", platform: "Linux", language: "zh-CN", languages: ["zh-CN", "zh"] },
+    localStorage: {
+      getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+      setItem(k, v) { storage.set(k, String(v)); },
+      removeItem(k) { storage.delete(k); },
+    },
+    matchMedia(q) {
+      const m = /\(max-width:\s*(\d+)px\)/.exec(String(q || ""));
+      return {
+        get matches() { return m ? curW <= Number(m[1]) : false; },
+        addEventListener(_t, fn) { mqListeners.push(fn); },
+        addListener(fn) { mqListeners.push(fn); },
+        removeEventListener() {},
+      };
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    EventSource: class { addEventListener() {} close() {} },
+    Notification: class { static permission = "default"; },
+    isSecureContext: true,
+    get innerWidth() { return curW; },
+    set innerWidth(v) { curW = v; },
+    innerHeight: 844,
+    CSS: { escape(s) { return String(s); }, supports() { return true; } },
+    URL, URLSearchParams, Blob, Uint8Array, TextEncoder, atob, AbortController,
+    crypto: { randomUUID() { return "mob-home-uuid"; } },
+    performance: { now() { return 1000; } },
+    requestAnimationFrame(fn) { try { fn(1000); } catch {} return 0; },
+    cancelAnimationFrame() {},
+    setTimeout() { return 0; }, clearTimeout() {},
+    setInterval() { return 0; }, clearInterval() {},
+    queueMicrotask,
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    Event, CustomEvent,
+    HTMLDialogElement: { prototype: {} },
+    getComputedStyle() { return { getPropertyValue() { return ""; } }; },
+    getSelection() { return { isCollapsed: true, toString() { return ""; } }; },
+    fetch: async () => ({ ok: true, status: 200, headers: { get() { return ""; } }, json: async () => ({ ok: true }) }),
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+
+  vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+  const todayCalls = [];
+  const todayStub = withTodayView
+    ? "  function enterTodayView(dateStr) { globalThis.__todayCalls.push(String(dateStr || '')); }\n"
+    : "";
+  ctx.__todayCalls = todayCalls;
+  const expose = [
+    todayStub,
+    "  globalThis.__mh = {",
+    "    setState: (s) => { state = s; },",
+    "    setSup: (s) => { sup = normSup(s); },",
+    "    setExt: (e) => { ext = e || []; },",
+    "    setHist: (h) => { hist = h || []; },",
+    "    setView: (v) => { view = v; },",
+    "    getView: () => view,",
+    "    getPendingOpen: () => pendingOpen,",
+    "    getPendingJump: () => pendingJumpEntry,",
+    "    getPendingThread: () => pendingOpenThread,",
+    "    setReadCursor: (id) => { readCursorId = id; },",
+    "    renderSide, syncResponsiveSidebarGroupOpen, openMobileTodayEntry,",
+    "  };",
+    "})();",
+  ].join("\n");
+  vm.runInNewContext(appSrc.replace(marker, expose), ctx, { filename: label });
+  return {
+    T: ctx.__mh,
+    I: ctx.CollieI18n,
+    ctx,
+    getEl,
+    storage,
+    todayCalls,
+    setWidth(w) {
+      curW = w;
+      for (const fn of mqListeners) fn();
+    },
+  };
+}
+
+for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app.js", process.argv[2]]]) {
+  const now = Date.now();
+  const ago = (m) => new Date(now - m * 60000).toISOString();
+  const oneMachine = [{ id: "", name: "devbox", local: true, online: true }];
+
+  // A) Desktop >760px: zero mobile overview, #live-group stays open, #nav-collie-sub keeps task count, #nav-pending stays visible.
+  {
+    const E = bootEnv(label, srcPath, { width: 1440, withTodayView: true });
+    const agents = [
+      { pane_id: "w1:1", name: "wk-1", label: "Build pipeline", kind: "codex", status: "working", is_agent: true, cwd: "/tmp/app", created_at: ago(5) },
+    ];
+    const workers = [{ name: "wk-1", label: "Build pipeline", pane_id: "w1:1", kind: "codex", status: "working", ended: false, created_at: ago(5) }];
+    const entries = [{ id: "e10", role: "collie", text: "PR #48 ready for review", topic: "PR #48", at: ago(2), options: ["Merge", "Hold"] }];
+    const pending = [{ id: "e10", at: ago(2), summary: "PR #48 ready for review", kind: "opt", options: ["Merge", "Hold"], topic: "PR #48" }];
+    const topics = [{ root_id: "e10", latest_id: "e10", latest_at: ago(2), topic: "PR #48", title: "PR #48", total_count: 3, active_workers: ["wk-1"] }];
+    E.T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers, topics, pending, todos: [], pinned: [] });
+    E.T.setView("collie");
+    E.T.renderSide();
+
+    assert.equal(E.getEl("#live-group").open, true, label + ": desktop #live-group stays open by default");
+    assert.equal(E.getEl("#mob-pending").hidden, true, label + ": desktop keeps #mob-pending hidden");
+    assert.equal(E.getEl("#mob-topics").hidden, true, label + ": desktop keeps #mob-topics hidden");
+    assert.equal(E.getEl("#mob-home-dock").hidden, true, label + ": desktop keeps #mob-home-dock hidden even when Today View exists");
+    assert.ok(E.getEl("#nav-collie-sub").textContent.includes("1 个任务在跑"), label + ": desktop preserves running count in #nav-collie-sub");
+    assert.equal(E.getEl("#nav-pending").hidden, false, label + ": desktop keeps #nav-pending visible");
+    assert.equal(E.getEl("#nav-pending").textContent, "1", label + ": desktop #nav-pending shows 1");
+  }
+
+  // B) Mobile <=760px Empty State (0 pending, 0 topics, 0 workers, no Today View).
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: false });
+    E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "asleep", alive: false }, entries: [], workers: [], topics: [], pending: [], todos: [], pinned: [] });
+    E.T.setView(null);
+    E.T.renderSide();
+
+    assert.equal(E.getEl("#mob-pending").hidden, true, label + ": empty mobile hides #mob-pending");
+    assert.equal(E.getEl("#mob-topics").hidden, true, label + ": empty mobile hides #mob-topics");
+    assert.equal(E.getEl("#mob-home-quiet").hidden, false, label + ": empty mobile shows calm quiet hint");
+    assert.equal(E.getEl("#live-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #live-group empty");
+    assert.equal(E.getEl("#recent-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #recent-group empty");
+    assert.equal(E.getEl("#shell-group").classList.contains("is-mob-empty"), true, label + ": empty mobile marks #shell-group empty");
+    assert.equal(E.getEl("#mob-home-dock").hidden, true, label + ": mobile hides #mob-home-dock when Today View is absent");
+    assert.equal(E.getEl("#nav-collie-sub").textContent, "随时可聊", label + ": empty mobile shows calm Ready subtitle");
+    // Graceful fallback when Today entry is triggered without Today View present:
+    E.T.openMobileTodayEntry({ preventDefault() {} });
+    assert.equal(E.ctx.location.hash, "#/collie", label + ": absent Today View degrades safely to #/collie");
+  }
+
+  // C) Mobile <=760px Quiet/Few-Task State (0 pending, 2 topics, 1 running worker, separate storage persistence).
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: false });
+    const agents = [{ pane_id: "w1:1", name: "wk-1", label: "Fix Safari layout", kind: "claude", status: "working", is_agent: true, cwd: "/tmp/app", created_at: ago(4) }];
+    const workers = [{ name: "wk-1", label: "Fix Safari layout", pane_id: "w1:1", kind: "claude", status: "working", ended: false, created_at: ago(4), topic: "Fix Safari layout" }];
+    const topics = [
+      { root_id: "e1", latest_id: "e3", latest_at: ago(3), topic: "Fix Safari layout", title: "Fix Safari layout", total_count: 3, active_workers: ["wk-1"] },
+      { root_id: "e4", latest_id: "e6", latest_at: ago(15), topic: "Docs quickstart", title: "Docs quickstart", total_count: 3 },
+    ];
+    E.T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries: [], workers, topics, pending: [], todos: [], pinned: [] });
+    E.T.setView(null);
+    E.T.renderSide();
+
+    assert.equal(E.getEl("#mob-pending").hidden, true, label + ": quiet mobile hides #mob-pending");
+    assert.equal(E.getEl("#mob-topics").hidden, false, label + ": quiet mobile shows #mob-topics");
+    assert.equal(E.getEl("#mob-topics-cnt").textContent, "2", label + ": quiet mobile topic count is 2");
+    assert.equal(E.getEl("#mob-topics-more").hidden, true, label + ": 2 topics has no overflow button");
+    assert.equal(E.getEl("#mob-home-quiet").hidden, true, label + ": non-empty mobile hides quiet whisper");
+    assert.equal(E.getEl("#live-group").open, false, label + ": mobile #live-group defaults collapsed");
+    assert.equal(E.getEl("#live-group").classList.contains("is-mob-empty"), false, label + ": mobile #live-group visible with 1 worker");
+
+    // Expanding on mobile writes mobLiveGroupOpen and leaves desktop liveGroupOpen untouched.
+    E.getEl("#live-group").open = true;
+    E.getEl("#live-group").dispatch("toggle");
+    assert.equal(E.storage.get("collie.mobLiveGroupOpen"), "true", label + ": mobile toggle persists mobLiveGroupOpen");
+    assert.equal(E.storage.has("collie.liveGroupOpen"), false, label + ": mobile toggle does not overwrite desktop liveGroupOpen");
+  }
+
+  // D) Mobile <=760px Full Loaded Dual Overflow (5 pending -> 3 + overflow, 7 topics -> tightened to 4 + overflow, 9 workers w/ 1 blocked, preview sub, hidden duplicate #nav-pending, SSE cache stability, Today View present).
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: true });
+    const agents = Array.from({ length: 9 }, (_, i) => ({
+      pane_id: "w" + (i + 1) + ":1",
+      name: "wk-" + (i + 1),
+      label: "Task " + (i + 1),
+      kind: i % 2 ? "codex" : "claude",
+      status: i === 0 ? "blocked" : "working",
+      is_agent: true,
+      cwd: "/tmp/app",
+      created_at: ago(i + 2),
+      asking: i === 0 ? true : undefined,
+    }));
+    const workers = agents.map((a) => ({ ...a, ended: false }));
+    const entries = [
+      { id: "e100", role: "collie", text: "PR #48 构建已绿，等你确认是否保留 Node 18", topic: "PR #48", at: ago(2), options: ["保留", "移除"] },
+      { id: "e101", role: "collie", text: "Release v0.5.1：确认切主分支并打 tag", topic: "Release v0.5.1", at: ago(5), options: ["确认", "暂缓"] },
+      { id: "e102", role: "collie", text: "确认缓存策略变更", topic: "Cache", at: ago(10), options: ["同意", "回退"] },
+    ];
+    const pending = [
+      { id: "e100", at: ago(2), summary: "是否保留 Node 18 构建", kind: "opt", topic: "PR #48", options: ["保留", "移除"] },
+      { id: "e101", at: ago(5), summary: "确认切主分支并打 tag", kind: "opt", topic: "Release v0.5.1", options: ["确认", "暂缓"] },
+      { id: "e102", at: ago(10), summary: "确认缓存策略变更", kind: "opt", topic: "Cache", options: ["同意", "回退"] },
+    ];
+    const todos = [
+      { id: "e103", at: ago(20), summary: "复核 Safari PWA 离线缓存回退用例" },
+    ];
+    // Total pending = 1 ask (blocked agent wk-1) + 3 opt + 1 todo = 5!
+    const topics = Array.from({ length: 7 }, (_, i) => ({
+      root_id: "e" + (200 + i * 2),
+      latest_id: "e" + (201 + i * 2),
+      latest_at: ago(i + 1),
+      topic: "Topic " + (i + 1),
+      title: "Topic " + (i + 1),
+      total_count: 4,
+      unread: i < 2,
+      active_workers: i >= 2 && i < 5 ? ["wk-" + i] : [],
+      closed: false,
+    }));
+    E.T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers, topics, pending, todos, pinned: [] });
+    E.T.setView(null);
+    E.T.renderSide();
+
+    assert.equal(E.getEl("#mob-pending").hidden, false, label + ": full mobile shows #mob-pending");
+    assert.equal(E.getEl("#mob-pending-cnt").textContent, "5", label + ": pending count includes ask + opt + todo = 5");
+    assert.equal((E.getEl("#mob-pending-list").innerHTML.match(/<li class="mh-item">/g) || []).length, 3, label + ": pending caps at 3 visible rows");
+    assert.equal(E.getEl("#mob-pending-more").hidden, false, label + ": >3 pending shows overflow button");
+    assert.ok(E.getEl("#mob-pending-more").innerHTML.includes("查看全部 5 项"), label + ": pending overflow shows total 5");
+    assert.equal(E.getEl("#nav-pending").hidden, true, label + ": #nav-pending hidden to avoid duplicate badge when #mob-pending visible");
+
+    assert.equal(E.getEl("#mob-topics").hidden, false, label + ": full mobile shows #mob-topics");
+    assert.equal(E.getEl("#mob-topics-cnt").textContent, "7", label + ": topics count is 7");
+    assert.equal((E.getEl("#mob-topics-list").innerHTML.match(/<li class="mh-item">/g) || []).length, 4, label + ": dual overflow tightens topics from 5 to 4 rows");
+    assert.equal(E.getEl("#mob-topics-more").hidden, false, label + ": >4 topics in dual overflow shows overflow button");
+    assert.ok(E.getEl("#mob-topics-more").innerHTML.includes("查看全部 7 个话题"), label + ": topics overflow shows total 7");
+
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), true, label + ": fresh Collie reply shows preview style");
+    assert.ok(E.getEl("#nav-collie-sub").textContent.includes("确认缓存策略变更") || E.getEl("#nav-collie-sub").textContent.includes("PR #48"), label + ": #nav-collie-sub shows latest reply snippet");
+    assert.ok(E.getEl("#mob-pending-list").innerHTML.includes("PR #48"), label + ": pending snippet preserves # inside PR #48");
+    assert.equal(E.getEl("#live-group").open, false, label + ": full mobile keeps #live-group collapsed by default");
+    assert.equal(E.getEl("#mob-live-err").hidden, false, label + ": blocked worker shows silent error badge in collapsed Working summary");
+    assert.equal(E.getEl("#mob-live-err").textContent, "1 异常", label + ": error badge reports 1");
+
+    // Today bottom dock automatically reveals when Today View is present!
+    assert.equal(E.getEl("#mob-home-dock").hidden, false, label + ": #mob-home-dock visible when Today View is present");
+    assert.ok(E.getEl("#mob-today-sub").textContent.includes("7 个话题有进展"), label + ": Today dock shows live daily topic progress");
+    E.T.openMobileTodayEntry({ preventDefault() {} });
+    assert.equal(E.ctx.location.hash, "#/collie?view=today", label + ": Today dock navigates to #/collie?view=today");
+
+    // SSE signature stability: second identical renderSide() performs ZERO innerHTML rewrites.
+    const pendWritesBefore = E.getEl("#mob-pending-list")._innerHTMLWrites;
+    const topWritesBefore = E.getEl("#mob-topics-list")._innerHTMLWrites;
+    E.T.renderSide();
+    assert.equal(E.getEl("#mob-pending-list")._innerHTMLWrites, pendWritesBefore, label + ": unchanged SSE tick causes 0 pending DOM rewrites");
+    assert.equal(E.getEl("#mob-topics-list")._innerHTMLWrites, topWritesBefore, label + ": unchanged SSE tick causes 0 topics DOM rewrites");
+
+    // Switching language to English updates all mobile home labels & cues.
+    E.I.setLang("en", { persist: false });
+    E.T.renderSide();
+    assert.ok(E.getEl("#mob-pending-more").innerHTML.includes("View all 5"), label + ": English pending overflow label");
+    assert.ok(E.getEl("#mob-topics-more").innerHTML.includes("View all 7 topics"), label + ": English topics overflow label");
+    assert.equal(E.getEl("#mob-live-err").textContent, "1 attention", label + ": English live error badge");
+    assert.ok(E.getEl("#mob-today-sub").textContent.includes("7 active today"), label + ": English Today dock subtitle");
+
+    // Click delegation from mobile home (view=null, hash=""):
+    // 1) pending item routes to #/collie and dispatches jumpToEntry;
+    // 2) topic item routes to #/collie and opens topic thread;
+    // 3) pending overflow opens pending queue in #/collie.
+    E.T.setView(null);
+    E.ctx.location.hash = "";
+    E.getEl("#mob-pending").dispatch("click", {
+      target: { closest(sel) { return sel === "[data-mob-pending-id]" ? { dataset: { mobPendingId: "e100" } } : null; } },
+    });
+    assert.equal(E.ctx.location.hash, "#/collie", label + ": clicking pending item routes to #/collie");
+    assert.equal(E.T.getView(), "collie", label + ": clicking pending item switches view to collie");
+
+    E.T.setView(null);
+    E.ctx.location.hash = "";
+    E.getEl("#mob-topics").dispatch("click", {
+      target: {
+        closest(sel) {
+          return sel === "[data-mob-topic-name], [data-mob-topic-root]"
+            ? { dataset: { mobTopicRoot: "e200", mobTopicFocus: "e201", mobTopicName: "Topic 1" } }
+            : null;
+        },
+      },
+    });
+    assert.equal(E.ctx.location.hash, "#/collie", label + ": clicking topic item routes to #/collie");
+    assert.equal(E.T.getView(), "collie", label + ": clicking topic item switches view to collie");
+
+    E.T.setView(null);
+    E.ctx.location.hash = "";
+    E.getEl("#mob-pending").dispatch("click", {
+      target: { closest(sel) { return sel === "[data-mob-pending-more]" ? { dataset: { mobPendingMore: "1" } } : null; } },
+    });
+    assert.equal(E.T.getPendingOpen(), true, label + ": clicking pending overflow expands pending queue");
+    assert.equal(E.ctx.location.hash, "#/collie", label + ": clicking pending overflow navigates to #/collie");
+    assert.equal(E.T.getView(), "collie", label + ": clicking pending overflow switches view to collie");
+  }
+}
+
+console.log("OK: Mobile Home v0.5.1 tests passed");
+`
+
+	out, err := runNodeScript(t, "", script, appJSPath, demoJSPath)
+	if err != nil {
+		t.Fatalf("mobile home v0.5.1 test failed: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), "OK: Mobile Home v0.5.1 tests passed") {
+		t.Fatalf("unexpected output:\n%s", string(out))
+	}
+}

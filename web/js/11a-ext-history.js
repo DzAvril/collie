@@ -767,7 +767,7 @@
   }
   let recentFindOpen = false;
   let recentFindQuery = "";
-  let recentGroupOpen = store.get("recentGroupOpen", true) !== false;
+  let recentGroupOpen = narrow() ? store.get("mobRecentGroupOpen", false) === true : store.get("recentGroupOpen", true) !== false;
   function syncRecentGroupOpen() {
     const toggleBtn = $("#recent-toggle");
     const listEl = $("#recent-list");
@@ -785,7 +785,7 @@
     const changed = open !== recentGroupOpen;
     const snap = opts.animate && changed ? gmSnap([$("#shell-group")]) : null;
     recentGroupOpen = open;
-    if (opts.persist) store.set("recentGroupOpen", recentGroupOpen);
+    if (opts.persist) store.set(narrow() ? "mobRecentGroupOpen" : "recentGroupOpen", recentGroupOpen);
     syncRecentGroupOpen();
     if (opts.animate && changed) {
       if (recentGroupOpen || recentFindOpen) gmIn($("#recent-list"), "is-gm-item-in", 1);
@@ -891,8 +891,28 @@
   const LIVE_N = 8;
   let liveAll = store.get("liveAll", false), liveRevealTarget = null;
   const liveGroup = $("#live-group");
-  liveGroup.open = store.get("liveGroupOpen", true);
-  liveGroup.addEventListener("toggle", () => store.set("liveGroupOpen", liveGroup.open));
+  function syncResponsiveSidebarGroupOpen() {
+    const isN = narrow();
+    const wantLive = isN ? store.get("mobLiveGroupOpen", false) === true : store.get("liveGroupOpen", true) !== false;
+    if (liveGroup && liveGroup.open !== wantLive) {
+      liveGroup._progOpen = wantLive;
+      liveGroup.open = wantLive;
+    }
+    const wantRecent = isN ? store.get("mobRecentGroupOpen", false) === true : store.get("recentGroupOpen", true) !== false;
+    if (recentGroupOpen !== wantRecent) {
+      recentGroupOpen = wantRecent;
+      syncRecentGroupOpen();
+    }
+  }
+  syncResponsiveSidebarGroupOpen();
+  liveGroup.addEventListener("toggle", () => {
+    if (liveGroup._progOpen === liveGroup.open) {
+      delete liveGroup._progOpen;
+      return;
+    }
+    delete liveGroup._progOpen;
+    store.set(narrow() ? "mobLiveGroupOpen" : "liveGroupOpen", liveGroup.open);
+  });
   let extAll = store.get("extAll", false);
   const EXT_STATE_ZH = { working: "在干活", waiting: "在等后台任务", idle: "开着，在等你", blocked: "等电脑那边确认" };
   const EXT_STATE = new Proxy(EXT_STATE_ZH, { get(t, p) { return typeof p === "string" && Object.prototype.hasOwnProperty.call(t, p) ? tx("ext.st." + p, t[p]) : t[p]; } });
@@ -1173,7 +1193,7 @@
       if (idx >= 0) {
         if (!liveGroup.open) {
           shouldOpenLiveGroup = true;
-          store.set("liveGroupOpen", true);
+          store.set(narrow() ? "mobLiveGroupOpen" : "liveGroupOpen", true);
         }
         if (idx >= LIVE_N && !liveAll) {
           liveAll = true;
@@ -1368,7 +1388,10 @@
     const sideScrollHydrating = !!$(".side-scroll")?.classList?.contains("is-side-hydrating");
     const liveWillFlip = !sideScrollHydrating && liveChanged && !!liveBox._kR && !liveBox.hidden;
     const recentStructWillFlip = !sideScrollHydrating && recentChanged && !!recentBox._kR && (recentGroupOpen || recentFindOpen) && recentSpecs.length <= 250 && listKeysChanged(recentBox, recentSpecs);
-    if (shouldOpenLiveGroup) liveGroup.open = true;
+    if (shouldOpenLiveGroup) {
+      liveGroup._progOpen = true;
+      liveGroup.open = true;
+    }
     const sidePanelHidden = !!$(".app")?.classList?.contains?.("side-collapsed")
       && !$(".app")?.classList?.contains?.("side-open");
     const grpB = (!sideScrollHydrating && !sidePanelHidden && (liveWillFlip || wasHid))
@@ -1398,6 +1421,15 @@
       }
     }
     setText($("#live-count"), liveCountText);
+    _mobHomeLastStats = {
+      totalLive,
+      errLive: blockedPanes.length + activeErrPanes.length,
+      recentTotal: recentTotalCount,
+      recentFindOpen: !!recentFindOpen,
+    };
+    if (narrow() && typeof renderMobileHomeOverview === "function") {
+      renderMobileHomeOverview({ allEntries: entries, shellCount: (state.shells || []).length });
+    }
     // Active pane settles straight into read-done on completion.
     if (view === "pane" && current) markPaneSeen(current);
 

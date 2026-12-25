@@ -339,14 +339,15 @@
     const unreadCount = totalPending === 0 && view !== "collie" ? computeUnreadInfo(allEntries || chatEntries()).count : 0;
     const np = $("#nav-pending");
     if (!np) return;
-    if (totalPending > 0) {
+    const hideForMobOverview = totalPending > 0 && typeof isMobilePendingOverviewVisible === "function" && isMobilePendingOverviewVisible();
+    if (totalPending > 0 && !hideForMobOverview) {
       np.hidden = false;
       np.classList.add("attn");
       np.classList.remove("unread");
       setText(np, totalPending > 99 ? "99+" : String(totalPending));
       const lbl = tx("side.pendingCount", "{n} 条待拍板", { n: totalPending });
       if (np.title !== lbl) { np.title = lbl; np.setAttribute("aria-label", lbl); }
-    } else if (unreadCount > 0) {
+    } else if (!hideForMobOverview && unreadCount > 0) {
       np.hidden = false;
       np.classList.remove("attn");
       np.classList.add("unread");
@@ -843,7 +844,18 @@
       ? tx("collie.head.background")
       : (navErr ? navErr.human : collieStatus(r.status));
     syncNavCollieLabel();
-    setText($("#nav-collie-sub"), navStText + (running ? tx("side.runningTasks", "", { n: running }) : active.length ? tx("side.dispatchedTasks", "", { n: active.length }) : ""));
+    const navSubEl = $("#nav-collie-sub");
+    if (narrow() && typeof computeMobileCollieSub === "function") {
+      const mobSub = computeMobileCollieSub(r, navErr, navStText, allEntries);
+      setText(navSubEl, mobSub.text);
+      navSubEl?.classList?.toggle?.("is-preview", !!mobSub.isPreview);
+    } else {
+      setText(navSubEl, navStText + (running ? tx("side.runningTasks", "", { n: running }) : active.length ? tx("side.dispatchedTasks", "", { n: active.length }) : ""));
+      navSubEl?.classList?.remove?.("is-preview");
+    }
+    if (typeof renderMobileHomeOverview === "function") {
+      renderMobileHomeOverview({ allEntries, shellCount: (state.shells || []).length });
+    }
     const intErr = Math.max(0, Number(sup.integrations_summary?.error) || 0) + Math.max(0, Number(sup.plugins_summary?.error) || 0);
     const autoSub = formatAutoNavSub(sup);
     const autoSubEl = $("#nav-auto-sub");

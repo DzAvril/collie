@@ -1472,6 +1472,11 @@
       loadNotebook(false);
     }, 2500);
   }
+  function openNotesSheetFromMobile(tab = "threads") {
+    sidePaneOverlay = normalizeNotesTab(tab);
+    syncNotebookVisibility();
+    loadNotebook(true);
+  }
   function openFromNotebook(fn) {
     const ret = captureNotesReturnTo();
     if (!isWideNotesViewport()) sidePaneOverlay = "";
