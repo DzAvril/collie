@@ -299,6 +299,18 @@ window.__collieRegisterWorker = function(__H) {
     }
     return fallbackPlan ? parseWorkerTodoMsg(fallbackPlan) : null;
   }
+  function wdDrawerMachineLabel(mach, machines = __S.state.machines || []) {
+    const ms = Array.isArray(machines) ? machines : [];
+    if (ms.length <= 1) return "";
+    const id = String(mach ?? "").trim();
+    const matched = ms.find((m) => m && String(m.id || "") === id);
+    if (matched) {
+      return matched.hub
+        ? String(matched.name || id).trim()
+        : String(String(matched.alias || "").trim() || matched.name || id).trim();
+    }
+    return id ? String(machineName(id) || id).trim() : "";
+  }
   function wdCompactCwdLabel(rawCwd, shortCwd, mach, machines) {
     const raw = String(rawCwd || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
     const shortS = String(shortCwd || "").trim().replace(/\\/g, "/").replace(/\/+$/, "");
@@ -1747,7 +1759,11 @@ window.__collieRegisterWorker = function(__H) {
     if (badge.html) {
       parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span>${badge.html}`);
     }
-    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip].filter(Boolean).join(" · ");
+    const machLabel = String(ctx.machineLabel || "").trim();
+    if (machLabel) {
+      parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span><span class="wd-status-machine">${esc(machLabel)}</span>`);
+    }
+    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip, machLabel].filter(Boolean).join(" · ");
     if (wdStatusEl.title !== tip) wdStatusEl.title = tip;
     setHTML(wdStatusEl, `<span class="dot ${esc(status)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
     syncWdErrBanner(ctx);
@@ -1829,12 +1845,13 @@ window.__collieRegisterWorker = function(__H) {
     if (wdRoleEl) {
       if (wdRoleEl.hidden !== !showRole) wdRoleEl.hidden = !showRole;
     }
-    wdLastStatusCtx = { status, isLive, activePane, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted };
+    const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "";
+    const ms = __S.state.machines || [];
+    const machineLabel = wdDrawerMachineLabel(mach, ms);
+    wdLastStatusCtx = { status, isLive, activePane, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
     const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";
-    const mach = activePane?.machine ?? supW?.machine ?? past?.machine ?? "";
-    const ms = __S.state.machines || [];
     const home = ms.find((m) => m.id === mach)?.home;
     const shortCwd = rawCwd ? (home && rawCwd.startsWith(home) ? "~" + rawCwd.slice(home.length) : tilde(rawCwd)) : "";
     const cwdTxt = (ms.length > 1 && mach ? machineName(mach) + (shortCwd ? " · " : "") : "") + shortCwd;
