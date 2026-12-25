@@ -67,6 +67,9 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			`id="tc-ctx-menu"`,
 			`id="tc-ctx-pin"`,
 			`id="tc-ctx-rename"`,
+			`id="tc-ctx-sep"`,
+			`id="tc-ctx-close"`,
+			`data-tc-ctx-act="close"`,
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing required soft-pill topbar markup %q", label, want)
@@ -145,6 +148,11 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-pin-dot.is-attn { background: var(--sem-warn-dot); }",
 			".tc-pin-dot.is-idle, .tc-pin-dot[hidden] { display: none; }",
 			".tc-head-acts {",
+			"#v-collie .d-head-acts > .tc-head-acts { order: -1; }",
+			"#v-collie .d-head-acts > .tc-head-acts { display: none; }",
+			"@media (min-width: 761px) and (hover: none) and (pointer: coarse)",
+			"--fade-size: 12px;",
+			"padding-inline-end: 4px;",
 			".tsb-more-btn {",
 			"html.tc-dragging",
 			".topic-crumb[data-drop]::after",
@@ -295,6 +303,7 @@ function makeEl(id = "", tag = "DIV") {
       return false;
     },
     append(...cs) { for (const c of cs) this.appendChild(c); },
+    get firstElementChild() { return this.children[0] || null; },
     appendChild(c) {
       if (c && typeof c === "object") {
         if (c.parentNode) c.parentNode.removeChild(c);
@@ -443,7 +452,12 @@ const tcCtxPin = getEl("tc-ctx-pin", "BUTTON");
 tcCtxPin.className = "tsb-more-item";
 const tcCtxRename = getEl("tc-ctx-rename", "BUTTON");
 tcCtxRename.className = "tsb-more-item";
-tcCtxList.append(tcCtxPin, tcCtxRename);
+const tcCtxSep = getEl("tc-ctx-sep", "HR");
+tcCtxSep.className = "tsb-more-sep";
+const tcCtxClose = getEl("tc-ctx-close", "BUTTON");
+tcCtxClose.className = "tsb-more-item";
+tcCtxClose.dataset.tcCtxAct = "close";
+tcCtxList.append(tcCtxPin, tcCtxRename, tcCtxSep, tcCtxClose);
 tcCtxMenu.appendChild(tcCtxList);
 collieTop.append(tsbMobBack, topicCrumb, tcHeadActs, tcCtxMenu, tsbRenameErr);
 vCollie.appendChild(collieTop);
@@ -814,7 +828,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   pinBtns()[0].dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "trailing click immediately after pointer drag must be suppressed");
 
-  // 9. Desktop right-click menu on pinned topics (unpin + rename; skipped on touch-only devices)
+  // 9. Desktop right-click menu on pinned topics (unpin + rename + close; skipped on touch-only devices)
   apiCalls.length = 0;
   mockCoarseTouchOnly = true;
   pinBtns()[0].dispatchEvent({ type: "contextmenu", clientX: 600, clientY: 32 });
@@ -826,9 +840,22 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(tcCtxPin.textContent, "取消置顶话题");
   assert.equal(tcCtxRename.hidden, false);
   assert.equal(tcCtxRename.textContent, "重命名话题");
+  assert.equal(tcCtxSep.hidden, false, "desktop right-click menu must show separator before close action");
+  assert.equal(tcCtxClose.hidden, false, "desktop right-click menu must include close topic action");
+  assert.equal(tcCtxClose.textContent, "结束话题");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(T.getState().isTcCtxOpen, false, "Esc must close right-click menu cleanly");
 
+  // Right-click close acts on the clicked topic even when inactive
+  pinBtns()[1].dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 32 });
+  assert.equal(T.getState().activeThreadRoot, null, "closing inactive topic via right-click must not switch active view");
+  tcCtxClose.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/close" && c.body?.topic === "发版规划" && c.body?.closed === true), "right-click close must target the clicked inactive topic");
+  assert.ok(!visibleOrder().includes("发版规划"), "closed topic via right-click must leave topbar switcher");
+
+  // Right-click unpin acts on the clicked topic
   pinBtns()[0].dispatchEvent({ type: "contextmenu", clientX: 600, clientY: 32 });
   tcCtxPin.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
@@ -836,9 +863,23 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "文档整理" && c.body?.pinned === false));
   assert.ok(!visibleOrder().includes("文档整理"), "unpinned topic must leave topbar immediately");
 
-  // 10. Closing a pinned topic removes it from topbar switcher
-  await T.toggleTopicClosed("设计评审", true);
-  assert.ok(!visibleOrder().includes("设计评审"), "closed topic must leave topbar switcher");
+  // 10. Right-click close on the currently active topic closes that exact topic smoothly
+  T.enterTopicFilter("e20", "", "e20", { defaultBottom: true, fallbackTopic: "设计评审" });
+  const activePin = pinBtns().find((b) => b.dataset?.tcTopic === "设计评审");
+  assert.ok(activePin, "active pinned topic must be present");
+  activePin.dispatchEvent({ type: "contextmenu", clientX: 620, clientY: 32 });
+  assert.equal(tcCtxClose.hidden, false);
+  assert.equal(tcCtxClose.textContent, "结束话题");
+  tcCtxClose.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/close" && c.body?.topic === "设计评审" && c.body?.closed === true), "right-click close on active topic must close it");
+  // Closed active topic flips label to reopen on subsequent right-click; returning to Main hides it
+  activePin.dispatchEvent({ type: "contextmenu", clientX: 620, clientY: 32 });
+  assert.equal(tcCtxClose.textContent, "重新打开话题", "right-click menu on closed active topic must flip to reopen label");
+  doc.dispatchEvent({ type: "keydown", key: "Escape" });
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.ok(!visibleOrder().includes("设计评审"), "closed active topic must leave topbar switcher after returning to Main");
 })().catch((err) => {
   console.error(err);
   process.exit(1);
