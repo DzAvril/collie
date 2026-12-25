@@ -112,12 +112,15 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		for _, want := range []string{
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
+			"#v-collie.is-today-view #open-notes-btn { display: none; }",
+			"--td-surface: var(--bg-2);",
 			".today-mob-bar {",
-			".td-date {\n  margin: 0;\n  font: 680 34px/1.12 var(--sans);",
+			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
 			".td-stream {",
 			".td-stream-node {",
 			".td-done-grid {",
 			".td-done-card {",
+			"border: 0;\n  background: var(--td-surface);\n  box-shadow: none;",
 			".td-art-chip {",
 			".td-art-chip.is-link {",
 			".td-sched-ribbon {",
@@ -397,9 +400,12 @@ todayMobBar.className = "today-mob-bar";
 const todayMobDot = getEl("today-mob-dot", "SPAN");
 const todayMobTxt = getEl("today-mob-txt", "SPAN");
 todayMobBar.append(todayMobDot, todayMobTxt);
-collieTop.append(tsbMobBack, topicCrumb, todayMobBar);
+const notesPaneEl = getEl("notes-pane", "ASIDE");
+notesPaneEl.className = "notepane is-hidden";
+const openNotesBtnEl = getEl("open-notes-btn", "BUTTON");
+collieTop.append(tsbMobBack, topicCrumb, openNotesBtnEl, todayMobBar);
 vCollie.append(collieTop, viewerEl, getEl("super-composer", "FORM"));
-appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
+appEl.append(vCollie, notesPaneEl, getEl("file-view", "ASIDE"));
 getEl("file-view").hidden = true;
 
 const docListeners = new Map();
@@ -490,6 +496,7 @@ const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.ge
 const apiCalls = [];
 let copiedText = "";
 let failNextTodayDate = "";
+const lsMap = new Map();
 const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
@@ -498,9 +505,16 @@ const sandbox = {
   document: doc, location: loc,
   history: { state: {}, replaceState(_s, _t, u) { const i = String(u).indexOf("#"); if (i >= 0) loc.hash = String(u).slice(i); }, pushState() {} },
   navigator: { clipboard: { writeText: async (t) => { copiedText = t; } }, userAgent: "Mozilla/5.0" },
-  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  localStorage: {
+    getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+    setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+    removeItem: (k) => { lsMap.delete(String(k)); },
+  },
   sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  matchMedia: (q) => ({
+    matches: String(q || "").includes("1280px") && String(q || "").includes("hover: hover"),
+    addEventListener() {}, removeEventListener() {},
+  }),
   ResizeObserver: class { observe() {} disconnect() {} },
   MutationObserver: class { observe() {} disconnect() {} },
   IntersectionObserver: class { observe() {} disconnect() {} },
@@ -550,7 +564,12 @@ const hookSrc = [
   "    ];",
   "    syncTopicStageUI();",
   "  },",
-  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true) }),",
+  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true), notesOpen, sidePanePref }),",
+  "  setNotesPref(pref) {",
+  "    persistSidePanePref(pref);",
+  "    syncNotebookVisibility({ immediate: true });",
+  "  },",
+  "  syncNotebookVisibility,",
   "  setGates: (onb, preAuth) => {",
   "    const inp = $('#super-input');",
   "    if (onb) inp.dataset.onbGated = '1';",
@@ -771,23 +790,24 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().todayViewActive, true, "post-auth route replay must enter Today view");
   assert.equal(T.getState().todayViewDate, ydayStr, "post-auth replay must preserve requested historical date");
 
-  // 11. Multi-item overflow protection (>4 items): default compact slice + expand/collapse + full Copy Brief
+  // 11. Multi-item overflow protection: tightened default caps (recent=3, done=2, timers=4) + expand/collapse + full Copy Brief + zero stray quote arrow on done cards
   const countMatches = (html, token) => (String(html).match(new RegExp(token, "g")) || []).length;
   await T.loadTodayView(busyDateStr);
   assert.equal(tdCntRecent.textContent, "06", "recent header counter shows full total");
   assert.equal(tdCntDone.textContent, "06", "done header counter shows full total");
   assert.equal(tdCntTimers.textContent, "05", "timers header counter shows full total");
-  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "recent defaults to compact 4 items");
-  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "done defaults to symmetrical 4 cards");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "recent defaults to compact 3 items");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "done defaults to symmetrical 2 compact cards");
   assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "timers defaults to compact 4 items");
+  assert.ok(!tdListDone.innerHTML.includes("td-quote-btn"), "done cards must NOT render redundant quote arrow in top-right");
   assert.equal(tdMoreRecent.hidden, false);
   assert.equal(tdMoreDone.hidden, false);
   assert.equal(tdMoreTimers.hidden, false);
   assert.equal(tdMoreRecent.getAttribute("aria-expanded"), "false");
   assert.equal(tdMoreDone.getAttribute("aria-expanded"), "false");
   assert.equal(tdMoreTimers.getAttribute("aria-expanded"), "false");
-  assert.ok(tdMoreRecent.innerHTML.includes("展开其余 2 项"));
-  assert.ok(tdMoreDone.innerHTML.includes("展开其余 2 项"));
+  assert.ok(tdMoreRecent.innerHTML.includes("展开其余 3 项"));
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 4 项"));
   assert.ok(tdMoreTimers.innerHTML.includes("展开其余 1 项"));
 
   // Copy Brief while collapsed MUST include all overflow items
@@ -797,19 +817,19 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.ok(copiedText.includes("Done D6"), "Copy Brief includes collapsed done item #6");
   assert.ok(copiedText.includes("Scheduled check 5"), "Copy Brief includes collapsed timer #5");
 
-  // Expand done section -> 6 cards, aria-expanded="true", label "收起"; recent/timers stay at 4
+  // Expand done section -> 6 cards, aria-expanded="true", label "收起"; recent/timers stay at 3/4
   tdMoreDone.dispatchEvent({ type: "click" });
   assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 6, "clicking expand reveals all 6 done cards");
   assert.equal(tdMoreDone.getAttribute("aria-expanded"), "true");
   assert.ok(tdMoreDone.innerHTML.includes("收起"));
-  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "expanding done leaves recent collapsed");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "expanding done leaves recent collapsed");
   assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "expanding done leaves timers collapsed");
 
-  // Collapse done section back to 4
+  // Collapse done section back to 2
   tdMoreDone.dispatchEvent({ type: "click" });
-  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "clicking collapse returns done to 4 cards");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "clicking collapse returns done to 2 cards");
   assert.equal(tdMoreDone.getAttribute("aria-expanded"), "false");
-  assert.ok(tdMoreDone.innerHTML.includes("展开其余 2 项"));
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 4 项"));
 
   // Expand recent & timers, then switch date -> expansion state resets cleanly
   tdMoreRecent.dispatchEvent({ type: "click" });
@@ -818,8 +838,58 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 5);
   await T.loadTodayView(ydayStr);
   await T.loadTodayView(busyDateStr);
-  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 4, "switching dates resets expanded recent state");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "switching dates resets expanded recent state");
   assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "switching dates resets expanded timers state");
+
+  // 12. Cut 1: Entering Today view auto-hides Notebook & header button WITHOUT mutating user preference; exiting restores exact prior state
+  T.exitTodayView({ immediate: true });
+  T.setNotesPref("threads");
+  assert.equal(T.getState().notesOpen, true, "desktop Notebook starts open per user preference");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), false);
+  assert.equal(vCollie.classList.contains("has-notes"), true);
+  assert.equal(openNotesBtnEl.hidden, false);
+
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(T.getState().notesOpen, false, "Today view must auto-hide Notebook");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), true, "#notes-pane must carry is-hidden in Today view");
+  assert.equal(vCollie.classList.contains("has-notes"), false, "#v-collie must release has-notes shift so Today view centers");
+  assert.equal(openNotesBtnEl.hidden, true, "#open-notes-btn must be hidden in Today view");
+  assert.equal(T.getState().sidePanePref, "threads", "auto-hiding Notebook must NOT mutate persisted sidePanePref");
+  assert.notEqual(lsMap.get("collie.sidePane"), JSON.stringify("none"), "localStorage sidePane must NOT be overwritten to none");
+
+  // Returning to Main restores Notebook open
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().notesOpen, true, "returning to Main must restore user's open Notebook");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), false);
+  assert.equal(vCollie.classList.contains("has-notes"), true);
+  assert.equal(openNotesBtnEl.hidden, false);
+
+  // Entering a Topic from Today also restores Notebook open
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().notesOpen, false);
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  assert.equal(T.getState().notesOpen, true, "entering a Topic from Today must restore user's open Notebook");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), false);
+
+  // When user explicitly closed Notebook ("none"), returning from Today keeps Notebook closed
+  tcMainBtn.dispatchEvent({ type: "click" });
+  T.setNotesPref("none");
+  assert.equal(T.getState().notesOpen, false);
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), true);
+  assert.equal(openNotesBtnEl.hidden, false);
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(openNotesBtnEl.hidden, true);
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().notesOpen, false, "user-closed Notebook must stay closed after leaving Today");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), true);
+  assert.equal(openNotesBtnEl.hidden, false);
 })().catch((err) => {
   console.error(err);
   process.exit(1);

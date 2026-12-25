@@ -6197,65 +6197,54 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 }
 
 #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working),
-#v-collie.is-today-view #super-jump { display: none; }
+#v-collie.is-today-view #super-jump,
+#v-collie.is-today-view #open-notes-btn { display: none; }
 .today-pane[hidden] { display: none; }
 .today-pane {
   /* 100% derived from Collie global theme CSS variables (light, dark, and all coat palettes) */
-  --td-surface: color-mix(in oklab, var(--bg-2) 34%, var(--bg));
-  --td-surface-border: color-mix(in oklab, var(--line-2) 66%, var(--line));
-  --td-surface-border-hover: color-mix(in oklab, var(--sem-ok-dot) 30%, var(--line-2));
-  --td-surface-sheen: linear-gradient(155deg, color-mix(in oklab, var(--sem-ok-dot) 3.8%, transparent) 0%, transparent 46%);
-  --td-surface-shadow: 0 1px 2px rgba(0, 0, 0, .028), 0 6px 18px -6px rgba(0, 0, 0, .06);
-  --td-surface-shadow-hover: 0 2px 6px rgba(0, 0, 0, .036), 0 12px 26px -8px rgba(0, 0, 0, .085);
+  --td-surface: var(--bg-2);
+  --td-surface-hover: color-mix(in oklab, var(--bg-2) 48%, var(--bg-3));
   --td-row-hover: color-mix(in oklab, var(--fg) 3.4%, transparent);
   --td-ctrl-bg: color-mix(in oklab, var(--fg) 4.4%, transparent);
   --td-ctrl-bg-hover: color-mix(in oklab, var(--fg) 7.6%, transparent);
-  --td-chip-bg: var(--bg-2);
-  --td-chip-bg-hover: var(--bg-3);
+  --td-chip-bg: color-mix(in oklab, var(--fg) 5.2%, transparent);
+  --td-chip-bg-hover: color-mix(in oklab, var(--fg) 9%, transparent);
   --td-rail: color-mix(in oklab, var(--line-2) 78%, var(--line));
   flex: 1 0 auto;
-  padding: 24px max(20px, calc((100% - var(--col)) / 2)) 52px;
+  padding: 20px max(20px, calc((100% - var(--col)) / 2)) 48px;
   color: var(--fg);
   box-sizing: border-box;
   background-image:
-    radial-gradient(62% 320px at 14% 0%, color-mix(in oklab, var(--sem-warn-dot) 2.4%, transparent), transparent 72%),
-    radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 2.2%, transparent), transparent 70%);
+    radial-gradient(62% 320px at 14% 0%, color-mix(in oklab, var(--sem-warn-dot) 2.2%, transparent), transparent 72%),
+    radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 2%, transparent), transparent 70%);
   background-repeat: no-repeat;
 }
 :root[data-theme="dark"] .today-pane {
-  --td-surface: color-mix(in oklab, var(--fg) 4.4%, var(--bg));
-  --td-surface-border: color-mix(in oklab, var(--fg) 8.5%, var(--bg));
-  --td-surface-border-hover: color-mix(in oklab, var(--sem-ok-dot) 34%, var(--line-2));
-  --td-surface-sheen: linear-gradient(155deg, color-mix(in oklab, var(--sem-ok-dot) 5.4%, transparent) 0%, transparent 46%);
-  --td-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, .055), 0 2px 6px rgba(0, 0, 0, .34), 0 12px 26px -12px rgba(0, 0, 0, .50);
-  --td-surface-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .075), 0 4px 10px rgba(0, 0, 0, .42), 0 16px 32px -12px rgba(0, 0, 0, .58);
+  --td-surface: color-mix(in oklab, var(--bg-2) 42%, var(--bg-3));
+  --td-surface-hover: var(--bg-3);
   --td-row-hover: color-mix(in oklab, var(--fg) 4.8%, transparent);
   --td-ctrl-bg: color-mix(in oklab, var(--fg) 6%, transparent);
   --td-ctrl-bg-hover: color-mix(in oklab, var(--fg) 10.5%, transparent);
-  --td-chip-bg: color-mix(in oklab, var(--fg) 6.5%, var(--td-surface));
-  --td-chip-bg-hover: color-mix(in oklab, var(--fg) 11%, var(--td-surface));
+  --td-chip-bg: color-mix(in oklab, var(--fg) 6.4%, transparent);
+  --td-chip-bg-hover: color-mix(in oklab, var(--fg) 11%, transparent);
   --td-rail: color-mix(in oklab, var(--fg) 11%, transparent);
   background-image:
-    radial-gradient(60% 300px at 14% 0%, color-mix(in oklab, var(--sem-info-dot) 3.4%, transparent), transparent 72%),
-    radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 3%, transparent), transparent 70%);
+    radial-gradient(60% 300px at 14% 0%, color-mix(in oklab, var(--sem-info-dot) 3.2%, transparent), transparent 72%),
+    radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 2.8%, transparent), transparent 70%);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .today-pane {
-    --td-surface: color-mix(in oklab, var(--fg) 4.4%, var(--bg));
-    --td-surface-border: color-mix(in oklab, var(--fg) 8.5%, var(--bg));
-    --td-surface-border-hover: color-mix(in oklab, var(--sem-ok-dot) 34%, var(--line-2));
-    --td-surface-sheen: linear-gradient(155deg, color-mix(in oklab, var(--sem-ok-dot) 5.4%, transparent) 0%, transparent 46%);
-    --td-surface-shadow: inset 0 1px 0 rgba(255, 255, 255, .055), 0 2px 6px rgba(0, 0, 0, .34), 0 12px 26px -12px rgba(0, 0, 0, .50);
-    --td-surface-shadow-hover: inset 0 1px 0 rgba(255, 255, 255, .075), 0 4px 10px rgba(0, 0, 0, .42), 0 16px 32px -12px rgba(0, 0, 0, .58);
+    --td-surface: color-mix(in oklab, var(--bg-2) 42%, var(--bg-3));
+    --td-surface-hover: var(--bg-3);
     --td-row-hover: color-mix(in oklab, var(--fg) 4.8%, transparent);
     --td-ctrl-bg: color-mix(in oklab, var(--fg) 6%, transparent);
     --td-ctrl-bg-hover: color-mix(in oklab, var(--fg) 10.5%, transparent);
-    --td-chip-bg: color-mix(in oklab, var(--fg) 6.5%, var(--td-surface));
-    --td-chip-bg-hover: color-mix(in oklab, var(--fg) 11%, var(--td-surface));
+    --td-chip-bg: color-mix(in oklab, var(--fg) 6.4%, transparent);
+    --td-chip-bg-hover: color-mix(in oklab, var(--fg) 11%, transparent);
     --td-rail: color-mix(in oklab, var(--fg) 11%, transparent);
     background-image:
-      radial-gradient(60% 300px at 14% 0%, color-mix(in oklab, var(--sem-info-dot) 3.4%, transparent), transparent 72%),
-      radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 3%, transparent), transparent 70%);
+      radial-gradient(60% 300px at 14% 0%, color-mix(in oklab, var(--sem-info-dot) 3.2%, transparent), transparent 72%),
+      radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 2.8%, transparent), transparent 70%);
   }
 }
 @keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }
@@ -6266,16 +6255,16 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 14px 20px;
+  gap: 12px 20px;
   flex-wrap: wrap;
-  padding-bottom: 18px;
-  margin-bottom: 24px;
+  padding-bottom: 14px;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--line);
 }
 .td-head-l {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-inline-size: 0;
   flex: 1 1 320px;
 }
@@ -6289,17 +6278,17 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .td-eyebrow:empty { display: none; }
 .td-date {
   margin: 0;
-  font: 680 34px/1.12 var(--sans);
+  font: 680 32px/1.12 var(--sans);
   letter-spacing: -.032em;
   font-variant-numeric: tabular-nums;
   color: var(--fg);
 }
 @media (min-width: 1200px) and (min-height: 960px) {
-  .td-date { font-size: 36px; }
+  .td-date { font-size: 34px; }
 }
 .td-sub {
-  margin: 2px 0 0;
-  font: 400 14px/1.55 var(--sans);
+  margin: 1px 0 0;
+  font: 400 13.5px/1.5 var(--sans);
   color: var(--fg-2);
 }
 .td-sub strong {
@@ -6402,7 +6391,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .td-body {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 22px;
 }
 .td-sec { margin: 0; }
 .td-sec[hidden] { display: none; }
@@ -6410,7 +6399,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 .td-sec-label {
   margin: 0;
@@ -6449,8 +6438,8 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   content: "";
   position: absolute;
   left: calc(var(--rail-x) - 0.5px);
-  top: 22px;
-  bottom: -10px;
+  top: 21px;
+  bottom: -9px;
   width: 1px;
   background: var(--td-rail);
   pointer-events: none;
@@ -6459,7 +6448,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .td-stream-node {
   position: absolute;
   left: calc(var(--rail-x) - 4px);
-  top: 12px;
+  top: 11px;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -6489,7 +6478,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   flex-direction: column;
   gap: 2px;
   margin-left: 15px;
-  padding: 6px 10px 8px;
+  padding: 5px 10px 6px;
   border-radius: 10px;
   cursor: pointer;
   transition: background-color 120ms ease;
@@ -6604,34 +6593,31 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .td-inl-badge.is-warn { background: var(--sem-warn-bg); color: var(--sem-warn-fg); }
 .td-inl-badge.is-danger { background: var(--sem-danger-bg); color: var(--sem-danger-fg); }
 
-/* Zone 2: Wrapped-Up Deliverables Hero — Equal-Height 2-Column Tactile Cards */
+/* Zone 2: Wrapped-Up Deliverables Hero — Flat Borderless Neutral Surface Cards */
 .td-done-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
   align-items: stretch;
 }
 .td-done-card {
   container-type: inline-size;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 9px;
-  padding: 15px 18px 14px;
-  border-radius: 15px;
-  border: 1px solid var(--td-surface-border);
-  background-color: var(--td-surface);
-  background-image: var(--td-surface-sheen);
-  box-shadow: var(--td-surface-shadow);
+  gap: 8px;
+  padding: 14px 16px 13px;
+  border-radius: 14px;
+  border: 0;
+  background: var(--td-surface);
+  box-shadow: none;
   cursor: pointer;
   min-inline-size: 0;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+  transition: background-color 140ms ease;
 }
 .td-done-card:only-child { grid-column: 1 / -1; }
 @media (hover: hover) {
   .td-done-card:hover {
-    border-color: var(--td-surface-border-hover);
-    box-shadow: var(--td-surface-shadow-hover);
-    transform: translateY(-1px);
+    background: var(--td-surface-hover);
   }
 }
 .td-card-head {
@@ -6645,7 +6631,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   margin: 0;
   min-inline-size: 0;
   flex: 1 1 auto;
-  font: 600 14.5px/1.38 var(--sans);
+  font: 600 14px/1.38 var(--sans);
   letter-spacing: -.012em;
   color: var(--fg);
   display: -webkit-box;
@@ -6678,17 +6664,17 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 }
 .td-card-summary {
   align-self: start;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
 }
 .td-card-foot {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in oklab, var(--fg) 6%, transparent);
 }
 
-/* Deliverable Micro-Chips (File with ext dot vs Soft Cerulean Link with ↗) */
+/* Deliverable Micro-Chips (Flat Borderless Soft Pill: File with ext dot vs Soft Cerulean Link with ↗) */
 .td-art-chip {
   display: inline-flex;
   align-items: center;
@@ -6696,7 +6682,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   max-width: 100%;
   min-block-size: 24px;
   padding: 2px 8px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 7px;
   background: var(--td-chip-bg);
   color: var(--fg-2);
@@ -6704,10 +6690,9 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease;
 }
 .td-art-chip:is(:hover, :focus-visible) {
-  border-color: var(--line-2);
   background: var(--td-chip-bg-hover);
   color: var(--fg);
 }
@@ -6726,11 +6711,10 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   font-weight: 500;
   background: var(--sem-info-bg);
   color: var(--sem-info-fg);
-  border-color: color-mix(in oklab, var(--sem-info-ring) 48%, transparent);
+  border: 0;
 }
 .td-art-chip.is-link:is(:hover, :focus-visible) {
-  background: color-mix(in oklab, var(--sem-info-dot) 15%, var(--bg));
-  border-color: var(--sem-info-ring);
+  background: color-mix(in oklab, var(--sem-info-dot) 16%, transparent);
   color: var(--sem-info-fg);
 }
 .td-art-chip:focus-visible { outline: 1.5px solid color-mix(in oklab, var(--fg) 42%, transparent); outline-offset: 1px; }
@@ -6784,7 +6768,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   align-items: center;
   gap: 11px;
   width: calc(100% + 16px);
-  padding: 13px 8px;
+  padding: 10px 8px;
   margin: 0 -8px;
   border: 0;
   border-radius: 8px;
@@ -6834,14 +6818,14 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 10px;
-  min-block-size: 28px;
-  padding: 0 10px 0 8px;
+  margin-top: 6px;
+  min-block-size: 26px;
+  padding: 0 9px 0 7px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: var(--fg-3);
-  font: 500 12.5px/1 var(--sans);
+  font: 500 12px/1 var(--sans);
   cursor: pointer;
   touch-action: manipulation;
   transition: color 120ms ease, background-color 120ms ease;
@@ -6926,18 +6910,29 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .td-paw-ico { width: 15px; height: 15px; flex: none; fill: currentColor; opacity: .72; }
 .td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }
 
+@media (min-width: 761px) and (max-height: 940px) {
+  .today-pane { padding-top: 14px; }
+  .td-head { padding-bottom: 11px; margin-bottom: 14px; }
+  .td-date { font-size: 29px; }
+  .td-body { gap: 16px; }
+  .td-sec-head { margin-bottom: 6px; }
+  .td-done-card { padding: 12px 15px 11px; gap: 6px; }
+  .td-timer-row { padding: 8px 8px; }
+  .td-more-btn { margin-top: 4px; min-block-size: 24px; }
+}
+
 @media (max-width: 760px) {
-  .today-pane { padding: 18px 16px calc(var(--composer-h, 110px) + 32px); }
+  .today-pane { padding: 16px 16px calc(var(--composer-h, 110px) + 32px); }
   .td-quote-btn { display: none; }
   .td-head {
     flex-direction: column;
     align-items: stretch;
-    gap: 14px;
-    padding-bottom: 18px;
-    margin-bottom: 24px;
+    gap: 12px;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
   }
   .td-head-l { flex: 0 1 auto; }
-  .td-date { font-size: 28px; }
+  .td-date { font-size: 27px; }
   .td-sub { font-size: 13.5px; }
   .td-head-r {
     display: flex;
@@ -6946,12 +6941,12 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
     width: 100%;
     padding-bottom: 0;
   }
-  .td-body { gap: 26px; }
+  .td-body { gap: 20px; }
   .td-done-grid {
     grid-template-columns: 1fr;
-    gap: 12px;
+    gap: 10px;
   }
-  .td-done-card { padding: 16px 16px 14px; }
+  .td-done-card { padding: 14px 15px 13px; }
   .td-summary {
     white-space: normal;
     display: -webkit-box;
@@ -6970,17 +6965,16 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .td-timer-row {
     width: 100%;
     margin: 0;
-    padding: 12px 2px;
+    padding: 11px 2px;
   }
   .td-art-name { max-width: 185px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .today-pane.is-today-in { animation: none; }
-  .td-done-card:hover { transform: none; }
   :is(.td-nav-btn, .td-copy-btn, .td-copy-tip, .td-row, .td-done-card, .td-quote-btn, .td-art-chip, .td-timer-row, .td-more-btn, .td-more-chev, .today-mob-bar) { transition: none; }
 }
 @media (forced-colors: active) {
   .td-stream-node, .td-sec-dot-ok, .td-sched-bar, .td-art-dot { background: Highlight; border-color: Highlight; forced-color-adjust: none; }
-  .td-done-card, .td-art-chip, .td-copy-btn, .td-empty-act { border-color: CanvasText; box-shadow: none; background-image: none; }
+  .td-done-card, .td-art-chip, .td-copy-btn, .td-empty-act { border: 1px solid CanvasText; box-shadow: none; background-image: none; }
   .td-head, .td-card-foot, .td-sched-ribbon, .td-sched-item { border-color: CanvasText; }
 }

@@ -13,7 +13,7 @@
   var _todayMobFetchedAt = 0;
   var _todayCopyTimer = 0;
   var _todayLastCopyMsg = "";
-  var TODAY_SECTION_CAP = { recent: 4, done: 4, timers: 4 };
+  var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
   var _todayExpanded = { recent: false, done: false, timers: false };
   var _todayExpandedDate = "";
 
@@ -220,7 +220,6 @@
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
     const topic = String(item?.topic || "").trim();
-    const quoteAria = tx("today.quoteRowAria");
     const artHtml = Array.isArray(item?.artifacts) && item.artifacts.length
       ? item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")
       : "";
@@ -228,7 +227,6 @@
       `<header class="td-card-head">` +
         `<h4 class="td-card-title">${esc(title)}</h4>` +
         `<span class="td-card-meta">` +
-          `<button type="button" class="td-quote-btn" data-td-quote="1" title="${esc(quoteAria)}" aria-label="${esc(quoteAria)}">${ICON_TD_QUOTE}</button>` +
           (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
           `<span class="td-card-check" aria-hidden="true">${ICON_TD_CHECK}</span>` +
         `</span>` +
@@ -668,6 +666,7 @@
       if (sc) sc.scrollTop = 0;
     }
     if (!opts.skipHash) syncTodayHash(todayViewDate);
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: true });
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI();
@@ -695,6 +694,7 @@
       todayPaneEl.classList?.remove?.("is-today-in");
     }
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI();

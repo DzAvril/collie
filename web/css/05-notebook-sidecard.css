@@ -738,10 +738,10 @@ html.is-idle .np-skel-bar { animation: none; }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
   .app:not(.has-drawer) #v-collie #super-working,
-  .app:not(.has-drawer) #v-collie #today-pane {
+  .app:not(.has-drawer) #v-collie:not(.is-today-view) #today-pane {
     padding-right: max(20px, calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
-  .app:not(.has-drawer) #v-collie #super-composer {
+  .app:not(.has-drawer) #v-collie:not(.is-today-view) #super-composer {
     --comp-pl: max(12px, calc((var(--notes-canvas) - var(--col) - 24px) / 2), calc(16px + var(--notes-shift-abs)));
     --comp-pr: max(12px, calc((var(--notes-canvas) - var(--col) - 24px) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
     padding-left: max(12px, calc((100% - var(--col) - 24px) / 2), calc(16px + var(--notes-shift-abs)));

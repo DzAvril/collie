@@ -1083,7 +1083,8 @@
     const wasHidden = notesPane.classList.contains("is-hidden"), hadNotes = col.classList.contains("has-notes");
     const wasNotesLeft = col.classList.contains("notes-left");
     let wantOpen = false, keepSlot = false;
-    if (view === "collie" && !blockedByDrawer) {
+    const suppressedByToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (view === "collie" && !blockedByDrawer && !suppressedByToday) {
       if (wideNotes) {
         sidePaneOverlay = "";
         const allowDrawerNotes = !hasRightDrawer || sideCollapsed || drawerLeftSlot !== "sidebar";
@@ -1100,8 +1101,9 @@
     const wantLeftNotes = notesLeft && keepSlot;
     const autoCollapseSide = wantLeftNotes && !sideCollapsed && !opts.fromSidebar && !isOverlaySidebarViewport();
     const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !isOverlaySidebarViewport();
+    const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== suppressedByToday);
     const stateUnchanged = (wasHidden === !wantOpen) && (hadNotes === keepSlot) && (wasNotesLeft === notesLeft), modeChanged = prevMode !== sidePaneActiveMode;
-    if (stateUnchanged && !modeChanged && !drawerChanged && !wantOpen && !opts.force && !autoRestoreSide) {
+    if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide) {
       if (_lastNotesDrawerMode === null) _lastNotesDrawerMode = drawerMode;
       notesOpen = false;
       return;
@@ -1256,12 +1258,13 @@
     }
     const swapDone = opts.animateModeSwap && !opts.skipSwapFlip && modeChanged && !wasHidden && !immediate && wantOpen && gmNotes();
     if (notesBtn) {
+      notesBtn.hidden = suppressedByToday;
       notesBtn.classList.toggle("on", wantOpen);
       notesBtn.classList.toggle("is-card-open", wantOpen);
       notesBtn.setAttribute("aria-pressed", wantOpen ? "true" : "false");
-      notesBtn.setAttribute("aria-hidden", wantOpen ? "true" : "false");
-      notesBtn.tabIndex = wantOpen ? -1 : 0;
-      if (wantOpen && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
+      notesBtn.setAttribute("aria-hidden", (wantOpen || suppressedByToday) ? "true" : "false");
+      notesBtn.tabIndex = (wantOpen || suppressedByToday) ? -1 : 0;
+      if ((wantOpen || suppressedByToday) && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     }
     if (wantOpen) {
       if (immediate && wideNotes && isNotebookColdLoading()) {
@@ -1483,7 +1486,7 @@
     fn(ret);
   }
   notesBtn?.addEventListener("click", () => {
-    if (view !== "collie") return;
+    if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
     clearDrawerReturnStack({ syncHistory: true });
     if (notesOpen) {
       if (isWideNotesViewport()) persistSidePanePref("none");

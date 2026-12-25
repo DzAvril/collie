@@ -55801,7 +55801,8 @@
     const wasHidden = notesPane.classList.contains("is-hidden"), hadNotes = col.classList.contains("has-notes");
     const wasNotesLeft = col.classList.contains("notes-left");
     let wantOpen = false, keepSlot = false;
-    if (view === "collie" && !blockedByDrawer) {
+    const suppressedByToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (view === "collie" && !blockedByDrawer && !suppressedByToday) {
       if (wideNotes) {
         sidePaneOverlay = "";
         const allowDrawerNotes = !hasRightDrawer || sideCollapsed || drawerLeftSlot !== "sidebar";
@@ -55818,8 +55819,9 @@
     const wantLeftNotes = notesLeft && keepSlot;
     const autoCollapseSide = wantLeftNotes && !sideCollapsed && !opts.fromSidebar && !isOverlaySidebarViewport();
     const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !isOverlaySidebarViewport();
+    const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== suppressedByToday);
     const stateUnchanged = (wasHidden === !wantOpen) && (hadNotes === keepSlot) && (wasNotesLeft === notesLeft), modeChanged = prevMode !== sidePaneActiveMode;
-    if (stateUnchanged && !modeChanged && !drawerChanged && !wantOpen && !opts.force && !autoRestoreSide) {
+    if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide) {
       if (_lastNotesDrawerMode === null) _lastNotesDrawerMode = drawerMode;
       notesOpen = false;
       return;
@@ -55974,12 +55976,13 @@
     }
     const swapDone = opts.animateModeSwap && !opts.skipSwapFlip && modeChanged && !wasHidden && !immediate && wantOpen && gmNotes();
     if (notesBtn) {
+      notesBtn.hidden = suppressedByToday;
       notesBtn.classList.toggle("on", wantOpen);
       notesBtn.classList.toggle("is-card-open", wantOpen);
       notesBtn.setAttribute("aria-pressed", wantOpen ? "true" : "false");
-      notesBtn.setAttribute("aria-hidden", wantOpen ? "true" : "false");
-      notesBtn.tabIndex = wantOpen ? -1 : 0;
-      if (wantOpen && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
+      notesBtn.setAttribute("aria-hidden", (wantOpen || suppressedByToday) ? "true" : "false");
+      notesBtn.tabIndex = (wantOpen || suppressedByToday) ? -1 : 0;
+      if ((wantOpen || suppressedByToday) && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     }
     if (wantOpen) {
       if (immediate && wideNotes && isNotebookColdLoading()) {
@@ -56201,7 +56204,7 @@
     fn(ret);
   }
   notesBtn?.addEventListener("click", () => {
-    if (view !== "collie") return;
+    if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
     clearDrawerReturnStack({ syncHistory: true });
     if (notesOpen) {
       if (isWideNotesViewport()) persistSidePanePref("none");
@@ -59492,7 +59495,7 @@
   var _todayMobFetchedAt = 0;
   var _todayCopyTimer = 0;
   var _todayLastCopyMsg = "";
-  var TODAY_SECTION_CAP = { recent: 4, done: 4, timers: 4 };
+  var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
   var _todayExpanded = { recent: false, done: false, timers: false };
   var _todayExpandedDate = "";
 
@@ -59699,7 +59702,6 @@
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
     const topic = String(item?.topic || "").trim();
-    const quoteAria = tx("today.quoteRowAria");
     const artHtml = Array.isArray(item?.artifacts) && item.artifacts.length
       ? item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")
       : "";
@@ -59707,7 +59709,6 @@
       `<header class="td-card-head">` +
         `<h4 class="td-card-title">${esc(title)}</h4>` +
         `<span class="td-card-meta">` +
-          `<button type="button" class="td-quote-btn" data-td-quote="1" title="${esc(quoteAria)}" aria-label="${esc(quoteAria)}">${ICON_TD_QUOTE}</button>` +
           (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
           `<span class="td-card-check" aria-hidden="true">${ICON_TD_CHECK}</span>` +
         `</span>` +
@@ -60147,6 +60148,7 @@
       if (sc) sc.scrollTop = 0;
     }
     if (!opts.skipHash) syncTodayHash(todayViewDate);
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: true });
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI();
@@ -60174,6 +60176,7 @@
       todayPaneEl.classList?.remove?.("is-today-in");
     }
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI();
