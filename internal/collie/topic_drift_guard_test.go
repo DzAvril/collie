@@ -611,6 +611,224 @@ func TestParallelMultiTopicSpawnAndReplySharingOneOrigin(t *testing.T) {
 	}
 }
 
+func TestSharedOriginWorkerProvenanceQuoteAndClosedSiblingIsolation(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	sp := env.sp
+	now := time.Now().UTC().Truncate(time.Second)
+
+	sp.mu.Lock()
+	uShared := sp.addEntryLocked("user", mainThread, "Parallel external ask: Alpha and Beta", "", "")
+	uShared.At = now.Add(-10 * time.Minute)
+	uShared.Topic = "Topic Alpha"
+	uShared.SourceLabel = "Group Ops"
+	uShared.SourceURL = "https://example.com/threads/ops-1"
+
+	sp.st.Workers["wk-alpha"] = &Worker{
+		ID: "w-alpha", Name: "wk-alpha", Label: "Alpha Fix", Kind: "codex", Thread: mainThread,
+		OriginEntry: uShared.ID, Topic: "Topic Alpha", Status: "done", CreatedAt: now.Add(-9 * time.Minute),
+	}
+	sp.st.Workers["wk-beta"] = &Worker{
+		ID: "w-beta", Name: "wk-beta", Label: "Beta Fix", Kind: "codex", Thread: mainThread,
+		OriginEntry: uShared.ID, Topic: "Topic Beta", Status: "done", CreatedAt: now.Add(-8 * time.Minute),
+	}
+	sp.st.Workers["wk-untagged"] = &Worker{
+		ID: "w-untagged", Name: "wk-untagged", Label: "Untagged Task", Kind: "codex", Thread: mainThread,
+		OriginEntry: uShared.ID, Topic: "", Status: "done", CreatedAt: now.Add(-7 * time.Minute),
+	}
+
+	tBeta := sp.ingestLocked("worker", mainThread, "wk-beta", "report from wk-beta:\nbeta done", "", "", "wk-beta")
+	tBeta.Topic = "Topic Beta"
+	tBeta.Meta = map[string]string{triggerMetaWorkerID: "w-beta", triggerMetaKind: workerTriggerReport}
+	tUntagged := sp.ingestLocked("worker", mainThread, "wk-untagged", "report from wk-untagged:\ndone", "", "", "wk-untagged")
+	tUntagged.Meta = map[string]string{triggerMetaWorkerID: "w-untagged", triggerMetaKind: workerTriggerReport}
+
+	// Mark sibling Topic Alpha closed; none of wk-beta's replies may revive it.
+	sp.st.ClosedTopics = map[string]string{cleanClosedTopicKey("Topic Alpha"): uShared.ID}
+	sp.mu.Unlock()
+
+	assertGroupedOnlyInBeta := func(label string, e *Entry) {
+		t.Helper()
+		if eff := sp.effectiveEntryTopicDisplay(e); eff != "Topic Beta" {
+			t.Fatalf("%s: effectiveEntryTopicDisplay = %q, want Topic Beta", label, eff)
+		}
+		sp.mu.Lock()
+		groups := buildTopicGroups(sp.st.Entries, sp.st.Workers)
+		_, stillClosed := sp.st.ClosedTopics[cleanClosedTopicKey("Topic Alpha")]
+		sp.mu.Unlock()
+		if !stillClosed {
+			t.Fatalf("%s: closed sibling Topic Alpha was falsely revived", label)
+		}
+		var alphaGroup, betaGroup *SuperTopicView
+		for i := range groups {
+			switch groups[i].Topic {
+			case "Topic Alpha":
+				alphaGroup = &groups[i]
+			case "Topic Beta":
+				betaGroup = &groups[i]
+			}
+		}
+		if betaGroup == nil || !slices.Contains(betaGroup.EntryIDs, e.ID) {
+			t.Fatalf("%s: entry %s missing from Topic Beta group (%+v)", label, e.ID, betaGroup)
+		}
+		if alphaGroup != nil && slices.Contains(alphaGroup.EntryIDs, e.ID) {
+			t.Fatalf("%s: entry %s leaked into Topic Alpha group (%+v)", label, e.ID, alphaGroup.EntryIDs)
+		}
+	}
+
+	// 1) Single-worker report turn omitting both --re and --topic backfills hq.Worker/hq.WorkerID,
+	//    routes reply into Topic Beta, and keeps closed Topic Alpha archived.
+	deliverRouterTurnForTest(sp, tBeta.ID)
+	eAuto, warn := sp.ReplyWithTopic(mainThread, "Beta auto-provenance done.", "", nil, false, nil, SourceMeta{}, false, "")
+	if warn != "" {
+		t.Fatalf("auto-provenance unexpected warn: %q", warn)
+	}
+	if eAuto.Re == nil || eAuto.Re.Entry != uShared.ID || eAuto.Re.Worker != "wk-beta" || eAuto.Re.WorkerID != "w-beta" {
+		t.Fatalf("auto-provenance Re = %+v, want Entry=%s Worker=wk-beta WorkerID=w-beta", eAuto.Re, uShared.ID)
+	}
+	assertGroupedOnlyInBeta("auto-omitted-topic", eAuto)
+
+	// 2) Single-worker report turn omitting --re WITH matching --topic Topic Beta preserves hq
+	//    (does not drop quote due to uShared carrying sibling Topic Alpha or external source).
+	deliverRouterTurnForTest(sp, tBeta.ID)
+	eWithTopic, warn := sp.ReplyWithTopic(mainThread, "Beta with explicit topic.", "", nil, false, nil, SourceMeta{}, false, "Topic Beta")
+	if warn != "" {
+		t.Fatalf("auto-with-topic unexpected warn: %q", warn)
+	}
+	if eWithTopic.Topic != "Topic Beta" || eWithTopic.Re == nil || eWithTopic.Re.Entry != uShared.ID || eWithTopic.Re.Worker != "wk-beta" || eWithTopic.Re.WorkerID != "w-beta" {
+		t.Fatalf("auto-with-topic = (Topic=%q, Re=%+v), want Topic Beta + Entry=%s Worker=wk-beta", eWithTopic.Topic, eWithTopic.Re, uShared.ID)
+	}
+	assertGroupedOnlyInBeta("auto-with-topic", eWithTopic)
+
+	// 3) Explicit --worker without --re or --topic (cold turn) also backfills Worker/WorkerID
+	//    and keeps closed Topic Alpha archived.
+	sp.mu.Lock()
+	sp.routerTurnTriggers = nil
+	sp.mu.Unlock()
+	eExplicitW, warn := sp.ReplyWithTopicWorker(mainThread, "Beta via explicit worker.", "", "wk-beta", nil, false, nil, SourceMeta{}, false, "")
+	if warn != "" {
+		t.Fatalf("explicit-worker unexpected warn: %q", warn)
+	}
+	if eExplicitW.Re == nil || eExplicitW.Re.Entry != uShared.ID || eExplicitW.Re.Worker != "wk-beta" || eExplicitW.Re.WorkerID != "w-beta" {
+		t.Fatalf("explicit-worker Re = %+v, want Entry=%s Worker=wk-beta WorkerID=w-beta", eExplicitW.Re, uShared.ID)
+	}
+	assertGroupedOnlyInBeta("explicit-worker", eExplicitW)
+
+	// 4) Negative control: an untagged worker sharing uShared (Topic Alpha) still refuses to
+	//    auto-attach uShared when replying to a conflicting topic Topic Gamma.
+	deliverRouterTurnForTest(sp, tUntagged.ID)
+	eConflict, _ := sp.ReplyWithTopic(mainThread, "Unrelated topic.", "", nil, false, nil, SourceMeta{}, false, "Topic Gamma")
+	if eConflict.Re != nil {
+		t.Fatalf("untagged worker must not auto-attach conflicting origin quote, got %+v", eConflict.Re)
+	}
+}
+
+func TestSharedOriginActiveTurnFollowupSpawnPrefersTurnTopic(t *testing.T) {
+	t.Parallel()
+	sp, postJSON := newSpawnTopicTestEnv(t)
+
+	// Seed shared mega-prompt e1 -> Topic Alpha (first bound, then closed) and Topic Beta.
+	code, sayRes := postJSON("/api/super/say", map[string]any{
+		"text": "Mega-prompt: Topic Alpha and Topic Beta",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("say status=%d body=%+v", code, sayRes)
+	}
+	originEntryID := sayRes["entry"].(string)
+	originTrigID := sayRes["trigger"].(string)
+	sp.mu.Lock()
+	if tr := sp.findTriggerLocked(originTrigID); tr != nil {
+		tr.Status = "delivered"
+	}
+	sp.mu.Unlock()
+
+	if c, b := postJSON("/api/super/spawn", map[string]any{
+		"name": "wk-alpha", "origin": originTrigID, "topic": "Topic Alpha", "task": "Alpha work",
+	}); c != http.StatusAccepted {
+		t.Fatalf("spawn wk-alpha = (%d, %+v)", c, b)
+	}
+	if c, b := postJSON("/api/super/spawn", map[string]any{
+		"name": "wk-beta", "origin": originTrigID, "topic": "Topic Beta", "task": "Beta work",
+	}); c != http.StatusAccepted {
+		t.Fatalf("spawn wk-beta = (%d, %+v)", c, b)
+	}
+
+	if err := sp.Report("wk-alpha", "alpha done"); err != nil {
+		t.Fatalf("Report(wk-alpha): %v", err)
+	}
+	sp.mu.Lock()
+	tAlphaRep := sp.st.Triggers[len(sp.st.Triggers)-1]
+	tAlphaRep.Status = "delivered"
+	sp.mu.Unlock()
+
+	if err := sp.Report("wk-beta", "beta done"); err != nil {
+		t.Fatalf("Report(wk-beta): %v", err)
+	}
+	sp.mu.Lock()
+	tBetaRep := sp.st.Triggers[len(sp.st.Triggers)-1]
+	tBetaRep.Status = "delivered"
+	// Archive Topic Alpha so any misattributed spawn into Topic Alpha would falsely revive it.
+	sp.st.ClosedTopics = map[string]string{cleanClosedTopicKey("Topic Alpha"): originEntryID}
+	sp.mu.Unlock()
+
+	// 1) Active single-worker turn (tBetaRep) omitting both --origin and --topic:
+	//    must inherit active turn worker topic (Topic Beta), keep shared origin_entry,
+	//    and leave closed Topic Alpha archived.
+	deliverRouterTurnForTest(sp, tBetaRep.ID)
+	c1, r1 := postJSON("/api/super/spawn", map[string]any{
+		"name": "wk-beta-verify",
+		"task": "Verify beta result",
+	})
+	if c1 != http.StatusAccepted || r1["topic"] != "Topic Beta" || r1["origin_entry"] != originEntryID {
+		t.Fatalf("active-turn follow-up spawn = (%d, %+v), want topic=Topic Beta origin=%q", c1, r1, originEntryID)
+	}
+	sp.mu.Lock()
+	if _, stillClosed := sp.st.ClosedTopics[cleanClosedTopicKey("Topic Alpha")]; !stillClosed {
+		sp.mu.Unlock()
+		t.Fatalf("active-turn beta spawn falsely revived closed Topic Alpha")
+	}
+	sp.mu.Unlock()
+
+	// 2) Ambiguous multi-worker batch (tAlphaRep + tBetaRep sharing originEntryID) omitting
+	//    both --origin and --topic: must refuse to guess Topic Alpha from shared originEntryID.
+	deliverRouterTurnForTest(sp, tAlphaRep.ID, tBetaRep.ID)
+	c2, r2 := postJSON("/api/super/spawn", map[string]any{
+		"name": "wk-ambig-batch",
+		"task": "Ambiguous follow-up",
+	})
+	if c2 != http.StatusAccepted {
+		t.Fatalf("ambiguous-batch spawn = (%d, %+v)", c2, r2)
+	}
+	if tp, _ := r2["topic"].(string); tp != "" {
+		t.Fatalf("ambiguous multi-topic turn must not guess topic from shared origin, got %q", tp)
+	}
+	sp.mu.Lock()
+	if _, stillClosed := sp.st.ClosedTopics[cleanClosedTopicKey("Topic Alpha")]; !stillClosed {
+		sp.mu.Unlock()
+		t.Fatalf("ambiguous-batch spawn falsely revived closed Topic Alpha")
+	}
+	sp.mu.Unlock()
+
+	// 3) Cold fallback (routerTurnTriggers empty, latest delivered trigger is tBetaRep):
+	//    still inherits Topic Beta instead of falling back to shared originEntryID's Topic Alpha.
+	sp.mu.Lock()
+	sp.routerTurnTriggers = nil
+	sp.mu.Unlock()
+	c3, r3 := postJSON("/api/super/spawn", map[string]any{
+		"name": "wk-cold-beta",
+		"task": "Cold fallback verify beta",
+	})
+	if c3 != http.StatusAccepted || r3["topic"] != "Topic Beta" || r3["origin_entry"] != originEntryID {
+		t.Fatalf("cold-fallback follow-up spawn = (%d, %+v), want topic=Topic Beta origin=%q", c3, r3, originEntryID)
+	}
+	sp.mu.Lock()
+	if _, stillClosed := sp.st.ClosedTopics[cleanClosedTopicKey("Topic Alpha")]; !stillClosed {
+		sp.mu.Unlock()
+		t.Fatalf("cold-fallback beta spawn falsely revived closed Topic Alpha")
+	}
+	sp.mu.Unlock()
+}
+
 func TestTopicCLIGuardsOverwriteRequiresForceAndKeepsWebUIUnharmed(t *testing.T) {
 	env := newTopicPinTestEnv(t)
 	sp := env.sp
