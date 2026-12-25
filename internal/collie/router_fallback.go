@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -385,8 +386,15 @@ func formatResetPhraseZh(reset quotaResetHint) string {
 // a one-shot cold-switch pickup pointer on Super so the freshly launched model
 // can skim the pre-switch tail without making any LLM call to the exhausted model.
 func (sp *Super) archiveRouterSessionBeforeSwitch(ctx context.Context, title string) string {
+	return sp.archiveRouterSessionBeforeSwitchWithReason(ctx, routerUnflushedReasonQuotaSwitch, title)
+}
+
+func (sp *Super) archiveRouterSessionBeforeSwitchWithReason(ctx context.Context, reason, title string) string {
 	if sp == nil {
 		return ""
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = routerUnflushedReasonQuotaSwitch
 	}
 	sp.writeMessages()
 	sp.refreshTasksIndex()
@@ -453,7 +461,7 @@ func (sp *Super) archiveRouterSessionBeforeSwitch(ctx context.Context, title str
 			Cwd:       sp.routerDir(),
 			Name:      routerName,
 			Session:   sess,
-			Reason:    routerUnflushedReasonQuotaSwitch,
+			Reason:    reason,
 			Unflushed: true,
 			Ended:     now,
 			Title:     title,
@@ -465,7 +473,7 @@ func (sp *Super) archiveRouterSessionBeforeSwitch(ctx context.Context, title str
 	}
 
 	prevPtr := &routerUnflushedPrev{
-		Reason:     routerUnflushedReasonQuotaSwitch,
+		Reason:     reason,
 		Kind:       kind,
 		Session:    sess,
 		Format:     trFormat,
@@ -476,7 +484,9 @@ func (sp *Super) archiveRouterSessionBeforeSwitch(ctx context.Context, title str
 	if prevPtr.hasRef() || sp.routerPrevUnflushed == nil {
 		sp.routerPrevUnflushed = prevPtr
 	}
+	sp.lastHandoverSession = ""
 	sp.mu.Unlock()
+	sp.clearStaleHandoffFile()
 	return histRef
 }
 
@@ -584,13 +594,30 @@ func filterNoisyPickupLines(lines []string, dedent bool) []string {
 	return out
 }
 
+var coldSwitchEventEntryRe = regexp.MustCompile(`\s·\sentry\s+([A-Za-z0-9_-]+)\b`)
+
+func entryIDFromEventHeader(line string) string {
+	m := coldSwitchEventEntryRe.FindStringSubmatch(line)
+	if len(m) != 2 {
+		return ""
+	}
+	return m[1]
+}
+
 func cleanColdSwitchUserMessage(raw string, excludeTriggerIDs map[string]bool) string {
+	return cleanColdSwitchUserMessageWithExcludes(raw, excludeTriggerIDs, nil)
+}
+
+func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, excludeEntryIDs map[string]bool) string {
 	s := strings.ToValidUTF8(raw, "")
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = stripBracketedBlock(s, sessionStartInlineStartMarker, sessionStartInlineEndMarker)
+	s = stripBracketedBlock(s, sessionStartAnchorsStartMarker, sessionStartAnchorsEndMarker)
+	s = stripBracketedBlock(s, sessionStartSlidingStartMarker, sessionStartSlidingEndMarker)
 	s = stripBracketedBlock(s, unflushedSnapshotStartMarker, unflushedSnapshotEndMarker)
 	s = stripBracketedBlock(s, coldSwitchTailStartMarker, coldSwitchTailEndMarker)
+	s = stripBracketedBlock(s, sessionStartHandoffStartMarker, sessionStartHandoffEndMarker)
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" || strings.HasPrefix(trimmed, "[collie] Handover.") || isSystemRetryPrompt(trimmed) {
 		return ""
@@ -635,6 +662,11 @@ func cleanColdSwitchUserMessage(raw string, excludeTriggerIDs map[string]bool) s
 			continue
 		}
 		header := blk.lines[0]
+		if len(excludeEntryIDs) > 0 {
+			if eid := entryIDFromEventHeader(header); eid != "" && excludeEntryIDs[eid] {
+				continue
+			}
+		}
 		filteredBody := filterNoisyPickupLines(blk.lines[1:], true)
 		joinedBody := strings.TrimSpace(strings.Join(filteredBody, "\n"))
 		if strings.Contains(header, " · system") && strings.Contains(joinedBody, "ROUTER.md changed") {
@@ -739,6 +771,10 @@ func formatColdSwitchBullet(speaker, body string) string {
 // into the replacement model's sessionStart() prompt. Returns "" on missing,
 // unreadable, or empty transcripts so callers can degrade gracefully.
 func (sp *Super) coldSwitchTranscriptTail(prev *routerUnflushedPrev, excludeTriggerIDs map[string]bool, maxMessages, maxBytes int) string {
+	return sp.coldSwitchTranscriptTailDedup(prev, excludeTriggerIDs, nil, maxMessages, maxBytes)
+}
+
+func (sp *Super) coldSwitchTranscriptTailDedup(prev *routerUnflushedPrev, excludeTriggerIDs, excludeEntryIDs map[string]bool, maxMessages, maxBytes int) string {
 	if sp == nil || prev == nil || maxMessages <= 0 || maxBytes <= 0 {
 		return ""
 	}
@@ -776,7 +812,7 @@ func (sp *Super) coldSwitchTranscriptTail(prev *routerUnflushedPrev, excludeTrig
 		switch m.Kind {
 		case "user":
 			speaker = "Event"
-			cleaned = cleanColdSwitchUserMessage(m.Text, excludeTriggerIDs)
+			cleaned = cleanColdSwitchUserMessageWithExcludes(m.Text, excludeTriggerIDs, excludeEntryIDs)
 		case "assistant":
 			speaker = "Collie"
 			cleaned = cleanColdSwitchAssistantMessage(m)

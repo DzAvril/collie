@@ -1769,8 +1769,38 @@ func (s *Server) startCustomCommandAgent(ctx context.Context, machine, herdrKind
 	return s.startCustomCommandAgentWithPrompt(ctx, machine, herdrKind, ov, name, cwd, label, args, "")
 }
 
+const routerAllowAutoCompactEnv = "COLLIE_ROUTER_ALLOW_AUTO_COMPACT"
+
+// applyManagedClaudeRouterEnv disables Claude CLI's native in-turn
+// auto-compaction strictly for Collie's managed router process (never ordinary
+// workers) unless explicitly overridden in ov.Env or opted out via
+// COLLIE_ROUTER_ALLOW_AUTO_COMPACT=1. Collie already manages router rotation
+// via handover + memory/ and Dream, so native auto-compact mid-handover only
+// stalls turns and drops context.
+func applyManagedClaudeRouterEnv(ov EngineLaunchOverride, detectKind, name string) EngineLaunchOverride {
+	if name != routerName || !strings.EqualFold(strings.TrimSpace(detectKind), "claude") {
+		return ov
+	}
+	if parseTruthyEnv(os.Getenv(routerAllowAutoCompactEnv)) {
+		return ov
+	}
+	if ov.Env != nil {
+		if _, explicit := ov.Env["DISABLE_AUTO_COMPACT"]; explicit {
+			return ov
+		}
+	}
+	env := cloneStringMap(ov.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["DISABLE_AUTO_COMPACT"] = "1"
+	ov.Env = env
+	return ov
+}
+
 func (s *Server) startCustomCommandAgentWithPrompt(ctx context.Context, machine, herdrKind string, ov EngineLaunchOverride, name, cwd, label string, args []string, initialPrompt string) (paneID, wsID string, err error) {
 	detectKind := customCommandDetectKind(ov, herdrKind)
+	ov = applyManagedClaudeRouterEnv(ov, detectKind, name)
 	trustKind := herdrKind
 	if !strings.EqualFold(detectKind, "none") && detectKind != "" {
 		trustKind = detectKind

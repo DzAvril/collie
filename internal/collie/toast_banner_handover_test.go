@@ -20,6 +20,7 @@ func waitRouterLaunchDone(t *testing.T, sp *Super) {
 		launching := sp.routerLaunching
 		sp.mu.Unlock()
 		if !launching {
+			sp.waitMemorySnapshots(nil)
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

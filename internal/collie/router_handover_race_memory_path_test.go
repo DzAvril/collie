@@ -210,6 +210,7 @@ func newRaceTestSuper(t *testing.T, dir string, mock *raceMockHerdr) (*Server, *
 		t.Fatalf("newSuper: %v", err)
 	}
 	t.Cleanup(func() {
+		sp.waitMemorySnapshots(context.Background())
 		if sp.db != nil {
 			_ = sp.db.Close()
 		}

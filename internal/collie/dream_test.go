@@ -827,6 +827,7 @@ func newFakeHerdrSuper(t *testing.T, handler func(method string, params map[stri
 		},
 	}
 	srv.sup = sp
+	t.Cleanup(func() { sp.waitMemorySnapshots(context.Background()) })
 	return sp, herdr
 }
 

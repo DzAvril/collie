@@ -1357,6 +1357,7 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	if ok {
 		sp.resetNightlyDreamRetryLocked()
 		sp.routerPrevUnflushed = nil
+		sp.lastHandoverSession = ""
 	} else if reason == "nightly" {
 		if retryableFail {
 			retryScheduled, retryAttempt, retryMax, retryWait = sp.scheduleNightlyDreamRetryLocked(doneAt)
@@ -1654,8 +1655,11 @@ func cleanDreamSessionUserText(raw string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = stripBracketedBlock(s, sessionStartInlineStartMarker, sessionStartInlineEndMarker)
+	s = stripBracketedBlock(s, sessionStartAnchorsStartMarker, sessionStartAnchorsEndMarker)
+	s = stripBracketedBlock(s, sessionStartSlidingStartMarker, sessionStartSlidingEndMarker)
 	s = stripBracketedBlock(s, unflushedSnapshotStartMarker, unflushedSnapshotEndMarker)
 	s = stripBracketedBlock(s, coldSwitchTailStartMarker, coldSwitchTailEndMarker)
+	s = stripBracketedBlock(s, sessionStartHandoffStartMarker, sessionStartHandoffEndMarker)
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" {
 		return ""

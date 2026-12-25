@@ -70,6 +70,8 @@ type transcript struct {
 	lastPlan           *Message // latest update_steps / TodoWrite / update_plan tool call across the full log
 	dropped            int      // messages trimmed off the front, so positions stay stable
 	userCount          int      // monotonic total user messages parsed in this transcript
+	turnEndUserCount   int      // userCount at the latest explicit terminal turn-completion event (end_turn / result / task_complete / turn_ended)
+	turnEndClean       bool     // true iff the latest explicit turn-end matched the current turn cleanly with no subsequent tool_use/error
 	rawAssistantCount  int      // monotonic count of raw assistant/reasoning/tool records parsed
 	lastForegroundRaw  int      // ordinal of the last raw assistant record outside a task notification
 	lastRawAssistantAt int64    // timestamp of lastForegroundRaw
@@ -939,6 +941,9 @@ func (t *transcript) add(m *Message) {
 	if m.Kind == "user" && isSystemRetryPrompt(m.Text) {
 		m.Kind = "retry"
 		m.Text = strings.TrimSpace(m.Text)
+	}
+	if m.Kind == "user" || m.Kind == "retry" || m.Kind == "tool" || m.Kind == "ask" || m.Kind == "compaction" {
+		t.turnEndClean = false
 	}
 	if m.Kind == "user" || m.Kind == "retry" {
 		t.backgroundTurn = false

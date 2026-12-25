@@ -98,6 +98,15 @@ func contextWindowFromEnvLookup(get func(string) string) contextWindowSpec {
 			break
 		}
 	}
+	if pctRaw := strings.TrimSpace(get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")); pctRaw != "" && ctxWin > 0 {
+		if pct, err := strconv.Atoi(pctRaw); err == nil && pct > 0 && pct <= 100 {
+			if pctCompact := int(int64(ctxWin) * int64(pct) / 100); validContextWindowTokens(pctCompact) {
+				if compactWin <= 0 || pctCompact < compactWin {
+					compactWin = pctCompact
+				}
+			}
+		}
+	}
 	return sanitizeContextWindowSpec(ctxWin, compactWin)
 }
 
@@ -176,6 +185,7 @@ func readLinuxProcessEnv(pid int) (map[string]string, error) {
 		switch k {
 		case "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
 			"CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+			"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE",
 			"COLLIE_CONTEXT_WINDOW",
 			"COLLIE_AUTO_COMPACT_WINDOW",
 			"ANTHROPIC_MODEL",

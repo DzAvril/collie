@@ -166,6 +166,7 @@ type routerRuntime struct {
 	routerNeedsBypassRelaunch bool                  // router pane missing bypass/model flags; heal once idle
 	routerBypassPane          string                // pane ID tied to routerNeedsBypassRelaunch
 	routerBypassSession       string                // session ID tied to routerNeedsBypassRelaunch
+	routerOverlappedClosing   bool                  // strict single-writer barrier while overlapped old-workspace close & fresh launch finish
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
@@ -313,31 +314,38 @@ func (sp *Super) isWorkerSpawningLocked(w *Worker) bool {
 // dreamHandover tracks memory handover, nightly/manual dream consolidation,
 // scheduled routines, and hub self-update restart window gates. Guarded by Super.mu.
 type dreamHandover struct {
-	handover                  *handover            // set while the router writes its memory before a fresh session
-	handoverStarting          bool                 // the handover prompt and marker are being committed
-	activeHandoverLoaded      bool                 // true once active_handover presence in SQLite is synced in memory
-	activeHandoverPresent     bool                 // true while an active_handover marker may exist in SQLite
-	activeHandoverGen         uint64               // monotonic mutation counter for active_handover KV writes
-	pendingHandoverRetryAfter time.Time            // backoff gate before retrying auto-handover for pending router config
-	pendingEngineSwitch       *pendingEngineSwitch // queued cross-engine switch waiting for active router turn to finish
-	pendingEngineSwitchSeq    uint64               // monotonic sequence for queued cross-engine switch instances
-	dream                     *dreamRun            // set while Collie sleeps and a dream session tidies its memory
-	activeDreamPending        bool                 // persisted active_dream marker waiting for restart cleanup
-	dreamRetryAfter           time.Time            // backoff gate before retrying a deferred nightly dream
-	dreamNightlyRetries       int                  // deferred nightly dream attempts used today
-	dreamRetryDay             string               // local YYYY-MM-DD for dreamNightlyRetries
-	dreamSkills               dreamSkillStore      // persisted skill proposals and decision receipts
-	dreamSkillsLoaded         bool                 // true once dreamSkills has been lazy-loaded from kv
-	hubUpdating               bool                 // set during the guarded Hub cutover
-	hubDeliveries             int                  // delivery and acknowledgement work admitted before cutover
-	hubDeliveriesDrained      chan struct{}        // closed when those operations finish
-	pendingUpdate             *pendingUpdate       // active queued/pre-downloading/cutting-over Hub self-update
-	pendingUpdWG              sync.WaitGroup       // tracks active pendingUpdate background goroutines (clean shutdown / tests)
-	lastUpdateErr             *UpdateErrorView     // ephemeral manual queued-update failure surfaced to UI
-	autoUpdTag                string               // release tag tracked for auto-update failure backoff / explicit cancel skip
-	autoUpdFailures           int                  // consecutive auto-update failure count for autoUpdTag
-	autoUpdNextTryAt          time.Time            // earliest retry timestamp for autoUpdTag
-	autoUpdWakeCh             chan struct{}        // non-blocking wake signal for auto-update evaluation in Run()
+	handover                      *handover            // set while the router writes its memory before a fresh session
+	handoverStarting              bool                 // the handover prompt and marker are being committed
+	lastHandoverSession           string               // previous session ID that completed handover (for handoff.md validation)
+	routerLastSoftPreRotateAt     time.Time            // cooldown timestamp preventing high-frequency soft idle pre-rotations
+	routerLastContextColdSwitchAt time.Time            // anti-loop cooldown timestamp for automatic context_length_exceeded cold-switch rescue
+	activeHandoverLoaded          bool                 // true once active_handover presence in SQLite is synced in memory
+	activeHandoverPresent         bool                 // true while an active_handover marker may exist in SQLite
+	activeHandoverGen             uint64               // monotonic mutation counter for active_handover KV writes
+	pendingHandoverRetryAfter     time.Time            // backoff gate before retrying auto-handover for pending router config
+	memSnapshotMu                 sync.Mutex           // serializes async memory snapshot FIFO queue state
+	memSnapshotQueue              []memorySnapshotJob  // pending point-in-time memory snapshots committed off the handover critical path
+	memSnapshotRunning            bool                 // true while the single FIFO memory snapshot drainer goroutine is active
+	memSnapshotWG                 sync.WaitGroup       // tracks queued/in-flight async memory snapshots for ordered sync & clean teardown
+	pendingEngineSwitch           *pendingEngineSwitch // queued cross-engine switch waiting for active router turn to finish
+	pendingEngineSwitchSeq        uint64               // monotonic sequence for queued cross-engine switch instances
+	dream                         *dreamRun            // set while Collie sleeps and a dream session tidies its memory
+	activeDreamPending            bool                 // persisted active_dream marker waiting for restart cleanup
+	dreamRetryAfter               time.Time            // backoff gate before retrying a deferred nightly dream
+	dreamNightlyRetries           int                  // deferred nightly dream attempts used today
+	dreamRetryDay                 string               // local YYYY-MM-DD for dreamNightlyRetries
+	dreamSkills                   dreamSkillStore      // persisted skill proposals and decision receipts
+	dreamSkillsLoaded             bool                 // true once dreamSkills has been lazy-loaded from kv
+	hubUpdating                   bool                 // set during the guarded Hub cutover
+	hubDeliveries                 int                  // delivery and acknowledgement work admitted before cutover
+	hubDeliveriesDrained          chan struct{}        // closed when those operations finish
+	pendingUpdate                 *pendingUpdate       // active queued/pre-downloading/cutting-over Hub self-update
+	pendingUpdWG                  sync.WaitGroup       // tracks active pendingUpdate background goroutines (clean shutdown / tests)
+	lastUpdateErr                 *UpdateErrorView     // ephemeral manual queued-update failure surfaced to UI
+	autoUpdTag                    string               // release tag tracked for auto-update failure backoff / explicit cancel skip
+	autoUpdFailures               int                  // consecutive auto-update failure count for autoUpdTag
+	autoUpdNextTryAt              time.Time            // earliest retry timestamp for autoUpdTag
+	autoUpdWakeCh                 chan struct{}        // non-blocking wake signal for auto-update evaluation in Run()
 }
 
 // deliveryQueue tracks router delivery in-flight/ack/debounce/wake state,

@@ -664,12 +664,14 @@ func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live 
 	if needPersistedHandover {
 		if hm, ok := sp.maybeLoadActiveHandover(); ok {
 			restored := &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
+				at:         hm.At,
+				kind:       hm.Kind,
+				session:    hm.Session,
+				pane:       hm.Pane,
+				pct:        hm.Pct,
+				worked:     hm.Worked,
+				preUserCnt: hm.PreUserCnt,
+				silent:     hm.Silent,
 			}
 			if ra, alive := live[routerName]; alive && !restored.matchesPaneOrSession(ra.Pane, ra.Kind, ra.Session) && !sp.isEndedRouterSession(ra.Kind, ra.Session) {
 				sp.retireSupersededHandover(ctx, restored, ra, now)
@@ -1980,7 +1982,7 @@ func (sp *Super) reconcileStaleWorkingWorker(ctx context.Context, ck tickStaleWo
 }
 
 func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string]liveAgent, list []*Trigger, stale bool, now time.Time) {
-	if len(list) == 0 || sp.handingOver() || sp.dreaming() || sp.isHubUpdating() {
+	if len(list) == 0 || sp.handingOver() || sp.dreaming() || sp.isHubUpdating() || sp.routerIsOverlappedClosing() {
 		return
 	}
 	a, alive := live[routerName]
@@ -2003,6 +2005,18 @@ func (sp *Super) dispatchRouterTick(parent, ctx context.Context, live map[string
 		list = fromHuman(list)
 		if len(list) == 0 {
 			return
+		}
+		sp.refreshRouterUsage(ctx, a, now)
+		if deferNonMain, deferMainHuman := sp.shouldDeferMidTurnForHandover(now); deferMainHuman {
+			return
+		} else if deferNonMain {
+			// High watermark while busy (below hard blowup red line): defer
+			// background/external mid-turn triggers while keeping direct
+			// chat:main human interruptions pass-through.
+			list = mainHumanTriggers(list)
+			if len(list) == 0 {
+				return
+			}
 		}
 	}
 	if wait := sp.routerDebounceRemaining(list, now); wait > 0 {

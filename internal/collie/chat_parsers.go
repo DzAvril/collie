@@ -114,14 +114,17 @@ func (t *transcript) startClaudeBackgroundTurn(tsMs int64) {
 func (t *transcript) claudeLine(line []byte) bool {
 	var e struct {
 		Type              string `json:"type"`
+		Subtype           string `json:"subtype"`
 		Timestamp         string `json:"timestamp"`
 		IsMeta            bool   `json:"isMeta"`
 		IsCompactSummary  bool   `json:"isCompactSummary"`
 		IsAPIErrorMessage bool   `json:"isApiErrorMessage"`
+		IsError           bool   `json:"is_error"`
 		Sidechain         bool   `json:"isSidechain"`
 		Message           struct {
-			ID      string          `json:"id"`
-			Content json.RawMessage `json:"content"`
+			ID         string          `json:"id"`
+			StopReason string          `json:"stop_reason"`
+			Content    json.RawMessage `json:"content"`
 		} `json:"message"`
 		Origin *struct {
 			Kind string `json:"kind"`
@@ -173,6 +176,21 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if e.Type == "user" && ((e.Origin != nil && isClaudeBackgroundOrigin(e.Origin.Kind)) ||
 		(e.IsMeta && isClaudeBackgroundEnvelope(textOf(e.Message.Content)))) {
 		t.startClaudeBackgroundTurn(tsMs)
+		return false
+	}
+	if e.Type == "result" {
+		subLow := strings.ToLower(strings.TrimSpace(e.Subtype))
+		if !e.IsError && !strings.HasPrefix(subLow, "error") {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
+		return false
+	}
+	if e.Type == "system" && strings.EqualFold(strings.TrimSpace(e.Subtype), "turn_duration") {
+		t.turnEndUserCount = t.userCount
+		t.turnEndClean = true
 		return false
 	}
 	if len(e.Message.Content) == 0 {
@@ -277,6 +295,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 		}
 		json.Unmarshal(e.Message.Content, &blocks)
 		changed := false
+		sawToolUse := false
 		for bi, b := range blocks {
 			switch b.Type {
 			case "thinking":
@@ -327,6 +346,7 @@ func (t *transcript) claudeLine(line []byte) bool {
 				}
 				changed = true
 			case "tool_use":
+				sawToolUse = true
 				t.finishRunningThoughts(tsMs)
 				if m := askOf(b.Name, b.Input); m != nil {
 					if m.Name == "AskUserQuestion" {
@@ -348,6 +368,19 @@ func (t *transcript) claudeLine(line []byte) bool {
 				t.add(m)
 				changed = true
 			}
+		}
+		stopLow := strings.ToLower(strings.TrimSpace(e.Message.StopReason))
+		switch {
+		case sawToolUse || stopLow == "tool_use":
+			t.turnEndClean = false
+			if stopLow == "tool_use" {
+				t.markTurnAssistantsInterim()
+			}
+		case e.IsAPIErrorMessage:
+			t.turnEndClean = false
+		case stopLow == "end_turn" || stopLow == "stop_sequence":
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
 		}
 		t.lastID = e.Message.ID
 		return changed
@@ -398,7 +431,17 @@ func (t *transcript) codexLine(line []byte) bool {
 	tsMs := parseTimestampMs(e.Timestamp)
 	p := e.Payload
 	if e.Type == "event_msg" {
-		if p.Type != "error" {
+		switch p.Type {
+		case "task_complete", "turn_complete", "agent_turn_complete":
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+			return false
+		case "turn_aborted":
+			t.turnEndClean = false
+			return false
+		case "error":
+			t.turnEndClean = false
+		default:
 			return false
 		}
 		msg := strings.TrimSpace(p.Message)
@@ -596,7 +639,11 @@ func (t *transcript) agyLine(line []byte) bool {
 			changed = true
 		}
 		if len(e.ToolCalls) > 0 {
+			t.turnEndClean = false
 			t.markTurnAssistantsInterim()
+		} else if len(t.pending) == 0 && strings.TrimSpace(e.Content) != "" && !strings.EqualFold(strings.TrimSpace(e.Status), "CANCELED") {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
 		}
 		for i, c := range e.ToolCalls {
 			m := buildToolMessage(c.Name, c.Args)
@@ -868,7 +915,17 @@ func (t *transcript) acpLine(line []byte) bool {
 			t.lastPlan = m
 		}
 		return true
+	case "turn_end", "result":
+		stLow := strings.ToLower(strings.TrimSpace(e.Status))
+		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "cancelled" && stLow != "canceled" {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
+		return false
 	case "error":
+		t.turnEndClean = false
 		if strings.TrimSpace(e.Text) == "" {
 			return false
 		}
@@ -896,11 +953,17 @@ func (t *transcript) cursorTranscriptLine(line []byte) bool {
 		return false
 	}
 	if e.Type == "turn_ended" {
-		if strings.EqualFold(e.Status, "error") && strings.TrimSpace(e.Error) != "" {
-			t.finishRunningThoughts(0)
-			t.add(&Message{Kind: "assistant", Text: "⚠ " + strings.TrimSpace(e.Error), Error: true})
-			return true
+		if strings.EqualFold(e.Status, "error") {
+			t.turnEndClean = false
+			if strings.TrimSpace(e.Error) != "" {
+				t.finishRunningThoughts(0)
+				t.add(&Message{Kind: "assistant", Text: "⚠ " + strings.TrimSpace(e.Error), Error: true})
+				return true
+			}
+			return false
 		}
+		t.turnEndUserCount = t.userCount
+		t.turnEndClean = true
 		return false
 	}
 	switch e.Role {

@@ -226,6 +226,20 @@ func isPriorityTrigger(t *Trigger) bool {
 	return t != nil && (t.Source == "chat" || t.Immediate)
 }
 
+func isMainHumanTrigger(t *Trigger) bool {
+	return t != nil && t.Source == "chat" && (t.Thread == "" || t.Thread == mainThread)
+}
+
+func mainHumanTriggers(list []*Trigger) []*Trigger {
+	var out []*Trigger
+	for _, t := range list {
+		if isMainHumanTrigger(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 const (
 	routerTriggerPrioHumanMain  = 0
 	routerTriggerPrioHumanOther = 1
@@ -711,7 +725,8 @@ type routerNodeMeter struct {
 // omitted rather than fabricated.
 type routerMeter struct {
 	Usage         ctxUsage
-	RotateCap     int // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
+	RotateCap     int  // effective automatic-handover token cap; 0 = disabled/fallback to Usage.Window
+	RotatingSoon  bool // true when usage crossed the 78% soft watermark below RotateCap
 	Workers       routerWorkerCounts
 	WorkersByKind []routerEngineWorkerCount // sorted active-working counts per engine kind
 	Turn          int                       // 1-based turn in the current router session; 0 = unknown/omitted
@@ -827,7 +842,12 @@ func (sp *Super) snapshotRouterMeterLocked(fresh bool) routerMeter {
 	if !fresh {
 		m.Usage = sp.routerUsage
 		if m.Usage.Used > 0 && sp.st != nil {
-			m.RotateCap = effectiveRouterRotateTokensWithCap(m.Usage, sp.rotateAtLocked(), sp.rotateMaxTokensLocked())
+			rotateAt := sp.rotateAtLocked()
+			maxTokens := sp.rotateMaxTokensLocked()
+			m.RotateCap = effectiveRouterRotateTokensWithCap(m.Usage, rotateAt, maxTokens)
+			if m.RotateCap > 0 {
+				m.RotatingSoon = shouldSoftPreRotateForSizeWithCap(m.Usage, rotateAt, maxTokens)
+			}
 		}
 	}
 	if sp.st != nil {
@@ -948,6 +968,9 @@ func formatRouterMeter(m routerMeter) string {
 		if len(nodeParts) > 1 {
 			parts = append(parts, "nodes "+strings.Join(nodeParts, " "))
 		}
+	}
+	if m.RotatingSoon {
+		parts = append(parts, "rotating soon")
 	}
 	return strings.Join(parts, " · ")
 }
@@ -1676,6 +1699,12 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		}
 		return
 	}
+	consumeHandoffAfterUnlock := false
+	defer func() {
+		if consumeHandoffAfterUnlock {
+			sp.consumeHandoffFile()
+		}
+	}()
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	if target == routerName {
@@ -1685,6 +1714,7 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		routerDelivery.NewTurn = freshRouterTurnBoundary && len(sp.routerPendingAck) == 0
 		if fresh {
 			sp.clearRouterFreshLocked()
+			consumeHandoffAfterUnlock = true
 		}
 		startNewTurn := sp.recordRouterDeliveryLocked(list, &routerDelivery, sp.messageHistoryLocked())
 		sp.updateInstructionsGuardLocked(list, startNewTurn, preInstructionsGuard, preInstructionsGuardGen)
@@ -1781,13 +1811,14 @@ func (sp *Super) workerDeliveryCurrentLocked(target string, ref workerRef, w *Wo
 
 func (sp *Super) routerDeliveryBlockedLocked() bool {
 	restoring := sp.routerRestoredTurn != nil && (!sp.routerRestoredTurn.hotRestart || len(sp.routerPendingAck) > 0)
-	return sp.handoverBusyLocked() || sp.dream != nil || restoring ||
+	return sp.handoverBusyLocked() || sp.routerOverlappedClosing || sp.dream != nil || restoring ||
 		sp.routerInterruptedDelivery != nil || sp.routerNudgeInFlight != nil || len(sp.routerDelivering) > 0
 }
 
 func (sp *Super) clearRouterFreshLocked() {
 	sp.routerFresh = false
 	sp.routerPrevUnflushed = nil
+	sp.lastHandoverSession = ""
 	sp.resetRouterBaselineLocked(true)
 }
 
