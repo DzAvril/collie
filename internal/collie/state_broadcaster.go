@@ -503,11 +503,13 @@ func computeEnabledTimersHash(timers []*Timer, builtinTimers map[string]*Timer) 
 	writeRunsSig := func(t *Timer) {
 		binary.LittleEndian.PutUint64(buf[:], uint64(len(t.Runs)))
 		h.Write(buf[:])
-		if len(t.Runs) > 0 {
-			r := t.Runs[0]
+		for i := range t.Runs {
+			r := &t.Runs[i]
 			binary.LittleEndian.PutUint64(buf[:], uint64(r.FiredAt.UTC().UnixNano()))
 			h.Write(buf[:])
 			h.Write([]byte(r.Status))
+			h.Write([]byte{0})
+			h.Write([]byte(r.EntryID))
 			h.Write([]byte{0})
 			h.Write([]byte(r.Summary))
 			h.Write([]byte{0})

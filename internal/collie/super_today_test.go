@@ -756,6 +756,19 @@ func TestStateBroadcasterDetectsTimerChanges(t *testing.T) {
 	}
 	rev5 := srv.computeSuperUrgentDigestLocked(now)
 	stateRev5 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+
+	// Updating an older run's status or EntryID (beyond index 0) must also invalidate the hash.
+	olderAt := now.Add(-1 * time.Hour)
+	sp.st.Timers[0].Runs = []TimerRun{
+		{FiredAt: now, EndedAt: &end, Status: timerRunStatusSilent, Summary: "check_cmd 静默通过（退出码 0，无输出）"},
+		{FiredAt: olderAt, Status: timerRunStatusRunning},
+	}
+	rev6 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev6 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
+	sp.st.Timers[0].Runs[1].Status = timerRunStatusReplied
+	sp.st.Timers[0].Runs[1].EntryID = "e42"
+	rev7 := srv.computeSuperUrgentDigestLocked(now)
+	stateRev7 := srv.computeSuperStateRevLocked(superExternalSummaries{}, false, "", [16]byte{}, true, "idle", now)
 	sp.mu.Unlock()
 
 	if rev1.timersHash == rev2.timersHash || stateRev1.timersHash == stateRev2.timersHash {
@@ -769,6 +782,9 @@ func TestStateBroadcasterDetectsTimerChanges(t *testing.T) {
 	}
 	if rev4.timersHash == rev5.timersHash || stateRev4.timersHash == stateRev5.timersHash {
 		t.Fatalf("appending built-in timer skipped run must invalidate broadcaster/state timer hash")
+	}
+	if rev6.timersHash == rev7.timersHash || stateRev6.timersHash == stateRev7.timersHash {
+		t.Fatalf("settling non-head TimerRun status/EntryID must invalidate broadcaster/state timer hash")
 	}
 }
 
@@ -802,6 +818,17 @@ func TestTodayGistPleasantriesMarkdownAndFallbackGuard(t *testing.T) {
 		{name: "guard_en_short", in: "Sure, ok.", want: "Sure, ok."},
 		{name: "guard_zh_only_lead", in: "收到！", want: "收到！"},
 		{name: "guard_en_only_lead", in: "Got it.", want: "Got it."},
+		// P1-2: Must NEVER truncate hyphenated words, filenames, or Chinese compound hyphens.
+		{name: "guard_en_right_click", in: "Right-click the tab to pin it.", want: "Right-click the tab to pin it."},
+		{name: "guard_en_update_sh", in: "Update.sh completed with zero errors.", want: "Update.sh completed with zero errors."},
+		{name: "guard_en_note_md", in: "Note.md synced to the release branch.", want: "Note.md synced to the release branch."},
+		{name: "guard_en_hi_dpi", in: "Hi-DPI icons sharpened for Retina displays.", want: "Hi-DPI icons sharpened for Retina displays."},
+		{name: "guard_zh_row_col_hyphen", in: "行-列转置在 10M 矩阵上提速 3 倍。", want: "行-列转置在 10M 矩阵上提速 3 倍。"},
+		{name: "guard_zh_filename_dot", in: "行.csv 已导出并校验通过。", want: "行.csv 已导出并校验通过。"},
+		// Space-delimited dash / period lead-ins still strip cleanly.
+		{name: "en_spaced_dash", in: "Heads up - staging deploy passed 12/12 checks.", want: "Staging deploy passed 12/12 checks."},
+		{name: "en_spaced_period", in: "Sure. Staging deploy passed 12/12 checks.", want: "Staging deploy passed 12/12 checks."},
+		{name: "zh_spaced_dash", in: "好的 - 缓存命中率已提升到 94%。", want: "缓存命中率已提升到 94%。"},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -824,6 +851,7 @@ func TestTodayFriendlyErrorMappingAndProseProtection(t *testing.T) {
 	}{
 		{name: "rate_limit_429", raw: `API Error: 429 {"error":{"type":"rate_limit_error","message":"Rate limit reached"}}`, wantKind: "rate_limit"},
 		{name: "quota_over_429", raw: `API Error: 429 {"error":{"type":"insufficient_quota","message":"You exceeded your current quota"}}`, wantKind: "quota"},
+		{name: "quota_exceeded_underscore", raw: `API Error: 429 {"error":{"code":"quota_exceeded","message":"Monthly plan cap hit"}}`, wantKind: "quota"},
 		{name: "budget_exhausted", raw: "Error: workspace budget exhausted for this billing cycle", wantKind: "quota"},
 		{name: "auth_401", raw: "HTTP 401 Unauthorized: invalid_api_key provided", wantKind: "auth"},
 		{name: "auth_403", raw: "status=403 Forbidden: permission_denied", wantKind: "auth"},
@@ -853,16 +881,32 @@ func TestTodayFriendlyErrorMappingAndProseProtection(t *testing.T) {
 		})
 	}
 
-	// Strict detector must NOT false-positive on normal engineering prose discussing errors.
+	// Strict detector must NOT false-positive on normal engineering prose discussing errors,
+	// Chinese prose leads, /login feature notes, or postmortems with fenced JSON/stack blocks.
 	for _, prose := range []string{
 		"Fixed the 429 rate limit bug in auth middleware and added unit tests.",
 		"Reproduced timeout on CI and replaced wall-clock sleep with channel barrier.",
 		"已修复 401 鉴权超时问题，回归全绿。",
 		"Added retry backoff for 503 service unavailable responses.",
+		"已修复 context deadline exceeded 超时重试逻辑。",
+		"已修复上下文超限和额度用完的边界误判。",
+		"排查了 quota_exceeded 与 429 限流并补齐回归测试。",
+		"支持 /login 快捷登录和 OAuth 凭据刷新。",
+		"新版客户端新增 /login 与 /logout 交互指令。",
+		"### 限流复盘\n排查了昨日偶发 429，示例载荷：\n```json\n{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limit reached\"}}\n```",
+		"修复了空指针崩溃，原堆栈：\n```text\npanic: runtime error: invalid memory address\ngoroutine 1 [running]:\nmain.handle()\n```",
 	} {
 		if ek, sum := todayFriendlyErrorStrict(prose); ek != "" || sum != "" {
 			t.Fatalf("todayFriendlyErrorStrict falsely flagged normal prose %q as (%q, %q)", prose, ek, sum)
 		}
+	}
+
+	// Pure fenced JSON / stack trace with ZERO prose outside still maps to a friendly error.
+	if ek, _ := todayFriendlyErrorStrict("```json\n{\"error\":{\"code\":\"quota_exceeded\",\"message\":\"limit\"}}\n```"); ek != "quota" {
+		t.Fatalf("pure fenced quota_exceeded JSON kind = %q, want quota", ek)
+	}
+	if ek, _ := todayFriendlyErrorStrict("```\npanic: nil pointer\ngoroutine 1 [running]:\nmain.run()\n```"); ek != "unknown" {
+		t.Fatalf("pure fenced panic stack kind = %q, want unknown", ek)
 	}
 
 	// End-to-end /api/super/today integration: blocked worker error, error event, and recovered topic.
@@ -910,6 +954,45 @@ func TestTodayFriendlyErrorMappingAndProseProtection(t *testing.T) {
 	}
 	if cw := byTopic["Cache Warmup"]; cw.ErrorKind != "" || cw.Summary != "缓存预热已恢复并达到 96% 命中率。" {
 		t.Fatalf("Cache Warmup should recover cleanly with pleasantry stripped: %+v", cw)
+	}
+
+	// End-to-end Done + wrapped_up preservation: deliverable postmortem containing fenced JSON/stack
+	// and Chinese fix prose ("已修复 context deadline exceeded") must land in Done (NOT attn) and allow wrapped_up=true.
+	sp2, _, call2 := newPendingTestEnv(t)
+	tmpDir2 := t.TempDir()
+	pmFile := filepath.Join(tmpDir2, "postmortem.md")
+	if err := os.WriteFile(pmFile, []byte("# Postmortem\nFixed.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp2.mu.Lock()
+	sp2.nowFn = func() time.Time { return fixedNow }
+	sp2.st.Seq = 10
+	sp2.st.Entries = append(sp2.st.Entries,
+		&Entry{ID: "e1", Role: "user", Thread: mainThread, Topic: "Gateway Fix", Text: "Write postmortem", At: fixedNow.Add(-20 * time.Minute)},
+		&Entry{
+			ID: "e2", Role: "collie", Thread: mainThread, Topic: "Gateway Fix", Re: &Quote{Entry: "e1"},
+			Text:  "已修复 context deadline exceeded 与上下文超限问题，复盘附件已落盘。\n```json\n{\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limit reached\"}}\n```",
+			Files: []string{pmFile}, At: fixedNow.Add(-10 * time.Minute),
+		},
+	)
+	sp2.mu.Unlock()
+
+	rec2 := call2(http.MethodGet, "/api/super/today", nil)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/today (postmortem) = %d: %s", rec2.Code, rec2.Body.String())
+	}
+	var tv2 todayView
+	if err := json.Unmarshal(rec2.Body.Bytes(), &tv2); err != nil {
+		t.Fatalf("unmarshal postmortem todayView: %v", err)
+	}
+	if len(tv2.Done) != 1 || len(tv2.Recent) != 0 {
+		t.Fatalf("postmortem deliverable must stay in Done (not forced to Recent attn): done=%+v recent=%+v", tv2.Done, tv2.Recent)
+	}
+	if tv2.Done[0].ErrorKind != "" || !strings.Contains(tv2.Done[0].Summary, "已修复 context deadline exceeded") {
+		t.Fatalf("postmortem summary corrupted or misclassified as error: %+v", tv2.Done[0])
+	}
+	if !tv2.Stats.WrappedUp {
+		t.Fatalf("postmortem deliverable must preserve wrapped_up=true: %+v", tv2.Stats)
 	}
 }
 

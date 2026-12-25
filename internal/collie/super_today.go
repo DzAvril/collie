@@ -111,18 +111,20 @@ var (
 	todayEmphStripper     = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
 	todayMarkdownEscapeRe = regexp.MustCompile(`\\([\\*_~\[\]()#>+\-!])`)
 	todayStrayFenceRe     = regexp.MustCompile("(?m)^\\s*(?:`{3,}|~{3,})[^\\n]*$")
-	todayLeadZhDelimRe    = regexp.MustCompile(`^(?:好[的嘞哒啊呀]|已?收到|明白[了]?|知道[了]?|了解[了]?|没问题|可以[的]?|行[的]?|嗯+|哈哈+|哈喽|你好|您好|嗨|早安|早上好|下午好|晚上好|辛苦了|抱歉|不好意思|太好了|感谢|谢谢|有[一]?条新的|有个新消息|有条新消息|有[个条]?新进展|有[个条]?更新|最新进展|进展汇报|简报如下|汇报一下|同步一下|跟进一下|更新一下|提醒一下|通知一下|说明一下|补充一下|顺便[说提]一下|小提醒|温馨提示|注意一下|先说结论|先同步一下|刚[刚]?[查看核对确认排查检查整理]了一下|刚[刚]?[查核]过|查了一下|看了一下|排查了一下|核对了一下|确认了一下|检查了一下|帮你[查看确认排查检查整理]了一下|我刚[刚]?[查看核对确认排查检查]了一下|我[查看排查核对确认]了一下|我来帮你[查看确认排查检查]一下|让我[查看]一下)\s*[，,：:、!！。\.；;~～—–\-]+\s*`)
+	todayLeadZhDelimRe    = regexp.MustCompile(`^(?:好[的嘞哒啊呀]|已?收到|明白[了]?|知道[了]?|了解[了]?|没问题|可以[的]?|行[的]?|嗯+|哈哈+|哈喽|你好|您好|嗨|早安|早上好|下午好|晚上好|辛苦了|抱歉|不好意思|太好了|感谢|谢谢|有[一]?条新的|有个新消息|有条新消息|有[个条]?新进展|有[个条]?更新|最新进展|进展汇报|简报如下|汇报一下|同步一下|跟进一下|更新一下|提醒一下|通知一下|说明一下|补充一下|顺便[说提]一下|小提醒|温馨提示|注意一下|先说结论|先同步一下|刚[刚]?[查看核对确认排查检查整理]了一下|刚[刚]?[查核]过|查了一下|看了一下|排查了一下|核对了一下|确认了一下|检查了一下|帮你[查看确认排查检查整理]了一下|我刚[刚]?[查看核对确认排查检查]了一下|我[查看排查核对确认]了一下|我来帮你[查看确认排查检查]一下|让我[查看]一下)(?:\s*[，,：、!！。；;~～—–]+\s*|\s*[:.]+\s+|\s+[-]+\s+)`)
 	todayLeadZhActionRe   = regexp.MustCompile(`^(?:我来帮你|我来给你|我这就帮你|我这就来帮你|我这就|我马上帮你|我马上|让我来帮你|让我帮你|已经帮你|已帮你|这边已经帮你|这边帮你|这边刚|我刚刚|我刚)\s*`)
 	todayLeadZhPureRe     = regexp.MustCompile(`^(?:好[的嘞哒啊呀]|已?收到|明白[了]?|知道[了]?|了解[了]?|没问题|你好|您好|嗨|早安|早上好|下午好|晚上好|辛苦了|太好了|有[一]?条新的|有个新消息|有条新消息|有[个条]?新进展|有[个条]?更新|最新进展|进展汇报|简报如下|汇报一下|同步一下|跟进一下|更新一下|提醒一下|通知一下|说明一下|补充一下|小提醒|温馨提示|先说结论|先同步一下|刚[刚]?[查看核对确认排查检查整理]了一下|查了一下|看了一下|排查了一下|核对了一下|确认了一下|检查了一下|帮你[查看确认排查检查整理]了一下|我刚[刚]?[查看核对确认排查检查]了一下|我[查看排查核对确认]了一下|我来帮你[查看确认排查检查]一下)\s*[，,：:、!！。\.；;~～—–\-]*$`)
-	todayLeadEnDelimRe    = regexp.MustCompile(`(?i)^(?:sure(?: thing)?|got it|ok(?:ay)?|roger|noted|understood|sounds good|of course|certainly|absolutely|alright|all right|right|great|awesome|nice|thanks|thank you|sorry|apologies|hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening)|no problem|happy to help|glad to help|heads[\s-]*up|quick heads[\s-]*up|fyi|for your information|quick update|status update|update|quick note|note|just a heads[\s-]*up|just a quick update|just an update|just a note|just wanted to let you know|just letting you know|(?:i )?just checked|i checked|checked on this|here(?:'s| is) (?:a quick |the )?update|here(?:'s| is) what i found|good news|bad news|new (?:item|message|update))\s*[:,!.;—–\-]+\s*`)
+	todayLeadEnDelimRe    = regexp.MustCompile(`(?i)^(?:sure(?: thing)?|got it|ok(?:ay)?|roger|noted|understood|sounds good|of course|certainly|absolutely|alright|all right|right|great|awesome|nice|thanks|thank you|sorry|apologies|hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening)|no problem|happy to help|glad to help|heads[\s-]*up|quick heads[\s-]*up|fyi|for your information|quick update|status update|update|quick note|note|just a heads[\s-]*up|just a quick update|just an update|just a note|just wanted to let you know|just letting you know|(?:i )?just checked|i checked|checked on this|here(?:'s| is) (?:a quick |the )?update|here(?:'s| is) what i found|good news|bad news|new (?:item|message|update))(?:\s*[，：！；～—–]+\s*|\s*[,:!;]+\s+|\s*\.+\s+|\s+[-]+\s+)`)
 	todayLeadEnClauseRe   = regexp.MustCompile(`(?i)^(?:just wanted to let you know(?: that)?|just letting you know(?: that)?|i(?:'ve| have)? gone ahead and|i went ahead and|let me help you|i(?:'ll| will| can) help you)\s+`)
 	todayLeadEnPureRe     = regexp.MustCompile(`(?i)^(?:sure(?: thing)?|got it|ok(?:ay)?|roger|noted|understood|sounds good|hi(?: there)?|hello(?: there)?|hey(?: there)?|good (?:morning|afternoon|evening)|heads[\s-]*up|quick heads[\s-]*up|fyi|quick update|status update|quick note|just a heads[\s-]*up|just a quick update|just checked|i just checked|here(?:'s| is) (?:a quick |the )?update|here(?:'s| is) what i found|good news|new (?:item|message|update))\s*[:,!.;—–\-]*$`)
 
-	todayErrRawJSONRe     = regexp.MustCompile(`(?i)(?:"error"\s*:\s*[\{"\[]|\{\s*"(?:error|code|status|message|type)"\s*:|"type"\s*:\s*"[a-z_]*error")`)
+	todayErrRawJSONRe     = regexp.MustCompile(`(?is)(?:"error"\s*:\s*[\{"\[]|\{\s*"(?:error|code|status|message|type)"\s*:|"type"\s*:\s*"[a-z_]*error")`)
 	todayErrStackRe       = regexp.MustCompile(`(?m)(?:^panic:\s+|goroutine\s+\d+\s+\[|Traceback \(most recent call last\):|^\s*at\s+[A-Za-z0-9_$.<>]+\s+\([^)]+:\d+:\d+\)|^\s*File "[^"]+", line \d+)`)
-	todayErrStructLeadRe  = regexp.MustCompile(`(?i)(?:^|\n)\s*(?:⚠\s*)?(?:api\s+error\b|error(?:\s+from\b|\s*[:：])|fatal\s*[:：]|rpc\s+error\b|grpc\s+error\b|request\s+failed\b|api\s+request\s+failed\b|stream\s+error\b|upstream\s+stream\s+error\b|unexpected\s+status\s+\d{3}\b|http(?:\s+error)?\s+(?:401|403|408|429|500|502|503|504|529)\b|status(?:\s+code)?[\s:=]+(?:401|403|408|429|500|502|503|504|529)\b|(?:401|403|408|429|500|502|503|504|529)\s+(?:unauthorized|forbidden|request\s+timeout|too\s+many|internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded)\b|post\s+"https?://|get\s+"https?://|exceeded\s+retry\s+limit\b|请求失败|调用失败|执行失败|触发限流|额度已?(?:用完|耗尽)|配额(?:不足|已?用完|已?耗尽)|登录已?(?:过期|失效)|认证失败|鉴权失败|连接超时|连接被拒绝|网络(?:异常|不可用))`)
-	todayErrProseLeadRe   = regexp.MustCompile(`(?i)^(?:fixed|resolved|reproduced|investigated|diagnosed|handled|mitigated|added|updated|patched|tested|verified|checked|implemented|prevented|avoided|document(?:ed)?|explained|discussed|已修复|修复了|已解决|解决了|复现了|排查了|定位到|处理了|新增了|补充了)\b`)
-	todayErrBudgetRe      = regexp.MustCompile(`(?i)(?:\bbudget\s+(?:exhausted|exceeded|reached|limit)\b|\bresource_exhausted\b|预算(?:已?用尽|已?耗尽|不足|超限)|配额(?:已?用尽|已?耗尽|不足)|额度(?:已?用完|已?用尽|已?耗尽|不足))`)
+	todayErrStructLeadRe  = regexp.MustCompile(`(?i)^\s*(?:[⚠■✖✗]\s*)?(?:api\s+error\b|error(?:\s+from\b|\s*[:：])|fatal\s*[:：]|rpc\s+error\b|grpc\s+error\b|request\s+failed\b|api\s+request\s+failed\b|stream\s+error\b|upstream\s+stream\s+error\b|unexpected\s+status\s+\d{3}\b|http(?:\s+error)?\s+(?:401|403|408|429|500|502|503|504|529)\b|status(?:\s+code)?[\s:=]+(?:401|403|408|429|500|502|503|504|529)\b|(?:401|403|408|429|500|502|503|504|529)\s+(?:unauthorized|forbidden|request\s+timeout|too\s+many|internal\s+server|bad\s+gateway|service\s+unavailable|gateway\s+timeout|overloaded)\b|post\s+"https?://|get\s+"https?://|exceeded\s+retry\s+limit\b|请求失败|调用失败|执行失败|触发限流|额度已?(?:用完|耗尽)|配额(?:不足|已?用完|已?耗尽)|登录已?(?:过期|失效)|认证失败|鉴权失败|连接超时|连接被拒绝|网络(?:异常|不可用))`)
+	todayErrBareLeadRe    = regexp.MustCompile(`(?i)^\s*(?:[⚠■✖✗]\s*|\[error\]\s*)?(?:context\s+deadline\s+exceeded|deadline[_\s]+exceeded|connection\s+refused|econnrefused|econnreset|etimedout|enotfound|overloaded_error|rate_limit_error|insufficient[_\s-]+quota|quota[_\s-]+(?:exceeded|exhausted|reached)|resource_exhausted|context[_\s-]+(?:length|window)[_\s-]+exceeded|maximum\s+context\s+length|exceeds?\s+(?:the\s+)?context\s+window|(?:input|prompt)\s+is\s+too\s+long|budget[_\s-]+(?:exhausted|exceeded|reached)|上下文(?:长度)?(?:超限|超出|过长)|(?:额度|配额|预算)(?:已?用完|已?用尽|已?耗尽|不足|超限))`)
+	todayErrProseEnRe     = regexp.MustCompile(`(?i)^(?:fixed|resolved|reproduced|investigated|diagnosed|handled|mitigated|added|updated|patched|tested|verified|checked|implemented|prevented|avoided|document(?:ed)?|explained|discussed|supported|supports|supporting|enabled|configured|reviewed|summarized|analyzed|audited|rebuilt|recovered|switched|routed|caught|guarded)\b`)
+	todayErrProseZhRe     = regexp.MustCompile(`^(?:已?修复|修复了|已?解决|解决了|已?复现|复现了|已?排查|排查了|已?定位|定位到|已?处理|处理了|已?新增|新增了|已?补充|补充了|已?支持|支持了?|已?实现|实现了|已?完善|完善了|已?优化|优化了|已?验证|验证了|已?测试|测试了|已?总结|总结了|已?复盘|复盘了|已?记录|记录了|已?分析|分析了|已?规避|规避了|已?拦截|拦截了|已?恢复|恢复了|已?完成|完成了|关于|针对)`)
+	todayErrBudgetRe      = regexp.MustCompile(`(?i)(?:\bbudget[_\s-]+(?:exhausted|exceeded|reached|limit)\b|\bquota[_\s-]+(?:exceeded|exhausted|reached|limit)\b|\binsufficient[_\s-]+quota\b|\bresource_exhausted\b|预算(?:已?用尽|已?耗尽|不足|超限)|配额(?:已?用尽|已?耗尽|不足)|额度(?:已?用完|已?用尽|已?耗尽|不足))`)
 	todayErrContextLenRe  = regexp.MustCompile(`(?i)(?:context[_\s-]+(?:length|window)[_\s-]+exceeded|maximum\s+context\s+length|exceeds?\s+(?:the\s+)?context\s+window|(?:input|prompt)\s+is\s+too\s+long|too\s+many\s+tokens|token\s+limit\s+exceeded|上下文(?:长度)?(?:超限|超出|过长))`)
 	todayErrOverloadedRe  = regexp.MustCompile(`(?i)(?:\boverloaded(?:_error)?\b|\b529\b|at\s+capacity|server\s+is\s+busy|too\s+busy|(?:模型|服务)(?:暂时)?(?:过载|繁忙))`)
 	todayErrRateLimitRe   = regexp.MustCompile(`(?i)(?:\b429\b|rate[_\s-]*limit(?:ed|_error|exceeded|\s+exceeded|\s+reached)?\b|\b(?:rpm|tpm)[_\s-]*exceeded\b|too\s+many\s+(?:active\s+)?requests|retry[- ]after|throttl(?:ed|ing)|请求(?:过于频繁|频率过高)|触发限流|限流)`)
@@ -1689,37 +1691,48 @@ var todayFriendlyErrorZh = map[string]string{
 	"unknown":        "执行遇到异常，点进话题查看详情",
 }
 
+func isTodayProseLead(s string) bool {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return false
+	}
+	return todayErrProseEnRe.MatchString(t) || todayErrProseZhRe.MatchString(t)
+}
+
 // looksLikeTodayRawError reports whether unmarked text is clearly a raw API
 // error, JSON error payload, stack trace, or transport failure rather than
-// normal engineering prose discussing errors (e.g. "Fixed the 429 retry bug").
+// normal engineering prose discussing errors (e.g. "Fixed the 429 retry bug",
+// "已修复 context deadline exceeded", or a postmortem quoting JSON/stack fences).
 func looksLikeTodayRawError(raw string) bool {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return false
 	}
-	if todayErrStackRe.MatchString(s) || todayErrRawJSONRe.MatchString(s) {
-		return true
+	// Strip <details> and fenced code blocks first so postmortems / fix notes
+	// quoting sample JSON errors or stack traces never misclassify as live errors.
+	prose := strings.TrimSpace(stripMarkdownFencesForArtifacts(todayDetailsBlockRe.ReplaceAllString(s, "\n")))
+	if prose == "" {
+		// Pure fenced-code payload with zero prose outside: inspect inner text so
+		// pasted raw stack traces or JSON errors still get humanized.
+		inner := strings.TrimSpace(todayStrayFenceRe.ReplaceAllString(s, "\n"))
+		if inner == "" {
+			return false
+		}
+		firstInner := strings.TrimSpace(firstLine(inner))
+		return todayErrStackRe.MatchString(inner) || (strings.HasPrefix(firstInner, "{") && todayErrRawJSONRe.MatchString(inner))
 	}
-	if todayErrProseLeadRe.MatchString(s) {
+	firstRaw := strings.TrimSpace(firstLine(prose))
+	firstClean := extractTodayCleanedLine(prose, true)
+	if isTodayProseLead(firstRaw) || isTodayProseLead(firstClean) || isTodayProseLead(stripTodayLeadIn(firstClean)) {
 		return false
 	}
-	if todayErrStructLeadRe.MatchString(s) {
+	if todayErrStackRe.MatchString(prose) {
 		return true
 	}
-	first := firstLine(s)
-	if workerSummaryLeadRe.MatchString(first) {
+	if strings.HasPrefix(firstRaw, "{") && todayErrRawJSONRe.MatchString(prose) {
 		return true
 	}
-	// Bare transport/provider error codes without prose lead.
-	if todayErrContextLenRe.MatchString(first) || todayErrBudgetRe.MatchString(first) ||
-		isQuotaExhaustedError(first) || isRegionRestrictedError(first) || isWorkerCLIAuthError(first) {
-		return true
-	}
-	if strings.Contains(s, "context deadline exceeded") || strings.Contains(s, "connection refused") ||
-		strings.Contains(s, "ECONNREFUSED") || strings.Contains(s, "ECONNRESET") ||
-		strings.Contains(s, "ETIMEDOUT") || strings.Contains(s, "ENOTFOUND") ||
-		strings.Contains(s, "overloaded_error") || strings.Contains(s, "rate_limit_error") ||
-		strings.Contains(s, "insufficient_quota") || strings.Contains(s, "RESOURCE_EXHAUSTED") {
+	if todayErrStructLeadRe.MatchString(firstRaw) || workerSummaryLeadRe.MatchString(firstRaw) || todayErrBareLeadRe.MatchString(firstRaw) {
 		return true
 	}
 	return false
