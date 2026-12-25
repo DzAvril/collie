@@ -785,13 +785,19 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		// when a replacement has the same creation timestamp.
 		originEntry = sp.workerSpawnOriginLocked(explicitOrigin, originEntry)
 	}
-	topic, topicWarn := sp.resolveSpawnTopicWithGuardLocked(name, resume, explicitOrigin, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty, topicLockWarning: topicWarn}
+	topic := sp.resolveSpawnTopicLocked(name, resume, explicitOrigin, originEntry, explicitTopic)
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty}
 	if topic != "" && originEntry != "" {
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}
 	if normalizeThreadID(thread) == mainThread {
-		sp.reviveClosedTopicLocked(topic, originEntry, "", true)
+		reviveRoot := originEntry
+		if topic != "" && reviveRoot != "" {
+			if orig := sp.findEntryLocked(reviveRoot); orig != nil && topicsConflict(sp.entryExplicitTopicLocked(orig), topic) {
+				reviveRoot = ""
+			}
+		}
+		sp.reviveClosedTopicLocked(topic, reviveRoot, "", true)
 	}
 	spawnRef := sp.installWorkerGenerationLocked(w)
 	slotCanon := canonicalEngineKind(kind)

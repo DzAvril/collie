@@ -281,6 +281,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`Active topics`",
 		"`topic close`",
 		"`topic ls --live`",
+		"Rename a drifted topic via `topic mv --force`, or split lumped items via `topic set --force --entry --worker`.",
 		"`--copy-open`",
 		"`--check`",
 		"`--opt`",

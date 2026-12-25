@@ -2085,7 +2085,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 		}
 	}
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
-	var workerWarn, resolvedWorker, topicWarn string
+	var workerWarn, resolvedWorker string
 	if re == nil && strings.TrimSpace(reID) == "" {
 		if wn := strings.TrimSpace(worker); wn != "" {
 			re, workerWarn = sp.workerProvenanceQuoteLocked(wn, tp, true)
@@ -2108,12 +2108,8 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	}
 	originChain := sp.replyOriginChainLocked(re, effReID, now)
 	if strings.TrimSpace(reID) != "" && effReID != "" && tp != "" {
-		if lockedTopic := sp.explicitReplyTargetTopicLocked(re, effReID, originChain, now); lockedTopic != "" {
-			if topicsConflict(lockedTopic, tp) {
-				topicWarn = fmt.Sprintf("--re %s already belongs to topic %q; kept %q and ignored --topic %q",
-					strings.TrimSpace(reID), lockedTopic, lockedTopic, tp)
-			}
-			tp = lockedTopic
+		if targetTopic := sp.explicitReplyTargetTopicLocked(re, effReID, originChain, now); targetTopic != "" && !topicsConflict(targetTopic, tp) {
+			tp = targetTopic
 		}
 	}
 	reFromFeishu := false
@@ -2145,7 +2141,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 		}
 	}
 	e := &Entry{
-		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Text: text, At: now,
+		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Topic: tp, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
 	}
 	if len(opts) > 0 {
@@ -2229,11 +2225,8 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 			backbindID = sp.replyTurnOriginLocked(thread, tp)
 		}
 	}
-	if tp != "" {
-		e.Topic = tp
-		if backbindID != "" {
-			sp.bindEntryTopicLocked(backbindID, tp)
-		}
+	if tp != "" && backbindID != "" {
+		sp.bindEntryTopicLocked(backbindID, tp)
 	}
 	effectiveTopic := tp
 	if effectiveTopic == "" {
@@ -2421,9 +2414,6 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 		warnParts = append(warnParts, workerWarn)
 	} else if strings.TrimSpace(reID) != "" && re == nil {
 		warnParts = append(warnParts, "--re "+reID+" is not an event or message I know; the reply went out without it")
-	}
-	if topicWarn != "" {
-		warnParts = append(warnParts, topicWarn)
 	}
 	if suggestWarn != "" {
 		warnParts = append(warnParts, suggestWarn)

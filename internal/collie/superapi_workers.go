@@ -62,7 +62,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		if body.Label == "" {
 			body.Label = old.Label
 		}
-		if body.Topic == "" {
+		if body.Topic == "" && strings.TrimSpace(body.Origin) == "" {
 			body.Topic = cleanTopic(old.Topic)
 		}
 		if body.Model == "" && body.Effort == "" {
@@ -141,7 +141,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.sup.mu.Lock()
-	wkCwd, cwdFallback, cwdCreatedEmpty, wkTopic, wkTopicWarn, wkMachine := wk.Cwd, wk.cwdFallbackNote, wk.cwdCreatedEmpty, wk.Topic, wk.topicLockWarning, wk.Machine
+	wkCwd, cwdFallback, cwdCreatedEmpty, wkTopic, wkMachine := wk.Cwd, wk.cwdFallbackNote, wk.cwdCreatedEmpty, wk.Topic, wk.Machine
 	waitingSlot = s.sup.isWorkerSlotWaitingLocked(wk)
 	s.sup.mu.Unlock()
 	machineResp := wkMachine
@@ -163,9 +163,6 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if wkTopic != "" {
 		res["topic"] = wkTopic
-	}
-	if wkTopicWarn != "" {
-		res["warning"] = wkTopicWarn
 	}
 	if wk.OriginEntry != "" {
 		res["origin_entry"] = wk.OriginEntry
