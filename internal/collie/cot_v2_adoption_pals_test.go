@@ -162,10 +162,17 @@ func TestActivePalsStartContextAndRouterRule(t *testing.T) {
 	sp.addEntryLocked("user", mainThread, "Previous turn context", "", "")
 	sp.mu.Unlock()
 	nextStart := sp.sessionStart()
-	previousPrefix, _, previousHasPals := strings.Cut(fullStart, ctxBlock)
-	nextPrefix, _, nextHasPals := strings.Cut(nextStart, ctxBlock)
+	// With live conversation inlined, sessionStart drops messages.md from the
+	// upfront read list, and subsequent live turns keep the prefix through
+	// Active pals byte-for-byte stable.
+	sp.mu.Lock()
+	sp.addEntryLocked("collie", mainThread, "Handled previous turn", "", "")
+	sp.mu.Unlock()
+	nextStart2 := sp.sessionStart()
+	previousPrefix, _, previousHasPals := strings.Cut(nextStart, ctxBlock)
+	nextPrefix, _, nextHasPals := strings.Cut(nextStart2, ctxBlock)
 	if !previousHasPals || !nextHasPals || previousPrefix != nextPrefix || !strings.Contains(nextPrefix, "Open individual") {
-		t.Fatalf("session-start prefix through Active pals should be stable:\n%s\n\n%s", fullStart, nextStart)
+		t.Fatalf("session-start prefix through Active pals should be stable across live turns:\n%s\n\n%s", nextStart, nextStart2)
 	}
 	last := -1
 	for _, marker := range []string{"Active pals", "1 open task(s) indexed", "Previous session", unflushedSnapshotStartMarker, "Previous turn context"} {

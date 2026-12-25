@@ -17,9 +17,9 @@ func waitRouterLaunchDone(t *testing.T, sp *Super) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		sp.mu.Lock()
-		launching := sp.routerLaunching
+		busy := sp.routerLaunching || sp.routerOverlappedClosings > 0 || sp.routerRestartQueued
 		sp.mu.Unlock()
-		if !launching {
+		if !busy {
 			sp.waitMemorySnapshots(nil)
 			return
 		}

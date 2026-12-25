@@ -484,7 +484,7 @@ func (sp *Super) archiveRouterSessionBeforeSwitchWithReason(ctx context.Context,
 	if prevPtr.hasRef() || sp.routerPrevUnflushed == nil {
 		sp.routerPrevUnflushed = prevPtr
 	}
-	sp.lastHandoverSession = ""
+	sp.setLastHandoverSessionLocked("")
 	sp.mu.Unlock()
 	sp.clearStaleHandoffFile()
 	return histRef

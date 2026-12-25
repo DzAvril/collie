@@ -1811,14 +1811,14 @@ func (sp *Super) workerDeliveryCurrentLocked(target string, ref workerRef, w *Wo
 
 func (sp *Super) routerDeliveryBlockedLocked() bool {
 	restoring := sp.routerRestoredTurn != nil && (!sp.routerRestoredTurn.hotRestart || len(sp.routerPendingAck) > 0)
-	return sp.handoverBusyLocked() || sp.routerOverlappedClosing || sp.dream != nil || restoring ||
+	return sp.handoverBusyLocked() || sp.routerOverlappedClosings > 0 || sp.dream != nil || restoring ||
 		sp.routerInterruptedDelivery != nil || sp.routerNudgeInFlight != nil || len(sp.routerDelivering) > 0
 }
 
 func (sp *Super) clearRouterFreshLocked() {
 	sp.routerFresh = false
 	sp.routerPrevUnflushed = nil
-	sp.lastHandoverSession = ""
+	sp.setLastHandoverSessionLocked("")
 	sp.resetRouterBaselineLocked(true)
 }
 

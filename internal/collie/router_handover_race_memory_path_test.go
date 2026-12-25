@@ -170,6 +170,15 @@ func (m *raceMockHerdr) dial(ctx context.Context) (net.Conn, error) {
 					m.panes[i].argv = append([]string{kind}, args...)
 				}
 			}
+		case "agent.rename":
+			target, _ := req.Params["target"].(string)
+			newName, _ := req.Params["name"].(string)
+			for i := range m.panes {
+				if m.panes[i].paneID == target || m.panes[i].name == target {
+					m.panes[i].name = newName
+					break
+				}
+			}
 		case "agent.prompt":
 			if txt, ok := req.Params["prompt"].(string); ok {
 				m.prompts = append(m.prompts, txt)
@@ -187,8 +196,12 @@ func (m *raceMockHerdr) snapshot() (panes []raceMockPane, closed []string, start
 	defer m.mu.Unlock()
 	panes = append([]raceMockPane(nil), m.panes...)
 	closed = append([]string(nil), m.closedWS...)
-	for _, a := range m.startedArgs[routerName] {
-		started = append(started, append([]string(nil), a...))
+	for nm, list := range m.startedArgs {
+		if isManagedRouterName(nm) {
+			for _, a := range list {
+				started = append(started, append([]string(nil), a...))
+			}
+		}
 	}
 	return panes, closed, started
 }

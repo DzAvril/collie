@@ -1308,7 +1308,8 @@ func loadStateWithKV(db *sql.DB, home string) (*State, map[string]string, bool, 
 	st.routerKV = make(map[string]string)
 	for _, key := range []string{
 		kvRouterMissedEntriesKey, kvRouterBlockedTriggersKey, kvRouterActiveTurnKey,
-		kvRouterFallbackKey, routerCanonicalKVKey, "router_run", "router_launch", dreamSkillSuggestionsKVKey,
+		kvRouterFallbackKey, routerCanonicalKVKey, "router_run", "router_launch",
+		dreamSkillSuggestionsKVKey, lastHandoverSessionKVKey,
 	} {
 		if raw, ok := kv[key]; ok {
 			st.routerKV[key] = raw

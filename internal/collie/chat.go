@@ -95,6 +95,65 @@ func (t *transcript) noteRawAssistant(tsMs int64) {
 	}
 }
 
+// hasRunningToolInCurrentTurn reports whether the current foreground turn
+// still has an unfinished tool call in flight.
+func (t *transcript) hasRunningToolInCurrentTurn() bool {
+	if t == nil {
+		return false
+	}
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m == nil {
+			continue
+		}
+		if t.turnID != "" && m.TurnID != "" && m.TurnID != t.turnID {
+			break
+		}
+		if m.Kind == "user" {
+			break
+		}
+		if m.background {
+			continue
+		}
+		if m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") {
+			return true
+		}
+	}
+	return false
+}
+
+// currentTurnTailIsError reports whether the latest substantive foreground
+// message in the current turn is a tool error or an assistant API/error banner
+// without a clean subsequent recovery.
+func (t *transcript) currentTurnTailIsError() bool {
+	if t == nil {
+		return false
+	}
+	for i := len(t.msgs) - 1; i >= 0; i-- {
+		m := t.msgs[i]
+		if m == nil {
+			continue
+		}
+		if t.turnID != "" && m.TurnID != "" && m.TurnID != t.turnID {
+			break
+		}
+		if m.Kind == "user" {
+			break
+		}
+		if m.Kind == "thought" || m.background {
+			continue
+		}
+		if m.Kind == "tool" {
+			return m.Error || strings.EqualFold(strings.TrimSpace(m.Status), "error")
+		}
+		if m.Kind == "assistant" {
+			return m.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(m.Text))
+		}
+		return false
+	}
+	return false
+}
+
 const (
 	maxMessages         = 60      // what a viewer gets first; older ones load on demand
 	maxTailTurnMessages = 240     // bounded lookback for a single long turn without a user boundary in the last maxMessages
@@ -942,11 +1001,11 @@ func (t *transcript) add(m *Message) {
 		m.Kind = "retry"
 		m.Text = strings.TrimSpace(m.Text)
 	}
-	if m.Kind == "user" || m.Kind == "retry" || m.Kind == "tool" || m.Kind == "ask" || m.Kind == "compaction" {
-		t.turnEndClean = false
-	}
 	if m.Kind == "user" || m.Kind == "retry" {
 		t.backgroundTurn = false
+	}
+	if !t.backgroundTurn && (m.Kind == "user" || m.Kind == "retry" || m.Kind == "tool" || m.Kind == "ask" || m.Kind == "compaction") {
+		t.turnEndClean = false
 	}
 	m.background = t.backgroundTurn
 	if m.Kind == "user" {

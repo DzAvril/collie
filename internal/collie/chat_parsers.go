@@ -179,8 +179,11 @@ func (t *transcript) claudeLine(line []byte) bool {
 		return false
 	}
 	if e.Type == "result" {
+		if t.backgroundTurn {
+			return false
+		}
 		subLow := strings.ToLower(strings.TrimSpace(e.Subtype))
-		if !e.IsError && !strings.HasPrefix(subLow, "error") {
+		if !e.IsError && !strings.HasPrefix(subLow, "error") && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
 			t.turnEndUserCount = t.userCount
 			t.turnEndClean = true
 		} else {
@@ -189,8 +192,15 @@ func (t *transcript) claudeLine(line []byte) bool {
 		return false
 	}
 	if e.Type == "system" && strings.EqualFold(strings.TrimSpace(e.Subtype), "turn_duration") {
-		t.turnEndUserCount = t.userCount
-		t.turnEndClean = true
+		if t.backgroundTurn {
+			return false
+		}
+		if !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+			t.turnEndUserCount = t.userCount
+			t.turnEndClean = true
+		} else {
+			t.turnEndClean = false
+		}
 		return false
 	}
 	if len(e.Message.Content) == 0 {
@@ -379,8 +389,10 @@ func (t *transcript) claudeLine(line []byte) bool {
 		case e.IsAPIErrorMessage:
 			t.turnEndClean = false
 		case stopLow == "end_turn" || stopLow == "stop_sequence":
-			t.turnEndUserCount = t.userCount
-			t.turnEndClean = true
+			if !t.backgroundTurn && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+				t.turnEndUserCount = t.userCount
+				t.turnEndClean = true
+			}
 		}
 		t.lastID = e.Message.ID
 		return changed

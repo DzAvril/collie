@@ -166,7 +166,10 @@ type routerRuntime struct {
 	routerNeedsBypassRelaunch bool                  // router pane missing bypass/model flags; heal once idle
 	routerBypassPane          string                // pane ID tied to routerNeedsBypassRelaunch
 	routerBypassSession       string                // session ID tied to routerNeedsBypassRelaunch
-	routerOverlappedClosing   bool                  // strict single-writer barrier while overlapped old-workspace close & fresh launch finish
+	routerOverlappedClosings  int                   // refcounted single-writer barrier while overlapped old-workspace close & fresh launch finish
+	routerLaunchSeq           uint64                // monotonic sequence for temporary overlapped router launch names (collie-next-<n>)
+	routerRestartQueued       bool                  // a RestartRouter arrived while another launch was active; re-run once it finishes
+	routerRestartQueuedSilent bool                  // silent flag for the queued follow-up restart
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
@@ -317,6 +320,7 @@ type dreamHandover struct {
 	handover                      *handover            // set while the router writes its memory before a fresh session
 	handoverStarting              bool                 // the handover prompt and marker are being committed
 	lastHandoverSession           string               // previous session ID that completed handover (for handoff.md validation)
+	lastHandoverSessionLoaded     bool                 // true once last_handover_session KV has been loaded from SQLite
 	routerLastSoftPreRotateAt     time.Time            // cooldown timestamp preventing high-frequency soft idle pre-rotations
 	routerLastContextColdSwitchAt time.Time            // anti-loop cooldown timestamp for automatic context_length_exceeded cold-switch rescue
 	activeHandoverLoaded          bool                 // true once active_handover presence in SQLite is synced in memory

@@ -107,6 +107,9 @@ func (sp *Super) Run(ctx context.Context) {
 				sp.plugins.Stop(2 * time.Second)
 			}
 			sp.flush()
+			snapWaitCtx, snapWaitCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			sp.waitMemorySnapshots(snapWaitCtx)
+			snapWaitCancel()
 			sp.waitDBMaintenance()
 			sp.closeReadDB()
 			if sp.db != nil {
@@ -796,26 +799,26 @@ type tickStaleWorkingCheck struct {
 // tickPlan carries the immutable/owned work items computed under Super.mu during
 // Phase 1 so subsequent phases execute herdr/file I/O strictly outside the lock.
 type tickPlan struct {
-	paused                bool
-	askPermissions        bool
-	herdrRecovered        bool
-	wakeRouterAfterHerdr  bool
-	blockedRouterPane     string
-	blockedRouterKind     string
-	rememberPanes         []workerRef
-	fin                   []tickFinishedWorker
-	staleWorkingChecks    []tickStaleWorkingCheck
-	goneArchives          []tickGoneArchive
-	noAgentChecks         []tickNoAgentCheck
+	paused                   bool
+	askPermissions           bool
+	herdrRecovered           bool
+	wakeRouterAfterHerdr     bool
+	blockedRouterPane        string
+	blockedRouterKind        string
+	rememberPanes            []workerRef
+	fin                      []tickFinishedWorker
+	staleWorkingChecks       []tickStaleWorkingCheck
+	goneArchives             []tickGoneArchive
+	noAgentChecks            []tickNoAgentCheck
 	trustWorkers             []workerObservation
 	blockedAuthWorkers       []workerObservation
 	blockedSurfaceWorkers    []workerObservation
 	blockedQuotaErrorWorkers []workerObservation
-	reconcile             []gcReconcile
-	pendingAcks           []tickWorkerAckCheck
-	startingChecks        []workerRef
-	deliveries            map[string][]*Trigger
-	workerDeliveries      map[string]workerRef
+	reconcile                []gcReconcile
+	pendingAcks              []tickWorkerAckCheck
+	startingChecks           []workerRef
+	deliveries               map[string][]*Trigger
+	workerDeliveries         map[string]workerRef
 }
 
 func (sp *Super) tick(parent context.Context) {

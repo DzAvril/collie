@@ -110,16 +110,18 @@ func TestHandoverLocalTranscriptEndTurnAndToolUseGapGuard(t *testing.T) {
 	sp.mu.Unlock()
 
 	// 2) Handover prompt arrives + model emits text with stop_reason="tool_use" + tool_use block (still running).
-	//    Herdr briefly flickers "idle" in the tool gap: MUST mark worked=true, MUST NOT finish handover!
+	//    Herdr briefly flickers "idle" in the tool gap — even past 5s (wait=15s):
+	//    MUST mark worked=true, MUST NOT finish handover prematurely!
 	hoUserLine := `{"type":"user","timestamp":"2026-12-26T10:00:01Z","message":{"role":"user","content":"[collie] Handover. Context is 80% full."}}`
 	hoToolGapLine := `{"type":"assistant","timestamp":"2026-12-26T10:00:02Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"text","text":"Writing handoff.md now."},{"type":"tool_use","id":"tu1","name":"Write","input":{"file_path":"memory/handoff.md"}}]}}`
 	writeClaudeRouterLogLines(t, logPath, []string{preUserLine, preAssistLine, hoUserLine, hoToolGapLine})
 
 	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(3*time.Second))
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(15*time.Second))
 	sp.mu.Lock()
 	if sp.handover == nil {
 		sp.mu.Unlock()
-		t.Fatal("handover prematurely finished during active tool_use gap!")
+		t.Fatal("handover prematurely finished during active tool_use gap (>5s)!")
 	}
 	if !sp.handover.worked {
 		sp.mu.Unlock()
@@ -127,16 +129,16 @@ func TestHandoverLocalTranscriptEndTurnAndToolUseGapGuard(t *testing.T) {
 	}
 	sp.mu.Unlock()
 
-	// 3) Tool completes (tool_result) + streaming text WITHOUT stop_reason yet -> still MUST NOT settle!
+	// 3) Tool completes (tool_result) + streaming text WITHOUT stop_reason yet (wait=45s) -> still MUST NOT settle!
 	hoToolResLine := `{"type":"user","timestamp":"2026-12-26T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`
 	hoStreamNoStop := `{"type":"assistant","timestamp":"2026-12-26T10:00:03Z","message":{"id":"m2","content":[{"type":"text","text":"Updating instructions"}]}}`
 	writeClaudeRouterLogLines(t, logPath, []string{preUserLine, preAssistLine, hoUserLine, hoToolGapLine, hoToolResLine, hoStreamNoStop})
 
-	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(4*time.Second))
+	sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(45*time.Second))
 	sp.mu.Lock()
 	if sp.handover == nil {
 		sp.mu.Unlock()
-		t.Fatal("handover prematurely finished on streaming text without explicit end_turn!")
+		t.Fatal("handover prematurely finished on streaming text without explicit end_turn (>5s)!")
 	}
 	sp.mu.Unlock()
 
@@ -819,13 +821,17 @@ func TestDispatchRouterTickMidTurnHighWatermarkDeferralAndHumanPassthrough(t *te
 	}
 }
 
-// TestManagedClaudeRouterDisableAutoCompactAndPctOverride verifies root-cause fix #6:
-//   - Managed Claude router receives DISABLE_AUTO_COMPACT=1 in BOTH router/.claude/settings.json
-//     and custom-command/TUI launch env, while ordinary workers and non-Claude engines stay untouched.
+// TestManagedClaudeRouterDisableAutoCompactAndPctOverride verifies root-cause fix #6 + P2-2:
+//   - router/.claude/settings.json NEVER writes DISABLE_AUTO_COMPACT (so Dream in router/ stays unaffected).
+//   - Managed Claude router receives DISABLE_AUTO_COMPACT=1 strictly per-process via
+//     CreateWorkspaceWithEnv (claudeWorkspaceEnvForAgent) and custom-command launch env
+//     (applyManagedClaudeRouterEnv), including overlapped temp names (collie-next-*),
+//     while Dream (collie-dream), ordinary workers, remote machines, and non-Claude engines stay untouched.
 //   - Explicit plugin/override DISABLE_AUTO_COMPACT and COLLIE_ROUTER_ALLOW_AUTO_COMPACT=1 opt out cleanly.
 //   - CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is parsed into AutoCompactWindow accurately.
 func TestManagedClaudeRouterDisableAutoCompactAndPctOverride(t *testing.T) {
-	// 1) writeRouterFiles writes DISABLE_AUTO_COMPACT=1 strictly inside router/.claude/settings.json.
+	// 1) writeRouterFiles does NOT write DISABLE_AUTO_COMPACT into router/.claude/settings.json
+	//    so collie-dream sharing router/ never inherits it.
 	t.Setenv(routerAllowAutoCompactEnv, "")
 	sp, _, _ := newPendingTestEnv(t)
 	if err := sp.writeRouterFiles(); err != nil {
@@ -841,19 +847,97 @@ func TestManagedClaudeRouterDisableAutoCompactAndPctOverride(t *testing.T) {
 	if err := json.Unmarshal(rawCfg, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if parsed.Env["DISABLE_AUTO_COMPACT"] != "1" {
-		t.Fatalf("router/.claude/settings.json env = %+v, want DISABLE_AUTO_COMPACT=1", parsed.Env)
+	if parsed.Env["DISABLE_AUTO_COMPACT"] != "" {
+		t.Fatalf("router/.claude/settings.json must NOT leak DISABLE_AUTO_COMPACT to Dream, got env=%+v", parsed.Env)
 	}
 
-	// 2) applyManagedClaudeRouterEnv scopes strictly to routerName + claude detectKind.
-	base := EngineLaunchOverride{Command: "claude-custom", DetectAs: "claude"}
-	routerOv := applyManagedClaudeRouterEnv(base, "claude", routerName)
-	if routerOv.Env["DISABLE_AUTO_COMPACT"] != "1" {
-		t.Fatalf("managed claude router env = %+v, want DISABLE_AUTO_COMPACT=1", routerOv.Env)
+	// 2) claudeWorkspaceEnvForAgent + live startAgent CreateWorkspaceWithEnv scoping.
+	for _, nm := range []string{routerName, routerName + "-next-1"} {
+		if got := claudeWorkspaceEnvForAgent("", "claude", nm); got["DISABLE_AUTO_COMPACT"] != "1" {
+			t.Fatalf("claudeWorkspaceEnvForAgent(local, claude, %q) = %+v, want DISABLE_AUTO_COMPACT=1", nm, got)
+		}
 	}
-	workerOv := applyManagedClaudeRouterEnv(base, "claude", "wk-ordinary")
-	if workerOv.Env["DISABLE_AUTO_COMPACT"] != "" {
-		t.Fatalf("ordinary worker must NOT receive DISABLE_AUTO_COMPACT, got %+v", workerOv.Env)
+	for _, tc := range []struct {
+		machine, kind, name string
+	}{
+		{"", "claude", dreamName},
+		{"", "claude", "wk-ordinary"},
+		{"remote-box", "claude", routerName},
+		{"", "codex", routerName},
+	} {
+		if got := claudeWorkspaceEnvForAgent(tc.machine, tc.kind, tc.name); got["DISABLE_AUTO_COMPACT"] != "" {
+			t.Fatalf("claudeWorkspaceEnvForAgent(%q,%q,%q) leaked DISABLE_AUTO_COMPACT: %+v", tc.machine, tc.kind, tc.name, got)
+		}
+	}
+
+	// End-to-end startAgent check: CreateWorkspaceWithEnv receives DISABLE_AUTO_COMPACT=1
+	// for routerName, NOT for dreamName or workers.
+	var wsEnvMu sync.Mutex
+	wsEnvByLabel := map[string]map[string]string{}
+	spStart, _ := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+		switch method {
+		case "workspace.create":
+			lbl, _ := params["label"].(string)
+			env := map[string]string{}
+			if raw, ok := params["env"].(map[string]any); ok {
+				for k, v := range raw {
+					if s, ok := v.(string); ok {
+						env[k] = s
+					}
+				}
+			}
+			wsEnvMu.Lock()
+			wsEnvByLabel[lbl] = env
+			wsEnvMu.Unlock()
+			id := "w-" + lbl
+			return map[string]any{
+				"workspace": map[string]any{"workspace_id": id},
+				"root_pane": map[string]any{"pane_id": id + ":p1"},
+			}, nil, false
+		case "agent.start":
+			return map[string]any{}, nil, false
+		default:
+			return map[string]any{}, nil, false
+		}
+	})
+	spStart.s.herdr.local.Agents = []string{"claude"}
+	if _, _, err := spStart.s.startAgent(context.Background(), "", "claude", routerName, spStart.routerDir(), "lbl-router", nil); err != nil {
+		t.Fatalf("startAgent(router): %v", err)
+	}
+	if _, _, err := spStart.s.startAgent(context.Background(), "", "claude", dreamName, spStart.routerDir(), "lbl-dream", nil); err != nil {
+		t.Fatalf("startAgent(dream): %v", err)
+	}
+	if _, _, err := spStart.s.startAgent(context.Background(), "", "claude", "wk-1", spStart.dir, "lbl-worker", nil); err != nil {
+		t.Fatalf("startAgent(worker): %v", err)
+	}
+	wsEnvMu.Lock()
+	rEnv := wsEnvByLabel["lbl-router"]
+	dEnv := wsEnvByLabel["lbl-dream"]
+	wEnv := wsEnvByLabel["lbl-worker"]
+	wsEnvMu.Unlock()
+	if rEnv["DISABLE_AUTO_COMPACT"] != "1" {
+		t.Fatalf("router workspace.create env = %+v, want DISABLE_AUTO_COMPACT=1", rEnv)
+	}
+	if dEnv["DISABLE_AUTO_COMPACT"] != "" {
+		t.Fatalf("dream workspace.create env must omit DISABLE_AUTO_COMPACT, got %+v", dEnv)
+	}
+	if wEnv["DISABLE_AUTO_COMPACT"] != "" {
+		t.Fatalf("worker workspace.create env must omit DISABLE_AUTO_COMPACT, got %+v", wEnv)
+	}
+
+	// 3) applyManagedClaudeRouterEnv scopes strictly to routerName/collie-next-* + claude detectKind.
+	base := EngineLaunchOverride{Command: "claude-custom", DetectAs: "claude"}
+	for _, nm := range []string{routerName, routerName + "-next-2"} {
+		routerOv := applyManagedClaudeRouterEnv(base, "claude", nm)
+		if routerOv.Env["DISABLE_AUTO_COMPACT"] != "1" {
+			t.Fatalf("managed claude router (%s) env = %+v, want DISABLE_AUTO_COMPACT=1", nm, routerOv.Env)
+		}
+	}
+	for _, nm := range []string{dreamName, "wk-ordinary"} {
+		nonRouterOv := applyManagedClaudeRouterEnv(base, "claude", nm)
+		if nonRouterOv.Env["DISABLE_AUTO_COMPACT"] != "" {
+			t.Fatalf("non-router (%s) must NOT receive DISABLE_AUTO_COMPACT, got %+v", nm, nonRouterOv.Env)
+		}
 	}
 	codexOv := applyManagedClaudeRouterEnv(EngineLaunchOverride{Command: "codex"}, "codex", routerName)
 	if codexOv.Env["DISABLE_AUTO_COMPACT"] != "" {
@@ -868,30 +952,17 @@ func TestManagedClaudeRouterDisableAutoCompactAndPctOverride(t *testing.T) {
 		t.Fatalf("explicit plugin DISABLE_AUTO_COMPACT=0 must be preserved, got %+v", explicitOv.Env)
 	}
 
-	// 3) Opt-out env COLLIE_ROUTER_ALLOW_AUTO_COMPACT=1 disables both layers.
+	// 4) Opt-out env COLLIE_ROUTER_ALLOW_AUTO_COMPACT=1 disables both workspace and custom-command layers.
 	t.Setenv(routerAllowAutoCompactEnv, "1")
+	if got := claudeWorkspaceEnvForAgent("", "claude", routerName); got["DISABLE_AUTO_COMPACT"] != "" {
+		t.Fatalf("opt-out env must omit DISABLE_AUTO_COMPACT from workspace env, got %+v", got)
+	}
 	optOutOv := applyManagedClaudeRouterEnv(base, "claude", routerName)
 	if optOutOv.Env["DISABLE_AUTO_COMPACT"] != "" {
 		t.Fatalf("opt-out env must leave DISABLE_AUTO_COMPACT unset, got %+v", optOutOv.Env)
 	}
-	if err := sp.writeRouterFiles(); err != nil {
-		t.Fatalf("writeRouterFiles opt-out: %v", err)
-	}
-	rawOptOut, err := os.ReadFile(filepath.Join(sp.routerDir(), ".claude", "settings.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parsedOptOut struct {
-		Env map[string]string `json:"env"`
-	}
-	if err := json.Unmarshal(rawOptOut, &parsedOptOut); err != nil {
-		t.Fatal(err)
-	}
-	if parsedOptOut.Env["DISABLE_AUTO_COMPACT"] != "" {
-		t.Fatalf("opt-out router/.claude/settings.json must omit DISABLE_AUTO_COMPACT, got %+v", parsedOptOut.Env)
-	}
 
-	// 4) CLAUDE_AUTOCOMPACT_PCT_OVERRIDE resolves percentage-based AutoCompactWindow.
+	// 5) CLAUDE_AUTOCOMPACT_PCT_OVERRIDE resolves percentage-based AutoCompactWindow.
 	spec := contextWindowFromEnvMap(map[string]string{
 		"CLAUDE_CODE_MAX_CONTEXT_TOKENS":  "1000000",
 		"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "30",
@@ -1176,5 +1247,786 @@ func TestRouterContextOverflowAutoColdSwitchAndLoopBreaker(t *testing.T) {
 	sp.mu.Unlock()
 	if rErr2 == nil || lastEntry == nil || lastEntry.Tone != "error" || !strings.Contains(lastEntry.Text, "上下文超出模型限制") {
 		t.Fatalf("second overflow inside 2m cooldown must stop looping and surface permanent error: rErr=%+v entry=%+v", rErr2, lastEntry)
+	}
+}
+
+// TestOverlappedRouterRestartStrictNameUniquenessNoLeakAndConcurrentRace verifies P0-1:
+//   - Under a strict Herdr enforcing unique agent names (returning agent_name_taken
+//     when "collie" is still held by the closing workspace), overlapped restart
+//     launches with a unique temp name, waits for closeDone, then atomically renames
+//     to "collie" with zero agent_name_taken errors and zero leaked workspaces.
+//   - A hard agent.start failure cleans up the freshly created workspace (zero leak).
+//   - A concurrent RestartRouter during an active routerLaunching waits on its own
+//     closeDone (never skipped), preserves the barrier, and chains a follow-up restart.
+func TestOverlappedRouterRestartStrictNameUniquenessNoLeakAndConcurrentRace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("strict unique name enforcement avoids agent_name_taken and promotes to canonical", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		liveWS := map[string]string{"w-old": "w-old:p1"}
+		paneName := map[string]string{"w-old:p1": routerName}
+		var startedNames []string
+		var renamedTo []string
+		closeStarted := make(chan struct{})
+		releaseClose := make(chan struct{})
+		newStarted := make(chan struct{})
+		nextWS := 0
+
+		sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+			switch method {
+			case "pane.get":
+				pid, _ := params["pane_id"].(string)
+				ws := strings.Split(pid, ":")[0]
+				return map[string]any{"pane": map[string]any{"pane_id": pid, "workspace_id": ws}}, nil, false
+			case "workspace.list":
+				mu.Lock()
+				var wss []map[string]any
+				for ws := range liveWS {
+					wss = append(wss, map[string]any{"workspace_id": ws, "label": routerLabel})
+				}
+				mu.Unlock()
+				return map[string]any{"workspaces": wss}, nil, false
+			case "workspace.close":
+				wsID, _ := params["workspace_id"].(string)
+				if wsID == "w-old" {
+					select {
+					case <-closeStarted:
+					default:
+						close(closeStarted)
+					}
+					<-releaseClose
+				}
+				mu.Lock()
+				if pid, ok := liveWS[wsID]; ok {
+					delete(paneName, pid)
+					delete(liveWS, wsID)
+				}
+				mu.Unlock()
+				return map[string]any{}, nil, false
+			case "workspace.create":
+				mu.Lock()
+				nextWS++
+				wsID := fmt.Sprintf("w-new-%d", nextWS)
+				pid := wsID + ":p1"
+				liveWS[wsID] = pid
+				mu.Unlock()
+				return map[string]any{
+					"workspace": map[string]any{"workspace_id": wsID},
+					"root_pane": map[string]any{"pane_id": pid},
+				}, nil, false
+			case "agent.start":
+				pid, _ := params["pane_id"].(string)
+				nm, _ := params["name"].(string)
+				mu.Lock()
+				for otherPID, otherNM := range paneName {
+					if otherPID != pid && otherNM == nm {
+						mu.Unlock()
+						return nil, &HerdrError{Code: "agent_name_taken", Message: "name already taken: " + nm}, false
+					}
+				}
+				paneName[pid] = nm
+				startedNames = append(startedNames, nm)
+				mu.Unlock()
+				select {
+				case <-newStarted:
+				default:
+					close(newStarted)
+				}
+				return map[string]any{}, nil, false
+			case "agent.rename":
+				target, _ := params["target"].(string)
+				newNM, _ := params["name"].(string)
+				mu.Lock()
+				for otherPID, otherNM := range paneName {
+					if otherPID != target && otherNM == newNM {
+						mu.Unlock()
+						return nil, &HerdrError{Code: "agent_name_taken", Message: "rename conflict: " + newNM}, false
+					}
+				}
+				paneName[target] = newNM
+				renamedTo = append(renamedTo, newNM)
+				mu.Unlock()
+				return map[string]any{}, nil, false
+			default:
+				return map[string]any{}, nil, false
+			}
+		})
+		t.Cleanup(func() {
+			select {
+			case <-releaseClose:
+			default:
+				close(releaseClose)
+			}
+			waitRouterLaunchDone(t, sp)
+		})
+		herdr.Remember("w-old:p1", routerName)
+		sp.ensureMemory()
+
+		if err := sp.restartRouterOverlapped(context.Background(), "w-old:p1", true); err != nil {
+			t.Fatalf("restartRouterOverlapped: %v", err)
+		}
+		select {
+		case <-closeStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("old close did not start")
+		}
+		// New agent.start succeeds concurrently BEFORE w-old finishes closing!
+		select {
+		case <-newStarted:
+		case <-time.After(2 * time.Second):
+			t.Fatal("overlapped agent.start blocked or failed under strict name uniqueness")
+		}
+		// Release w-old -> promotes temp name to canonical "collie".
+		close(releaseClose)
+		waitRouterLaunchDone(t, sp)
+
+		sp.mu.Lock()
+		rErr := sp.routerErr
+		sp.mu.Unlock()
+		if rErr != nil {
+			t.Fatalf("unexpected routerErr after strict overlapped restart: %+v", rErr)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(startedNames) != 1 || !strings.HasPrefix(startedNames[0], routerName+"-next-") {
+			t.Fatalf("expected temp launch name collie-next-*, got %v", startedNames)
+		}
+		if len(renamedTo) != 1 || renamedTo[0] != routerName {
+			t.Fatalf("expected atomic rename to %q, got %v", routerName, renamedTo)
+		}
+		if len(liveWS) != 1 || paneName["w-new-1:p1"] != routerName {
+			t.Fatalf("expected single live canonical router workspace, liveWS=%v paneName=%v", liveWS, paneName)
+		}
+	})
+
+	t.Run("failed overlapped start cleans up newly created workspace", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		closedWS := map[string]bool{}
+		sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+			switch method {
+			case "pane.get":
+				return map[string]any{"pane": map[string]any{"pane_id": "w-old:p1", "workspace_id": "w-old"}}, nil, false
+			case "workspace.list":
+				return map[string]any{"workspaces": []map[string]any{{"workspace_id": "w-old", "label": routerLabel}}}, nil, false
+			case "workspace.create":
+				return map[string]any{
+					"workspace": map[string]any{"workspace_id": "w-leaked"},
+					"root_pane": map[string]any{"pane_id": "w-leaked:p1"},
+				}, nil, false
+			case "agent.start":
+				return nil, &HerdrError{Code: "invalid_agent_argument", Message: "bad flag"}, false
+			case "workspace.close":
+				wsID, _ := params["workspace_id"].(string)
+				mu.Lock()
+				closedWS[wsID] = true
+				mu.Unlock()
+				return map[string]any{}, nil, false
+			default:
+				return map[string]any{}, nil, false
+			}
+		})
+		t.Cleanup(func() { waitRouterLaunchDone(t, sp) })
+		herdr.Remember("w-old:p1", routerName)
+		sp.ensureMemory()
+
+		if err := sp.restartRouterOverlapped(context.Background(), "w-old:p1", true); err != nil {
+			t.Fatalf("restartRouterOverlapped: %v", err)
+		}
+		waitRouterLaunchDone(t, sp)
+
+		mu.Lock()
+		oldClosed := closedWS["w-old"]
+		newClosed := closedWS["w-leaked"]
+		mu.Unlock()
+		if !oldClosed || !newClosed {
+			t.Fatalf("expected both w-old and failed w-leaked closed (zero leak), closed=%v", closedWS)
+		}
+	})
+
+	t.Run("concurrent RestartRouter during active launch waits on closeDone and chains restart", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		nextWS := 0
+		var createdWS []string
+		closedWS := map[string]bool{}
+		firstLaunchEntered := make(chan struct{})
+		releaseFirstLaunch := make(chan struct{})
+		secondCloseEntered := make(chan struct{})
+		releaseSecondClose := make(chan struct{})
+		var firstEnteredOnce sync.Once
+
+		sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+			switch method {
+			case "agent.list":
+				return map[string]any{"agents": []any{}}, nil, false
+			case "pane.get":
+				pid, _ := params["pane_id"].(string)
+				ws := strings.Split(pid, ":")[0]
+				return map[string]any{"pane": map[string]any{"pane_id": pid, "workspace_id": ws}}, nil, false
+			case "workspace.list":
+				return map[string]any{"workspaces": []any{}}, nil, false
+			case "workspace.create":
+				mu.Lock()
+				nextWS++
+				wsID := fmt.Sprintf("w-conc-%d", nextWS)
+				createdWS = append(createdWS, wsID)
+				mu.Unlock()
+				return map[string]any{
+					"workspace": map[string]any{"workspace_id": wsID},
+					"root_pane": map[string]any{"pane_id": wsID + ":p1"},
+				}, nil, false
+			case "agent.start":
+				pid, _ := params["pane_id"].(string)
+				if pid == "w-conc-1:p1" {
+					firstEnteredOnce.Do(func() { close(firstLaunchEntered) })
+					<-releaseFirstLaunch
+				}
+				return map[string]any{}, nil, false
+			case "workspace.close":
+				wsID, _ := params["workspace_id"].(string)
+				if wsID == "w-stale-2" {
+					select {
+					case <-secondCloseEntered:
+					default:
+						close(secondCloseEntered)
+					}
+					<-releaseSecondClose
+				}
+				mu.Lock()
+				closedWS[wsID] = true
+				mu.Unlock()
+				return map[string]any{}, nil, false
+			default:
+				return map[string]any{}, nil, false
+			}
+		})
+		t.Cleanup(func() {
+			select {
+			case <-releaseFirstLaunch:
+			default:
+				close(releaseFirstLaunch)
+			}
+			select {
+			case <-releaseSecondClose:
+			default:
+				close(releaseSecondClose)
+			}
+			waitRouterLaunchDone(t, sp)
+		})
+		sp.ensureMemory()
+		herdr.Remember("w-stale-2:p1", routerName)
+
+		// Launch #1 starts and blocks inside agent.start.
+		sp.ensureRouterOpts(context.Background(), true)
+		select {
+		case <-firstLaunchEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("first launch did not enter agent.start")
+		}
+
+		// Launch #2 arrives concurrently while routerLaunching == true.
+		secondReturned := make(chan struct{})
+		go func() {
+			defer close(secondReturned)
+			_ = sp.restartRouterOverlapped(context.Background(), "w-stale-2:p1", true)
+		}()
+		select {
+		case <-secondCloseEntered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("concurrent restart did not start closing w-stale-2")
+		}
+		// Concurrent restart MUST NOT return before its closeDone completes!
+		select {
+		case <-secondReturned:
+			t.Fatal("concurrent restartRouterOverlapped skipped waiting on closeDone while routerLaunching was active")
+		case <-time.After(60 * time.Millisecond):
+		}
+
+		// Release second close -> second returns after queueing follow-up restart.
+		close(releaseSecondClose)
+		select {
+		case <-secondReturned:
+		case <-time.After(2 * time.Second):
+			t.Fatal("concurrent restart did not return after closeDone finished")
+		}
+
+		// Release first launch -> chains into the queued follow-up restart (w-conc-2)!
+		close(releaseFirstLaunch)
+		waitRouterLaunchDone(t, sp)
+
+		mu.Lock()
+		nCreated := len(createdWS)
+		staleClosed := closedWS["w-stale-2"]
+		mu.Unlock()
+		if !staleClosed {
+			t.Fatal("expected w-stale-2 closed")
+		}
+		if nCreated < 2 {
+			t.Fatalf("expected queued follow-up restart to launch a fresh workspace after launch #1, created=%v", createdWS)
+		}
+	})
+}
+
+// TestClaudeTranscriptTurnDurationIgnoresBackgroundTurnAndToolError verifies P1-1:
+//   - system/turn_duration during a Claude background task-notification turn MUST NOT
+//     falsely mark the foreground handover turn cleanDone.
+//   - system/turn_duration right after a failed tool_result (is_error:true) with no
+//     clean recovery MUST NOT falsely mark turnEndClean=true.
+//   - system/turn_duration after a clean foreground reply DOES settle cleanly.
+func TestClaudeTranscriptTurnDurationIgnoresBackgroundTurnAndToolError(t *testing.T) {
+	t.Parallel()
+
+	p := filepath.Join(t.TempDir(), "sess-bg-err.jsonl")
+	// 1) Foreground handover starts tool_use, then background task-notification arrives and finishes with turn_duration.
+	lines := []string{
+		`{"type":"user","timestamp":"2026-12-26T10:00:00Z","message":{"role":"user","content":"[collie] Handover. Save memory."}}`,
+		`{"type":"assistant","timestamp":"2026-12-26T10:00:01Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"tu1","name":"Edit","input":{"file_path":"memory/instructions.md"}}]}}`,
+		`{"type":"user","timestamp":"2026-12-26T10:00:02Z","isMeta":true,"message":{"role":"user","content":"<task-notification>bg done</task-notification>"}}`,
+		`{"type":"assistant","timestamp":"2026-12-26T10:00:03Z","message":{"id":"m-bg","stop_reason":"end_turn","content":[{"type":"text","text":"bg ack"}]}}`,
+		`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-26T10:00:03Z","durationMs":1200}`,
+	}
+	writeClaudeRouterLogLines(t, p, lines)
+	tr := newTranscript(p, "claude")
+	tr.openTail()
+	if tr.turnEndClean {
+		t.Fatal("backgroundTurn end_turn/turn_duration must NOT mark foreground handover turnEndClean=true")
+	}
+
+	// 2) New foreground turn where tool_result returns is_error:true followed directly by turn_duration.
+	p2 := filepath.Join(t.TempDir(), "sess-tool-err.jsonl")
+	lines2 := []string{
+		`{"type":"user","timestamp":"2026-12-26T10:01:00Z","message":{"role":"user","content":"[collie] Handover. Save memory."}}`,
+		`{"type":"assistant","timestamp":"2026-12-26T10:01:01Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"tu1","name":"Write","input":{"file_path":"memory/handoff.md"}}]}}`,
+		`{"type":"user","timestamp":"2026-12-26T10:01:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","is_error":true,"content":"permission denied"}]}}`,
+		`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-26T10:01:03Z","durationMs":2000}`,
+	}
+	writeClaudeRouterLogLines(t, p2, lines2)
+	tr2 := newTranscript(p2, "claude")
+	tr2.openTail()
+	if tr2.turnEndClean {
+		t.Fatal("turn_duration immediately after failed tool_result must NOT mark turnEndClean=true")
+	}
+
+	// 3) After Claude recovers with a clean assistant text and turn_duration, turnEndClean becomes true.
+	lines2 = append(lines2,
+		`{"type":"assistant","timestamp":"2026-12-26T10:01:04Z","message":{"id":"m2","content":[{"type":"text","text":"Saved memory cleanly."}]}}`,
+		`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-26T10:01:05Z","durationMs":4000}`,
+	)
+	writeClaudeRouterLogLines(t, p2, lines2)
+	tr2.update()
+	if !tr2.turnEndClean || tr2.turnEndUserCount != tr2.userCount {
+		t.Fatalf("expected clean turn_duration after recovery to set turnEndClean=true, got clean=%v endCnt=%d userCnt=%d", tr2.turnEndClean, tr2.turnEndUserCount, tr2.userCount)
+	}
+}
+
+// TestHandoffFailClosedPersistenceHeadReadAndRemoveFailureIdempotency verifies P1-2:
+//   - Oversized >20 KiB handoff.md preserves leading metadata header via head-read.
+//   - Unstamped files and WrittenAt.IsZero() are strictly fail-closed (rejected).
+//   - last_handover_session persists in SQLite KV across Hub restart so session_id
+//     validation cannot be bypassed after a restart.
+//   - When os.Remove fails (e.g. read-only memory/ dir), consumeHandoffFile persists
+//     Consumed:true in place and clears SQLite KV so re-injection is impossible.
+func TestHandoffFailClosedPersistenceHeadReadAndRemoveFailureIdempotency(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+
+	srv1 := &Server{home: dir}
+	sp1, err := newSuper(srv1, dir)
+	if err != nil {
+		t.Fatalf("newSuper 1: %v", err)
+	}
+	t.Cleanup(func() {
+		sp1.waitMemorySnapshots(context.Background())
+		if sp1.db != nil {
+			_ = sp1.db.Close()
+		}
+	})
+	sp1.nowFn = func() time.Time { return now }
+	sp1.ensureMemory()
+
+	handoffPath := filepath.Join(sp1.memDir(), handoffRelPath)
+
+	// 1) Unstamped file -> fail-closed!
+	if err := os.WriteFile(handoffPath, []byte("manual forged note without header"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp1.readValidatedHandoff(sp1.memDir(), "sess-1", now); got != "" {
+		t.Fatalf("unstamped handoff.md must be rejected (fail-closed), got:\n%s", got)
+	}
+
+	// 2) Stamped file with zero WrittenAt -> fail-closed (never bypasses 2h TTL)!
+	zeroTsContent := handoffMetaLinePrefix + ` {"session_id":"sess-1"} ` + handoffMetaLineSuffix + "\nzero timestamp body\n"
+	if err := os.WriteFile(handoffPath, []byte(zeroTsContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp1.readValidatedHandoff(sp1.memDir(), "sess-1", now); got != "" {
+		t.Fatalf("WrittenAt.IsZero() handoff.md must be rejected (fail-closed), got:\n%s", got)
+	}
+
+	// 3) Oversized (>20 KiB) stamped file -> readBoundedHeadFile still sees leading meta header!
+	oversized := handoffMetaLinePrefix + fmt.Sprintf(` {"session_id":"sess-1","written_at":%q} `, now.Format(time.RFC3339)) + handoffMetaLineSuffix +
+		"\nHEAD-MARKER-OK\n" + strings.Repeat("padding line for >20KiB test\n", 900)
+	if err := os.WriteFile(handoffPath, []byte(oversized), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gotHead := sp1.readValidatedHandoff(sp1.memDir(), "sess-1", now)
+	if !strings.Contains(gotHead, "HEAD-MARKER-OK") || !strings.Contains(gotHead, "session_id=sess-1") {
+		t.Fatalf("oversized handoff.md must preserve head metadata via head read, got:\n%s", gotHead)
+	}
+	// Empty expectedPrevSession -> fail-closed!
+	if got := sp1.readValidatedHandoff(sp1.memDir(), "", now); got != "" {
+		t.Fatalf("empty expectedPrevSession must be rejected (fail-closed), got:\n%s", got)
+	}
+
+	// 4) Persist last_handover_session across Hub restart via SQLite KV.
+	if err := os.WriteFile(handoffPath, []byte("survives hub restart for matching session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp1.finalizeHandoffFile(&handover{session: "sess-persisted"}, now)
+	sp1.mu.Lock()
+	sp1.setLastHandoverSessionLocked("sess-persisted")
+	sp1.mu.Unlock()
+	sp1.flush()
+	_ = sp1.db.Close()
+	sp1.db = nil
+
+	srv2 := &Server{home: dir}
+	sp2, err := newSuper(srv2, dir)
+	if err != nil {
+		t.Fatalf("newSuper 2: %v", err)
+	}
+	t.Cleanup(func() {
+		sp2.waitMemorySnapshots(context.Background())
+		if sp2.db != nil {
+			_ = sp2.db.Close()
+		}
+	})
+	sp2.nowFn = func() time.Time { return now.Add(time.Minute) }
+
+	// Matching persisted session passes after Hub restart.
+	if start := sp2.sessionStart(); !strings.Contains(start, "survives hub restart for matching session") {
+		t.Fatalf("Hub restart lost persisted last_handover_session, sessionStart:\n%s", start)
+	}
+	// Forged mismatched session_id on disk is rejected after Hub restart!
+	forged := handoffMetaLinePrefix + fmt.Sprintf(` {"session_id":"sess-forged","written_at":%q} `, now.Format(time.RFC3339)) + handoffMetaLineSuffix + "\nforged body\n"
+	if err := os.WriteFile(handoffPath, []byte(forged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if start := sp2.sessionStart(); strings.Contains(start, "forged body") {
+		t.Fatalf("mismatched session_id must be rejected after Hub restart:\n%s", start)
+	}
+
+	// 5) os.Remove failure (read-only memory/ dir with writable handoff.md) persists Consumed:true in place.
+	validAgain := handoffMetaLinePrefix + fmt.Sprintf(` {"session_id":"sess-persisted","written_at":%q} `, now.Format(time.RFC3339)) + handoffMetaLineSuffix + "\none-shot body\n"
+	if err := os.WriteFile(handoffPath, []byte(validAgain), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	memDir := sp2.memDir()
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(memDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(memDir, 0o700) })
+
+		sp2.consumeHandoffFile()
+		rawAfter, err := os.ReadFile(handoffPath)
+		if err != nil {
+			t.Fatalf("expected file to still exist in 0500 dir, err=%v", err)
+		}
+		metaAfter, hasMetaAfter, _ := parseHandoffFile(rawAfter)
+		if !hasMetaAfter || !metaAfter.Consumed {
+			t.Fatalf("expected Consumed:true persisted when os.Remove failed, raw=%q", string(rawAfter))
+		}
+		// Even if expectedPrevSession is passed directly, Consumed:true blocks re-injection!
+		if got := sp2.readValidatedHandoff(memDir, "sess-persisted", now.Add(2*time.Minute)); got != "" {
+			t.Fatalf("consumed handoff.md must never be re-injected, got:\n%s", got)
+		}
+		_ = os.Chmod(memDir, 0o700)
+	}
+}
+
+// TestSessionStartHasLiveConvOmitsMessagesMDInstruction verifies P1-3:
+// when hasLiveConv=true (filtered sliding window is inlined), sessionStart()
+// removes messages.md from the upfront "then read ..." instruction so Turn 1
+// never wastes a Read tool call reloading unfiltered ClosedTopics from messages.md.
+func TestSessionStartHasLiveConvOmitsMessagesMDInstruction(t *testing.T) {
+	t.Parallel()
+
+	sp, _, _ := newPendingTestEnv(t)
+	sp.ensureMemory()
+	now := time.Date(2026, 12, 26, 16, 30, 0, 0, time.UTC)
+	sp.nowFn = func() time.Time { return now }
+
+	// 1) Empty Hub (hasLiveConv=false) still tells router to read messages.md.
+	emptyStart := sp.sessionStart()
+	firstLineEmpty, _, _ := strings.Cut(emptyStart, "\n")
+	if !strings.Contains(firstLineEmpty, "/messages.md") {
+		t.Fatalf("empty Hub sessionStart should retain messages.md fallback:\n%s", firstLineEmpty)
+	}
+
+	// 2) Live conversation exists (hasLiveConv=true) -> opening line MUST omit messages.md!
+	sp.mu.Lock()
+	e := sp.addEntryLocked("user", mainThread, "继续推进测试验证", "", "")
+	e.At = now.Add(-time.Minute)
+	sp.mu.Unlock()
+	liveStart := sp.sessionStart()
+	firstLineLive, _, _ := strings.Cut(liveStart, "\n")
+	if strings.Contains(firstLineLive, "messages.md") {
+		t.Fatalf("hasLiveConv=true sessionStart must NOT instruct Turn 1 to read messages.md:\n%s", firstLineLive)
+	}
+	if !strings.Contains(liveStart, sessionStartSlidingStartMarker) || !strings.Contains(liveStart, "继续推进测试验证") {
+		t.Fatalf("hasLiveConv=true sessionStart missing live sliding window:\n%s", liveStart)
+	}
+}
+
+// TestClaudeAutoCompactPctOverrideDecoupledFromMaxContext verifies P1-4:
+// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE works independently of same-layer
+// CLAUDE_CODE_MAX_CONTEXT_TOKENS on default 200K, [1m], and cross-layer configs.
+func TestClaudeAutoCompactPctOverrideDecoupledFromMaxContext(t *testing.T) {
+	t.Setenv("ANTHROPIC_MODEL", "")
+	t.Setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "")
+	t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "")
+	t.Setenv("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "")
+
+	// 1) Default 200K Claude model + ~/.claude/settings.json PCT_OVERRIDE=30 -> 60K.
+	home1 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home1, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home1, ".claude", "settings.json"), []byte(`{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"30"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv1 := &Server{home: home1}
+	spec200k := srv1.claudeWindowSpec(nil)
+	if spec200k.ContextWindow != 200000 || spec200k.AutoCompactWindow != 60000 {
+		t.Fatalf("default 200K + PCT_OVERRIDE=30 got %+v, want {200000 60000}", spec200k)
+	}
+
+	// 2) [1m] Claude model + PCT_OVERRIDE=30 -> 300K.
+	spec1m := srv1.claudeWindowSpec([]string{"--model", "claude-sonnet-4-6[1m]"})
+	if spec1m.ContextWindow != 1000000 || spec1m.AutoCompactWindow != 300000 {
+		t.Fatalf("[1m] + PCT_OVERRIDE=30 got %+v, want {1000000 300000}", spec1m)
+	}
+
+	// 3) Cross-layer: --settings sets PCT_OVERRIDE=40 while ~/.claude/settings.json sets MAX_CONTEXT=1000000.
+	home2 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home2, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home2, ".claude", "settings.json"), []byte(`{"env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"1000000","CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"30"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv2 := &Server{home: home2}
+	// Higher-precedence --settings PCT_OVERRIDE=40 overrides settings.json PCT_OVERRIDE=30!
+	specCross := srv2.claudeWindowSpec([]string{"--settings", `{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"40"}}`})
+	if specCross.ContextWindow != 1000000 || specCross.AutoCompactWindow != 400000 {
+		t.Fatalf("cross-layer --settings PCT_OVERRIDE=40 over settings.json 1M/30%% got %+v, want {1000000 400000}", specCross)
+	}
+
+	// 4) Reverse cross-layer: --settings sets MAX_CONTEXT=1000000, ~/.claude/settings.json sets PCT_OVERRIDE=35.
+	home3 := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home3, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home3, ".claude", "settings.json"), []byte(`{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"35"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv3 := &Server{home: home3}
+	specRev := srv3.claudeWindowSpec([]string{"--settings", `{"env":{"CLAUDE_CODE_MAX_CONTEXT_TOKENS":"1000000"}}`})
+	if specRev.ContextWindow != 1000000 || specRev.AutoCompactWindow != 350000 {
+		t.Fatalf("reverse cross-layer --settings 1M + settings.json PCT_OVERRIDE=35 got %+v, want {1000000 350000}", specRev)
+	}
+}
+
+// TestRouterContextOverflowUnderscoreAndPartialReplyNoRequeue verifies P2-1:
+//   - Underscore form "context_length_exceeded" matches routerPermanentErrRe & routerContextErrRe.
+//   - When a turn partially answered trigger #1 before overflowing on trigger #2,
+//     cold-switch ONLY re-queues unanswered trigger #2 and never re-queues trigger #1.
+func TestRouterContextOverflowUnderscoreAndPartialReplyNoRequeue(t *testing.T) {
+	t.Parallel()
+
+	if classifyRouterTurnError("API Error: 400 context_length_exceeded") != routerErrPermanent {
+		t.Fatal("context_length_exceeded (underscores) must classify as routerErrPermanent")
+	}
+	if !routerContextErrRe.MatchString("API Error: 400 context_length_exceeded") {
+		t.Fatal("routerContextErrRe must match context_length_exceeded with underscores")
+	}
+
+	screen := "Reply with `collie reply`.\nAPI Error: 400 context_length_exceeded\n❯ \n"
+	_, sp, _, _ := newQuotaFallbackTestEnv(t, screen)
+	t.Cleanup(func() {
+		sp.cancelRouterRetry()
+		waitRouterLaunchDone(t, sp)
+	})
+
+	now := time.Now().UTC().Add(-2 * time.Minute)
+	sp.nowFn = func() time.Time { return now }
+
+	sp.mu.Lock()
+	u1 := sp.addEntryLocked("user", mainThread, "第一条问题（已回复）", "", "")
+	u1.At = now.Add(-20 * time.Second)
+	u2 := sp.addEntryLocked("user", mainThread, "第二条问题（超限未回复）", "", "")
+	u2.At = now.Add(-18 * time.Second)
+	t1 := sp.ingestLocked("chat", mainThread, "you", u1.Text, "", "", u1.ID)
+	t1.Status = "delivered"
+	t1.Targets = nil
+	t2 := sp.ingestLocked("chat", mainThread, "you", u2.Text, "", "", u2.ID)
+	t2.Status = "delivered"
+	t2.Targets = nil
+	asked := now.Add(-15 * time.Second)
+	deliverAfter := map[string]int64{t1.ID: idNum(u2.ID), t2.ID: idNum(u2.ID)}
+	// Collie replied specifically to u1 (--reply-to u1.ID), leaving u2 unanswered.
+	r1 := sp.addEntryLocked("collie", mainThread, "第一条已经处理完成。", "", "")
+	r1.Re = &Quote{Entry: u1.ID}
+	r1.At = now.Add(-10 * time.Second)
+	sp.routerAskedAt = asked
+	sp.routerAskedChat = true
+	sp.routerTurnTriggers = []string{t1.ID, t2.ID}
+	sp.routerTurnDeliverAfter = deliverAfter
+	sp.routerTurnPane = "w1:p1"
+	sp.routerTurnSession = "sess-partial-overflow"
+	sp.mu.Unlock()
+
+	sp.routerSettled(context.Background(), "w1:p1")
+	waitRouterLaunchDone(t, sp)
+
+	sp.mu.Lock()
+	s1, s2 := t1.Status, t2.Status
+	sp.mu.Unlock()
+	if s1 == "queued" {
+		t.Fatalf("already-answered trigger t1 must NOT be re-queued on partial-reply context overflow, status=%q", s1)
+	}
+	if s2 != "queued" {
+		t.Fatalf("unanswered trigger t2 must be re-queued on partial-reply context overflow, status=%q", s2)
+	}
+}
+
+// TestClosedTopicsFilterEndedWorkersAndCheckTodosAndSoftCacheTTL verifies P2-3:
+//   - Ended workers and --check todos on closed topics are filtered out of Layer 2 anchors.
+//   - Non-Claude engines honor u.CacheTTL (e.g. 1h), and Claude honors max(u.CacheTTL, envTTL)
+//     without else-if shadowing envTTL when u.CacheTTL is 5m.
+func TestClosedTopicsFilterEndedWorkersAndCheckTodosAndSoftCacheTTL(t *testing.T) {
+	// 1) ClosedTopics filtering on ended workers and --check todos.
+	sp, _, _ := newPendingTestEnv(t)
+	sp.ensureMemory()
+	now := time.Date(2026, 12, 26, 17, 0, 0, 0, time.UTC)
+	sp.nowFn = func() time.Time { return now }
+
+	sp.mu.Lock()
+	uClosed := sp.addEntryLocked("user", mainThread, "收尾旧专题", "", "")
+	uClosed.At = now.Add(-20 * time.Minute)
+	uClosed.Topic = "已关闭专题"
+	cTodoClosed := sp.addEntryLocked("collie", mainThread, "旧专题已关的待办", "", "")
+	cTodoClosed.At = now.Add(-19 * time.Minute)
+	cTodoClosed.Topic = "已关闭专题"
+	cTodoClosed.Check = true
+
+	cTodoOpen := sp.addEntryLocked("collie", mainThread, "活跃专题待办", "", "")
+	cTodoOpen.At = now.Add(-10 * time.Minute)
+	cTodoOpen.Topic = "活跃专题"
+	cTodoOpen.Check = true
+
+	sp.st.ClosedTopics = map[string]string{
+		cleanClosedTopicKey("已关闭专题"): cTodoClosed.ID,
+	}
+	sp.st.Workers["wk-ended-closed"] = &Worker{
+		Name: "wk-ended-closed", Kind: "claude", Status: workerStatusDone, Ended: true,
+		Topic: "已关闭专题", LastReport: "closed report", ReportAt: now.Add(-5 * time.Minute),
+	}
+	sp.st.Workers["wk-ended-open"] = &Worker{
+		Name: "wk-ended-open", Kind: "claude", Status: workerStatusDone, Ended: true,
+		Topic: "活跃专题", LastReport: "open report", ReportAt: now.Add(-5 * time.Minute),
+	}
+	anchors := sp.buildSessionStartAnchorsLocked(now)
+	sp.mu.Unlock()
+
+	if strings.Contains(anchors, "wk-ended-closed") || strings.Contains(anchors, "旧专题已关的待办") {
+		t.Fatalf("closed-topic ended worker or --check todo leaked into anchors:\n%s", anchors)
+	}
+	if !strings.Contains(anchors, "wk-ended-open") || !strings.Contains(anchors, "活跃专题待办") {
+		t.Fatalf("active-topic ended worker or --check todo missing from anchors:\n%s", anchors)
+	}
+
+	// 2) Claude with u.CacheTTL=5m (from ephemeral_5m_input_tokens) AND ENABLE_PROMPT_CACHING_1H=1 (envTTL=1h):
+	//    must take max(5m, 1h) = 1h (not let u.CacheTTL=5m shadow envTTL via else-if).
+	t.Setenv("ENABLE_PROMPT_CACHING_1H", "1")
+	t.Setenv("DISABLE_PROMPT_CACHING", "")
+	t.Setenv("DISABLE_PROMPT_CACHING_1H", "")
+	t.Setenv("ENABLE_PROMPT_CACHING_5M", "")
+
+	_, spC, mockC := newWorkerErrTestEnv(t, []workerErrMockPane{
+		{name: routerName, paneID: "w0:p0", wsID: "w0", kind: "claude", status: "idle", cwd: "/tmp", screen: "❯ "},
+	})
+	spC.nowFn = func() time.Time { return now }
+	spC.routerLaunching = false
+	spC.st.Settings.RouterKind = "claude"
+	spC.st.Settings.RotatePct = 0
+	sid := "sess-5m-plus-1h-env"
+	logDir := filepath.Join(spC.s.home, ".claude", "projects", claudeProjectSlug(spC.routerDir()))
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Transcript explicitly reports 5m cache_creation -> u.CacheTTL = 5m, while env sets 1h.
+	line5m := `{"type":"assistant","timestamp":"2026-12-26T16:59:00Z","message":{"id":"m1","usage":{"input_tokens":1000,"cache_read_input_tokens":118000,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":1000}},"content":[{"type":"text","text":"ok"}]}}`
+	if err := os.WriteFile(filepath.Join(logDir, sid+".jsonl"), []byte(line5m+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveC := map[string]liveAgent{
+		routerName: {Name: routerName, Pane: "w0:p0", Kind: "claude", Status: "idle", Session: sid},
+	}
+	spC.mu.Lock()
+	spC.routerLaunchAt = now.Add(-2 * time.Hour)
+	spC.routerIdleSince = now.Add(-30 * time.Minute)
+	spC.mu.Unlock()
+	spC.checkHandoverAt(context.Background(), liveC, false, now)
+	if spC.handover != nil || mockC.promptCount() != 0 {
+		t.Fatalf("Claude u.CacheTTL=5m must NOT shadow envTTL=1h at 30m idle: handover=%+v prompts=%d", spC.handover, mockC.promptCount())
+	}
+}
+
+// TestSuperRunShutdownDrainsAsyncMemorySnapshots verifies P2-4:
+// Super.Run shutdown waits for queued async memory snapshots before returning.
+func TestSuperRunShutdownDrainsAsyncMemorySnapshots(t *testing.T) {
+	t.Parallel()
+	requireGitForMemoryTest(t)
+
+	sp, _, _ := newPendingTestEnv(t)
+	sp.ensureMemory()
+	if err := os.WriteFile(filepath.Join(sp.memDir(), "instructions.md"), []byte("# Instructions\n- shutdown drain test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		sp.Run(ctx)
+	}()
+
+	// Wait briefly until Run loop has started, enqueue an async snapshot, and cancel immediately.
+	deadline := time.Now().Add(2 * time.Second)
+	for !sp.liveLoopRunning.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	sp.snapshotMemoryHistoryAsync("shutdown-drain: post")
+	cancel()
+
+	select {
+	case <-runDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Super.Run did not shut down in time")
+	}
+
+	gitDir := sp.memoryHistoryDir()
+	if _, err := os.Stat(filepath.Join(gitDir, "index.lock")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected leftover index.lock after shutdown: %v", err)
+	}
+	subj := runGitForMemoryTest(t, gitDir, "", "log", "-1", "--format=%s")
+	if subj != "shutdown-drain: post" {
+		t.Fatalf("expected async memory snapshot drained on Super.Run shutdown, latest commit = %q", subj)
 	}
 }

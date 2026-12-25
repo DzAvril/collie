@@ -1259,8 +1259,12 @@ func (h *Herdr) listWithStatus(ctx context.Context, method string, localOnly, pr
 
 func machineOf(id string) string { _, m := split(id); return m }
 
+func isManagedRouterName(name string) bool {
+	return name == routerName || strings.HasPrefix(name, routerName+"-next-")
+}
+
 func isHubSystemName(name string) bool {
-	return name == routerName || name == dreamName
+	return isManagedRouterName(name) || name == dreamName
 }
 
 func isHubLocalPane(paneID string) bool {

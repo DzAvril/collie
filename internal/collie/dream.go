@@ -1357,7 +1357,7 @@ func (sp *Super) finishDream(ctx context.Context, d *dreamRun, ok bool) {
 	if ok {
 		sp.resetNightlyDreamRetryLocked()
 		sp.routerPrevUnflushed = nil
-		sp.lastHandoverSession = ""
+		sp.setLastHandoverSessionLocked("")
 	} else if reason == "nightly" {
 		if retryableFail {
 			retryScheduled, retryAttempt, retryMax, retryWait = sp.scheduleNightlyDreamRetryLocked(doneAt)

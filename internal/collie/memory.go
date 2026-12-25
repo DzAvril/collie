@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -813,6 +815,9 @@ func (sp *Super) buildSessionStartAnchorsLocked(now time.Time) string {
 			if refAt.IsZero() || now.Sub(refAt) > sessionStartRecentWorkerWindow {
 				continue
 			}
+			if w.Topic != "" && closedFilter.isClosed(w.Topic) {
+				continue
+			}
 		}
 		wkList = append(wkList, workerAnchor{w: w, prio: workerAnchorPriority(w), ts: refAt})
 	}
@@ -939,12 +944,18 @@ func (sp *Super) buildSessionStartAnchorsLocked(now time.Time) string {
 	var openTodos []PendingItem
 	for _, td := range todos {
 		if td.ID != "" && !seenTodo[td.ID] {
+			if td.Topic != "" && closedFilter.isClosed(td.Topic) {
+				continue
+			}
 			seenTodo[td.ID] = true
 			openTodos = append(openTodos, td)
 		}
 	}
 	for _, p := range pending7d {
 		if p.ID != "" && !seenTodo[p.ID] && (p.Kind == "check" || (p.Check && len(p.Options) == 0)) {
+			if p.Topic != "" && closedFilter.isClosed(p.Topic) {
+				continue
+			}
 			seenTodo[p.ID] = true
 			openTodos = append(openTodos, p)
 		}
@@ -1382,27 +1393,103 @@ func (sp *Super) sanitizeHandoffBody(body string, maxBytes int) string {
 	return clipUTF8Bytes(body, maxBytes)
 }
 
+const lastHandoverSessionKVKey = "last_handover_session"
+
+func (sp *Super) loadLastHandoverSessionLocked() string {
+	if sp == nil || sp.st == nil {
+		return ""
+	}
+	if !sp.lastHandoverSessionLoaded {
+		sp.lastHandoverSessionLoaded = true
+		if strings.TrimSpace(sp.lastHandoverSession) == "" && sp.st.routerKV != nil {
+			sp.lastHandoverSession = strings.TrimSpace(sp.st.routerKV[lastHandoverSessionKVKey])
+		}
+	}
+	return strings.TrimSpace(sp.lastHandoverSession)
+}
+
+func (sp *Super) setLastHandoverSessionLocked(sess string) {
+	if sp == nil || sp.st == nil {
+		return
+	}
+	sess = strings.TrimSpace(sess)
+	sp.lastHandoverSessionLoaded = true
+	sp.lastHandoverSession = sess
+	sp.setRouterKVLocked(lastHandoverSessionKVKey, sess)
+}
+
+// readBoundedHeadFile reads at most maxReadBytes from the start of path so
+// leading metadata headers are never truncated away by a tail seek on an
+// oversized file.
+func readBoundedHeadFile(path string, maxReadBytes int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if maxReadBytes <= 0 {
+		return nil, nil
+	}
+	return io.ReadAll(io.LimitReader(f, maxReadBytes))
+}
+
+func markHandoffFileConsumed(path string, now time.Time) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var meta handoffMeta
+	if raw, err := readBoundedHeadFile(path, 16<<10); err == nil && len(raw) > 0 {
+		if parsed, ok, _ := parseHandoffFile(raw); ok {
+			meta = parsed
+		}
+	}
+	meta.Consumed = true
+	if meta.WrittenAt.IsZero() {
+		meta.WrittenAt = now.UTC().Truncate(time.Second)
+	}
+	metaJSON, err := json.Marshal(meta)
+	if err != nil {
+		return
+	}
+	content := []byte(handoffMetaLinePrefix + " " + string(metaJSON) + " " + handoffMetaLineSuffix + "\n")
+	if err := writeFileAtomic(path, content, 0o600); err != nil {
+		// Fall back to direct in-place truncation/overwrite when directory write
+		// permission prevents unlink/rename (e.g. 0500 directory with 0600 file).
+		if werr := os.WriteFile(path, content, 0o600); werr != nil {
+			log.Printf("handoff mark consumed %s: atomic=%v direct=%v", path, err, werr)
+		}
+	}
+}
+
 func (sp *Super) clearStaleHandoffFile() {
 	if sp == nil || strings.TrimSpace(sp.dir) == "" {
 		return
 	}
 	p := filepath.Join(sp.memDir(), handoffRelPath)
-	if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
-		_ = os.Remove(p)
+	fi, err := os.Lstat(p)
+	if err != nil || !fi.Mode().IsRegular() {
+		return
+	}
+	if rerr := os.Remove(p); rerr != nil && !os.IsNotExist(rerr) {
+		log.Printf("handoff remove %s failed, persisting consumed marker: %v", p, rerr)
+		markHandoffFileConsumed(p, sp.now())
 	}
 }
 
 // consumeHandoffFile cleans up memory/handoff.md immediately after the fresh
 // router session receives Turn 1 so temporary handoff notes are strictly
-// one-shot and can never leak across later restarts or rotations.
+// one-shot and can never leak across later restarts or rotations. If file
+// removal fails, Consumed: true is persisted on disk and last_handover_session
+// is cleared in SQLite KV so re-injection is impossible.
 func (sp *Super) consumeHandoffFile() {
 	if sp == nil {
 		return
 	}
 	sp.mu.Lock()
-	sp.lastHandoverSession = ""
+	sp.setLastHandoverSessionLocked("")
 	sp.mu.Unlock()
 	sp.clearStaleHandoffFile()
+	sp.flush()
 }
 
 // finalizeHandoffFile validates, redacts, bounds (<= 3 KiB), and stamps
@@ -1422,7 +1509,7 @@ func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
 		_ = os.Remove(path)
 		return 0
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readBoundedHeadFile(path, 64<<10)
 	if err != nil {
 		return 0
 	}
@@ -1479,11 +1566,18 @@ func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
 	return len(finalContent)
 }
 
-// readValidatedHandoff reads memory/handoff.md when present, enforcing TTL
-// (<= 12h), source_session binding, <= 3 KiB cap, and secret/approval redaction.
-// Returns "" silently when absent, stale, mismatched, or empty.
+// readValidatedHandoff reads memory/handoff.md fail-closed: it reads from the
+// head of the file (so metadata at offset 0 is never truncated away) and
+// strictly requires a stamped header, Consumed == false, a valid non-zero
+// WrittenAt within the 2h TTL, and an exact non-empty session_id match against
+// expectedPrevSession. Returns "" silently on any missing, stale, consumed,
+// malformed, or mismatched file.
 func (sp *Super) readValidatedHandoff(memDir, expectedPrevSession string, now time.Time) string {
 	if sp == nil || strings.TrimSpace(memDir) == "" {
+		return ""
+	}
+	expectedPrevSession = strings.TrimSpace(expectedPrevSession)
+	if expectedPrevSession == "" {
 		return ""
 	}
 	path := filepath.Join(memDir, handoffRelPath)
@@ -1491,31 +1585,23 @@ func (sp *Super) readValidatedHandoff(memDir, expectedPrevSession string, now ti
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
 		return ""
 	}
-	raw, _, err := readBoundedTailFile(path, 16<<10)
+	raw, err := readBoundedHeadFile(path, 16<<10)
 	if err != nil || len(raw) == 0 {
 		return ""
 	}
 	meta, hasMeta, body := parseHandoffFile(raw)
-	if body == "" {
+	if !hasMeta || meta.Consumed || body == "" {
 		return ""
 	}
 	if now.IsZero() {
 		now = sp.now()
 	}
-	if hasMeta {
-		if meta.Consumed {
-			return ""
-		}
-		if !meta.WrittenAt.IsZero() && now.Sub(meta.WrittenAt) > handoffMaxAge {
-			return ""
-		}
-		if sid := meta.sessionID(); expectedPrevSession != "" && sid != "" && sid != expectedPrevSession {
-			return ""
-		}
-	} else {
-		if now.Sub(fi.ModTime()) > handoffMaxAge {
-			return ""
-		}
+	if meta.WrittenAt.IsZero() || now.Sub(meta.WrittenAt) > handoffMaxAge || meta.WrittenAt.Sub(now) > 5*time.Minute {
+		return ""
+	}
+	sid := meta.sessionID()
+	if sid == "" || sid != expectedPrevSession {
+		return ""
 	}
 	cleanBody := sp.sanitizeHandoffBody(body, handoffMaxBytes)
 	if cleanBody == "" {
@@ -1524,16 +1610,11 @@ func (sp *Super) readValidatedHandoff(memDir, expectedPrevSession string, now ti
 	var b strings.Builder
 	b.WriteString(sessionStartHandoffStartMarker)
 	b.WriteByte('\n')
-	if hasMeta && (meta.sessionID() != "" || meta.AsOfEntryID != "") {
-		var tags []string
-		if sid := meta.sessionID(); sid != "" {
-			tags = append(tags, "session_id="+sid)
-		}
-		if meta.AsOfEntryID != "" {
-			tags = append(tags, "as_of_entry_id="+meta.AsOfEntryID)
-		}
-		fmt.Fprintf(&b, "(%s)\n", strings.Join(tags, ", "))
+	tags := []string{"session_id=" + sid}
+	if meta.AsOfEntryID != "" {
+		tags = append(tags, "as_of_entry_id="+meta.AsOfEntryID)
 	}
+	fmt.Fprintf(&b, "(%s)\n", strings.Join(tags, ", "))
 	b.WriteString(cleanBody)
 	b.WriteByte('\n')
 	b.WriteString(sessionStartHandoffEndMarker)
@@ -2447,7 +2528,7 @@ func (sp *Super) sessionStart() string {
 			prevSnapshot, prevSnapshotIDs = sp.unflushedConversationSnapshotWithIDsLocked(unflushedInjectTurns, unflushedSnapshotMaxBytes)
 		}
 	}
-	expectedHandoffSess := strings.TrimSpace(sp.lastHandoverSession)
+	expectedHandoffSess := sp.loadLastHandoverSessionLocked()
 	hasLiveConv := sp.hasLiveConversationEntriesLocked()
 	hubAnchors := sp.buildSessionStartAnchorsLocked(now)
 	sp.mu.Unlock()
@@ -2517,8 +2598,13 @@ func (sp *Super) sessionStart() string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "[collie] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
-		routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix, memPrefix)
+	if hasLiveConv {
+		fmt.Fprintf(&b, "[collie] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
+			routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix)
+	} else {
+		fmt.Fprintf(&b, "[collie] Session start. If ROUTER.md is not already loaded in your project instructions, read %s; then read %s/instructions.md, %s/notes/index.md, %s/tasks/index.md, %s/messages.md (skip any file already inlined below). Open individual %s/tasks/<slug>.md files only on demand. Then handle the events below.\n",
+			routerDocPath, memPrefix, memPrefix, memPrefix, memPrefix, memPrefix)
+	}
 	legacy := sp.legacyMemory()
 	if legacy {
 		legacyPath := "memory.md"

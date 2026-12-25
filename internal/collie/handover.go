@@ -583,6 +583,24 @@ func handoffFileHashHex(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type handoverTranscriptState struct {
+	hasLog          bool // local structured transcript was loaded
+	explicitTurnEnd bool // transcript format emits explicit turn-end events
+	pickedUp        bool // handover prompt has entered the transcript
+	cleanDone       bool // genuine terminal turn-end event observed with zero running tools and clean tail
+	hasRunningTool  bool // at least one foreground tool call in this handover turn is still running
+	hasTerminalErr  bool // latest substantive message in this turn is a terminal API/assistant error
+}
+
+func transcriptFormatHasExplicitTurnEnd(format string) bool {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "claude", "codex", "agy", "cursor-transcript", "acp":
+		return true
+	default:
+		return false
+	}
+}
+
 // inspectHandoverLocalTranscript checks the router's local structured JSONL
 // transcript to detect:
 //   - pickedUp: whether the handover prompt has entered the transcript (avoids
@@ -590,16 +608,21 @@ func handoffFileHashHex(path string) string {
 //   - cleanDone: whether the transcript proves a genuine terminal turn-end
 //     event (end_turn / result / task_complete / turn_ended / final Agy reply)
 //     for THIS handover turn with ZERO running tools and ZERO tail errors,
-//     preventing premature kills during brief idle gaps between tool_use calls.
-func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane string) (pickedUp, cleanDone bool) {
+//   - hasRunningTool / explicitTurnEnd: prevents premature kills during
+//     tool_use or long-tool idle gaps (>5s) while memory/ writes are in flight.
+func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane string) handoverTranscriptState {
 	if sp == nil || sp.s == nil || h == nil || !isHubLocalPane(pane) {
-		return false, false
+		return handoverTranscriptState{}
 	}
 	rk := firstNonEmpty(kind, h.kind)
 	rs := firstNonEmpty(strings.TrimSpace(sess), strings.TrimSpace(h.session))
-	msgs, userCount, _, turnEndClean, ok := sp.loadRouterTranscriptDetailedWithTurnEnd(sp.s, rk, rs, pane, sp.routerDir())
+	msgs, userCount, _, trFormat, turnEndClean, ok := sp.loadRouterTranscriptDetailedWithFormatAndTurnEnd(sp.s, rk, rs, pane, sp.routerDir())
 	if !ok || len(msgs) == 0 {
-		return false, false
+		return handoverTranscriptState{}
+	}
+	st := handoverTranscriptState{
+		hasLog:          true,
+		explicitTurnEnd: transcriptFormatHasExplicitTurnEnd(trFormat),
 	}
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -609,11 +632,11 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 		}
 	}
 	if lastUserIdx < 0 {
-		return false, false
+		return st
 	}
 	if h.preUserCnt > 0 {
 		if userCount <= h.preUserCnt {
-			return false, false
+			return st
 		}
 	} else {
 		u := msgs[lastUserIdx]
@@ -621,35 +644,48 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 		startedInWin := u.StartedAt > 0 && !h.at.IsZero() && u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli()
 		tagInWin := hasTag && (u.StartedAt == 0 || h.at.IsZero() || u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli())
 		if !tagInWin && !startedInWin {
-			return false, false
+			return st
 		}
 	}
-	if !turnEndClean {
-		return true, false
-	}
-	// Never declare done if any tool call in this handover turn is still running
-	// or if the tail carries an API/assistant error.
+	st.pickedUp = true
+	// Scan foreground messages in this handover turn for running tools or
+	// terminal assistant/API errors.
+	var lastSubstantive *Message
 	for i := lastUserIdx + 1; i < len(msgs); i++ {
 		m := msgs[i]
-		if m == nil {
+		if m == nil || m.background {
 			continue
 		}
 		if m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") {
-			return true, false
+			st.hasRunningTool = true
+		}
+		if m.Kind != "thought" {
+			lastSubstantive = m
 		}
 	}
-	if len(msgs)-1 > lastUserIdx {
-		last := msgs[len(msgs)-1]
-		if last != nil && last.Kind == "assistant" {
-			if last.Error || last.Phase == "interim" || routerTranscriptAssistantLooksError(strings.TrimSpace(last.Text)) {
-				return true, false
+	if lastSubstantive != nil && lastSubstantive.Kind == "assistant" {
+		if lastSubstantive.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(lastSubstantive.Text)) {
+			st.hasTerminalErr = true
+		}
+	}
+	if !turnEndClean || st.hasRunningTool || st.hasTerminalErr {
+		return st
+	}
+	if lastSubstantive != nil {
+		if lastSubstantive.Kind == "tool" && (lastSubstantive.Error || strings.EqualFold(strings.TrimSpace(lastSubstantive.Status), "error")) {
+			return st
+		}
+		if lastSubstantive.Kind == "assistant" {
+			if lastSubstantive.Phase == "interim" {
+				return st
 			}
-			if st := strings.ToLower(strings.TrimSpace(last.Status)); st != "" && st != "done" {
-				return true, false
+			if s := strings.ToLower(strings.TrimSpace(lastSubstantive.Status)); s != "" && s != "done" {
+				return st
 			}
 		}
 	}
-	return true, true
+	st.cleanDone = true
+	return st
 }
 
 // Reserve the in-memory handover before its first side effect and release
@@ -841,10 +877,10 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			sp.retireSupersededHandover(ctx, h, a, now)
 			return
 		}
-		pickedUp, transcriptDone := sp.inspectHandoverLocalTranscript(h, kind, sess, a.Pane)
+		ts := sp.inspectHandoverLocalTranscript(h, kind, sess, a.Pane)
 		var persistWorked *handover
 		sp.mu.Lock()
-		if (a.Status == "working" || pickedUp) && !h.worked {
+		if (a.Status == "working" || ts.pickedUp) && !h.worked {
 			h.worked = true
 			cp := *h
 			persistWorked = &cp
@@ -854,8 +890,25 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 		if persistWorked != nil {
 			sp.setActiveHandover(persistWorked)
 		}
+		// Never let the legacy wait>5s heuristic override an unfinished
+		// tool_use/thinking gap when the local structured transcript proves
+		// this handover turn is still running without a terminal end_turn.
+		transcriptStillRunning := ts.pickedUp && !ts.cleanDone && !ts.hasTerminalErr && (ts.hasRunningTool || ts.explicitTurnEnd)
 		wait := now.Sub(h.at)
-		if (transcriptDone && idle) || (worked && idle && wait > 5*time.Second) || (!worked && idle && wait > 90*time.Second) || wait > 5*time.Minute {
+		shouldFinish := false
+		switch {
+		case wait > 5*time.Minute:
+			shouldFinish = true
+		case ts.cleanDone && idle:
+			shouldFinish = true
+		case transcriptStillRunning:
+			shouldFinish = false
+		case worked && idle && wait > 5*time.Second:
+			shouldFinish = true
+		case !worked && idle && wait > 90*time.Second:
+			shouldFinish = true
+		}
+		if shouldFinish {
 			sp.finishHandover(ctx, h)
 		}
 		return
@@ -920,19 +973,18 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			return
 		}
 		softIdleMin := routerSoftIdlePreRotateDur
+		if u.CacheTTL > softIdleMin {
+			softIdleMin = u.CacheTTL
+		}
 		if sp.s != nil {
 			if declaredTTL := sp.s.routerDeclaredCacheTTL(firstNonEmpty(routerKindSetting, a.Kind)); declaredTTL > softIdleMin {
 				softIdleMin = declaredTTL
 			}
 			if kind == "claude" {
-				if u.CacheTTL > softIdleMin {
-					softIdleMin = u.CacheTTL
-				} else if envTTL := claudeEnvCacheTTL(sp.s.readClaudeSettings()); envTTL > softIdleMin {
+				if envTTL := claudeEnvCacheTTL(sp.s.readClaudeSettings()); envTTL > softIdleMin {
 					softIdleMin = envTTL
 				}
 			}
-		} else if u.CacheTTL > softIdleMin {
-			softIdleMin = u.CacheTTL
 		}
 		softIdleMax := routerSoftIdlePreRotateMaxDur
 		if minMax := softIdleMin + 25*time.Minute; minMax > softIdleMax {
@@ -1414,7 +1466,7 @@ func (sp *Super) maybeRotateIdleColdRouter(ctx context.Context, live map[string]
 	}
 	sp.mu.Lock()
 	sp.routerPrevUnflushed = prevPtr
-	sp.lastHandoverSession = ""
+	sp.setLastHandoverSessionLocked("")
 	sp.mu.Unlock()
 	sp.clearStaleHandoffFile()
 	if err := sp.restartRouter(ctx, true); err != nil {
@@ -1686,7 +1738,7 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	}
 	sp.setRouterKVLocked(activeHandoverKVKey, "")
 	sp.handover = nil
-	sp.lastHandoverSession = prevSess
+	sp.setLastHandoverSessionLocked(prevSess)
 	sp.routerUsage = ctxUsage{}
 	sp.routerPrevUnflushed = nil
 	sp.resetRouterBaselineLocked(true)

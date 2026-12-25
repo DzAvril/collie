@@ -1494,6 +1494,23 @@ func claudeWorkspaceDefaultEnv(machine, kind string) map[string]string {
 	return map[string]string{claudeDisableAutoMemoryEnv: "1"}
 }
 
+// claudeWorkspaceEnvForAgent builds the Herdr workspace environment for
+// launching a Claude-family agent. In addition to claudeWorkspaceDefaultEnv,
+// it injects DISABLE_AUTO_COMPACT=1 strictly for Collie's local managed router
+// process (never Dream in router/, never ordinary workers, and never modifying
+// ~/.claude/settings.json). Opt out with COLLIE_ROUTER_ALLOW_AUTO_COMPACT=1.
+func claudeWorkspaceEnvForAgent(machine, kind, name string) map[string]string {
+	env := cloneStringMap(claudeWorkspaceDefaultEnv(machine, kind))
+	if machine == "" && isManagedRouterName(name) && isClaudeFamilyLaunch(kind) &&
+		!parseTruthyEnv(os.Getenv(routerAllowAutoCompactEnv)) {
+		if env == nil {
+			env = map[string]string{}
+		}
+		env["DISABLE_AUTO_COMPACT"] = "1"
+	}
+	return env
+}
+
 func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, name, cwd, label string, args []string, initialPrompt string, anchor startAgentAnchor) (paneID, wsID string, rebound bool, err error) {
 	if err := s.agentMissing(machine, herdrKind); err != nil {
 		return "", "", false, err
@@ -1531,7 +1548,7 @@ func (s *Server) startAgentWithAnchor(ctx context.Context, machine, herdrKind, n
 		launchArgs = withCodexNoUpdateCheck(launchArgs)
 	}
 	s.trustForStart(ctx, machine, herdrKind, cwd, launchArgs)
-	wsID, paneID, err = s.herdr.CreateWorkspaceWithEnv(ctx, machine, cwd, label, claudeWorkspaceDefaultEnv(machine, herdrKind))
+	wsID, paneID, err = s.herdr.CreateWorkspaceWithEnv(ctx, machine, cwd, label, claudeWorkspaceEnvForAgent(machine, herdrKind, name))
 	if err != nil {
 		return "", "", false, err
 	}
@@ -1778,7 +1795,7 @@ const routerAllowAutoCompactEnv = "COLLIE_ROUTER_ALLOW_AUTO_COMPACT"
 // via handover + memory/ and Dream, so native auto-compact mid-handover only
 // stalls turns and drops context.
 func applyManagedClaudeRouterEnv(ov EngineLaunchOverride, detectKind, name string) EngineLaunchOverride {
-	if name != routerName || !strings.EqualFold(strings.TrimSpace(detectKind), "claude") {
+	if !isManagedRouterName(name) || !strings.EqualFold(strings.TrimSpace(detectKind), "claude") {
 		return ov
 	}
 	if parseTruthyEnv(os.Getenv(routerAllowAutoCompactEnv)) {
