@@ -51,6 +51,12 @@ func TestLiveTopicSignalsAndRankCooldown(t *testing.T) {
 			wantRank: 7,
 		},
 		{
+			name:     "10d stuck topic stays live",
+			view:     SuperTopicView{Topic: "Stuck Work", Stuck: true, LatestAt: now.Add(-10 * 24 * time.Hour)},
+			wantSigs: []string{"stuck"},
+			wantRank: 0,
+		},
+		{
 			name:     "10d pending opt stays live and keeps unread signal",
 			view:     SuperTopicView{Topic: "Opt Decision", PendingKind: "opt", Unread: true, LatestAt: now.Add(-10 * 24 * time.Hour)},
 			wantSigs: []string{"pending:opt", "unread"},
@@ -125,8 +131,8 @@ func TestTopicLiveCooldownSearchAndReopen(t *testing.T) {
 	// Warm (<72h) and cold (>72h) silent named topics.
 	add("user", "Warm Topic", "Active discussion 71h ago", 71*time.Hour, nil)
 	coldEntry := add("user", "Cold Topic", "Unique needle cooldown-history-marker", 73*time.Hour, nil)
-	// 10d unread-only notification with no substantial signals must cool out.
-	add("collie", "Old Patrol Notice", "Routine status digest from 10 days ago", 10*24*time.Hour, nil)
+	// 96h (within 7d topicReadCursorMaxAge, >72h cooldown) unread-only notification must cool out.
+	patrolEntry := add("collie", "Old Patrol Notice", "Routine status digest from 96h ago", 96*time.Hour, nil)
 	// Substantial signals >72h must all stay live.
 	add("collie", "Old Pending Opt", "Pick option?", 96*time.Hour, []string{"A", "B"})
 	workerRoot := add("user", "Old Active Worker", "Run long build", 96*time.Hour, nil)
@@ -142,6 +148,7 @@ func TestTopicLiveCooldownSearchAndReopen(t *testing.T) {
 		ID: sp.st.nextID("m"), Spec: "in 2d", Thread: mainThread, Topic: "Old Waiting",
 		Text: "Revisit Old Waiting", Enabled: true, NextRun: now.Add(48 * time.Hour),
 	})
+	sp.st.TopicReadFloor = "e1"
 	sp.st.TopicReadCursors = map[string]string{"old patrol notice": "e0"}
 	sp.changedLocked()
 	sp.mu.Unlock()
@@ -155,6 +162,14 @@ func TestTopicLiveCooldownSearchAndReopen(t *testing.T) {
 	}
 	if err := sp.flushErr(); err != nil {
 		t.Fatal(err)
+	}
+
+	// Verify Old Patrol Notice truly projects with Unread=true before confirming it cools out of live.
+	allProjected, _, _, _ := sp.recallSnapshot(context.Background(), now)
+	if !slices.ContainsFunc(allProjected, func(g SuperTopicView) bool {
+		return g.Topic == "Old Patrol Notice" && g.LatestID == patrolEntry.ID && g.Unread
+	}) {
+		t.Fatalf("expected Old Patrol Notice (%s) to have Unread=true in recallSnapshot", patrolEntry.ID)
 	}
 
 	// 1) Check live list via HTTP API.
