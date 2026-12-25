@@ -178,6 +178,20 @@
     _parkedSuperOnScroll = null;
   }
   let _inUnparkSuperRows = false;
+  let _themeSettleEls = [];
+  let _themeSettleRAF = 0;
+  function queueThemeSettleClear(els) {
+    for (let i = 0; i < els.length; i++) _themeSettleEls.push(els[i]);
+    if (_themeSettleRAF) return;
+    const clearSettle = () => {
+      _themeSettleRAF = 0;
+      const batch = _themeSettleEls;
+      _themeSettleEls = [];
+      for (let i = 0; i < batch.length; i++) batch[i]?.classList?.remove?.("is-theme-settle");
+    };
+    if (typeof requestAnimationFrame === "function") _themeSettleRAF = requestAnimationFrame(clearSettle);
+    else clearSettle();
+  }
   function isUnparkingSuperRows() { return _inUnparkSuperRows; }
   function unparkSuperRowBatch(sc, rows, skipScrollAdjust) {
     if (!rows || !rows.length) return;
@@ -249,11 +263,7 @@
       }
       if (settleTheme && valid.length) {
         void valid[0].offsetHeight;
-        const clearSettle = () => {
-          for (let i = 0; i < valid.length; i++) valid[i].classList?.remove?.("is-theme-settle");
-        };
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(clearSettle);
-        else clearSettle();
+        queueThemeSettleClear(valid);
       }
       if (adjustScroll) {
         let scrollChanged = false;
@@ -499,7 +509,7 @@
           }
         }
       }
-      if (!chunk) chunk = _parkedSuperRows.splice(0, 3);
+      if (!chunk) chunk = _parkedThemeDirty ? _parkedSuperRows.splice(0, 1) : _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
         queueNext();

@@ -746,14 +746,23 @@
     return rec;
   }
   const _nbTopicHosts = () => [thPopList, npOtherTopicsListEl].filter(Boolean);
+  var _nbLoadingActive = false;
   function setNbLoading(rootId = "", fallbackTopic = "") {
+    if (!rootId && !fallbackTopic && !_nbLoadingActive) return;
     const hosts = _nbTopicHosts();
-    if (!hosts.length) return;
-    for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item.is-loading") || []) el.classList.remove("is-loading");
+    if (!hosts.length) { _nbLoadingActive = false; return; }
+    if (_nbLoadingActive) {
+      for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item.is-loading") || []) el.classList.remove("is-loading");
+      _nbLoadingActive = false;
+    }
     if (!rootId && !fallbackTopic) return;
     const tk = normalizeTopicKey(fallbackTopic);
     for (const h of hosts) for (const el of h.querySelectorAll?.(".th-pop-item[data-th-pick]") || []) {
-      if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) { el.classList.add("is-loading"); return; }
+      if ((rootId && el.dataset?.thPick === rootId) || (tk && normalizeTopicKey(el.dataset?.thTopic || "") === tk)) {
+        el.classList.add("is-loading");
+        _nbLoadingActive = true;
+        return;
+      }
     }
   }
   function syncNbActiveCls(rootId = "") {
@@ -803,16 +812,21 @@
     } else go();
   }
   function clearPendingTopicSwitch(opts) {
-    const sw = pendingTopicSwitch, box = $("#super-thread");
-    if (sw?.softTimer) clearTimeout(sw.softTimer);
+    const sw = pendingTopicSwitch;
+    if (!sw) return;
+    if (sw.softTimer) clearTimeout(sw.softTimer);
     pendingTopicSwitch = null;
-    if (sw?.triedKey) tdRootFetchTried.delete(sw.triedKey);
-    if (opts?.cancel && sw) tdOpenSeq++;
-    sw?.skelEl?.remove?.();
-    box?.classList?.remove?.("is-tf-pending");
-    if (sw?.st >= 0 && box?.parentElement) box.parentElement.scrollTop = sw.st;
+    if (sw.triedKey) tdRootFetchTried.delete(sw.triedKey);
+    if (opts?.cancel) tdOpenSeq++;
+    const hadSkel = !!sw.skelEl;
+    if (hadSkel) sw.skelEl.remove?.();
+    if (hadSkel || sw.st >= 0) {
+      const box = $("#super-thread");
+      if (hadSkel) box?.classList?.remove?.("is-tf-pending");
+      if (sw.st >= 0 && box?.parentElement && box.parentElement.scrollTop !== sw.st) box.parentElement.scrollTop = sw.st;
+    }
     setNbLoading();
-    if (opts?.resync && sw?.dirty && view === "collie") renderSuper({ noEnterAnim: true });
+    if (opts?.resync && sw.dirty && view === "collie") renderSuper({ noEnterAnim: true });
   }
   function armPendingTopicSwitch(seq, rootId, fallbackTopic, prev, meta = null) {
     const sw = {
