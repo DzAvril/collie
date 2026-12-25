@@ -689,7 +689,7 @@
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
   var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0, _justExitedStageRename = false, _stageRenameGen = 0, _notesRenameGen = 0;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
-  var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
+  var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, _tdLoadLock = { rootSeq: 0, rootTriedKey: "", pageSeq: 0 }, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
   var pendingTopicSwitch = null, _topicHiddenHead = 0, _tsbUiSig = "", _deferredMenuTimer = 0;
   var _topicSliceLRU = new Map(), _topicScrollPos = new Map();
   const focusNS = (el) => el?.focus?.({ preventScroll: true });
@@ -817,7 +817,11 @@
     if (sw.softTimer) clearTimeout(sw.softTimer);
     pendingTopicSwitch = null;
     if (sw.triedKey) tdRootFetchTried.delete(sw.triedKey);
-    if (opts?.cancel) tdOpenSeq++;
+    let lockChanged = false;
+    if (opts?.cancel) {
+      tdOpenSeq++;
+      if (typeof releaseStaleTopicLoadLocks === "function") lockChanged = releaseStaleTopicLoadLocks({ restoreError: true });
+    }
     const hadSkel = !!sw.skelEl;
     if (hadSkel) sw.skelEl.remove?.();
     if (hadSkel || sw.st >= 0) {
@@ -826,7 +830,7 @@
       if (sw.st >= 0 && box?.parentElement && box.parentElement.scrollTop !== sw.st) box.parentElement.scrollTop = sw.st;
     }
     setNbLoading();
-    if (opts?.resync && sw.dirty && view === "collie") renderSuper({ noEnterAnim: true });
+    if ((lockChanged || (opts?.resync && sw.dirty)) && view === "collie") renderSuper({ noEnterAnim: true });
   }
   function armPendingTopicSwitch(seq, rootId, fallbackTopic, prev, meta = null) {
     const sw = {
@@ -875,8 +879,31 @@
     _threadTopicDetail = null;
     tdLoadingRoot = false;
     tdPageBusy = tdPageError = tdPageNoProgress = "";
+    if (typeof _tdLoadLock !== "undefined") { _tdLoadLock.rootSeq = 0; _tdLoadLock.rootTriedKey = ""; _tdLoadLock.pageSeq = 0; }
     tdPageLastTriggerAt = 0;
     _topicHiddenHead = 0;
+  }
+  function releaseStaleTopicLoadLocks(opts = null) {
+    let changed = false;
+    const lk = typeof _tdLoadLock !== "undefined" ? _tdLoadLock : null;
+    if (tdLoadingRoot && (!lk || lk.rootSeq !== tdOpenSeq)) {
+      tdLoadingRoot = false;
+      if (lk) {
+        lk.rootSeq = 0;
+        if (lk.rootTriedKey) { tdRootFetchTried.delete(lk.rootTriedKey); lk.rootTriedKey = ""; }
+      }
+      changed = true;
+      if (opts?.restoreError && activeThreadRoot && !activeThreadTopic()) {
+        const th = typeof resolveActiveTopicThread === "function" ? resolveActiveTopicThread() : null;
+        if (th && hasTopicSliceMissing(th) && !tdPageError) tdPageError = "before";
+      }
+    }
+    if (tdPageBusy && (!lk || lk.pageSeq !== tdOpenSeq)) {
+      tdPageBusy = "";
+      if (lk) lk.pageSeq = 0;
+      changed = true;
+    }
+    return changed;
   }
   function resolveActiveTopicThread(knownInfo = null) {
     return activeThreadRoot ? (resolveThread(knownInfo || computeReplyThreads(allKnownEntries()), activeThreadRoot, activeThreadAnchor || activeThreadRoot) || null) : null;
@@ -1701,6 +1728,7 @@
     else if (tdPageNoProgress === dir) tdPageNoProgress = "";
     const sc = view === "collie" ? viewScroller("collie") : null, snap = sc ? captureColliePos(sc) : null;
     tdPageBusy = dir;
+    if (typeof _tdLoadLock !== "undefined") _tdLoadLock.pageSeq = seq;
     if (tdPageError === dir) tdPageError = "";
     if (view === "collie") renderSuper({ noEnterAnim: true, ...(snap ? { restore: snap, once: true } : {}) });
     let grew = false;
@@ -1715,13 +1743,18 @@
       }
     } catch { if (cur()) tdPageError = dir; }
     finally {
+      const lk = typeof _tdLoadLock !== "undefined" ? _tdLoadLock : null;
       if (cur()) {
-        tdPageBusy = "";
+        if (!lk || lk.pageSeq === seq) { tdPageBusy = ""; if (lk) lk.pageSeq = 0; }
         if (opts.auto) tdPageLastTriggerAt = performance.now();
         if (view === "collie") {
           const post = sc ? ((dir === "before" && typeof ScrollController !== "undefined" && typeof ScrollController.capturePrependAnchor === "function") ? ScrollController.capturePrependAnchor(sc) : captureColliePos(sc)) : snap;
           renderSuper({ noEnterAnim: true, earlierPrepend: dir === "before" && !tdPageError, ...(post ? { restore: post, once: true } : {}) });
         }
+      } else if (lk && lk.pageSeq === seq) {
+        tdPageBusy = "";
+        lk.pageSeq = 0;
+        if (activeThreadRoot && view === "collie") renderSuper({ noEnterAnim: true });
       }
     }
     return grew;
@@ -1791,6 +1824,7 @@
     tdRootFetchTried.add(triedKey);
     const cur = () => seq === tdOpenSeq && activeThreadRoot === rootId;
     tdLoadingRoot = true;
+    if (typeof _tdLoadLock !== "undefined") { _tdLoadLock.rootSeq = seq; _tdLoadLock.rootTriedKey = triedKey; }
     if (view === "collie") { flushParkedSuperRows(true); renderSuper({ noEnterAnim: true }); }
     (async () => {
       try {
@@ -1800,14 +1834,20 @@
         else if (cur() && !fetched) tdPageError = "before";
       } catch { if (cur()) tdPageError = "before"; }
       finally {
+        const lk = typeof _tdLoadLock !== "undefined" ? _tdLoadLock : null;
         if (seq === tdOpenSeq) {
-          tdLoadingRoot = false;
+          if (!lk || lk.rootSeq === seq) { tdLoadingRoot = false; if (lk) { lk.rootSeq = 0; lk.rootTriedKey = ""; } }
           if (activeThreadRoot && view === "collie") {
             syncTopicStageUI();
             const sc = !focusMsgId ? viewScroller("collie") : null, snap = sc && sc.scrollTop > 0 && !isCollieNearBottom(sc) ? captureColliePos(sc) : null;
             renderSuper({ force: true, noEnterAnim: true, ...(focusMsgId ? {} : snap ? { restore: snap, once: true } : { scrollBottom: opts.defaultBottom !== false }) });
             if (focusMsgId) focusEntryInTopicStage(focusMsgId);
           }
+        } else if (lk && lk.rootSeq === seq) {
+          tdLoadingRoot = false;
+          lk.rootSeq = 0;
+          lk.rootTriedKey = "";
+          if (activeThreadRoot && view === "collie") renderSuper({ noEnterAnim: true });
         }
       }
     })();
@@ -1958,6 +1998,7 @@
     }
     clearPendingTopicSwitch();
     const prev = activeThreadRoot, seq = ++tdOpenSeq, fallbackTopic = cleanTopicText(opts.fallbackTopic || "");
+    if (typeof releaseStaleTopicLoadLocks === "function") releaseStaleTopicLoadLocks({ restoreError: true });
     const allowSaved = !focusMsgId && !opts.ignoreSavedPos && typeof opts.restoreScrollTop !== "number" && !opts.restoreSnap;
     const savedHint = allowSaved ? getSavedTopicScrollPos(rootId, fallbackTopic) : null;
     const savedAnchorHint = _savedAnchor(savedHint);
@@ -2007,6 +2048,7 @@
           if (prev && prev !== canonRoot) tsLRUSaveActive();
           resetTopicPaging();
           tdEntries = [];
+          tdRootFetchTried.clear();
           const freshInfo = computeReplyThreads(allKnownEntries());
           const freshResolved = (focusMsgId ? resolveThread(freshInfo, focusMsgId, focusMsgId) : null) || resolveThread(freshInfo, canonRoot, effAnchor);
           commitTopicFilter(canonRoot, focusMsgId, effAnchor, { ...opts }, freshInfo, prev);
@@ -2019,15 +2061,41 @@
         if (!stillCur()) return;
         clearPendingTopicSwitch({ resync: true }); tdRootFetchTried.delete(triedKey);
         if (err?.status === 404 && effFallback && fetchKey) openTopicByTitle(effFallback, { fromSearch: !!opts.fromSearch, skipHash: !!opts.skipHash, ...(fetchKey === savedAnchorId ? { ignoreSavedPos: true } : {}) });
-        else if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
+        else {
+          if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true });
+          if (err?.message) toast?.(err.message, "attn", err?.toastOpts || null);
+        }
       });
       return;
     }
 
-    if (!opts._loaded && !hydratedFromLRU) { if (prev && prev !== canonRoot) tsLRUSaveActive(); resetTopicPaging(); }
-    else { tdLoadingRoot = false; tdPageBusy = tdPageError = tdPageNoProgress = ""; }
-    commitTopicFilter(canonRoot, focusMsgId, effAnchor, opts, info, prev);
-    if (opts.immediate && needColdFetch) ensureTopicSliceLoaded(canonRoot, focusMsgId, effAnchor, seq, opts, info);
+    const alreadyHydrated = hydratedFromLRU || (!!activeThreadTopic() && activeThreadTopic().root_id === canonRoot && !needColdFetch);
+    let commitInfo = info;
+    if (!opts._loaded && !alreadyHydrated) {
+      if (prev && prev !== canonRoot) {
+        tsLRUSaveActive();
+        tdRootFetchTried.clear();
+      }
+      resetTopicPaging();
+      if (prev !== canonRoot || tdEntries.length) {
+        tdEntries = [];
+        commitInfo = computeReplyThreads(allKnownEntries());
+      }
+    } else {
+      tdLoadingRoot = false; tdPageBusy = tdPageError = tdPageNoProgress = "";
+      if (typeof _tdLoadLock !== "undefined") { _tdLoadLock.rootSeq = 0; _tdLoadLock.rootTriedKey = ""; _tdLoadLock.pageSeq = 0; }
+    }
+    commitTopicFilter(canonRoot, focusMsgId, effAnchor, opts, commitInfo, prev);
+    if (opts.immediate && needColdFetch) {
+      const started = ensureTopicSliceLoaded(canonRoot, focusMsgId, effAnchor, seq, { ...opts, forceFetch: true }, commitInfo);
+      if (!started && activeThreadRoot === canonRoot && !tdLoadingRoot && !tdPageError) {
+        const curTh = typeof resolveActiveTopicThread === "function" ? resolveActiveTopicThread(commitInfo) : resolveThread(commitInfo, canonRoot, effAnchor);
+        if (hasTopicSliceMissing(curTh, focusMsgId)) {
+          tdPageError = "before";
+          if (view === "collie") renderSuper({ noEnterAnim: true });
+        }
+      }
+    }
   }
   function exitTopicFilter(opts = {}) {
     clearPendingTopicSwitch();
@@ -2080,7 +2148,9 @@
       enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash });
       return;
     }
-    const seq = ++tdOpenSeq, prev = activeThreadRoot, stillCur = armPendingTopicSwitch(seq, "", topic, prev, { skipHash: !!opts.skipHash });
+    const seq = ++tdOpenSeq, prev = activeThreadRoot;
+    if (typeof releaseStaleTopicLoadLocks === "function") releaseStaleTopicLoadLocks({ restoreError: true });
+    const stillCur = armPendingTopicSwitch(seq, "", topic, prev, { skipHash: !!opts.skipHash });
     try {
       let staged = null;
       if (savedAnchorId) {
@@ -2089,7 +2159,7 @@
       }
       if (!staged) staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
       if (!stillCur()) return;
-      if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); return; }
+      if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true }); return; }
       clearPendingTopicSwitch();
       if (superSearchOpen) closeSuperSearchFn?.(false);
       if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
@@ -2097,6 +2167,7 @@
     } catch (err) {
       if (!stillCur()) return;
       clearPendingTopicSwitch({ resync: true });
+      if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true });
       if (superSearchOpen) closeSuperSearchFn?.(false);
       const nf = err?.status === 404;
       toast(nf ? tx(opts.fromSearch ? "search.topicNotFound" : "notes.pinnedTopicNotFound", "", { topic }) : err.message, "attn", nf ? null : (err?.toastOpts || null));
@@ -2533,13 +2604,34 @@
   }
   function reconcileThreadDrawerAfterTopicRevision(nextRoot, reloadTopic = "", expectedRev = 0) {
     clearPendingTopicSwitch();
+    tdOpenSeq++;
+    if (typeof releaseStaleTopicLoadLocks === "function") releaseStaleTopicLoadLocks();
     tdTopicRevisionReload = null;
     clearTopicSliceLRU();
     _tsbUiSig = "";
     if (nextRoot) { activeThreadRoot = activeThreadAnchor = nextRoot; syncTopicFilterHash(nextRoot); }
     if (reloadTopic) _topicFilterFallbackTopic = cleanTopicText(reloadTopic);
     resetTopicPaging(); tdRootFetchTried.clear(); _lastMarkedRoot = null;
-    if (!reloadTopic) { syncTopicStageUI(); if (view === "collie") renderSuper({ force: true, noEnterAnim: true }); return; }
+    if (!reloadTopic) {
+      syncTopicStageUI();
+      if (view === "collie") renderSuper({ force: true, noEnterAnim: true });
+      const seq = tdOpenSeq, gen = ++tdTopicRevisionReloadGen, targetRoot = activeThreadRoot;
+      if (!targetRoot) return;
+      tdTopicRevisionReload = { openSeq: seq, gen };
+      Promise.resolve().then(() => {
+        if (!(tdTopicRevisionReload?.openSeq === seq && tdTopicRevisionReload?.gen === gen && seq === tdOpenSeq && activeThreadRoot === targetRoot)) return;
+        tdTopicRevisionReload = null;
+        if (expectedRev && (sup?.chat_revision || 0) !== expectedRev) return;
+        const th = resolveActiveTopicThread();
+        if (!hasTopicSliceMissing(th)) return;
+        const started = ensureTopicSliceLoaded(activeThreadRoot, "", activeThreadAnchor || activeThreadRoot, seq, { defaultBottom: true, forceFetch: true });
+        if (!started && activeThreadRoot === targetRoot && !tdLoadingRoot && !tdPageError) {
+          tdPageError = "before";
+          if (view === "collie") renderSuper({ noEnterAnim: true });
+        }
+      });
+      return;
+    }
     const seq = tdOpenSeq, gen = ++tdTopicRevisionReloadGen, targetRoot = activeThreadRoot;
     tdTopicRevisionReload = { openSeq: seq, gen };
     const cur = () => !!(tdTopicRevisionReload?.openSeq === seq && tdTopicRevisionReload?.gen === gen && seq === tdOpenSeq && activeThreadRoot === targetRoot);

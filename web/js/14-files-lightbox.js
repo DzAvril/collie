@@ -1609,7 +1609,42 @@
     }
     if (activeThreadRoot) {
       if (hasDeletes) {
-        if (!contiguous || gone.has(activeThreadRoot)) closeThreadDrawer({ dismissAll: true });
+        if (!contiguous || gone.has(activeThreadRoot)) {
+          closeThreadDrawer({ dismissAll: true });
+        } else if (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic && _threadTopicDetail.revision === (sup.chat_revision || 0)) {
+          const prevT = _threadTopicDetail.topic;
+          const prevIds = Array.isArray(prevT.entry_ids) ? prevT.entry_ids : [];
+          const nextIds = prevIds.filter((id) => !gone.has(id));
+          if (prevIds.length && !nextIds.length) {
+            closeThreadDrawer({ dismissAll: true });
+          } else {
+            const removed = prevIds.length - nextIds.length;
+            let nextTopic = prevT;
+            if (removed > 0 || gone.has(prevT.latest_id)) {
+              const cleanObj = (o) => {
+                if (!o || typeof o !== "object") return o;
+                const out = {};
+                for (const [k, v] of Object.entries(o)) if (!gone.has(k) && !gone.has(v)) out[k] = v;
+                return out;
+              };
+              const sGroups = [...(Array.isArray(s.topics) ? s.topics : []), ...(Array.isArray(s.threads) ? s.threads : [])];
+              const liveMatch = sGroups.find((g) => g && (g.root_id === prevT.root_id || (prevT.topic && g.topic && g.topic.toLowerCase() === prevT.topic.toLowerCase())));
+              const nextLatest = !gone.has(prevT.latest_id) ? prevT.latest_id : (liveMatch?.latest_id || nextIds.at(-1) || prevT.root_id);
+              const nextTotal = typeof prevT.total_count === "number" ? Math.max(nextIds.length, prevT.total_count - removed) : prevT.total_count;
+              nextTopic = {
+                ...prevT,
+                entry_ids: nextIds,
+                latest_id: nextLatest,
+                parent_ids: cleanObj(prevT.parent_ids),
+                worker_reports: cleanObj(prevT.worker_reports),
+                ...(typeof nextTotal === "number" ? { total_count: nextTotal, reply_count: Math.max(0, nextTotal - 1) } : {}),
+              };
+              if (typeof activeThreadAnchor !== "undefined" && gone.has(activeThreadAnchor)) activeThreadAnchor = nextLatest || activeThreadRoot;
+            }
+            _threadTopicDetail = { ..._threadTopicDetail, revision: s.chat_revision || 0, topic: nextTopic };
+            if (typeof _topicInfoCache !== "undefined") _topicInfoCache = null;
+          }
+        }
       } else {
         const groups = [...(Array.isArray(s.topics) ? s.topics : []), ...(Array.isArray(s.threads) ? s.threads : [])];
         const normKey = (v) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(v) : String(v || "").trim().toLowerCase());
@@ -1639,6 +1674,13 @@
         if (!nextRoot && curAnchor) {
           const hit = groups.find((g) => g && (g.root_id === curAnchor || (Array.isArray(g.entry_ids) && g.entry_ids.includes(curAnchor))));
           if (hit?.root_id) nextRoot = hit.root_id;
+        }
+        if (!nextRoot) {
+          const curTopicKey = normKey((typeof _topicFilterFallbackTopic === "string" && _topicFilterFallbackTopic) || (typeof _threadTopicDetail !== "undefined" && _threadTopicDetail?.topic?.topic) || "");
+          if (curTopicKey) {
+            const hit = groups.find((g) => g && normKey(g.topic || "") === curTopicKey);
+            if (hit?.root_id) nextRoot = hit.root_id;
+          }
         }
         if (!nextRoot && Array.isArray(s.entries) && s.entries.some((e) => e && e.id === activeThreadRoot)) {
           nextRoot = activeThreadRoot;
