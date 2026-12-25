@@ -2040,11 +2040,11 @@ func (sp *Super) postReplyWithGrounding(thread, text, reID, worker string, opts 
 }
 
 func (sp *Super) postReplyWithGroundingAndSupersedes(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, error) {
-	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, noCopyOpen, topic, supersedes, "", "", scan, scope)
+	e, sup, _, warn, err := sp.postReplyWithRemind(thread, text, reID, worker, opts, check, files, src, false, noCopyOpen, topic, supersedes, "", "", scan, scope)
 	return e, sup, warn, err
 }
 
-func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2186,6 +2186,9 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL
 	e.SourceHandoff = sm.Handoff
+	if copyOpen && !noCopyOpen {
+		e.CopyOpen = true
+	}
 	if noCopyOpen {
 		e.NoCopyOpen = true
 	}

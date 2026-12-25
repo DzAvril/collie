@@ -340,8 +340,11 @@ type Entry struct {
 	// Optional hint that SourceURL hands off to an external app (e.g. Universal Link
 	// or app launcher redirector) so temporary browser stub tabs auto-close on return.
 	SourceHandoff bool `json:"source_handoff,omitempty"`
-	// Explicit flag set via `collie reply --no-copy-open` (e.g. intermediate progress
-	// receipts to external chats) to hide the Copy & open button on this reply.
+	// Explicit opt-in flag set via `collie reply --copy-open` (draft mode)
+	// to show the Copy & open button on this reply.
+	CopyOpen bool `json:"copy_open,omitempty"`
+	// Legacy opt-out flag kept for backward compatibility; when true it always
+	// overrides CopyOpen and hides the Copy & open button.
 	NoCopyOpen bool `json:"no_copy_open,omitempty"`
 	// Optional short topic title declared via `collie reply/spawn --topic` (or
 	// auto-backbound to the originating message) for UI thread grouping & naming.

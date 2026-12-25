@@ -281,7 +281,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`Active topics`",
 		"`topic close`",
 		"`topic ls --live`",
-		"`--no-copy-open`",
+		"`--copy-open`",
 		"`--check`",
 		"`--opt`",
 		"`--suggest`",

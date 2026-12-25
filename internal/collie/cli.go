@@ -486,7 +486,8 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
 	sourceURL := fs.String("source-url", "", "optional http(s):// or native app scheme:// link to the original external message")
 	sourceHandoff := fs.Bool("source-handoff", false, "hint that --source-url hands off to an external app so temporary browser stub tabs auto-close")
-	noCopyOpen := fs.Bool("no-copy-open", false, "hide the Copy & open button on this reply (use for intermediate progress receipts to external chats)")
+	copyOpen := fs.Bool("copy-open", false, "show the Copy & open button on this reply (explicit draft mode for external chats)")
+	noCopyOpen := fs.Bool("no-copy-open", false, "legacy compatibility flag; force-hide the Copy & open button (overrides --copy-open)")
 	approvalAction := fs.String("approval-action", "", "optional external write scope bound to this --opt card (feishu_reply | forge_comment | peer_send | plugin:<id>:<verb>)")
 	approvalTarget := fs.String("approval-target", "", "optional target bound to this --opt card approval token")
 	approvalPayloadSHA256 := fs.String("approval-payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
@@ -498,7 +499,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 			"source-label": true, "source-url": true,
 			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
 		},
-		map[string]bool{"check": true, "source-handoff": true, "no-copy-open": true, "h": true, "help": true},
+		map[string]bool{"check": true, "source-handoff": true, "copy-open": true, "no-copy-open": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, "", err
@@ -561,6 +562,8 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if *noCopyOpen {
 		body["no_copy_open"] = true
+	} else if *copyOpen {
+		body["copy_open"] = true
 	}
 	if aa := strings.TrimSpace(*approvalAction); aa != "" {
 		if _, ok := normalizeApprovalAction(aa); !ok {
@@ -3257,7 +3260,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 ## Turn & Reply
 - In multi-event batches, send ready or light ` + "`{{BIN}} reply`" + ` first, finishing each topic's dispatch and any reply before the next, then ` + "`stop`" + ` and ` + "`memory/`" + `.
 - Worker reports arrive as events. End your turn without ` + "`sleep`" + ` or polling once nothing actionable remains.
-- Reply on outcomes, decisions, or blockers, else silent. Use the human's language, one self-contained topic per message (target, change, result), {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `, send attachments (` + "`附件`" + `) to workers, keep standalone ` + "`via …`" + ` drafts ready-to-paste with ` + "`--check`" + `.
+- Reply on outcomes, decisions, or blockers, else silent. Use the human's language, one self-contained topic per message (target, change, result), {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `, send attachments (` + "`附件`" + `) to workers, keep standalone ` + "`via …`" + ` drafts ready-to-paste with ` + "`--check --copy-open`" + `.
 - On external intakes, delayed updates, topic switches, and timers, anchor who, where, why in sentence 1, cite <=2 short ` + "`[label](#eID)`" + ` links from ` + "`messages.md`" + `, and name workers in prose. Adjacent replies lead with the conclusion.
 - Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep chat & Q&As plain; ` + "`reply --help`" + `.
 
@@ -3270,7 +3273,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
 - ` + "`reply [--re ID --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint a 4-12 char title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `.
-  - Updates, done reports, and FYIs omit ` + "`--opt`" + ` and ` + "`--check`" + `, ` + "`--no-copy-open`" + ` on receipts. Use ` + "`--check`" + ` alone for human todos or waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` only if none). Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `. On plain results, findings, or answers where a next ask stands out, add ` + "`--suggest`" + `: a few casual words humans type.
+  - Updates, done reports, FYIs omit ` + "`--opt`" + `/` + "`--check`" + `; ` + "`--copy-open`" + ` on drafts only. Use ` + "`--check`" + ` alone for human todos or waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` only if none). Clear stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `. On plain results, findings, or answers where a next ask stands out, add ` + "`--suggest`" + `: a few casual words humans type.
 - ` + "`spawn [--topic \"t\"] [--origin ID] [--name N] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Pass ` + "`--topic`" + `, ` + "`--origin t123`" + ` in multi-topic batches, ASCII ` + "`--name`" + `, short ` + "`--label`" + `. Self-contained briefs with pointers, inline remote ` + "`--machine`" + ` facts, omit ` + "`--kind`" + `, ` + "`--model`" + `, ` + "`--effort`" + ` unless needed. Footer sets local-only scope; deploy, release, or external steps only when asked.
   - For follow-ups on the same PR, fix, or investigation, prefer ` + "`send`" + ` or ` + "`spawn --resume`" + ` to reuse the worker's context and cache; spawn a fresh worker for independent review, verification, or unrelated work.

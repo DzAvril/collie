@@ -475,6 +475,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		SourceLabel           string   `json:"source_label"`
 		SourceURL             string   `json:"source_url"`
 		SourceHandoff         bool     `json:"source_handoff"`
+		CopyOpen              bool     `json:"copy_open"`
 		NoCopyOpen            bool     `json:"no_copy_open"`
 		ApprovalAction        string   `json:"approval_action"`
 		ApprovalTarget        string   `json:"approval_target"`
@@ -524,7 +525,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,
-	}, body.NoCopyOpen, topic, supersedes, remindSpec, body.Suggest, scan, scope)
+	}, body.CopyOpen, body.NoCopyOpen, topic, supersedes, remindSpec, body.Suggest, scan, scope)
 	if err != nil {
 		log.Printf("super reply: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
