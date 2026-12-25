@@ -62,9 +62,11 @@ const code = [
   extractFn(nbSrc, "function resolveActiveTopicThread("),
   extractFn(nbSrc, "function resolveFilteredSuperEntries("),
   extractFn(nbSrc, "function mergeThreadPage("),
+  extractFn(nbSrc, "function syncThreadTopicTail("),
   extractFn(nbSrc, "function applyFetchedTopicResult("),
   extractFn(nbSrc, "async function fetchThreadTopic("),
   extractFn(nbSrc, "async function loadThreadPage("),
+  extractFn(nbSrc, "function maybeAutoLoadTopicPage("),
   extractFn(nbSrc, "function hasTopicSliceMissing("),
   extractFn(nbSrc, "function ensureTopicSliceLoaded("),
   extractFn(nbSrc, "function commitStagedTopic("),
@@ -76,6 +78,7 @@ const code = [
 
 function makeHarness() {
   const apiCalls = [];
+  const renderCalls = [];
   let apiHandler = () => Promise.resolve(null);
 
   const sup = {
@@ -134,6 +137,8 @@ function makeHarness() {
     TOPIC_SLICE_LRU_MAX: 8,
     TOPIC_PENDING_SOFT_MS: 150,
     TOPIC_INIT_TAIL: 20,
+    TOPIC_TAIL_STEP: 20,
+    TD_AUTO_PAGE_COOLDOWN_MS: 350,
     TD_CACHE_MAX: 400,
     identityProfile: { rev: 1 },
     curLang: () => "en",
@@ -174,7 +179,6 @@ function makeHarness() {
     exitAnchorWindowToTail: () => {},
     getSavedTopicScrollPos: () => null,
     _savedAnchor: () => "",
-    syncThreadTopicTail: () => false,
     syncTopicStageUI: () => {},
     syncTopicFilterHash: () => {},
     syncNotebookActiveArtifactMarks: () => {},
@@ -185,7 +189,8 @@ function makeHarness() {
     captureColliePos: () => null,
     focusEntryInTopicStage: () => true,
     toast: () => {},
-    renderSuper: () => {
+    renderSuper: (opts = null) => {
+      renderCalls.push({ root: ctx.activeThreadRoot, tdPageBusy: ctx.tdPageBusy, tdLoadingRoot: ctx.tdLoadingRoot, tdPageError: ctx.tdPageError, opts: opts ? { ...opts } : null });
       if (ctx.activeThreadRoot) {
         const k = ctx.allKnownEntries();
         ctx.resolveFilteredSuperEntries(k, ctx.computeReplyThreads(k));
@@ -205,6 +210,7 @@ function makeHarness() {
   return {
     ctx,
     apiCalls,
+    renderCalls,
     setApi: (fn) => { apiHandler = fn; },
     flush: async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); },
   };
@@ -447,6 +453,201 @@ function fullPayload(rootId, topic, count = 60, nearIds = ["e10", "e11"], hasOld
     assert.equal(h.ctx.activeThreadRoot, "e10");
     assert.equal(h.ctx.tdPageError, "before");
     assert.equal(h.ctx.tdRootFetchTried.size, 0, "cross-topic degraded fallback must clear stale previous-topic triedKey");
+  }
+
+  // 6) BLOCKER-1a: pendingTopicSwitch blocks old-topic paging/auto-paging/missId catch-up;
+  //    commitStagedTopic increments tdOpenSeq and loadThreadPage cur() checks activeThreadRoot===startRoot
+  //    so an in-flight Topic B page response can NEVER merge into newly committed Topic A.
+  {
+    const h = makeHarness();
+    const dSwA = makeDeferred(), dPageB = makeDeferred();
+    let call = 0;
+    h.setApi(() => {
+      call++;
+      if (call === 1) return Promise.resolve(fullPayload("e2", "Topic B", 40, ["e20", "e21"], true));
+      if (call === 2) return dSwA.promise;
+      return dPageB.promise;
+    });
+    h.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h.flush();
+    assert.equal(h.ctx.activeThreadRoot, "e2");
+
+    // Start atomic cold switch to Topic A -> pendingTopicSwitch is armed while Topic B is still visible.
+    h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    assert.ok(h.ctx.pendingTopicSwitch);
+    assert.equal(h.apiCalls.length, 2);
+
+    // While pendingTopicSwitch is armed, manual paging, auto paging, and missId catch-up MUST all be skipped.
+    assert.equal(await h.ctx.loadThreadPage("before", { auto: false }), false, "loadThreadPage must skip during pendingTopicSwitch");
+    assert.equal(h.ctx.maybeAutoLoadTopicPage({ direction: "before", ch: 600, sh: 1400, st: 0, ignoreCooldown: true }), false, "maybeAutoLoadTopicPage must skip during pendingTopicSwitch");
+    // Even if active topic has a missing latest_id while pendingTopicSwitch is armed, resolveFilteredSuperEntries must NOT schedule ensureTopicSliceLoaded.
+    h.ctx._threadTopicDetail.topic = { ...h.ctx._threadTopicDetail.topic, latest_id: "e999", has_newer: false };
+    h.ctx.resolveFilteredSuperEntries(h.ctx.allKnownEntries(), null);
+    await h.flush();
+    assert.equal(h.apiCalls.length, 2, "no paging or missId catch-up requests may fire during pendingTopicSwitch");
+    h.ctx._threadTopicDetail.topic = { ...h.ctx._threadTopicDetail.topic, latest_id: "e21", has_newer: false };
+
+    // Resolve Topic A cold switch -> commits Topic A cleanly.
+    dSwA.resolve(fullPayload("e1", "Topic A", 60, ["e10", "e11"], true));
+    await h.flush();
+    assert.equal(h.ctx.activeThreadRoot, "e1");
+
+    // Defense-in-depth: direct commitStagedTopic (e.g. cross-topic Quote jump) while Topic A page load is in flight
+    // must bump tdOpenSeq and prevent Topic A's late page response from merging into Topic B!
+    const dPageA = makeDeferred();
+    h.setApi(() => dPageA.promise);
+    const seqBeforePage = h.ctx.tdOpenSeq;
+    const pA = h.ctx.loadThreadPage("before", { auto: false });
+    assert.equal(h.ctx.tdPageBusy, "before");
+    const stagedB = fullPayload("e2", "Topic B", 40, ["e20", "e21"], true);
+    h.ctx.commitStagedTopic({ revision: 1, topic: stagedB.topic, entries: stagedB.entries }, "", "e21", "Topic B", { defaultBottom: true }, "e1");
+    assert.ok(h.ctx.tdOpenSeq > seqBeforePage, "commitStagedTopic must increment tdOpenSeq");
+    assert.equal(h.ctx.activeThreadRoot, "e2");
+
+    dPageA.resolve(fullPayload("e1", "Topic A", 60, ["e10", "e11"], false));
+    await pA;
+    await h.flush();
+    assert.equal(h.ctx.activeThreadRoot, "e2", "late Topic A page must NOT alter active Topic B");
+    assert.equal(h.ctx._threadTopicDetail.topic.root_id, "e2", "late Topic A page must NOT merge into Topic B detail");
+    assert.equal(h.ctx._topicSliceLRU.get("e2").entries.length, 40, "late Topic A page must NOT pollute Topic B LRU");
+    assert.equal(h.ctx._topicSliceLRU.get("e2").entries.some((e) => e.id === "e1"), false);
+  }
+
+  // 7) BLOCKER-1b: stale ensureTopicSliceLoaded finally must check activeThreadRoot===expectedRoot
+  //    so it NEVER fires renderSuper({scrollBottom:true}) onto a newly committed Quote-jump topic,
+  //    while a legitimate near-window->true-root promotion still renders with force:true.
+  {
+    const h = makeHarness();
+    const dEnsureB = makeDeferred();
+    let call = 0;
+    h.setApi(() => (++call === 1 ? Promise.resolve(null) : dEnsureB.promise));
+    h.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h.flush();
+    assert.equal(h.ctx.activeThreadRoot, "e20");
+
+    // Start retry on degraded Topic B (seq=1, rootId="e20", defaultBottom:true).
+    await h.ctx.loadThreadPage("before", { auto: false });
+    assert.equal(h.ctx.tdLoadingRoot, true);
+
+    // Commit Topic A on an older Quote page via commitStagedTopic before dEnsureB settles.
+    const oldQuoteA = {
+      topic: { root_id: "e1", topic: "Topic A", latest_id: "e11", entry_ids: ["e1", "e3", "e4"], total_count: 60, has_older: false, has_newer: true },
+      entries: [
+        { id: "e1", role: "user", text: "A root", topic: "Topic A" },
+        { id: "e3", role: "collie", text: "A quote", topic: "Topic A" },
+        { id: "e4", role: "user", text: "A next", topic: "Topic A" },
+      ],
+    };
+    h.ctx.commitStagedTopic({ revision: 1, topic: oldQuoteA.topic, entries: oldQuoteA.entries }, "e3", "e3", "Topic A", { defaultBottom: false }, "e20");
+    const rendersBefore = h.renderCalls.length;
+
+    // Resolve stale Topic B ensure -> must NOT fire scrollBottom render onto Topic A!
+    dEnsureB.resolve(fullPayload("e2", "Topic B", 40, ["e20", "e21"], true));
+    await h.flush();
+    const rendersAfter = h.renderCalls.slice(rendersBefore);
+    assert.equal(rendersAfter.some((r) => r.opts?.scrollBottom === true), false, "stale ensure finally must NOT snap new Quote-jump topic to bottom");
+    assert.equal(h.ctx.activeThreadRoot, "e1");
+    assert.equal(h.ctx._threadTopicDetail.topic.has_newer, true);
+
+    // Positive check: legitimate degraded near-window ("e20") -> true root ("e2") recovery still renders with force:true.
+    const h2 = makeHarness();
+    let c2 = 0;
+    h2.setApi(() => (++c2 === 1 ? Promise.resolve(null) : Promise.resolve(fullPayload("e2", "Topic B", 40, ["e20", "e21"], true))));
+    h2.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h2.flush();
+    const beforeRec = h2.renderCalls.length;
+    await h2.ctx.loadThreadPage("before", { auto: false });
+    await h2.flush();
+    assert.equal(h2.ctx.activeThreadRoot, "e2");
+    assert.equal(h2.renderCalls.slice(beforeRec).some((r) => r.root === "e2" && r.opts?.force === true), true, "legitimate ensure promotion e20->e2 must still trigger force render");
+  }
+
+  // 8) BLOCKER-2: tail gap at same chat_revision while view!=='collie' must NOT freeze on stale _threadTopicDetail
+  //    via alreadyHydrated; and opts.forceFetch:true must bypass alreadyHydrated.
+  {
+    const h = makeHarness();
+    let call = 0;
+    h.setApi(() => {
+      call++;
+      if (call === 1) return Promise.resolve(fullPayload("e1", "Topic A", 60, ["e10", "e11"], true));
+      return Promise.resolve(fullPayload("e1", "Topic A", 60, ["e300", "e301"], true));
+    });
+    h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    await h.flush();
+    assert.equal(h.ctx.activeThreadRoot, "e1");
+    assert.equal(h.ctx._threadTopicDetail.topic.latest_id, "e11");
+    assert.equal(h.apiCalls.length, 1);
+
+    // Switch away from collie view; new messages arrive in Topic A overflowing the near window at SAME chat_revision=1!
+    h.ctx.view = "workers";
+    h.ctx.sup.entries = [
+      { id: "e300", role: "user", text: "new A1", topic: "Topic A" },
+      { id: "e301", role: "collie", text: "new A2", topic: "Topic A" },
+      { id: "e20", role: "user", text: "near B1", topic: "Topic B" },
+      { id: "e21", role: "collie", text: "near B2", topic: "Topic B" },
+    ];
+    h.ctx.sup.topics[0] = { root_id: "e300", topic: "Topic A", latest_id: "e301", entry_ids: ["e300", "e301"], total_count: 80 };
+    h.ctx.invalidateEntryCaches();
+
+    // Return to collie and re-enter Topic A by true root "e1" -> tsLRUGet rejects gap, syncThreadTopicTail marks gap,
+    // needColdFetch MUST fire a cold fetch instead of 0-request alreadyHydrated freeze!
+    h.ctx.view = "collie";
+    h.ctx.enterTopicFilter("e1", "", "e11", { fallbackTopic: "Topic A" });
+    await h.flush();
+    assert.equal(h.apiCalls.length, 2, "tail gap at same chat_revision must trigger cold fetch instead of freezing on alreadyHydrated");
+    assert.equal(h.ctx._threadTopicDetail.topic.latest_id, "e301", "hydrated tail must advance to latest_id e301");
+    assert.equal(h.ctx._threadTopicDetail.topic.has_newer, false, "fresh tail slice must clear has_newer");
+
+    // opts.forceFetch:true on an already-hydrated topic with no gap must still bypass alreadyHydrated and fetch.
+    h.ctx.enterTopicFilter("e1", "", "e301", { fallbackTopic: "Topic A", forceFetch: true });
+    await h.flush();
+    assert.equal(h.apiCalls.length, 3, "opts.forceFetch:true must bypass alreadyHydrated and issue a real fetch");
+  }
+
+  // 9) MINOR UI: when releaseStaleTopicLoadLocks clears tdPageBusy and the new switch fails (!tdPageError && !sw.dirty)
+  //    or openTopicByTitle returns null, renderSuper MUST still fire so DOM does not keep a stale loading row.
+  {
+    const h = makeHarness();
+    const dPageB = makeDeferred(), dSwA = makeDeferred();
+    let call = 0;
+    h.setApi(() => {
+      call++;
+      if (call === 1) return Promise.resolve(fullPayload("e2", "Topic B", 40, ["e20", "e21"], true));
+      if (call === 2) return dPageB.promise;
+      return dSwA.promise;
+    });
+    h.ctx.enterTopicFilter("e20", "", "e21", { fallbackTopic: "Topic B" });
+    await h.flush();
+    const pB = h.ctx.loadThreadPage("before", { auto: false });
+    assert.equal(h.ctx.tdPageBusy, "before");
+
+    // Start switch to Topic A (clears tdPageBusy="" via releaseStaleTopicLoadLocks and marks pending switch dirty).
+    const beforeSwitchRenders = h.renderCalls.length;
+    h.ctx.enterTopicFilter("e10", "", "e11", { fallbackTopic: "Topic A" });
+    assert.equal(h.ctx.tdPageBusy, "");
+    assert.equal(h.ctx.tdPageError, "");
+    dSwA.reject(new Error("network down"));
+    await h.flush();
+    assert.ok(h.renderCalls.length > beforeSwitchRenders, "failed switch after clearing tdPageBusy must trigger renderSuper to remove stale loading row");
+    assert.equal(h.renderCalls.at(-1).tdPageBusy, "");
+    dPageB.resolve(null);
+    await pB;
+
+    // Also verify openTopicByTitle returning null after clearing tdPageBusy triggers renderSuper.
+    const dPageB2 = makeDeferred(), dTitleA = makeDeferred();
+    let c2 = 0;
+    h.setApi(() => (++c2 === 1 ? dPageB2.promise : dTitleA.promise));
+    const pB2 = h.ctx.loadThreadPage("before", { auto: false });
+    assert.equal(h.ctx.tdPageBusy, "before");
+    const beforeTitleRenders = h.renderCalls.length;
+    const tP = h.ctx.openTopicByTitle("Topic A");
+    dTitleA.resolve(null);
+    await tP;
+    await h.flush();
+    assert.ok(h.renderCalls.length > beforeTitleRenders, "openTopicByTitle null return after clearing tdPageBusy must trigger renderSuper");
+    assert.equal(h.renderCalls.at(-1).tdPageBusy, "");
+    dPageB2.resolve(null);
+    await pB2;
   }
 })().catch((err) => {
   console.error(err);
