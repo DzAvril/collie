@@ -1583,6 +1583,9 @@
     if (rawHint && !renameHint && typeof pendingTopicRenameAnchor !== "undefined") {
       pendingTopicRenameAnchor = null;
     }
+    if (hasDeletes && typeof tsbRenameState !== "undefined" && tsbRenameState?.rootId && gone.has(tsbRenameState.rootId) && typeof cancelStageTitleRename === "function") {
+      cancelStageTitleRename();
+    }
     if (activeThreadRoot) {
       if (hasDeletes) {
         if (!contiguous || gone.has(activeThreadRoot)) closeThreadDrawer({ dismissAll: true });

@@ -978,8 +978,9 @@ assert.ok(T, "test hooks must be exposed");
 
   // Inline rename hitting 409 merge_conflict -> inline merge bar -> confirm merge
   T.startStageTitleRename();
-  assert.equal(tcTrack.hidden, true, "#tc-track must hide while inline rename form is open");
+  assert.equal(tcTrack.hidden, false, "#tc-track must stay visible during in-place capsule rename");
   assert.equal(tsbRenameForm.hidden, false, "#tsb-rename-form must open inline");
+  assert.equal(tsbRenameForm.parentNode, tcTrack, "#tsb-rename-form must mount in-place inside #tc-track");
   nextOrganizeResponse = {
     ok: false, status: 409,
     text: async () => JSON.stringify({ error: "merge conflict", code: "merge_conflict", merge_target: "设计评审" }),

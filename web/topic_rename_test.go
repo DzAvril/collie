@@ -55,9 +55,10 @@ func TestWebTopicRenameUIAndReconcile(t *testing.T) {
 		}
 	}
 	for _, cssMarker := range []string{
-		".tsb-title-input",
-		"border-bottom: 1px solid var(--line-2)",
+		".tsb-rename-form .tsb-title-input",
+		"field-sizing: content",
 		".tsb-rename-form",
+		".tsb-rename-form:focus-within",
 		".topic-merge-hint",
 		".tmh-act.is-confirm",
 		".tmh-act.is-cancel",
