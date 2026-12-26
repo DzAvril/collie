@@ -822,6 +822,7 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	sub := fs.Bool("subscribe", false, "route later events of --thread straight to this worker")
 	oneshot := fs.Bool("oneshot", false, "auto-hibernate losslessly shortly after a normal (non-BLOCKED) report; resumable via --resume")
 	resume := fs.String("resume", "", "a stopped worker to carry on from: its computer, directory and conversation")
+	orSend := fs.Bool("or-send", false, "with --resume: send directly if the worker is still online")
 	origin := fs.String("origin", "", "optional trigger or entry id (e.g. t123 or e123) that originated this worker")
 	re := fs.String("re", "", "alias for --origin (trigger or entry id, e.g. t123 or e123)")
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this worker's thread")
@@ -830,10 +831,13 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 			"kind": true, "cwd": true, "thread": true, "name": true, "label": true,
 			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "re": true, "topic": true,
 		},
-		map[string]bool{"subscribe": true, "oneshot": true, "h": true, "help": true},
+		map[string]bool{"subscribe": true, "oneshot": true, "or-send": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, "", err
+	}
+	if *orSend && strings.TrimSpace(*resume) == "" {
+		return nil, "", errors.New("--or-send requires --resume <worker>")
 	}
 	tp, err := normalizeTopicInput(*topic)
 	if err != nil {
@@ -878,6 +882,9 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 		}
 		if f.Name == "oneshot" {
 			body["oneshot"] = *oneshot
+		}
+		if f.Name == "or-send" {
+			body["or_send"] = *orSend
 		}
 		if f.Name == "machine" {
 			body["machine"] = *machine

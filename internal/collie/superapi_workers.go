@@ -31,11 +31,16 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		Effort    string  `json:"effort"`
 		Subscribe *bool   `json:"subscribe"`
 		OneShot   bool    `json:"oneshot"`
-		Resume    string  `json:"resume"` // a stopped worker to carry on from
-		Origin    string  `json:"origin"` // optional originating trigger or entry id
-		Topic     string  `json:"topic"`  // optional short topic title for thread grouping
+		Resume    string  `json:"resume"`  // a stopped worker to carry on from
+		OrSend    bool    `json:"or_send"` // with --resume: send directly if the worker is still online
+		Origin    string  `json:"origin"`  // optional originating trigger or entry id
+		Topic     string  `json:"topic"`   // optional short topic title for thread grouping
 	}
 	if !decode(w, r, &body) {
+		return
+	}
+	if body.OrSend && strings.TrimSpace(body.Resume) == "" {
+		writeJSON(w, 400, map[string]any{"error": "or_send requires resume"})
 		return
 	}
 	body.Label = cleanWorkerLabel(body.Label)
@@ -49,6 +54,27 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	if body.Resume != "" {
 		old, err := s.sup.resumeFrom(body.Resume)
 		if err != nil {
+			if body.OrSend && errors.Is(err, errWorkerStillRunning) {
+				if strings.TrimSpace(body.Task) == "" {
+					writeJSON(w, 400, map[string]any{"error": "task is required"})
+					return
+				}
+				if err := validateWorkerBrief(body.Task); err != nil {
+					writeJSON(w, 400, map[string]any{"error": err.Error()})
+					return
+				}
+				s.superSendRequest(w, r, superSendBody{
+					To:     body.Resume,
+					Text:   body.Task,
+					Thread: body.Thread,
+					IfBusy: "warn",
+				}, map[string]any{
+					"worker": body.Resume,
+					"action": "send",
+					"sent":   true,
+				})
+				return
+			}
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return
 		}
@@ -149,6 +175,9 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		machineResp = "hub"
 	}
 	res := map[string]any{"worker": wk.Name, "kind": wk.Kind, "machine": machineResp, "status": status, "thread": wk.Thread, "cwd": wkCwd}
+	if body.Resume != "" {
+		res["action"] = "resume"
+	}
 	if waitingSlot {
 		res["waiting_slot"] = true
 	}
@@ -177,17 +206,23 @@ func validSendBusyPolicy(policy string) bool {
 	return policy == "warn" || policy == "fail" || policy == "queue"
 }
 
+type superSendBody struct {
+	To        string `json:"to"`
+	Text      string `json:"text"`
+	Thread    string `json:"thread"`
+	IfBusy    string `json:"if_busy"`
+	Interrupt bool   `json:"interrupt"`
+}
+
 func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		To        string `json:"to"`
-		Text      string `json:"text"`
-		Thread    string `json:"thread"`
-		IfBusy    string `json:"if_busy"`
-		Interrupt bool   `json:"interrupt"`
-	}
+	var body superSendBody
 	if !decode(w, r, &body) {
 		return
 	}
+	s.superSendRequest(w, r, body, nil)
+}
+
+func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body superSendBody, extraResp map[string]any) {
 	body.IfBusy = firstNonEmpty(body.IfBusy, "warn")
 	if !validSendBusyPolicy(body.IfBusy) {
 		writeJSON(w, 400, map[string]any{"error": "if_busy must be fail, warn, or queue"})
@@ -388,6 +423,9 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 			result["status"] = "queued"
 			result["queued"] = queued + 1
 		}
+		for k, v := range extraResp {
+			result[k] = v
+		}
 		writeJSON(w, 202, result)
 		return
 	}
@@ -401,6 +439,9 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 	sp.mu.Unlock()
 	result["trigger"], result["status"], result["queued"] = t.ID, "queued", queued+1
+	for k, v := range extraResp {
+		result[k] = v
+	}
 	writeJSON(w, 202, result)
 }
 

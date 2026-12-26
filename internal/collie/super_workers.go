@@ -280,6 +280,8 @@ func workerTriggerMeta(w *Worker, kind, summary string) map[string]string {
 // default worker settings when kind is the default kind, else the agent's own.
 // resumeFrom is what `spawn --resume` carries over from a stopped worker:
 // where it ran and the conversation to open again.
+var errWorkerStillRunning = errors.New("worker is still running")
+
 func (sp *Super) resumeFrom(name string) (*Worker, error) {
 	sp.mu.Lock()
 	w := sp.st.Workers[name]
@@ -289,7 +291,7 @@ func (sp *Super) resumeFrom(name string) (*Worker, error) {
 		return nil, fmt.Errorf("%s is hibernating; retry in a moment", name)
 	case w != nil && !w.Ended:
 		sp.mu.Unlock()
-		return nil, fmt.Errorf("%s is still running: `send` it instead", name)
+		return nil, fmt.Errorf("%w: %s is still running; use `collie send %s` or `collie spawn --resume %s --or-send`", errWorkerStillRunning, name, name, name)
 	case w != nil && w.Session != "":
 		c := *w
 		sp.mu.Unlock()

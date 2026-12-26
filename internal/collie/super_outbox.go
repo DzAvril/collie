@@ -2530,8 +2530,17 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		if wc.Ended || wc.Stopped || wc.Hibernating {
 			if wc.Session != "" {
 				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback; resume via `%s send %s` or `%s spawn --resume %s`)\n", bin, wc.Name, bin, wc.Name, bin, wc.Name)
+				switch {
+				case wc.Hibernating:
+					fmt.Fprintf(&b, "follow-up: hibernating — retry `%s spawn --resume %s` or `%s send %s` in a moment\n", bin, wc.Name, bin, wc.Name)
+				case wc.Status == workerStatusFailed || wc.Status == workerStatusError:
+					fmt.Fprintf(&b, "follow-up: exited — resume via `%s spawn --resume %s`\n", bin, wc.Name)
+				default:
+					fmt.Fprintf(&b, "follow-up: hibernated/exited — resume via `%s spawn --resume %s` (or `%s send %s`)\n", bin, wc.Name, bin, wc.Name)
+				}
 			} else {
 				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback when available; no resumable session)\n", bin, wc.Name)
+				fmt.Fprintf(&b, "follow-up: exited — no resumable session; spawn a new worker\n")
 			}
 		} else {
 			src := "recent-unwrapped"
@@ -2539,6 +2548,7 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 				src = "visible"
 			}
 			fmt.Fprintf(&b, "\nterminal: %s show --screen %s --source %s --lines 80\n", bin, wc.Name, src)
+			fmt.Fprintf(&b, "follow-up: online — use `%s send %s` (or `%s spawn --resume %s --or-send`)\n", bin, wc.Name, bin, wc.Name)
 		}
 		return b.String(), true
 	}
