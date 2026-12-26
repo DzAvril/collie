@@ -100,8 +100,8 @@
   const CHP_NUDGE_PCT = 75;
   const CHP_RING_C = 2 * Math.PI * 6;
   const CHP_DONE_WINDOW_MS = 90000;
-  let chpSig = "", chpPopSig = "", chpOpen = false, chpInitBound = false, chpMaintOpen = false, chpMaintT = 0;
-  let chpModelsInfo = null, chpModelsKind = "";
+  let chpSig = "", chpPopSig = "", chpPopStructSig = "", chpOpen = false, chpInitBound = false, chpMaintOpen = false, chpMaintT = 0;
+  let chpModelsInfo = null, chpModelsKind = "", chpModelsFromCache = false;
   let chpModelsLoading = false, chpModelsErr = false, chpModelsSeq = 0;
   let chpSettingsBase = null, chpSettingsLoaded = false, chpSettingsLoading = false;
   let chpSettingsStale = false, chpSettingsDirty = false, chpSettingsSeq = 0, chpSettingsInflight = null;
@@ -206,6 +206,7 @@
       chpSettingsRouterModel = typeof r.model === "string" ? r.model : "";
       chpSettingsRouterKind = chpRouterKindKey(r.kind || "");
       chpSettingsRouterPending = !!r.pending;
+      chpSaveSettingsCache(settings, r);
     } else {
       chpSettingsRouterModel = null;
       chpSettingsRouterKind = null;
@@ -301,16 +302,114 @@
     return (e && e.label) || CHP_ENGINE_SHORT[wk] || webKind;
   }
 
+  function chpSaveModelsCache(kind, info) {
+    if (!kind || !hasModelCatalog(info) || typeof store === "undefined") return;
+    const key = chpKindKey(kind);
+    const models = info.models.slice(0, 64).filter((m) => m && m.id).map((m) => {
+      const o = { id: String(m.id) };
+      if (m.label) o.label = String(m.label);
+      if (m.note) o.note = String(m.note);
+      if (Array.isArray(m.efforts)) o.efforts = m.efforts.slice(0, 12);
+      return o;
+    });
+    if (!models.length) return;
+    store.set("chp.models." + key, {
+      default: typeof info.default === "string" ? info.default : "",
+      efforts: Array.isArray(info.efforts) ? info.efforts.slice(0, 12) : [],
+      models,
+    });
+  }
+  function chpLoadModelsCache(kind) {
+    if (!kind || typeof store === "undefined") return null;
+    const raw = store.get("chp.models." + chpKindKey(kind), null);
+    return hasModelCatalog(raw) ? raw : null;
+  }
+  function chpSaveEnginesCache(list) {
+    if (!Array.isArray(list) || !list.length || typeof store === "undefined") return;
+    const slim = list.slice(0, 32).filter((e) => e && e.kind).map((e) => ({
+      kind: String(e.kind),
+      label: e.label ? String(e.label) : "",
+      installed: e.installed !== false,
+      ...(e.plugin ? { plugin: true } : {}),
+    }));
+    if (slim.length) store.set("chp.engines", slim);
+  }
+  function chpLoadEnginesCache() {
+    if (typeof store === "undefined") return null;
+    const raw = store.get("chp.engines", null);
+    return Array.isArray(raw) && raw.length ? raw : null;
+  }
+  function chpSaveSettingsCache(settings, router) {
+    if (!settings || typeof settings !== "object" || typeof store === "undefined") return;
+    const r = router || {};
+    if (r.fallback_active || r.pending) return;
+    store.set("chp.settings", {
+      router_kind: typeof settings.router_kind === "string" ? settings.router_kind : "",
+      router_model: typeof settings.router_model === "string" ? settings.router_model : "",
+      router_effort: typeof settings.router_effort === "string" ? settings.router_effort : "",
+      live_kind: chpRouterKindKey(r.kind || ""),
+      live_model: typeof r.model === "string" ? r.model : "",
+    });
+  }
+  function chpHydrateFromCache(kind) {
+    const r = sup.router || {};
+    if (!chpSettingsLoaded && !chpSettingsBase && chpHasRouterSnap(r) && !r.fallback_active && !r.pending) {
+      const autoSet = autoCache?.settings?.data?.settings;
+      const saved = autoSet && typeof autoSet === "object"
+        ? { router_kind: autoSet.router_kind || "", router_model: autoSet.router_model || "", router_effort: autoSet.router_effort || "", live_kind: chpRouterKindKey(r.kind || ""), live_model: typeof r.model === "string" ? r.model : "" }
+        : (typeof store !== "undefined" ? store.get("chp.settings", null) : null);
+      if (saved && typeof saved === "object"
+        && saved.live_kind === chpRouterKindKey(r.kind || "")
+        && saved.live_model === (typeof r.model === "string" ? r.model : "")) {
+        chpSettingsBase = {
+          ...(autoSet && typeof autoSet === "object" ? autoSet : {}),
+          router_kind: saved.router_kind,
+          router_model: saved.router_model,
+          router_effort: saved.router_effort,
+        };
+        chpSettingsLoaded = true;
+        chpSettingsDirty = true;
+        chpSettingsStale = false;
+        chpSettingsRouterModel = saved.live_model;
+        chpSettingsRouterKind = saved.live_kind;
+        chpSettingsRouterPending = false;
+      }
+    }
+    const key = chpKindKey(kind || chpCurrentKind());
+    if (chpModelsKind !== key || !hasModelCatalog(chpModelsInfo)) {
+      const mem = chpCatalogForKind(key);
+      if (hasModelCatalog(mem)) {
+        chpModelsKind = key;
+        chpModelsInfo = mem;
+        chpModelsFromCache = false;
+        chpModelsErr = false;
+      } else {
+        const persisted = chpLoadModelsCache(key);
+        if (hasModelCatalog(persisted)) {
+          chpModelsKind = key;
+          chpModelsInfo = persisted;
+          chpModelsFromCache = true;
+          chpModelsErr = false;
+        }
+      }
+    }
+    if (!chpEnginesLoaded && (!Array.isArray(chpEngines) || !chpEngines.length)) {
+      const memEng = Array.isArray(onb?.data?.engines) && onb.data.engines.length ? onb.data.engines : null;
+      const cachedEng = memEng || chpLoadEnginesCache();
+      if (cachedEng) chpEngines = cachedEng;
+    }
+  }
+
   async function ensureChpEngines(force) {
     if (chpEnginesLoaded && !force) return chpEngines;
     try {
       const data = await api("/api/super/engines");
       chpEngines = Array.isArray(data && data.engines) ? data.engines : [];
       chpEnginesLoaded = true;
+      chpSaveEnginesCache(chpEngines);
     } catch {
-      chpEngines = [];
+      if (!Array.isArray(chpEngines)) chpEngines = [];
     }
-    chpPopSig = "";
     if (chpOpen) renderCollieHeadPop();
     return chpEngines;
   }
@@ -693,31 +792,58 @@
   async function ensureChpPopData(kind, opts = {}) {
     const force = !!opts?.refresh;
     const refreshSettings = opts?.refreshSettings !== false;
+    const deferRender = !!opts?.deferRender;
     const key = chpKindKey(kind);
     if (chpModelsKind !== key) {
       chpModelsKind = key;
-      chpModelsInfo = null;
+      const mem = chpCatalogForKind(key);
+      const cached = hasModelCatalog(mem) ? mem : chpLoadModelsCache(key);
+      chpModelsInfo = hasModelCatalog(cached) ? cached : null;
+      chpModelsFromCache = !hasModelCatalog(mem) && hasModelCatalog(cached);
       chpModelsErr = false;
       chpPopSig = "";
+    } else if (!hasModelCatalog(chpModelsInfo)) {
+      const mem = chpCatalogForKind(key);
+      const cached = hasModelCatalog(mem) ? mem : chpLoadModelsCache(key);
+      if (hasModelCatalog(cached)) {
+        chpModelsInfo = cached;
+        chpModelsFromCache = !hasModelCatalog(mem);
+        chpModelsErr = false;
+      }
     }
     const needSettings = refreshSettings || !chpSettingsLoaded || chpSettingsDirty || chpSettingsDrifted();
     const settingsTask = needSettings ? refreshChpSettings({ force }) : Promise.resolve();
 
-    const needModels = force || !hasModelCatalog(chpModelsInfo);
+    const hadCatalog = hasModelCatalog(chpModelsInfo);
+    const needModels = force || !hadCatalog || chpModelsFromCache;
     const modelsTask = needModels ? (async () => {
       const seq = ++chpModelsSeq;
-      chpModelsLoading = true;
-      chpModelsErr = false;
-      if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); }
+      const silent = hadCatalog && !force;
+      if (!silent) {
+        chpModelsLoading = true;
+        chpModelsErr = false;
+        if (chpOpen && !deferRender) renderCollieHeadPop();
+      }
       try {
         const info = await modelsFor(key, "", { refresh: force });
         if (seq !== chpModelsSeq || chpModelsKind !== key) return;
-        chpModelsInfo = info || { models: [], efforts: [] };
-        chpModelsErr = !hasModelCatalog(chpModelsInfo);
+        if (hasModelCatalog(info)) {
+          chpModelsInfo = info;
+          chpModelsFromCache = false;
+          chpModelsErr = false;
+          chpSaveModelsCache(key, info);
+        } else if (!silent) {
+          chpModelsInfo = info || { models: [], efforts: [] };
+          chpModelsFromCache = false;
+          chpModelsErr = true;
+        }
       } catch {
         if (seq !== chpModelsSeq || chpModelsKind !== key) return;
-        chpModelsInfo = { models: [], efforts: [] };
-        chpModelsErr = true;
+        if (!silent) {
+          chpModelsInfo = { models: [], efforts: [] };
+          chpModelsFromCache = false;
+          chpModelsErr = true;
+        }
       } finally {
         if (seq === chpModelsSeq) chpModelsLoading = false;
       }
@@ -767,8 +893,18 @@
   }
   // @@ENGINE_DROPDOWN_END@@
 
-  function chpPopHtml(r, ctx) {
-    const { pct, warn, doneNow, kindKey } = ctx;
+  function chpBadgeEstW(s) {
+    let w = 0;
+    for (const ch of String(s)) {
+      const c = ch.codePointAt(0);
+      if (ch === "…" || ch === "·") w += 11.5;
+      else if ((c >= 0x2e80 && c <= 0x9fff) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff00 && c <= 0xffef)) w += 11.5;
+      else if (ch === " ") w += 3.4;
+      else w += 6.1;
+    }
+    return w;
+  }
+  function chpPopLiveState(r, { pct, warn, doneNow }) {
     const handoverActive = !!(r.handover || chpBusy || chpOptimisticHandover);
     const headSt = chpHeadState(r);
     const badgeDot = handoverActive ? "working" : warn ? "warn" : headSt.dot;
@@ -779,26 +915,77 @@
         : warn
           ? tx("collie.head.nudge", "临近交接")
           : headSt.human;
-    const engine = AGENT_LABEL[kindKey] || AGENT_LABEL[r.kind] || pluginById.get(r.kind)?.label || KIND_LABEL[r.kind] || r.kind || "claude";
+    const longBadge = (14 + 6 + 5 + chpBadgeEstW(badgeText)) > 90;
     const rotate = Number(r.rotate_at) || 0;
+    let desc;
+    if (doneNow) {
+      desc = tx("collie.head.ctxDescDone", "记忆已整理写入笔记并开启新会话，当前上下文非常充裕。");
+    } else if (warn) {
+      desc = tx("collie.head.ctxDescWarn", "接近 {pct}% 自动交接阈值，可现在整理记忆并开启新会话。", { pct: rotate > 0 ? rotate : CHP_NUDGE_PCT });
+    } else if (rotate > 0) {
+      desc = tx("collie.head.ctxDescNormal", "用到 {pct}% 时自动整理记忆并开新会话，平时无需关注。", { pct: rotate });
+    } else {
+      desc = tx("collie.head.ctxDescOff", "自动交接已关闭；需要时可点下方按钮，立即整理记忆并开启新会话。");
+    }
+    const hasTokens = r.context_used > 0 && r.context_window > 0;
+    const tokensText = hasTokens
+      ? tx("collie.head.tokens", "{used} / {window} tokens", { used: chpCompactTokens(r.context_used), window: chpCompactTokens(r.context_window) })
+      : "";
+    const handoverLabel = handoverActive
+      ? tx("collie.head.handoverBusy", "正在整理记忆…")
+      : doneNow
+        ? tx("collie.head.handoverDone", "已交接 · 新会话已开启")
+        : tx("collie.head.handoverBtn", "立即手动交接记忆");
+    return { handoverActive, badgeDot, badgeText, longBadge, rotate, desc, hasTokens, tokensText, handoverLabel };
+  }
+  function chpPatchPopLive(pop, live, { pct, warn }) {
+    const head = pop.querySelector?.(".pop-head");
+    const badge = pop.querySelector?.(".pop-state-badge");
+    const badgeDotEl = badge?.querySelector?.(".dot.sm");
+    const badgeTxtEl = badge?.querySelector?.(".pop-state-badge-txt");
+    const pctEl = pop.querySelector?.(".ctx-pct-big");
+    const fillEl = pop.querySelector?.(".ctx-bar-fill");
+    const descEl = pop.querySelector?.(".ctx-desc");
+    const hoBtn = pop.querySelector?.("[data-handover-btn]");
+    // Guard against stub DOM objects in string-only VM tests (real nodes have parentNode).
+    if (!head?.parentNode || !badge?.parentNode || !badgeDotEl?.parentNode || !badgeTxtEl?.parentNode || !pctEl?.parentNode || !fillEl?.parentNode || !descEl?.parentNode || !hoBtn?.parentNode) {
+      return false;
+    }
+    const tokEl = pop.querySelector?.(".ctx-tokens");
+    if (live.hasTokens && !tokEl?.parentNode) return false;
+    if (!live.hasTokens && tokEl?.parentNode) return false;
+    head.classList.toggle("is-long-badge", !!live.longBadge);
+    badge.classList.toggle("is-warn", !!warn);
+    const nextDotCls = "dot sm " + live.badgeDot;
+    if (badgeDotEl.className !== nextDotCls) badgeDotEl.className = nextDotCls;
+    if (badgeTxtEl.textContent !== live.badgeText) badgeTxtEl.textContent = live.badgeText;
+    pctEl.classList.toggle("is-warn", !!warn);
+    const pctStr = pct + "%";
+    if (pctEl.textContent !== pctStr) pctEl.textContent = pctStr;
+    if (tokEl && tokEl.textContent !== live.tokensText) tokEl.textContent = live.tokensText;
+    fillEl.classList.toggle("is-warn", !!warn);
+    if (fillEl.style.width !== pctStr) fillEl.style.width = pctStr;
+    if (descEl.textContent !== live.desc) descEl.textContent = live.desc;
+    hoBtn.classList.toggle("is-warn-cta", !!(warn && !live.handoverActive));
+    hoBtn.disabled = !!live.handoverActive;
+    if (hoBtn.textContent !== live.handoverLabel) hoBtn.textContent = live.handoverLabel;
+    return true;
+  }
 
-    const chpBadgeEstW = (s) => {
-      let w = 0;
-      for (const ch of String(s)) {
-        const c = ch.codePointAt(0);
-        if (ch === "…" || ch === "·") w += 11.5;
-        else if ((c >= 0x2e80 && c <= 0x9fff) || (c >= 0x3000 && c <= 0x303f) || (c >= 0xff00 && c <= 0xffef)) w += 11.5;
-        else if (ch === " ") w += 3.4;
-        else w += 6.1;
-      }
-      return w;
-    };
-    const badgeOuterEst = 14 + 6 + 5 + chpBadgeEstW(badgeText); // badge padding 7*2 + dot 6 + gap 5
-    const longBadge = badgeOuterEst > 90;
+  function chpPopHtml(r, ctx) {
+    const { pct, warn, doneNow, kindKey } = ctx;
+    const live = ctx.live || chpPopLiveState(r, { pct, warn, doneNow });
+    const { handoverActive, badgeDot, badgeText, longBadge, rotate, desc, hasTokens, tokensText, handoverLabel } = live;
+    const engine = AGENT_LABEL[kindKey] || AGENT_LABEL[r.kind] || pluginById.get(r.kind)?.label || KIND_LABEL[r.kind] || r.kind || "claude";
 
     const preview = !!chpEnginePreview;
     const curWeb = chpCurrentWebKind();
-    const info = preview ? (chpPreviewInfo || { models: [], default: "" }) : (chpModelsInfo || { models: [], default: "" });
+    const coldEffortSeed = !preview && !chpModelsInfo && chpModelsLoading
+      ? ((kindKey === "claude" || kindKey === "codex" || kindKey === "pi" || kindKey === "omp")
+        ? (typeof emptyModelInfo === "function" ? emptyModelInfo(kindKey) : null)
+        : (chpResolvedEffort(r) ? { models: [], default: "", efforts: ["low", "medium", "high", "xhigh"] } : null))
+      : null;
+    const info = preview ? (chpPreviewInfo || { models: [], default: "" }) : (chpModelsInfo || coldEffortSeed || { models: [], default: "" });
     const catalog = Array.isArray(info.models) ? info.models : [];
     const useSettings = chpUseSettingsBase(r);
     const settingsModel = useSettings && typeof chpSettingsBase.router_model === "string" ? chpSettingsBase.router_model : "";
@@ -893,24 +1080,7 @@
     const rotateHint = rotate > 0
       ? tx("collie.head.autoRotate", "自动交接 {pct}%", { pct: rotate })
       : tx("collie.head.autoRotateOff", "自动交接已关");
-    let desc;
-    if (doneNow) {
-      desc = tx("collie.head.ctxDescDone", "记忆已整理写入笔记并开启新会话，当前上下文非常充裕。");
-    } else if (warn) {
-      desc = tx("collie.head.ctxDescWarn", "接近 {pct}% 自动交接阈值，可现在整理记忆并开启新会话。", { pct: rotate > 0 ? rotate : CHP_NUDGE_PCT });
-    } else if (rotate > 0) {
-      desc = tx("collie.head.ctxDescNormal", "用到 {pct}% 时自动整理记忆并开新会话，平时无需关注。", { pct: rotate });
-    } else {
-      desc = tx("collie.head.ctxDescOff", "自动交接已关闭；需要时可点下方按钮，立即整理记忆并开启新会话。");
-    }
-    const tokensHtml = (r.context_used > 0 && r.context_window > 0)
-      ? `<span class="ctx-tokens">${esc(tx("collie.head.tokens", "{used} / {window} tokens", { used: chpCompactTokens(r.context_used), window: chpCompactTokens(r.context_window) }))}</span>`
-      : "";
-    const handoverLabel = handoverActive
-      ? tx("collie.head.handoverBusy", "正在整理记忆…")
-      : doneNow
-        ? tx("collie.head.handoverDone", "已交接 · 新会话已开启")
-        : tx("collie.head.handoverBtn", "立即手动交接记忆");
+    const tokensHtml = hasTokens ? `<span class="ctx-tokens">${esc(tokensText)}</span>` : "";
     const chpAvatarSrc = collieAvatarSrc();
     const chpAvatarCls = `chp-logo${avatarIsRasterSrc(chpAvatarSrc) ? " av-bitmap" : ""}`;
 
@@ -982,23 +1152,20 @@
     const warn = !!r.alive && !r.handover && !chpOptimisticHandover && pct >= CHP_NUDGE_PCT;
     const doneNow = !!(chpHandoverDoneAt && Date.now() - chpHandoverDoneAt < CHP_DONE_WINDOW_MS);
     const kindKey = chpCurrentKind();
-    const sig = [
+    const live = chpPopLiveState(r, { pct, warn, doneNow });
+    const structSig = [
       curLang(), kindKey,
-      r.model || "", r.pending ? 1 : 0, r.context || 0, r.context_used || 0, r.context_window || 0,
-      r.rotate_at || 0, r.handover ? 1 : 0, r.status || "", r.alive ? 1 : 0,
+      r.model || "", r.pending ? 1 : 0, live.hasTokens ? 1 : 0,
+      r.rotate_at || 0, r.alive ? 1 : 0,
       r.fallback_active ? 1 : 0, r.primary_kind || "", r.primary_model || "", chpRestoringPrimary ? 1 : 0,
-      chpBusy ? 1 : 0, chpModelSaving === null ? "" : chpModelSaving,
+      chpModelSaving === null ? "" : chpModelSaving,
       chpEffortSaving === null ? "" : chpEffortSaving,
-      chpOptimisticHandover ? 1 : 0, doneNow ? 1 : 0,
-      chpSettingsLoaded ? 1 : 0, (chpSettingsBase && chpSettingsBase.router_model) || "",
-      (chpSettingsBase && chpSettingsBase.router_effort) || "", r.effort || "",
-      chpUseSettingsBase(r) ? 1 : 0, chpResolvedCheckedModel(r),
+      chpUseSettingsBase(r) ? 1 : 0, chpResolvedCheckedModel(r), chpResolvedEffort(r),
       chpModelsLoading ? 1 : 0, chpModelsErr ? 1 : 0,
       (chpModelsInfo && chpModelsInfo.default) || "",
       ((chpModelsInfo && chpModelsInfo.efforts) || []).join(","),
       ((chpModelsInfo && chpModelsInfo.models) || []).map((m) => m.id + ":" + (m.label || "") + ":" + ((m.efforts || []).join("/"))).join(","),
-      chpEnginesLoaded ? 1 : 0,
-      (chpEngines || []).map((e) => e.kind + (e.installed ? "1" : "0")).join(","),
+      (chpEngines || []).map((e) => e.kind + ":" + (e.label || "") + ":" + (e.installed ? "1" : "0")).join(","),
       chpEngineMenuOpen ? 1 : 0,
       chpEnginePreview, chpPreviewKind, chpPreviewModel, chpPreviewEffort,
       chpPreviewLoading ? 1 : 0, chpPreviewErr ? 1 : 0,
@@ -1006,12 +1173,24 @@
       ((chpPreviewInfo && chpPreviewInfo.efforts) || []).join(","),
       ((chpPreviewInfo && chpPreviewInfo.models) || []).map((m) => m.id + ":" + (m.label || "") + ":" + ((m.efforts || []).join("/"))).join(","),
       chpEngineSaving ? 1 : 0, chpEngineCanceling ? 1 : 0, chpEngineErr, chpEngineBusyForce ? 1 : 0,
-      chpQueuedSwitchSig(chpQueuedSwitch(r)),
+      (!chpEnginePreview && !live.handoverActive ? chpQueuedSwitchSig(chpQueuedSwitch(r)) : ""),
       sup.paused ? 1 : 0, chpMaintOpen ? 1 : 0,
       typeof updateFlow !== "undefined" ? `${updateFlow.phase}:${updateFlow.index}/${updateFlow.total}:${updateFlow.canceling ? 1 : 0}:${updateFlow.pending?.version || ""}:${updateFlow.pending?.reason || ""}:${updateFlow.pending?.download_state || ""}:${updateFlow.pending?.source || ""}` : "",
       typeof outdatedOnlineMachines === "function" ? outdatedOnlineMachines().length : 0,
     ].join("|");
+    const liveSig = [
+      pct, live.tokensText, live.badgeDot, live.badgeText, live.longBadge ? 1 : 0,
+      warn ? 1 : 0, live.handoverActive ? 1 : 0, doneNow ? 1 : 0,
+    ].join("|");
+    const sig = structSig + "||" + liveSig;
     if (sig === chpPopSig && pop.innerHTML) return;
+    if (chpPopSig && structSig === chpPopStructSig && pop.innerHTML) {
+      if (chpPatchPopLive(pop, live, { pct, warn })) {
+        chpPopSig = sig;
+        return;
+      }
+    }
+    chpPopStructSig = structSig;
     chpPopSig = sig;
 
     // Preserve keyboard focus and scroll position across signature-driven re-renders.
@@ -1031,9 +1210,14 @@
       if (!activeSel && activeEl.classList?.contains("chp-maint-sum")) activeSel = ".chp-maint-sum";
     }
     const scrollTop = pop.scrollTop || 0;
+    const modelListScrollTop = pop.querySelector?.(".model-list")?.scrollTop || 0;
     pop.classList?.toggle?.("is-maint-open", !!chpMaintOpen);
-    pop.innerHTML = chpPopHtml(r, { pct, warn, doneNow, kindKey });
+    pop.innerHTML = chpPopHtml(r, { pct, warn, doneNow, kindKey, live });
     pop.scrollTop = scrollTop;
+    if (modelListScrollTop) {
+      const nextModelList = pop.querySelector?.(".model-list");
+      if (nextModelList) nextModelList.scrollTop = modelListScrollTop;
+    }
     try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
@@ -1080,6 +1264,9 @@
   function positionChpPopJS() {
     const pop = chpPopEl(), btn = chpBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
+    const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
+    const estH = vw <= 430 ? 520 : 540;
     pop.classList.add("is-js-pos");
     anchorPopover(pop, btn, {
       fixed: true,
@@ -1088,8 +1275,8 @@
       margin: 12,
       fallbackVW: 1024,
       fallbackVH: 768,
-      estWidth: 296,
-      estHeight: 380,
+      estWidth: estW,
+      estHeight: estH,
       capWidthMargin: 24,
       capHeightMargin: 32,
       clampTop: false,
@@ -1123,7 +1310,7 @@
     }
   }
   function queueChpReposition() {
-    if (chpReposRaf) return;
+    if (!chpOpen || chpReposRaf) return;
     chpReposRaf = requestAnimationFrame(() => {
       chpReposRaf = 0;
       const pop = chpPopEl();
@@ -1132,7 +1319,7 @@
       const prevW = chpLastReposW || w;
       chpLastReposW = w;
       const crossedBreakpoint = (prevW <= 430) !== (w <= 430) || (prevW <= 760) !== (w <= 760) || (prevW <= 1000) !== (w <= 1000);
-      if (crossedBreakpoint || pop.classList.contains("is-js-pos")) {
+      if (crossedBreakpoint || (pop.classList.contains("is-js-pos") && w > 430)) {
         resetChpPopPos(pop);
       }
       clipClampIfNeeded();
@@ -1869,14 +2056,24 @@
       btn.setAttribute("aria-expanded", "true");
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
+      chpHydrateFromCache(chpCurrentKind());
+      const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
       renderCollieHead();
       renderCollieHeadPop();
+      const vw = window.innerWidth || 0;
+      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+        positionChpPopJS();
+      }
+      const openedChecked = chpResolvedCheckedModel(sup.router);
       requestAnimationFrame(chpFocusInsidePop);
-      ensureChpPopData(chpCurrentKind()).then(() => {
-        if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); chpFocusInsidePop(true); }
+      popDataTask.then(() => {
+        if (!chpOpen) return;
+        const settledChecked = chpResolvedCheckedModel(sup.router);
+        renderCollieHeadPop();
+        chpFocusInsidePop(openedChecked !== settledChecked);
       }).catch(() => {});
       ensureChpEngines().then(() => {
-        if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); }
+        if (chpOpen) renderCollieHeadPop();
       }).catch(() => {});
       if (typeof ensureQuotaLoaded === "function") {
         ensureQuotaLoaded({ silent: true }).catch(() => {});
@@ -1922,7 +2119,10 @@
 
     window.addEventListener("resize", queueChpReposition, { passive: true });
     window.addEventListener("scroll", (e) => {
-      if (e.target && pop.contains && pop.contains(e.target)) return;
+      if (!chpOpen) return;
+      const t = e.target;
+      if (t && pop.contains && pop.contains(t)) return;
+      if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !t.contains(btn))) return;
       queueChpReposition();
     }, { passive: true, capture: true });
     window.addEventListener("collie:lang", () => {

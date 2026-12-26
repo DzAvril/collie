@@ -25888,12 +25888,16 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  contain: layout style;
   border: 1px solid var(--pin-list-line);
   border-radius: 14px;
   background: var(--pin-list-bg);
   color: var(--fg);
   box-shadow: var(--pin-list-shadow);
   transform-origin: top left;
+}
+.chp-pop:not(.is-maint-open):has(.model-list-state[aria-busy="true"]) {
+  height: min(540px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px));
 }
 .chp-pop::backdrop { background: transparent; }
 .chp-pop[popover]:not(:popover-open):not(.chp-fallback-open) { display: none; }
@@ -25905,11 +25909,11 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes chp-pop-in {
-    from { opacity: 0; transform: translateY(-4px) scale(.96); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    from { opacity: 0; }
+    to { opacity: 1; }
   }
   .chp-pop:is(:popover-open, .chp-fallback-open) {
-    animation: chp-pop-in .18s var(--ease-out-expo) both;
+    animation: chp-pop-in .12s ease-out both;
   }
   .chp-pop.is-maint-anim .chp-maint-list { animation: chp-eng-menu-in .14s var(--ease-out-expo) both; }
 }
@@ -25970,6 +25974,10 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 .chp-pop .pop-id-text { min-width: 0; }
 .chp-pop .pop-id-name { font-size: 13px; font-weight: 600; color: var(--fg); line-height: 1.25; }
 .chp-pop .pop-id-engine {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  height: 20px;
   font-size: 11.5px;
   color: var(--fg-3);
   line-height: 1.25;
@@ -26035,6 +26043,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 .chp-pop .pop-sec-hint { font-weight: 400; white-space: nowrap; }
 .chp-pop .model-list {
   display: grid;
+  align-content: start;
   gap: 2px;
   flex: 1 1 auto;
   min-height: 0;
@@ -26319,6 +26328,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 /* Phone: keep the pop within the viewport and give the action full width. */
 @media (max-width: 430px) {
   .chp-pop { width: calc(100vw - 24px); max-height: min(520px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px)); }
+  .chp-pop:not(.is-maint-open):has(.model-list-state[aria-busy="true"]) { height: min(520px, calc(var(--vh, 100dvh) - var(--head-h, 54px) - env(safe-area-inset-top, 0px) - 16px)); }
 }
 
 /* Monochrome opacity-only thinking pulse for the header dot (avoids iPadOS
@@ -26383,7 +26393,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   white-space: normal;
 }
 
-.chp-pop .pop-id-engine.chp-engine-static { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.chp-pop .pop-id-engine.chp-engine-static { display: flex; align-items: center; gap: 4px; max-width: 100%; }
 .chp-eng-ico { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 13px; height: 13px; color: currentColor; }
 .chp-eng-ico svg { width: 13px; height: 13px; display: block; }
 .chp-eng-opt .chp-eng-ico { width: 14px; height: 14px; color: var(--fg-2); }
