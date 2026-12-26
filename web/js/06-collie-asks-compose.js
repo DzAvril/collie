@@ -751,34 +751,93 @@
     }
     return null;
   }
-  function hasActiveFeedSelection(box = $("#super-thread")) {
-    if (!box || typeof window === "undefined" || typeof window.getSelection !== "function") return false;
-    let sel = null;
-    try { sel = window.getSelection(); } catch { return false; }
-    if (!sel || sel.isCollapsed) return false;
-    const text = typeof sel.toString === "function" ? String(sel.toString() || "").trim() : "";
-    if (!text) return false;
-    const inBox = (node) => {
-      if (!node) return false;
-      if (node === box) return true;
-      const el = node.nodeType === 1 ? node : (node.parentElement || node.parentNode);
-      if (!el) return false;
-      if (typeof box.contains === "function") return box.contains(el);
-      let cur = el;
-      while (cur) {
-        if (cur === box) return true;
-        cur = cur.parentElement || cur.parentNode;
-      }
-      return false;
-    };
-    if (inBox(sel.anchorNode) || inBox(sel.focusNode)) return true;
+  let _feedSelActive = false;
+  let _feedSelNode = null;
+  let _feedSelWatchActive = false;
+  function _nodeInFeedBox(node, box) {
+    if (!node || !box) return false;
+    if (node === box) return true;
+    const el = node.nodeType === 1 ? node : (node.parentElement || node.parentNode);
+    if (!el) return false;
+    if (typeof box.contains === "function") return box.contains(el);
+    let cur = el;
+    while (cur) {
+      if (cur === box) return true;
+      cur = cur.parentElement || cur.parentNode;
+    }
+    return false;
+  }
+  function _findFeedSelectionNode(sel, box) {
+    if (!sel || !box) return null;
+    if (_nodeInFeedBox(sel.anchorNode, box)) return sel.anchorNode;
+    if (_nodeInFeedBox(sel.focusNode, box)) return sel.focusNode;
     if (typeof sel.rangeCount === "number" && sel.rangeCount > 0 && typeof sel.getRangeAt === "function") {
       try {
         const range = sel.getRangeAt(0);
-        if (range && (inBox(range.startContainer) || inBox(range.endContainer) || inBox(range.commonAncestorContainer))) return true;
+        if (range) {
+          if (_nodeInFeedBox(range.startContainer, box)) return range.startContainer;
+          if (_nodeInFeedBox(range.endContainer, box)) return range.endContainer;
+          if (_nodeInFeedBox(range.commonAncestorContainer, box)) return range.commonAncestorContainer;
+        }
       } catch {}
     }
-    return false;
+    return null;
+  }
+  function clearFeedSelectionCache() {
+    _feedSelActive = false;
+    _feedSelNode = null;
+  }
+  function _syncFeedSelectionCache() {
+    const box = $("#super-thread");
+    if (!box || box.inert || box.hidden || typeof window === "undefined" || typeof window.getSelection !== "function") {
+      clearFeedSelectionCache();
+      return false;
+    }
+    let sel = null;
+    try { sel = window.getSelection(); } catch {
+      clearFeedSelectionCache();
+      return false;
+    }
+    if (!sel || sel.isCollapsed) {
+      clearFeedSelectionCache();
+      return false;
+    }
+    const matchedNode = _findFeedSelectionNode(sel, box);
+    if (!matchedNode) {
+      clearFeedSelectionCache();
+      return false;
+    }
+    const text = typeof sel.toString === "function" ? String(sel.toString() || "").trim() : "";
+    _feedSelActive = !!text;
+    _feedSelNode = text ? matchedNode : null;
+    return _feedSelActive;
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function" && "onselectionchange" in document) {
+    _feedSelWatchActive = true;
+    document.addEventListener("selectionchange", () => {
+      if (!_feedSelActive) {
+        const aeTag = document.activeElement?.tagName;
+        if (aeTag === "INPUT" || aeTag === "TEXTAREA") return;
+      }
+      _syncFeedSelectionCache();
+    });
+  }
+  function hasActiveFeedSelection(box = $("#super-thread")) {
+    if (!box || typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+    if (_feedSelWatchActive && box === $("#super-thread")) {
+      if (!_feedSelActive) return false;
+      if (box.inert || box.hidden || !_feedSelNode || _feedSelNode.isConnected === false || !_nodeInFeedBox(_feedSelNode, box)) {
+        clearFeedSelectionCache();
+        return false;
+      }
+      return true;
+    }
+    let sel = null;
+    try { sel = window.getSelection(); } catch { return false; }
+    if (!sel || sel.isCollapsed) return false;
+    if (!_findFeedSelectionNode(sel, box)) return false;
+    const text = typeof sel.toString === "function" ? String(sel.toString() || "").trim() : "";
+    return !!text;
   }
   function getCollieScrollLock(box = $("#super-thread")) {
     const af = getActiveInlineFocus();

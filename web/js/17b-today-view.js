@@ -1853,7 +1853,57 @@
     }
   }
 
+  let _todayMainCleanSig = "";
+  function computeTodayMainRestoreSig(scWidth = -1) {
+    if (typeof superBodyKey !== "string" || !superBodyKey) return "";
+    if (typeof activeThreadRoot !== "undefined" && activeThreadRoot) return "";
+    if (typeof anchorWin !== "undefined" && anchorWin) return "";
+    if (typeof pendingTopicSwitch !== "undefined" && pendingTopicSwitch?.skelEl) return "";
+    if (typeof unreadAnchorApplied !== "undefined" && !unreadAnchorApplied) return "";
+    if (typeof unreadSepDirty !== "undefined" && unreadSepDirty) return "";
+    const box = $("#super-thread");
+    if (!box || !box.firstElementChild) return "";
+    const entries = Array.isArray(sup?.entries) ? sup.entries : [];
+    const lastE = entries.length ? entries[entries.length - 1] : null;
+    const r = sup?.router || {};
+    const pendN = typeof activePending === "function" ? activePending().length : (Array.isArray(sup?.pending) ? sup.pending.length : 0);
+    const pinN = typeof activePinned === "function" ? activePinned().length : (Array.isArray(sup?.pinned) ? sup.pinned.length : 0);
+    const openFile = !$("#file-view")?.hidden ? (typeof fvCur !== "undefined" ? (fvCur?.reqPath || "") : "") : "";
+    const theme = document.documentElement?.dataset?.theme || "";
+    const fastSig = typeof lastSuperFastSig === "string" ? lastSuperFastSig : "";
+    const cw = scWidth >= 0 ? Math.round(scWidth) : Math.round(viewScroller("collie")?.clientWidth || 0);
+    return [
+      superBodyKey,
+      fastSig,
+      cw,
+      entries.length,
+      lastE?.id || "",
+      lastE?.at || "",
+      String(lastE?.text || "").length,
+      Array.isArray(older) ? older.length : 0,
+      Array.isArray(pendingSays) ? pendingSays.length : 0,
+      typeof pendingChatDeletes !== "undefined" && pendingChatDeletes ? pendingChatDeletes.size : 0,
+      r.status || "",
+      r.turn_kind || "",
+      r.alive ? 1 : 0,
+      r.handover ? 1 : 0,
+      sup?.paused ? 1 : 0,
+      Number(sup?.queued) || 0,
+      pendN,
+      pinN,
+      typeof readCursorId !== "undefined" ? (readCursorId || "") : "",
+      typeof sessionUnreadMarkerId !== "undefined" ? (sessionUnreadMarkerId || "") : "",
+      typeof openInlineDecisionId !== "undefined" ? (openInlineDecisionId || "") : "",
+      typeof replyTo !== "undefined" ? (replyTo?.entry || "") : "",
+      typeof flashEntry !== "undefined" && flashEntry?.until > Date.now() ? (flashEntry.id || "") : "",
+      openFile,
+      curLang(),
+      theme,
+    ].join("|");
+  }
+
   function setTodayMainHidden(hidden) {
+    if (hidden && typeof clearFeedSelectionCache === "function") clearFeedSelectionCache();
     for (const el of [$("#super-thread"), $("#super-working")]) {
       if (!el) continue;
       if (hidden) {
@@ -1882,15 +1932,23 @@
       : null;
     _todaySavedScrollPos = null;
     if (activeThreadRoot) {
+      _todayMainCleanSig = "";
       if (typeof _topicFilterSavedMainPos !== "undefined" && _topicFilterSavedMainPos) {
         _todaySavedMainPos = _topicFilterSavedMainPos;
       }
       exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true, forToday: true });
     } else if (!wasActive && view === "collie") {
       const sc = viewScroller("collie");
+      const scW = sc ? sc.clientWidth : 0;
       if (sc && sc.clientHeight > 0 && typeof captureColliePos === "function") {
         _todaySavedMainPos = captureColliePos(sc);
       }
+      _todayMainCleanSig = fromTopic ? "" : computeTodayMainRestoreSig(scW);
+      if (sc && !fromTopic && typeof parkOffscreenSuperRows === "function") {
+        parkOffscreenSuperRows(sc, { minRows: 12, tightBuf: true, keepDuringScroll: true });
+      }
+    } else if (!wasActive) {
+      _todayMainCleanSig = "";
     }
     todayViewActive = true;
     todayViewDate = nextTodayDate;
@@ -1981,6 +2039,13 @@
     armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
+    const preSc = view === "collie" ? viewScroller("collie") : null;
+    const preScW = preSc ? preSc.clientWidth : 0;
+    const preScH = preSc ? preSc.clientHeight : 0;
+    const cleanMainSig = _todayMainCleanSig;
+    _todayMainCleanSig = "";
+    const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
+      && !opts.skipRestoreMain && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW);
     setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
@@ -1996,15 +2061,6 @@
       const saved = _todaySavedMainPos;
       _todaySavedMainPos = null;
       const deferMenu = !opts.immediate;
-      if (opts.skipRestoreMain) {
-        renderSuper({ noEnterAnim: true, deferMenu });
-      } else {
-        renderSuper({
-          noEnterAnim: true,
-          deferMenu,
-          ...(saved && !saved.atBottom ? { restore: saved } : { scrollBottom: true }),
-        });
-      }
       const box = $("#super-thread");
       if (!opts.immediate) {
         if (narrow() && typeof playMobNavAnim === "function") {
@@ -2015,6 +2071,57 @@
         }
       } else if (typeof cancelMobNavAnim === "function") {
         cancelMobNavAnim(box);
+      }
+      if (canFastRestore) {
+        const sc = preSc || viewScroller("collie");
+        if (sc && typeof ScrollController !== "undefined") {
+          const hasSavedTop = !!saved && typeof saved.scrollTop === "number" && Number.isFinite(saved.scrollTop);
+          if (saved && !saved.atBottom) {
+            ScrollController.clearRestore?.();
+            if (hasSavedTop && typeof ScrollController.writeTop === "function") {
+              ScrollController.writeTop(sc, saved.scrollTop, { markMs: 120, knownTop: saved.scrollTop });
+              ScrollController.readingPosition = { ...saved, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: saved.scrollTop };
+              const savedDist = (typeof saved.fromBottom === "number" && preScH > 0)
+                ? Math.max(0, saved.fromBottom - preScH)
+                : undefined;
+              if (typeof updateSuperJump === "function") updateSuperJump(savedDist !== undefined ? { dist: savedDist } : undefined);
+            } else {
+              ScrollController.restoreGeometry?.(sc, saved);
+              if (typeof updateSuperJump === "function") updateSuperJump();
+            }
+          } else {
+            ScrollController.cancelRevealScroll?.();
+            ScrollController.setBottomStick?.(true);
+            ScrollController.clearRestore?.();
+            if (hasSavedTop && typeof ScrollController.writeTop === "function") {
+              ScrollController.writeTop(sc, saved.scrollTop, { markMs: 120, atBottom: true, knownTop: saved.scrollTop });
+              ScrollController.readingPosition = { atBottom: true, scrollTop: saved.scrollTop };
+            } else {
+              ScrollController.restoreGeometry?.(sc, { atBottom: true });
+            }
+            if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
+            if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
+          }
+          if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
+        }
+        if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus();
+        if (typeof scheduleTopicReadSync === "function" && typeof _hasAnyTopicUnread !== "undefined" && _hasAnyTopicUnread) {
+          scheduleTopicReadSync({ allowDwellArm: true });
+        }
+        if (typeof reconcileFloatingRefSuggest === "function") reconcileFloatingRefSuggest();
+      } else {
+        if (opts.skipRestoreMain) {
+          renderSuper({ noEnterAnim: true, deferMenu });
+        } else {
+          renderSuper({
+            noEnterAnim: true,
+            deferMenu,
+            ...(saved && !saved.atBottom ? { restore: saved } : { scrollBottom: true }),
+          });
+        }
+        const sc = preSc || viewScroller("collie");
+        if (sc && typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
       }
     } else {
       _todaySavedMainPos = null;

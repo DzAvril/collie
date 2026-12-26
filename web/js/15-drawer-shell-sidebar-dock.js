@@ -315,7 +315,7 @@
   let _parkedThemeDirty = false;
   let _parkedAboveSettled = false;
   function unparkNearViewportRows(sc) {
-    if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || isLayoutGliding() || !sc?.getBoundingClientRect) return;
+    if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
     if (!sr || sr.height <= 0) return;
     const buf = Math.max(600, Math.round(sr.height * 1.35));
@@ -360,7 +360,7 @@
   }
   function parkOffscreenSuperRows(sc, opts = null) {
     const colEl = $("#v-collie");
-    if (!sc || view !== "collie" || superSearchOpen || colEl?.hidden || colEl?.classList?.contains?.("is-parked") || !supportsCvHiddenParking()) return false;
+    if (!sc || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || superSearchOpen || colEl?.hidden || colEl?.classList?.contains?.("is-parked") || !supportsCvHiddenParking()) return false;
     const superThread = $("#super-thread");
     const kids = superThread?.children;
     const minRows = Math.max(4, Number(opts?.minRows) || 24);
@@ -481,6 +481,7 @@
         _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
         return;
       }
+      if (typeof todayViewActive !== "undefined" && todayViewActive) return;
       if (intModal?.open) return;
       if (deadline && !deadline.didTimeout && typeof deadline.timeRemaining === "function" && deadline.timeRemaining() < 8) {
         queueNext();

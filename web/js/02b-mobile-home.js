@@ -579,6 +579,8 @@
   var mobDrawerOpen = false;
   var _mobDrawerCloseTimer = 0;
   var _mobDrawerCloseOnEnd = null;
+  var _mobDrawerCloseGen = 0;
+  var _mobDrawerFocusRAF = 0;
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
   var MOB_NAV_CLASSES = ["is-mn-tab-fwd", "is-mn-tab-back", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
@@ -868,6 +870,10 @@
 
   function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side"), scrimEl = $("#mob-drawer-scrim")) {
     if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    if (_mobDrawerFocusRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+      _mobDrawerFocusRAF = 0;
+    }
     if (_mobDrawerCloseOnEnd && sideEl) {
       sideEl.removeEventListener?.("transitionend", _mobDrawerCloseOnEnd);
       sideEl.removeEventListener?.("transitioncancel", _mobDrawerCloseOnEnd);
@@ -901,6 +907,7 @@
     const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
     if (sideEl) sideEl._pendingDismissMotion = null;
     if (want || !dragMotion) sideEl?._cancelSheetDrag?.();
+    const closeGen = ++_mobDrawerCloseGen;
     clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
@@ -961,6 +968,26 @@
       if (sheetHeadBtn) sheetHeadBtn.hidden = true;
       if (closeBtn) closeBtn.hidden = true;
     };
+    const restoreBtnFocus = () => {
+      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen) return;
+      if (!wasOpen || !opts.restoreFocus || !btn || btn.hidden || btn.isConnected === false) return;
+      if (mainEl && ("inert" in mainEl) && mainEl.inert) return;
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae !== document.documentElement && ae !== btn && !sideEl?.contains?.(ae)) return;
+      btn.focus?.({ preventScroll: true });
+    };
+    const scheduleRestoreFocus = () => {
+      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen || !wasOpen || !opts.restoreFocus) return;
+      if (typeof requestAnimationFrame === "function") {
+        if (_mobDrawerFocusRAF && typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+        _mobDrawerFocusRAF = requestAnimationFrame(() => {
+          _mobDrawerFocusRAF = 0;
+          restoreBtnFocus();
+        });
+      } else {
+        restoreBtnFocus();
+      }
+    };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
       appEl.classList.add("mob-drawer-closing");
       if (dragMotion && sideEl) {
@@ -969,11 +996,15 @@
         if (typeof applySheetDismissMotion === "function") applySheetDismissMotion(sideEl, scrimEl, dragMotion);
       }
       const closeMs = dragMotion ? dragMotion.durationMs : 230;
+      let settled = false;
       const settleClose = (ev) => {
+        if (settled) return;
         if (ev && ev.target !== sideEl) return;
         if (ev && ev.propertyName && ev.propertyName !== "transform") return;
+        settled = true;
         clearMobileDrawerMotion(appEl, sideEl, scrimEl);
         hideChrome();
+        scheduleRestoreFocus();
       };
       _mobDrawerCloseOnEnd = settleClose;
       sideEl?.addEventListener?.("transitionend", settleClose);
@@ -982,9 +1013,7 @@
     } else {
       clearMobileDrawerMotion(appEl, sideEl, scrimEl);
       hideChrome();
-    }
-    if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
-      btn.focus?.({ preventScroll: true });
+      restoreBtnFocus();
     }
   }
 

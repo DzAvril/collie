@@ -730,7 +730,8 @@ html.is-idle .np-skel-bar { animation: none; }
     --side-w: 54px;
   }
   #v-collie.has-notes:not(.notes-left) .topic-crumb {
-    --tc-s: var(--notes-shift);
+    --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));
+    max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
