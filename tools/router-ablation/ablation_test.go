@@ -879,3 +879,134 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 		t.Fatalf("expected exit 2 when neither --dry-run nor --live given, got %d", c3)
 	}
 }
+
+func TestCmdBackendIsolatesCollieAndHerdrEnv(t *testing.T) {
+	dirtyHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirtyHome, "addr"), []byte("http://127.0.0.1:7788\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirtyHome, "token"), []byte("dirty-live-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HERDR_PANE_ID", "w-live:p1")
+	t.Setenv("HERDR_SOCKET_PATH", filepath.Join(dirtyHome, "live-herdr.sock"))
+	t.Setenv("HERDR_CLIENT_SOCKET_PATH", filepath.Join(dirtyHome, "live-herdr.sock"))
+	t.Setenv("HERDR_WORKSPACE_ID", "ws-live")
+	t.Setenv("COLLIE_HOME", dirtyHome)
+	t.Setenv("COLLIE_URL", "http://127.0.0.1:7788")
+	t.Setenv("COLLIE_TOKEN", "dirty-live-token")
+	t.Setenv("COLLIE_AUTH_TOKEN", "dirty-live-token")
+	t.Setenv("COLLIE_SOCKET", filepath.Join(dirtyHome, "collie.sock"))
+	t.Setenv("COLLIE_CUSTOM_LEAK", "must-be-scrubbed")
+	t.Setenv("ABLATION_KEEP_VAR", "keep-me")
+
+	// Unit check of buildIsolatedCmdEnv directly.
+	scrubbed := buildIsolatedCmdEnv(
+		[]string{
+			"PATH=/usr/bin",
+			"HERDR_PANE_ID=w1:p1",
+			"herdr_lower=drop",
+			"COLLIE_HOME=/dirty",
+			"COLLIE_TOKEN=secret",
+			"collie_lower=drop",
+			"ABLATION_KEEP_VAR=keep-me",
+		},
+		"/tmp/iso-home",
+		"/tmp/sys.txt",
+		"/tmp/user.txt",
+	)
+	gotMap := map[string]string{}
+	for _, kv := range scrubbed {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		gotMap[k] = v
+	}
+	for _, forbidden := range []string{"HERDR_PANE_ID", "herdr_lower", "COLLIE_TOKEN", "collie_lower"} {
+		if v, exists := gotMap[forbidden]; exists {
+			t.Fatalf("buildIsolatedCmdEnv leaked %s=%q", forbidden, v)
+		}
+	}
+	if gotMap["COLLIE_HOME"] != "/tmp/iso-home" ||
+		gotMap["COLLIE_ABLATION_SYSTEM_FILE"] != "/tmp/sys.txt" ||
+		gotMap["COLLIE_ABLATION_PROMPT_FILE"] != "/tmp/user.txt" ||
+		gotMap["ABLATION_KEEP_VAR"] != "keep-me" {
+		t.Fatalf("unexpected buildIsolatedCmdEnv result: %+v", gotMap)
+	}
+
+	// End-to-end subprocess check via CmdBackend.Complete.
+	backend := &CmdBackend{
+		Command: `sh -c '
+env | grep -iE "^(HERDR_|COLLIE_)" | sort
+echo "---HOME_LS---"
+ls -A "$COLLIE_HOME"
+echo "---KEEP---"
+printf "%s\n" "$ABLATION_KEEP_VAR"
+echo "---FILES---"
+cat "$COLLIE_ABLATION_SYSTEM_FILE"
+printf "\n"
+cat "$COLLIE_ABLATION_PROMPT_FILE"
+'`,
+		Timeout: 5 * time.Second,
+	}
+	out, err := backend.Complete(context.Background(), "sys-check", "prompt-check")
+	if err != nil {
+		t.Fatalf("CmdBackend.Complete failed: %v", err)
+	}
+
+	sections := strings.Split(out, "---HOME_LS---")
+	if len(sections) != 2 {
+		t.Fatalf("unexpected subprocess output:\n%s", out)
+	}
+	envLines := strings.Split(strings.TrimSpace(sections[0]), "\n")
+	childCollieHome := ""
+	childSysFile := ""
+	childPromptFile := ""
+	for _, line := range envLines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "COLLIE_HOME":
+			childCollieHome = v
+		case "COLLIE_ABLATION_SYSTEM_FILE":
+			childSysFile = v
+		case "COLLIE_ABLATION_PROMPT_FILE":
+			childPromptFile = v
+		default:
+			t.Fatalf("child process inherited forbidden env %s=%q", k, v)
+		}
+	}
+	if childCollieHome == "" || childCollieHome == dirtyHome {
+		t.Fatalf("child COLLIE_HOME = %q, want fresh isolated temp dir distinct from %q", childCollieHome, dirtyHome)
+	}
+	if childSysFile == "" || childPromptFile == "" {
+		t.Fatalf("missing ablation prompt file env vars: sys=%q prompt=%q", childSysFile, childPromptFile)
+	}
+	// Temp COLLIE_HOME must be removed after Complete returns.
+	if _, statErr := os.Stat(childCollieHome); !os.IsNotExist(statErr) {
+		t.Fatalf("isolated COLLIE_HOME %q was not cleaned up (stat err=%v)", childCollieHome, statErr)
+	}
+	rest := sections[1]
+	lsAndRest := strings.Split(rest, "---KEEP---")
+	if len(lsAndRest) != 2 {
+		t.Fatalf("missing KEEP marker in output:\n%s", out)
+	}
+	if entries := strings.TrimSpace(lsAndRest[0]); entries != "" {
+		t.Fatalf("isolated COLLIE_HOME was not empty during subprocess execution: %q", entries)
+	}
+	keepAndFiles := strings.Split(lsAndRest[1], "---FILES---")
+	if len(keepAndFiles) != 2 || strings.TrimSpace(keepAndFiles[0]) != "keep-me" {
+		t.Fatalf("non-Collie env var ABLATION_KEEP_VAR not preserved:\n%s", out)
+	}
+	if !strings.Contains(keepAndFiles[1], "sys-check") || !strings.Contains(keepAndFiles[1], "prompt-check") {
+		t.Fatalf("ablation prompt files unreadable in child process:\n%s", out)
+	}
+}

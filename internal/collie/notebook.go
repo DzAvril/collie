@@ -101,6 +101,25 @@ var (
 	nbInlineStripper  = strings.NewReplacer("**", "", "__", "", "`", "", "~~", "")
 )
 
+func isCollieInternalArtifactPath(p, dataDir string) bool {
+	p = strings.TrimSpace(p)
+	dataDir = strings.TrimSpace(dataDir)
+	if p == "" || dataDir == "" {
+		return false
+	}
+	lowP := strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+	lowDir := strings.ToLower(strings.TrimRight(filepath.ToSlash(filepath.Clean(dataDir)), "/"))
+	if lowDir == "" {
+		return false
+	}
+	for _, sub := range []string{"/uploads/", "/images/", "/router/memory/", "/router/dreams/"} {
+		if strings.HasPrefix(lowP, lowDir+sub) {
+			return true
+		}
+	}
+	return false
+}
+
 func isIgnoredNotebookArtifact(p string) bool {
 	low := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"))
 	if low == "" || strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
@@ -108,6 +127,9 @@ func isIgnoredNotebookArtifact(p string) bool {
 	}
 	if strings.Contains(low, "/.collie/uploads/") || strings.Contains(low, "/.collie/images/") ||
 		strings.Contains(low, "/.collie/router/memory/") || strings.Contains(low, "/.collie/router/dreams/") {
+		return true
+	}
+	if isCollieInternalArtifactPath(p, collieDir()) {
 		return true
 	}
 	if strings.HasPrefix(low, "/api/") || strings.HasPrefix(low, "/hooks/") {

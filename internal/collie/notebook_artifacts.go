@@ -505,6 +505,9 @@ func (c *artifactCollector) addFile(s *Server, rawPath, topic, rootID, entryID s
 	expanded := ""
 	if s != nil {
 		expanded = s.expand(p)
+		if isCollieInternalArtifactPath(expanded, s.collieDataDir()) || isCollieInternalArtifactPath(p, s.collieDataDir()) {
+			return
+		}
 	}
 	disp := p
 	if expanded != "" && !strings.HasPrefix(p, "~/") && s != nil {
