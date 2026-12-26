@@ -157,6 +157,9 @@ func Run(t testing.TB, opts Options, nodeArgs ...string) ([]byte, error) {
 	}
 	cmd.Env = WithNodeMemoryLimitEnv(baseEnv, maxMB)
 	configureProcGroup(cmd)
+	defer func() {
+		_ = killProcGroup(cmd)
+	}()
 
 	var (
 		out []byte

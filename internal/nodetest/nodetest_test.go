@@ -1,6 +1,8 @@
 package nodetest
 
 import (
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -88,5 +90,35 @@ console.log(JSON.stringify({
 	}
 	if limitMB <= 0 || limitMB > 512 {
 		t.Fatalf("expected heap_size_limit bounded near 256 MiB, got %d MiB", limitMB)
+	}
+}
+
+func TestGuardWallClockTimeoutExits124(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	start := time.Now()
+	out, err := Run(
+		t,
+		Options{
+			Timeout: 10 * time.Second,
+			Env:     []string{"COLLIE_NODE_TEST_TIMEOUT_MS=200"},
+		},
+		"-e",
+		`setTimeout(() => {}, 60000);`,
+	)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected exit 124 from guard timeout, got nil (output: %s)", string(out))
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 124 {
+		t.Fatalf("expected ExitError code 124, got %v (output: %s)", err, string(out))
+	}
+	if !strings.Contains(string(out), "wall-clock timeout exceeded (200ms)") {
+		t.Fatalf("expected timeout diagnostic in output, got: %s", string(out))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("guard timeout took too long: %v", elapsed)
 	}
 }

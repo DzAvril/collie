@@ -59,3 +59,40 @@ setTimeout(() => {}, 60000);
 	_ = syscall.Kill(childPID, syscall.SIGKILL)
 	t.Fatalf("grandchild node process %d survived process-group kill after timeout", childPID)
 }
+
+func TestRunNormalExitKillsGrandchildProcessGroup(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	script := `
+const fs = require("fs");
+const cp = require("child_process");
+const child = cp.spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+fs.writeFileSync(process.argv[1], String(child.pid));
+child.unref();
+`
+	out, err := Run(t, Options{Timeout: 10 * time.Second}, "-e", script, pidFile)
+	if err != nil {
+		t.Fatalf("Run failed unexpectedly: %v\n%s", err, string(out))
+	}
+
+	raw, readErr := os.ReadFile(pidFile)
+	if readErr != nil {
+		t.Fatalf("read grandchild pid file: %v", readErr)
+	}
+	childPID, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if parseErr != nil || childPID <= 0 {
+		t.Fatalf("invalid grandchild pid %q: %v", string(raw), parseErr)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(childPID, 0); err != nil {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	_ = syscall.Kill(childPID, syscall.SIGKILL)
+	t.Fatalf("grandchild node process %d survived deferred process-group kill on normal exit", childPID)
+}
