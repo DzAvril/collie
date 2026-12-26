@@ -7122,6 +7122,9 @@
     if ((m = raw.match(/^(.+?)\s*拒绝了你的(?:好友边牧|好?狗友)申请$/))) {
       return `${m[1]} declined your pal request`;
     }
+    if ((m = raw.match(/^(?:好友边牧|好?狗友)\s*(.+?)\s*触发频率限制，过去 1 分钟已拒收 (\d+) 条来信（对方需稍后重发）$/))) {
+      return `Pal ${m[1]} hit rate limit — rejected ${m[2]} messages in the past minute (sender must retry later)`;
+    }
     if ((m = raw.match(/^(?:好友边牧|好?狗友)\s*(.+?)\s*触发频率限制，过去 1 分钟已折叠 (\d+) 条来信$/))) {
       return `Pal ${m[1]} hit rate limit — folded ${m[2]} messages in the past minute`;
     }

@@ -721,8 +721,8 @@ func TestPeerInboundValidationRateLimitAndRedirectBlock(t *testing.T) {
 		t.Fatalf("oversized body expected 413, got %d", r.StatusCode)
 	}
 
-	// Token bucket burst=3: first 3 succeed, 4th returns 429 with Retry-After.
-	for i := 0; i < 3; i++ {
+	// Token bucket burst=10: first 10 succeed, 11th returns 429 with Retry-After.
+	for i := 0; i < 10; i++ {
 		r, b := postInbox(PeerInboxPayload{
 			MsgID: newPeerMsgID(), TopicID: "burst", Kind: "ask", Body: "msg",
 			SentAt: time.Now().Format(time.RFC3339),
@@ -732,11 +732,11 @@ func TestPeerInboundValidationRateLimitAndRedirectBlock(t *testing.T) {
 		}
 	}
 	r, b := postInbox(PeerInboxPayload{
-		MsgID: newPeerMsgID(), TopicID: "burst", Kind: "ask", Body: "msg4",
+		MsgID: newPeerMsgID(), TopicID: "burst", Kind: "ask", Body: "msg11",
 		SentAt: time.Now().Format(time.RFC3339),
 	})
 	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
-		t.Fatalf("4th burst msg expected 429 + Retry-After, got %d header=%q body=%s", r.StatusCode, r.Header.Get("Retry-After"), b)
+		t.Fatalf("11th burst msg expected 429 + Retry-After, got %d header=%q body=%s", r.StatusCode, r.Header.Get("Retry-After"), b)
 	}
 
 	// HTTP redirect must be blocked during pairing (SSRF / port-probe guard).

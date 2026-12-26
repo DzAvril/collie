@@ -340,7 +340,7 @@ func TestPeerReceiptConcurrentFlushSameThread(t *testing.T) {
 			msg := r.msg
 			msg.MsgID = id
 			started <- struct{}{}
-			_, code := sp.peers.commitInbound(r.pal, msg, now)
+			_, code := sp.peers.commitInbound(r.pal, msg, now, false)
 			finished <- code
 		}()
 	}
@@ -703,5 +703,79 @@ func TestPeerReceiptProcessExitBeforeCommit(t *testing.T) {
 	r.checkReceipt(t)
 	if r.sp.st.Triggers[0].Status != "queued" {
 		t.Fatal("message was not queued after restart")
+	}
+}
+
+func TestPeerRateLimitNotifyPullVsDirect(t *testing.T) {
+	t.Parallel()
+	r := newPeerReceiptTest(t, "advise", "ask")
+	sp := r.sp
+	now := sp.peers.now()
+
+	sp.peers.mu.Lock()
+	sp.peers.peerBurst = 1
+	sp.peers.peerRatePerMin = 6
+	delete(sp.peers.peerBuckets, r.pal.ID)
+	sp.peers.mu.Unlock()
+
+	msg := func(id string) PeerInboxPayload {
+		m := r.msg
+		m.MsgID = id
+		return m
+	}
+	if _, code := sp.peers.commitInbound(r.pal, msg("pmsg_rl_seed"), now, false); code != http.StatusAccepted {
+		t.Fatalf("seed expected 202, got %d", code)
+	}
+
+	// Pull backpressure 429 must not write a timeline warning notice.
+	if _, code := sp.peers.commitInbound(r.pal, msg("pmsg_rl_pull"), now, true); code != http.StatusTooManyRequests {
+		t.Fatalf("pull 429 expected 429, got %d", code)
+	}
+	sp.mu.Lock()
+	for _, tr := range sp.st.Triggers {
+		if strings.HasPrefix(tr.Key, "peer-rl:") {
+			sp.mu.Unlock()
+			t.Fatalf("fromPull=true must not emit peer-rl trigger: %+v", tr)
+		}
+	}
+	sp.mu.Unlock()
+
+	// Direct 429 writes the rejection notice with empty ref (no expand arrow).
+	if _, code := sp.peers.commitInbound(r.pal, msg("pmsg_rl_direct"), now, false); code != http.StatusTooManyRequests {
+		t.Fatalf("direct 429 expected 429, got %d", code)
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	var found *Trigger
+	for _, tr := range sp.st.Triggers {
+		if strings.HasPrefix(tr.Key, "peer-rl:") {
+			found = tr
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected direct 429 to emit peer-rl trigger")
+	}
+	if !strings.Contains(found.Text, "已拒收 2 条来信（对方需稍后重发）") {
+		t.Fatalf("unexpected direct 429 text: %q", found.Text)
+	}
+	if found.Ref != "" {
+		t.Fatalf("expected empty ref for peer-rl trigger, got %q", found.Ref)
+	}
+	var entry *Entry
+	for _, e := range sp.st.Entries {
+		if e.ID == found.Entry {
+			entry = e
+			break
+		}
+	}
+	if entry == nil {
+		t.Fatalf("expected timeline entry %q for peer-rl trigger", found.Entry)
+	}
+	if entry.Ref != "" {
+		t.Fatalf("expected empty entry ref for peer-rl notice, got %q", entry.Ref)
+	}
+	if !strings.Contains(entry.Text, "已拒收 2 条来信（对方需稍后重发）") {
+		t.Fatalf("unexpected direct 429 entry text: %q", entry.Text)
 	}
 }

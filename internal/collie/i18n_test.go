@@ -387,6 +387,7 @@ assert.equal(I.localizeEventText("已通过 Alice 的好狗友申请，双方已
 assert.equal(I.localizeEventText("Alice 已通过你的好狗友申请，现在可以双向协作了", "en"), "Alice approved your pal request — ready to collaborate");
 assert.equal(I.localizeEventText("Alice 已解除好狗友连接", "en"), "Alice disconnected as a pal");
 assert.equal(I.localizeEventText("Alice 拒绝了你的好狗友申请", "en"), "Alice declined your pal request");
+assert.equal(I.localizeEventText("好狗友 Alice 触发频率限制，过去 1 分钟已拒收 3 条来信（对方需稍后重发）", "en"), "Pal Alice hit rate limit — rejected 3 messages in the past minute (sender must retry later)");
 assert.equal(I.localizeEventText("好狗友 Alice 触发频率限制，过去 1 分钟已折叠 3 条来信", "en"), "Pal Alice hit rate limit — folded 3 messages in the past minute");
 // v2 mode labels & full peer inbound/outbound/ack event localization (zh/en)
 assert.equal(I.D.zh["peer.mode.notify.label"], "只留便签，不唤醒 Collie");

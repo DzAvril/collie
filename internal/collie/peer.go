@@ -488,10 +488,10 @@ func newPeerManager(sp *Super, db *sql.DB, secrets *SecretStore) *PeerManager {
 		pendingTokens:    map[string]peerPendingToken{},
 		peerBuckets:      map[string]*tokenBucket{},
 		autoSendLimiters: map[string]*peerAutoSendLimiter{},
-		globalBucket:     newTokenBucket(20.0/60.0, 8),
+		globalBucket:     newTokenBucket(30.0/60.0, 20),
 		pairAcceptBucket: newTokenBucket(peerPairAcceptRatePerMin/60.0, peerPairAcceptBurst),
-		peerRatePerMin:   6,
-		peerBurst:        3,
+		peerRatePerMin:   12,
+		peerBurst:        10,
 		foldWindow:       time.Minute,
 		nowFn:            time.Now,
 		pollWaiters:      map[string]*pollWaiter{},
@@ -4253,7 +4253,7 @@ func (pm *PeerManager) handleInboundWithOpts(p *Peer, msg PeerInboxPayload, opts
 		return map[string]any{"error": "sent_at clock skew exceeds 10 minutes"}, http.StatusBadRequest
 	}
 
-	return pm.commitInbound(p, msg, now)
+	return pm.commitInbound(p, msg, now, opts.fromPull)
 }
 
 // ---------------------------------------------------------------- outbound double-latch & secret leak guard

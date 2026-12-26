@@ -17,7 +17,7 @@ const peerInboxSaveTimeout = 4 * time.Second
 
 var errPeerInboxConflict = errors.New("peer message ID conflicts with existing correspondence")
 
-func (pm *PeerManager) commitInbound(p *Peer, msg PeerInboxPayload, now time.Time) (map[string]any, int) {
+func (pm *PeerManager) commitInbound(p *Peer, msg PeerInboxPayload, now time.Time, fromPull bool) (map[string]any, int) {
 	sp := pm.sp
 	if pm.db == nil || sp == nil {
 		return map[string]any{"error": "peer inbox unavailable"}, http.StatusServiceUnavailable
@@ -72,9 +72,11 @@ func (pm *PeerManager) commitInbound(p *Peer, msg PeerInboxPayload, now time.Tim
 		return map[string]any{"error": "peer inbox queue full", "retry_after": 15}, http.StatusTooManyRequests
 	}
 	if !pb.allow(now) {
-		if folded := pb.takeFolded(now, fw); folded > 0 {
-			sum := fmt.Sprintf("好狗友 %s 触发频率限制，过去 1 分钟已折叠 %d 条来信", p.Name, folded)
-			sp.ingestNotifyLocked(source, thread, p.Name, sum, fmt.Sprintf("peer-rl:%s:%d", p.ID, now.Unix()/60), thread, sum, "info")
+		if !fromPull {
+			if folded := pb.takeFolded(now, fw); folded > 0 {
+				sum := fmt.Sprintf("好狗友 %s 触发频率限制，过去 1 分钟已拒收 %d 条来信（对方需稍后重发）", p.Name, folded)
+				sp.ingestNotifyLocked(source, thread, p.Name, sum, fmt.Sprintf("peer-rl:%s:%d", p.ID, now.Unix()/60), "", sum, "info")
+			}
 		}
 		return map[string]any{"error": "peer rate limited", "retry_after": 15}, http.StatusTooManyRequests
 	}
