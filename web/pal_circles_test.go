@@ -89,6 +89,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   assert.equal(src.includes("justify-content: flex-end;"), true, name + " must right-align form actions");
 }
 assert.equal(demoPanelsSrc.includes("renderPeerCirclesSection"), true, "docs/demo/app-panels.js must include renderPeerCirclesSection");
+assert.equal(demoPanelsSrc.includes("pruneSelectableMemberIds"), true, "docs/demo/app-panels.js must include pruneSelectableMemberIds");
 assert.equal(demoJsSrc.includes("retryPeerBroadcast"), true, "docs/demo/app.js must include retryPeerBroadcast");
 assert.equal(appSrc.includes("cache.broadcast.retryable ? 1 : 0"), true, "bcSig must include retryable flag");
 assert.equal(appSrc.includes('tx("collie.evPeerBcYou"'), true, "audience rendering must localize is_self via collie.evPeerBcYou");
@@ -331,6 +332,130 @@ assert.equal(enFormHTML.includes("2 pals"), true);
 assert.equal(enFormHTML.includes("is-editing"), true);
 i18nCtx.CollieI18n.setLang("zh", { persist: false });
 
+// 3g. Regression: removing/revoking picked peers while form is open prunes ed.memberIds consistently across render, live input sync, and submit payload
+const prunedEdZero = { mode: "create", id: "", name: "", topic: "", memberIds: ["alice", "revoked-p"], filterQuery: "", err: "", errField: "", busy: false };
+const htmlAfterRemoveAll = PH.renderPeerCirclesSection(
+  { circles: [] },
+  [{ id: "bob", name: "Bob", status: "active" }, { id: "revoked-p", name: "Revoked", status: "revoked_by_peer" }],
+  { circleEditor: prunedEdZero }
+);
+assert.deepEqual(Array.from(prunedEdZero.memberIds), [], "render must prune removed and revoked_by_peer IDs from ed.memberIds");
+assert.equal(htmlAfterRemoveAll.includes("已选 0"), true);
+assert.equal(htmlAfterRemoveAll.includes("data-circle-submit disabled"), true);
+
+const prunedEdPartial = { mode: "create", id: "", name: "核心发布小队", topic: "", memberIds: ["alice", "bob", "revoked-p"], filterQuery: "", err: "", errField: "", busy: false };
+const htmlAfterRemoveOne = PH.renderPeerCirclesSection(
+  { circles: [] },
+  [{ id: "bob", name: "Bob", status: "active" }, { id: "revoked-p", name: "Revoked", status: "revoked_by_peer" }],
+  { circleEditor: prunedEdPartial }
+);
+assert.deepEqual(Array.from(prunedEdPartial.memberIds), ["bob"], "render must keep only still-selectable IDs");
+assert.equal(htmlAfterRemoveOne.includes("已选 1"), true);
+assert.equal(htmlAfterRemoveOne.includes("data-circle-submit disabled"), false);
+
+// Full bindPeerListEvents runtime check for syncCircleFormState + submit payload pruning
+function makeMockNode(init = {}) {
+  const listeners = new Map();
+  const classes = new Set();
+  return {
+    value: "",
+    textContent: "",
+    disabled: false,
+    hidden: false,
+    checked: false,
+    dataset: {},
+    classList: {
+      toggle(c, on) { const f = on === undefined ? !classes.has(c) : !!on; if (f) classes.add(c); else classes.delete(c); return f; },
+      contains(c) { return classes.has(c); },
+    },
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+    async dispatch(type, extra = {}) {
+      const ev = { type, target: this, preventDefault() {}, stopPropagation() {}, ...extra };
+      for (const fn of listeners.get(type) || []) await fn(ev);
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    removeAttribute() {},
+    closest() { return null; },
+    focus() {},
+    ...init,
+  };
+}
+const bindCode = [
+  extractFn(panelsSrc, "peerDataSig"),
+  extractFn(panelsSrc, "bindPeerListEvents"),
+  "bindPeerListEvents;",
+].join("\n");
+const submitCalls = [];
+let patchCalls = 0;
+const bindDraft = {
+  data: { peers: [{ id: "bob", name: "Bob", status: "active" }, { id: "revoked-p", name: "Revoked", status: "revoked_by_peer" }], circles: [] },
+  circleEditor: { mode: "create", id: "", name: "", topic: "", memberIds: ["alice", "revoked-p"], filterQuery: "", err: "", errField: "", busy: false },
+};
+const bindSandbox = {
+  tx,
+  __S: { intModalKind: "peers", intModalDraft: bindDraft, peersPayload: null, view: "collie" },
+  trackIME: () => ({}),
+  isIMEComposing: () => false,
+  isPostCompositionSafariEnter: () => false,
+  patchPeerHeaderAndList: () => { patchCalls++; },
+  fetchSuperPeers: async () => bindDraft.data,
+  toast: () => {},
+  api: async (url, opts) => { submitCalls.push({ url, opts }); return { ok: true, circle: { name: opts?.body?.name || "" } }; },
+};
+vm.createContext(bindSandbox);
+const bindPeerListEventsFn = vm.runInContext(bindCode, bindSandbox);
+
+const nameInp = makeMockNode({ value: "" });
+const topicInp = makeMockNode({ value: "" });
+const countEl = makeMockNode({ textContent: "已选 0" });
+const submitBtn = makeMockNode({ disabled: true });
+const formEl = makeMockNode({
+  querySelector(sel) {
+    if (sel === "#pm-circle-name") return nameInp;
+    if (sel === "#pm-circle-topic") return topicInp;
+    if (sel === "[data-circle-picked-count]") return countEl;
+    if (sel === "[data-circle-submit]") return submitBtn;
+    return null;
+  },
+});
+const slotEl = makeMockNode({
+  querySelector(sel) { return sel === "[data-peer-circle-form]" ? formEl : null; },
+});
+bindPeerListEventsFn(slotEl);
+
+// Case 3g-1: Only previously picked peers were removed/revoked -> typing squad name must stay "已选 0" & disabled, and submit must not POST stale IDs
+nameInp.value = "核心发布小队";
+const testPrunePromise = (async () => {
+  await nameInp.dispatch("input");
+  assert.deepEqual(Array.from(bindDraft.circleEditor.memberIds), [], "syncCircleFormState must prune removed/revoked IDs");
+  assert.equal(countEl.textContent, "已选 0", "typing squad name must not jump count back to stale memberIds length");
+  assert.equal(countEl.classList.contains("is-zero"), true);
+  assert.equal(submitBtn.disabled, true, "Save button must remain disabled when all picked peers were removed");
+
+  await formEl.dispatch("submit");
+  assert.equal(submitCalls.length, 0, "submit must block and never POST stale removed/revoked peer IDs");
+  assert.equal(bindDraft.circleEditor.errField, "members");
+  assert.deepEqual(Array.from(bindDraft.circleEditor.memberIds), []);
+
+  // Case 3g-2: Mixed stale + still-selectable peers -> sync counts only selectable & submit payload strips stale IDs
+  bindDraft.circleEditor.busy = false;
+  bindDraft.circleEditor.err = "";
+  bindDraft.circleEditor.errField = "";
+  bindDraft.circleEditor.memberIds = ["alice", "bob", "revoked-p"];
+  await nameInp.dispatch("input");
+  assert.deepEqual(Array.from(bindDraft.circleEditor.memberIds), ["bob"]);
+  assert.equal(countEl.textContent, "已选 1");
+  assert.equal(submitBtn.disabled, false);
+
+  // Inject another stale ID right before submit (race without re-render) and verify submit payload prunes it too
+  bindDraft.circleEditor.memberIds = ["alice", "bob", "revoked-p"];
+  await formEl.dispatch("submit");
+  assert.equal(submitCalls.length, 1);
+  assert.equal(submitCalls[0].url, "/api/super/peers/circles");
+  assert.deepEqual(Array.from(submitCalls[0].opts.body.member_ids), ["bob"], "submit payload must contain only selectable peer IDs");
+})();
+
 // 4. Verify retryPeerBroadcast flow & API contract
 const apiCalls = [];
 const toasts = [];
@@ -377,20 +502,23 @@ const retrySandbox = {
 };
 vm.createContext(retrySandbox);
 const retryFn = vm.runInContext(extractFn(appSrc, "retryPeerBroadcast") + "\nretryPeerBroadcast;", retrySandbox);
-retryFn("bc_demo_1", "e10").then((ok) => {
-  assert.equal(ok, true);
-  assert.deepEqual(apiCalls, [
-    { url: "/api/super/peer-broadcasts/bc_demo_1/retry", method: "POST" },
-    { url: "/api/super/peer-broadcasts/bc_demo_1", method: "GET" },
-  ]);
-  const updated = retrySandbox.peerEventBodyCache.get("e10");
-  assert.equal(updated.broadcast.failed_count, 0);
-  assert.equal(updated.broadcast.delivered_count, 2);
-  assert.equal(updated.broadcast.retryable, false);
-  assert.equal(renders >= 2, true);
-  assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].msg.includes("送达 2"), true);
-}).catch((err) => {
+Promise.all([
+  testPrunePromise,
+  retryFn("bc_demo_1", "e10").then((ok) => {
+    assert.equal(ok, true);
+    assert.deepEqual(apiCalls, [
+      { url: "/api/super/peer-broadcasts/bc_demo_1/retry", method: "POST" },
+      { url: "/api/super/peer-broadcasts/bc_demo_1", method: "GET" },
+    ]);
+    const updated = retrySandbox.peerEventBodyCache.get("e10");
+    assert.equal(updated.broadcast.failed_count, 0);
+    assert.equal(updated.broadcast.delivered_count, 2);
+    assert.equal(updated.broadcast.retryable, false);
+    assert.equal(renders >= 2, true);
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].msg.includes("送达 2"), true);
+  }),
+]).catch((err) => {
   console.error(err);
   process.exit(1);
 });

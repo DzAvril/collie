@@ -2165,16 +2165,20 @@
 
   function renderPeerCirclesSection(data, paired, d) {
     const circles = Array.isArray(data?.circles) ? data.circles : [];
-    const selectablePeers = paired.filter((p) => p && p.status !== "revoked_by_peer");
+    const selectablePeers = paired.filter((p) => p && p.status !== "pending_incoming" && p.status !== "pending_outgoing" && p.status !== "revoked_by_peer");
     const showSec = circles.length > 0 || selectablePeers.length >= 2 || !!d.circleEditor;
     if (!showSec) return "";
 
     const ed = d.circleEditor;
     const isEdit = !!(ed && ed.mode === "edit");
     const filterThreshold = 12;
-    const pickedIds = ed && Array.isArray(ed.memberIds) ? ed.memberIds.filter(Boolean) : [];
+    const selectableIds = new Set(selectablePeers.map((p) => p.id).filter(Boolean));
+    const pickedIds = ed && Array.isArray(ed.memberIds)
+      ? [...new Set(ed.memberIds.filter((mid) => mid && selectableIds.has(mid)))]
+      : [];
+    if (ed) ed.memberIds = pickedIds;
     const pickedSet = new Set(pickedIds);
-    const pickedCount = selectablePeers.reduce((acc, p) => acc + (pickedSet.has(p.id) ? 1 : 0), 0);
+    const pickedCount = pickedSet.size;
     const showFilter = selectablePeers.length > filterThreshold;
     const filterQuery = ed ? String(ed.filterQuery || "") : "";
     const filterNorm = filterQuery.trim().toLowerCase();
@@ -3927,8 +3931,18 @@
         const errEl = circleForm.querySelector("#pm-circle-err");
         if (errEl) errEl.remove();
       };
+      const pruneSelectableMemberIds = () => {
+        const selectableIds = new Set(
+          (Array.isArray(d.data?.peers) ? d.data.peers : [])
+            .filter((p) => p && p.status !== "pending_incoming" && p.status !== "pending_outgoing" && p.status !== "revoked_by_peer" && p.id)
+            .map((p) => p.id)
+        );
+        const pruned = [...new Set((Array.isArray(ed.memberIds) ? ed.memberIds : []).filter((mid) => mid && selectableIds.has(mid)))];
+        ed.memberIds = pruned;
+        return pruned;
+      };
       const syncCircleFormState = () => {
-        const pickedCnt = (ed.memberIds || []).filter(Boolean).length;
+        const pickedCnt = pruneSelectableMemberIds().length;
         const hasName = String(nameInp?.value ?? ed.name ?? "").trim().length > 0;
         if (countEl) {
           countEl.textContent = tx("peer.circleMembersPicked", "已选 {n}", { n: pickedCnt });
@@ -4001,7 +4015,7 @@
       circleForm.querySelectorAll('input[type="checkbox"][name="members"]').forEach((cb) => {
         cb.addEventListener("change", () => {
           const id = cb.value;
-          const set = new Set(ed.memberIds || []);
+          const set = new Set(pruneSelectableMemberIds());
           if (cb.checked) set.add(id);
           else set.delete(id);
           ed.memberIds = [...set];
@@ -4015,7 +4029,7 @@
         if (ed.busy || isIMEComposing(ev, nameIme) || isIMEComposing(ev, topicIme)) return;
         const nameVal = String(nameInp?.value ?? ed.name ?? "").trim();
         const topicVal = String(topicInp?.value ?? ed.topic ?? "").trim().replace(/^#+/, "");
-        const mids = [...new Set((ed.memberIds || []).filter(Boolean))];
+        const mids = pruneSelectableMemberIds();
         ed.name = nameVal;
         ed.topic = topicVal;
         if (!nameVal) {
