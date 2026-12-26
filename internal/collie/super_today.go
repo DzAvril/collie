@@ -761,10 +761,14 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			timeStr = displayAt.In(loc).Format("15:04")
 		}
 
+		itemRootID := b.rootID
+		if !b.hasUserMsg && !b.hasCollieReply && b.topic == "" {
+			itemRootID = ""
+		}
 		item := todayTopicItem{
 			Topic:         b.topic,
 			Title:         title,
-			RootID:        b.rootID,
+			RootID:        itemRootID,
 			LatestID:      firstNonEmpty(b.latestID, b.rootID),
 			LatestAt:      displayAt,
 			Time:          timeStr,

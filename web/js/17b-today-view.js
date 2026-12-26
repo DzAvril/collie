@@ -1082,6 +1082,9 @@
       enterTopicFilter(rootId, latestId, latestId, { fallbackTopic: topic });
     } else if (topic) {
       openTopicByTitle(topic, { fromSearch: false });
+    } else if (latestId && typeof jumpToEntry === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true });
+      jumpToEntry(latestId);
     }
   }
 

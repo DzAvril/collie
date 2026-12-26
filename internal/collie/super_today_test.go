@@ -1116,3 +1116,37 @@ func TestSuperTodayQuietBucketAggregationAndDateBoundaries(t *testing.T) {
 		t.Fatalf("empty day quiet must be empty non-nil slice: %+v", tvE.Quiet)
 	}
 }
+
+func TestTodayViewStandalonePeerEventClearsRootID(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	loc := time.Local
+	now := time.Date(2026, 12, 26, 15, 30, 0, 0, loc)
+	dayStart := time.Date(2026, 12, 26, 0, 0, 0, 0, loc)
+	sp.mu.Lock()
+	sp.nowFn = func() time.Time { return now }
+	sp.st.Entries = append(sp.st.Entries, &Entry{
+		ID:     "e901",
+		Role:   "event",
+		Tone:   "done",
+		Thread: mainThread,
+		Text:   "已发协查给 Bob 的 Collie（免确认直发）：核实任务进度",
+		At:     now.Add(-10 * time.Minute),
+	})
+	sp.mu.Unlock()
+
+	tv := sp.s.buildTodayView(context.Background(), now, dayStart, dayStart, "2026-12-26")
+	var found *todayTopicItem
+	for i := range tv.Recent {
+		if tv.Recent[i].LatestID == "e901" {
+			found = &tv.Recent[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected standalone peer event e901 in Recent, got %+v", tv.Recent)
+	}
+	if found.RootID != "" {
+		t.Fatalf("standalone event-only item must clear RootID so Today does not 404 topic lookup, got RootID=%q", found.RootID)
+	}
+}

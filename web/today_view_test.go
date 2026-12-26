@@ -1461,6 +1461,30 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getSubOrigin(), "", "exiting Today to Main clears _collieSubEntryOrigin");
 
+  // 18. Today -> Topic -> Esc returns to Today -> second Esc returns to Main; Main -> Topic -> Esc returns to Main
+  getEl("file-view").hidden = true;
+  const sendEsc = () => doc.dispatchEvent({
+    type: "keydown", key: "Escape", isComposing: false, keyCode: 27, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  });
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  sendEsc();
+  assert.equal(T.getState().todayViewActive, true, "Esc inside a topic opened from Today must return to Today first");
+  assert.equal(T.getState().activeThreadRoot, null);
+  sendEsc();
+  assert.equal(T.getState().todayViewActive, false, "second Esc inside Today returns to Main");
+  // Main -> Topic -> Esc returns straight to Main
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  sendEsc();
+  assert.equal(T.getState().todayViewActive, false, "Esc inside a topic opened from Main returns to Main");
+  assert.equal(T.getState().activeThreadRoot, null);
+
   vCollie.classList.add = origColAdd;
   Object.defineProperty(tdListRecent, "innerHTML", origDesc);
   todayEtagMode = false;
