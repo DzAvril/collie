@@ -129,9 +129,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			"#v-collie.is-today-view #open-notes-btn { display: none; }",
-			".today-head-btn { display: none; }",
 			"#v-collie.is-today-view #open-today-btn { display: none; }",
+			".head-text-btn.today-head-btn { display: none; }",
+			".head-text-btn.today-head-btn:not([hidden]) { display: inline-flex; }",
 			".th-head-dot.today-head-dot {",
+			".th-head-dot, .th-head-dot.today-head-dot, .np-tab-dot {",
 			"--td-surface: var(--bg-2);",
 			".today-mob-bar {",
 			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
@@ -158,6 +160,15 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today CSS rule %q", label, want)
 			}
+		}
+		if strings.Contains(src, "\n.today-head-btn { display: none; }") {
+			t.Fatalf("%s must NOT define low-specificity .today-head-btn { display: none; } before .head-text-btn", label)
+		}
+		baseHeadBtnIdx := strings.Index(src, "\n.head-text-btn {")
+		hideTodayHeadIdx := strings.Index(src, ".head-text-btn.today-head-btn { display: none; }")
+		showTodayMobIdx := strings.Index(src, ".head-text-btn.today-head-btn:not([hidden]) { display: inline-flex; }")
+		if baseHeadBtnIdx < 0 || hideTodayHeadIdx <= baseHeadBtnIdx || showTodayMobIdx <= hideTodayHeadIdx {
+			t.Fatalf("%s invalid #open-today-btn CSS cascade order: base=%d hide=%d mobileShow=%d", label, baseHeadBtnIdx, hideTodayHeadIdx, showTodayMobIdx)
 		}
 		if strings.Contains(src, ".tc-today-item.is-selected::after") {
 			t.Fatalf("%s must NOT define double-decoration .tc-today-item.is-selected::after underline", label)
