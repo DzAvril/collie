@@ -172,7 +172,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-paw-foot {",
 			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
 			"-webkit-line-clamp: 2;",
-			"calc(var(--composer-h, 110px) + 32px)",
+			".today-pane { padding: 16px 16px 10px; }",
 			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
 			".app:not(.has-drawer) #v-collie #super-composer {",
 			"#v-collie.is-today-trans:not(.no-notes-anim) .notepane {",

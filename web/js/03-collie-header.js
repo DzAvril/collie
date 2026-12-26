@@ -161,6 +161,19 @@
 
   const chpPopEl = () => $("#collie-head-pop");
   const chpBtnEl = () => $("#collie-head-btn");
+  const chpMobBtnEl = () => $("#mob-collie-btn");
+  function chpAnchorBtnEl() {
+    const mobBtn = chpMobBtnEl();
+    if (mobBtn && !mobBtn.hidden && narrow() && $("#v-collie")?.classList?.contains?.("is-mob-home-bar")) {
+      return mobBtn;
+    }
+    return chpBtnEl();
+  }
+  function syncChpExpanded(open) {
+    const val = open ? "true" : "false";
+    chpBtnEl()?.setAttribute?.("aria-expanded", val);
+    chpMobBtnEl()?.setAttribute?.("aria-expanded", val);
+  }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
     n = Number(n) || 0;
@@ -684,9 +697,23 @@
         ringFill.style.setProperty("stroke-dashoffset", (CHP_RING_C * (1 - st.pct / 100)).toFixed(2));
       }
       if (ringSvg) ringSvg.classList.toggle("is-warn", !!st.warn);
+      const mobBtn = chpMobBtnEl(), mobDot = $("#mob-collie-dot");
+      if (mobDot) mobDot.className = "dot sm mob-collie-dot " + dotCls;
+      if (mobBtn) {
+        mobBtn.classList.toggle("is-warn", !!st.warn);
+        const parts = [identityDisplayName()];
+        if (st.human) parts.push(st.human);
+        if (modelText) parts.push(modelText);
+        if (st.warn && st.pct) parts.push(`${st.pct}%`);
+        const mobTip = parts.join(" · ");
+        if (mobTip) {
+          mobBtn.title = mobTip;
+          mobBtn.setAttribute("aria-label", `${mobTip} · ${tx("collie.head.popTitle", "切换模型、引擎与查看上下文")}`);
+        }
+      }
     }
     syncCollieHeadTasksTrigger();
-    btn.setAttribute("aria-expanded", chpOpen ? "true" : "false");
+    syncChpExpanded(chpOpen);
     if (chpOpen) renderCollieHeadPop();
   }
 
@@ -1262,7 +1289,7 @@
     }
   }
   function positionChpPopJS() {
-    const pop = chpPopEl(), btn = chpBtnEl();
+    const pop = chpPopEl(), btn = chpAnchorBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
     const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
@@ -1329,9 +1356,9 @@
   function closeCollieHeadPop() {
     chpOpen = false;
     chpEngineMenuOpen = false;
-    const btn = chpBtnEl(), pop = chpPopEl();
+    const pop = chpPopEl();
     syncChpMaint(pop, false);
-    if (btn) btn.setAttribute("aria-expanded", "false");
+    syncChpExpanded(false);
     if (pop) {
       resetChpPopPos(pop);
       pop.classList.remove("chp-fallback-open");
@@ -2053,7 +2080,8 @@
       chpOpen = true;
       chpLastReposW = window.innerWidth || 0;
       resetChpPopPos(pop);
-      btn.setAttribute("aria-expanded", "true");
+      syncChpExpanded(true);
+      try { if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true }); } catch {}
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
       chpHydrateFromCache(chpCurrentKind());
@@ -2085,13 +2113,13 @@
     pop.addEventListener("beforetoggle", (e) => {
       const opening = e && e.newState === "open";
       if (opening) openPop();
-      else { chpOpen = false; btn.setAttribute("aria-expanded", "false"); }
+      else { chpOpen = false; syncChpExpanded(false); }
     });
     pop.addEventListener("toggle", (e) => {
       if (e?.target && e.target !== pop) return;
       const open = !!(e && e.newState === "open");
       chpOpen = open;
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      syncChpExpanded(open);
       if (!open) {
         syncChpMaint(pop, false);
         resetChpPopPos(pop);
@@ -2104,7 +2132,7 @@
       if (e.key === "Escape") {
         e.stopPropagation();
         closeCollieHeadPop();
-        chpFocusEl(btn);
+        chpFocusEl(chpAnchorBtnEl());
         return;
       }
       if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -2121,8 +2149,9 @@
     window.addEventListener("scroll", (e) => {
       if (!chpOpen) return;
       const t = e.target;
+      const anchor = chpAnchorBtnEl();
       if (t && pop.contains && pop.contains(t)) return;
-      if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !t.contains(btn))) return;
+      if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !anchor || !t.contains(anchor))) return;
       queueChpReposition();
     }, { passive: true, capture: true });
     window.addEventListener("collie:lang", () => {
@@ -2134,23 +2163,25 @@
 
     if (!hasNativePopover) {
       // Progressive-enhancement path for engines without the Popover API.
-      btn.addEventListener("click", (e) => {
+      const toggleFallbackPop = (e) => {
         e.preventDefault();
         e.stopPropagation();
         if (chpPopShown(pop)) { closeCollieHeadPop(); return; }
         pop.hidden = false;
         pop.classList.add("chp-fallback-open");
         openPop();
-      });
+      };
+      btn.addEventListener("click", toggleFallbackPop);
+      chpMobBtnEl()?.addEventListener("click", toggleFallbackPop);
       document.addEventListener("click", (e) => {
         if (!chpOpen || !e.target || !e.target.closest) return;
-        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn")) return;
+        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn") || e.target.closest("#mob-collie-btn")) return;
         closeCollieHeadPop();
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && chpOpen) {
           closeCollieHeadPop();
-          try { btn.focus(); } catch {}
+          try { chpAnchorBtnEl()?.focus(); } catch {}
         }
       });
     }

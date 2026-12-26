@@ -524,6 +524,10 @@
       const navIco = $("#nav-collie .nav-ico");
       if (navIco) navIco.innerHTML = collieAvatarImgHTML();
     } catch {}
+    try {
+      const mobIco = $("#mob-collie-ico");
+      if (mobIco) mobIco.innerHTML = collieAvatarImgHTML();
+    } catch {}
     syncNavCollieLabel();
     for (const sel of ["#super-thread"]) {
       const el = $(sel);
@@ -11865,6 +11869,7 @@
   // ───────────────────────────── Mobile Today Home & Adaptive Landing (#t100923)
   var mobDrawerOpen = false;
   var _mobDrawerCloseTimer = 0;
+  var _mobDrawerCloseOnEnd = null;
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
 
@@ -12003,17 +12008,41 @@
     }
   }
 
+  function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side"), scrimEl = $("#mob-drawer-scrim")) {
+    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    if (_mobDrawerCloseOnEnd && sideEl) {
+      sideEl.removeEventListener?.("transitionend", _mobDrawerCloseOnEnd);
+      sideEl.removeEventListener?.("transitioncancel", _mobDrawerCloseOnEnd);
+      _mobDrawerCloseOnEnd = null;
+    }
+    appEl?.classList?.remove?.("mob-drawer-closing");
+    for (const el of [sideEl, scrimEl]) {
+      if (!el) continue;
+      el.classList?.remove?.("is-dragging", "is-sheet-spring", "is-drag-dismissing");
+      if (typeof clearSheetDismissMotion === "function") clearSheetDismissMotion(el);
+      if (typeof clearSheetWillChange === "function") clearSheetWillChange(el);
+    }
+    if (sideEl?.style) sideEl.style.transform = "";
+    if (scrimEl?.style) scrimEl.style.opacity = "";
+  }
+
   function setMobileDrawerOpen(next, opts = {}) {
     const appEl = $("#app");
+    const sideEl = $(".side");
+    const scrimEl = $("#mob-drawer-scrim");
     const sf = $("#side-full") || $(".side .side-full");
     const mainEl = $(".main");
     const btn = $("#mob-drawer-btn");
     const closeBtn = $("#mob-drawer-close");
+    const handleBtn = $("#mob-sheet-handle");
     if (!appEl) return;
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
-    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
+    if (sideEl) sideEl._pendingDismissMotion = null;
+    if (want || opts.immediate) sideEl?._cancelSheetDrag?.();
+    clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
       const ae = document.activeElement;
@@ -12035,8 +12064,9 @@
       }
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
-      if (typeof syncElVH === "function") syncElVH($(".side"));
+      if (typeof syncElVH === "function") syncElVH(sideEl);
       expandMobileEngineeringGroups();
+      if (handleBtn) handleBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
       btn?.setAttribute?.("aria-expanded", "true");
       if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
@@ -12056,19 +12086,36 @@
       sf.removeAttribute?.("aria-modal");
       sf.removeAttribute?.("aria-label");
     }
-    if (closeBtn) closeBtn.hidden = true;
     btn?.setAttribute?.("aria-expanded", "false");
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
     const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
+    const hideChrome = () => {
+      if (mobDrawerOpen) return;
+      if (handleBtn) handleBtn.hidden = true;
+      if (closeBtn) closeBtn.hidden = true;
+    };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
       appEl.classList.add("mob-drawer-closing");
-      _mobDrawerCloseTimer = setTimeout(() => {
-        _mobDrawerCloseTimer = 0;
-        appEl.classList?.remove?.("mob-drawer-closing");
-      }, 240);
+      if (dragMotion && sideEl) {
+        sideEl.classList.add("is-drag-dismissing");
+        scrimEl?.classList?.add?.("is-drag-dismissing");
+        if (typeof applySheetDismissMotion === "function") applySheetDismissMotion(sideEl, scrimEl, dragMotion);
+      }
+      const closeMs = dragMotion ? dragMotion.durationMs : 230;
+      const settleClose = (ev) => {
+        if (ev && ev.target !== sideEl) return;
+        if (ev && ev.propertyName && ev.propertyName !== "transform") return;
+        clearMobileDrawerMotion(appEl, sideEl, scrimEl);
+        hideChrome();
+      };
+      _mobDrawerCloseOnEnd = settleClose;
+      sideEl?.addEventListener?.("transitionend", settleClose);
+      sideEl?.addEventListener?.("transitioncancel", settleClose);
+      _mobDrawerCloseTimer = setTimeout(settleClose, closeMs + 60);
     } else {
-      appEl.classList.remove("mob-drawer-closing");
+      clearMobileDrawerMotion(appEl, sideEl, scrimEl);
+      hideChrome();
     }
     if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
       btn.focus?.({ preventScroll: true });
@@ -12118,11 +12165,15 @@
       ev.stopPropagation();
       setMobileDrawerOpen(false, { restoreFocus: true });
     });
-    $("#mob-drawer-scrim")?.addEventListener("click", (ev) => {
+    const scrimEl = $("#mob-drawer-scrim");
+    scrimEl?.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       setMobileDrawerOpen(false, { restoreFocus: true });
     });
+    scrimEl?.addEventListener("touchmove", (ev) => {
+      if (mobDrawerOpen && ev.cancelable) ev.preventDefault();
+    }, { passive: false });
     const activateSeg = (which) => {
       if (which === "today") {
         if (typeof todayViewActive === "undefined" || !todayViewActive) {
@@ -12152,27 +12203,21 @@
       activateSeg(next);
       (next === "today" ? tabToday : tabChat)?.focus?.({ preventScroll: true });
     });
-    // Swipe-left gesture on .side to close mobile light drawer smoothly.
+    // Native-feel bottom-sheet drag-to-dismiss on grab handle, sheet header, and top of scroll body.
     const sideEl = $(".side");
-    if (sideEl) {
-      let sx = 0, sy = 0, tracking = false;
-      sideEl.addEventListener("touchstart", (ev) => {
-        if (!mobDrawerOpen || !narrow() || ev.touches?.length !== 1) return;
-        sx = ev.touches[0].clientX;
-        sy = ev.touches[0].clientY;
-        tracking = true;
-      }, { passive: true });
-      sideEl.addEventListener("touchend", (ev) => {
-        if (!tracking || !mobDrawerOpen) { tracking = false; return; }
-        tracking = false;
-        const t = ev.changedTouches?.[0];
-        if (!t) return;
-        const dx = t.clientX - sx, dy = t.clientY - sy;
-        if (dx < -48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-          setMobileDrawerOpen(false);
-        }
-      }, { passive: true });
-      sideEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+    if (sideEl && typeof bindDrawerSheetDrag === "function") {
+      bindDrawerSheetDrag(
+        sideEl,
+        scrimEl,
+        [$("#mob-sheet-handle"), $(".side .side-head")],
+        () => mobDrawerOpen && narrow() && !!document.body?.classList?.contains?.("show-main"),
+        () => setMobileDrawerOpen(false, { restoreFocus: true }),
+        {
+          isSheetMode: () => narrow() && !!document.body?.classList?.contains?.("show-main"),
+          scrollAreas: [$(".side .side-scroll")],
+          allowRightSwipe: false,
+        },
+      );
     }
     window.addEventListener?.("collie:lang", () => {
       _mobHomeBarSig = "";
@@ -12183,8 +12228,10 @@
   function syncMobileHomeTopbar() {
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
+    const headLeft = $("#mob-head-left");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
+    const collieBtn = $("#mob-collie-btn");
     const segEl = $("#mob-home-seg");
     const tabToday = $("#mob-seg-today");
     const tabChat = $("#mob-seg-chat");
@@ -12213,9 +12260,13 @@
     if (sig === _mobHomeBarSig) return;
     _mobHomeBarSig = sig;
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
+    if (headLeft) headLeft.hidden = !showHomeBar;
     if (drawerBtn) {
       drawerBtn.hidden = !showHomeBar;
       drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+    }
+    if (collieBtn) {
+      collieBtn.hidden = !showHomeBar;
     }
     if (drawerDot) {
       drawerDot.hidden = !showHomeBar || !drawerDotKind;
@@ -12412,6 +12463,19 @@
 
   const chpPopEl = () => $("#collie-head-pop");
   const chpBtnEl = () => $("#collie-head-btn");
+  const chpMobBtnEl = () => $("#mob-collie-btn");
+  function chpAnchorBtnEl() {
+    const mobBtn = chpMobBtnEl();
+    if (mobBtn && !mobBtn.hidden && narrow() && $("#v-collie")?.classList?.contains?.("is-mob-home-bar")) {
+      return mobBtn;
+    }
+    return chpBtnEl();
+  }
+  function syncChpExpanded(open) {
+    const val = open ? "true" : "false";
+    chpBtnEl()?.setAttribute?.("aria-expanded", val);
+    chpMobBtnEl()?.setAttribute?.("aria-expanded", val);
+  }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
     n = Number(n) || 0;
@@ -12935,9 +12999,23 @@
         ringFill.style.setProperty("stroke-dashoffset", (CHP_RING_C * (1 - st.pct / 100)).toFixed(2));
       }
       if (ringSvg) ringSvg.classList.toggle("is-warn", !!st.warn);
+      const mobBtn = chpMobBtnEl(), mobDot = $("#mob-collie-dot");
+      if (mobDot) mobDot.className = "dot sm mob-collie-dot " + dotCls;
+      if (mobBtn) {
+        mobBtn.classList.toggle("is-warn", !!st.warn);
+        const parts = [identityDisplayName()];
+        if (st.human) parts.push(st.human);
+        if (modelText) parts.push(modelText);
+        if (st.warn && st.pct) parts.push(`${st.pct}%`);
+        const mobTip = parts.join(" · ");
+        if (mobTip) {
+          mobBtn.title = mobTip;
+          mobBtn.setAttribute("aria-label", `${mobTip} · ${tx("collie.head.popTitle", "切换模型、引擎与查看上下文")}`);
+        }
+      }
     }
     syncCollieHeadTasksTrigger();
-    btn.setAttribute("aria-expanded", chpOpen ? "true" : "false");
+    syncChpExpanded(chpOpen);
     if (chpOpen) renderCollieHeadPop();
   }
 
@@ -13513,7 +13591,7 @@
     }
   }
   function positionChpPopJS() {
-    const pop = chpPopEl(), btn = chpBtnEl();
+    const pop = chpPopEl(), btn = chpAnchorBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
     const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
@@ -13580,9 +13658,9 @@
   function closeCollieHeadPop() {
     chpOpen = false;
     chpEngineMenuOpen = false;
-    const btn = chpBtnEl(), pop = chpPopEl();
+    const pop = chpPopEl();
     syncChpMaint(pop, false);
-    if (btn) btn.setAttribute("aria-expanded", "false");
+    syncChpExpanded(false);
     if (pop) {
       resetChpPopPos(pop);
       pop.classList.remove("chp-fallback-open");
@@ -14304,7 +14382,8 @@
       chpOpen = true;
       chpLastReposW = window.innerWidth || 0;
       resetChpPopPos(pop);
-      btn.setAttribute("aria-expanded", "true");
+      syncChpExpanded(true);
+      try { if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true }); } catch {}
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
       chpHydrateFromCache(chpCurrentKind());
@@ -14336,13 +14415,13 @@
     pop.addEventListener("beforetoggle", (e) => {
       const opening = e && e.newState === "open";
       if (opening) openPop();
-      else { chpOpen = false; btn.setAttribute("aria-expanded", "false"); }
+      else { chpOpen = false; syncChpExpanded(false); }
     });
     pop.addEventListener("toggle", (e) => {
       if (e?.target && e.target !== pop) return;
       const open = !!(e && e.newState === "open");
       chpOpen = open;
-      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      syncChpExpanded(open);
       if (!open) {
         syncChpMaint(pop, false);
         resetChpPopPos(pop);
@@ -14355,7 +14434,7 @@
       if (e.key === "Escape") {
         e.stopPropagation();
         closeCollieHeadPop();
-        chpFocusEl(btn);
+        chpFocusEl(chpAnchorBtnEl());
         return;
       }
       if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -14372,8 +14451,9 @@
     window.addEventListener("scroll", (e) => {
       if (!chpOpen) return;
       const t = e.target;
+      const anchor = chpAnchorBtnEl();
       if (t && pop.contains && pop.contains(t)) return;
-      if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !t.contains(btn))) return;
+      if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !anchor || !t.contains(anchor))) return;
       queueChpReposition();
     }, { passive: true, capture: true });
     window.addEventListener("collie:lang", () => {
@@ -14385,23 +14465,25 @@
 
     if (!hasNativePopover) {
       // Progressive-enhancement path for engines without the Popover API.
-      btn.addEventListener("click", (e) => {
+      const toggleFallbackPop = (e) => {
         e.preventDefault();
         e.stopPropagation();
         if (chpPopShown(pop)) { closeCollieHeadPop(); return; }
         pop.hidden = false;
         pop.classList.add("chp-fallback-open");
         openPop();
-      });
+      };
+      btn.addEventListener("click", toggleFallbackPop);
+      chpMobBtnEl()?.addEventListener("click", toggleFallbackPop);
       document.addEventListener("click", (e) => {
         if (!chpOpen || !e.target || !e.target.closest) return;
-        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn")) return;
+        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn") || e.target.closest("#mob-collie-btn")) return;
         closeCollieHeadPop();
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && chpOpen) {
           closeCollieHeadPop();
-          try { btn.focus(); } catch {}
+          try { chpAnchorBtnEl()?.focus(); } catch {}
         }
       });
     }
@@ -54678,7 +54760,7 @@
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -54697,7 +54779,7 @@
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target.closest("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target.closest("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -55803,6 +55885,9 @@
     if (!e.target?.closest?.("[data-toggle-side]")) return;
     e.preventDefault();
     if (innerWidth <= 760) {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false);
+      }
       if (location.hash !== "#/collie") location.hash = "#/collie";
       else if (view !== "collie") route();
     } else DrawerShell.toggleSidebar();

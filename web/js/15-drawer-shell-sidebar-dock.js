@@ -2792,7 +2792,7 @@
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -2811,7 +2811,7 @@
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target.closest("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target.closest("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -3917,6 +3917,9 @@
     if (!e.target?.closest?.("[data-toggle-side]")) return;
     e.preventDefault();
     if (innerWidth <= 760) {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false);
+      }
       if (location.hash !== "#/collie") location.hash = "#/collie";
       else if (view !== "collie") route();
     } else DrawerShell.toggleSidebar();

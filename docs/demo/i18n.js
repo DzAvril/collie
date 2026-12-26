@@ -508,6 +508,7 @@
       "side.mobTodaySub": "今日动态与回顾",
       "side.mobDrawerOpenAria": "打开工作区抽屉",
       "side.mobDrawerCloseAria": "关闭抽屉",
+      "side.mobDrawerHandleAria": "下滑或轻点收起抽屉",
       "side.mobDrawerNavAria": "工作区导航",
       "side.mobHomeTabsAria": "主视图切换",
       // ── Plan A sidebar refinement (#t16992)
@@ -3974,6 +3975,7 @@
       "side.mobTodaySub": "Daily recap",
       "side.mobDrawerOpenAria": "Open workspace drawer",
       "side.mobDrawerCloseAria": "Close drawer",
+      "side.mobDrawerHandleAria": "Swipe down or tap to close drawer",
       "side.mobDrawerNavAria": "Workspace navigation",
       "side.mobHomeTabsAria": "Primary view switcher",
       // ── Plan A sidebar refinement (#t16992)

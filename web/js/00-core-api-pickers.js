@@ -521,6 +521,10 @@
       const navIco = $("#nav-collie .nav-ico");
       if (navIco) navIco.innerHTML = collieAvatarImgHTML();
     } catch {}
+    try {
+      const mobIco = $("#mob-collie-ico");
+      if (mobIco) mobIco.innerHTML = collieAvatarImgHTML();
+    } catch {}
     syncNavCollieLabel();
     for (const sel of ["#super-thread"]) {
       const el = $(sel);

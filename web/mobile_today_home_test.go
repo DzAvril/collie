@@ -22,8 +22,13 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", string(rawHTML)}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, html := pair[0], pair[1]
 		for _, want := range []string{
+			`id="mob-head-left"`,
 			`id="mob-drawer-btn"`,
 			`id="mob-drawer-dot"`,
+			`id="mob-collie-btn"`,
+			`id="mob-collie-ico"`,
+			`id="mob-collie-dot"`,
+			`id="mob-sheet-handle"`,
 			`id="mob-drawer-close"`,
 			`id="mob-home-seg"`,
 			`id="mob-seg-today"`,
@@ -51,11 +56,18 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		label, css := pair[0], pair[1]
 		for _, want := range []string{
 			"#v-collie.is-mob-home-bar .d-head",
+			"#v-collie.is-mob-home-bar .d-head > .mob-head-left",
+			"#v-collie.is-mob-home-bar .mob-collie-btn",
 			"#v-collie.is-mob-home-bar.is-today-view #open-notes-btn { display: none; }",
 			"#v-collie.is-mob-home-bar.is-today-view #super-search-btn { display: inline-grid; }",
 			".mob-seg-tabs",
 			".td-zone-needs",
+			".today-pane { padding: 16px 16px 10px; }",
 			"body.show-main .app.mob-drawer-open > .side",
+			"border-radius: 20px 20px 0 0;",
+			"--mob-sheet-max-h: min(calc(var(--vh, 100dvh) * 0.88)",
+			"transform: translate3d(0, 100%, 0);",
+			".mob-sheet-handle-pill",
 			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet)",
 			"@supports (-webkit-touch-callout: none)",
 		} {
@@ -66,11 +78,14 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		if strings.Contains(css, "#v-collie.is-today-view .super-search-trig { display: none; }") {
 			t.Fatalf("%s must keep search button visible in mobile Today view", label)
 		}
-		if strings.Contains(css, "height: var(--vh, 100svh);") {
-			t.Fatalf("%s must not fall back to 100svh on mobile drawer (use bottom: 0 / var(--vh, 100dvh))", label)
+		if strings.Contains(css, "calc(var(--composer-h, 110px) + 32px)") {
+			t.Fatalf("%s must not double-count composer height on mobile .today-pane", label)
 		}
-		if !strings.Contains(css, "height: var(--vh, 100dvh);") {
-			t.Fatalf("%s missing var(--vh, 100dvh) on mobile drawer", label)
+		if strings.Contains(css, "height: var(--vh, 100svh);") {
+			t.Fatalf("%s must not fall back to 100svh on mobile drawer (use var(--vh, 100dvh))", label)
+		}
+		if !strings.Contains(css, "var(--vh, 100dvh)") {
+			t.Fatalf("%s missing var(--vh, 100dvh) on mobile bottom sheet", label)
 		}
 	}
 
@@ -186,14 +201,18 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     "#app", "#v-collie", "#today-pane", "#td-body", "#td-sec-needs", "#td-cnt-needs", "#td-list-needs",
     "#td-sec-recent", "#td-list-recent", "#td-sec-done", "#td-list-done", "#td-sec-timers", "#td-list-timers",
     "#td-empty", "#td-paw-foot", "#td-date-sub", "#td-copy-btn", "#td-quiet", "#td-quiet-btn", "#td-quiet-list",
-    "#mob-drawer-btn", "#mob-drawer-dot", "#mob-drawer-close", "#mob-home-seg",
+    "#mob-head-left", "#mob-drawer-btn", "#mob-drawer-dot", "#mob-collie-btn", "#mob-collie-ico", "#mob-collie-dot",
+    "#mob-sheet-handle", "#mob-drawer-close", "#mob-drawer-scrim", "#mob-home-seg",
     "#mob-seg-today", "#mob-seg-chat", "#mob-seg-today-dot", "#mob-seg-chat-dot",
+    "#collie-head-btn", "#collie-head-dot", "#collie-head-human", "#collie-head-pop",
     "#open-notes-btn", "#open-today-btn", "#super-search-btn", "#super-input", "#super-thread",
-    "#side-full", "#side-scrim", ".side", ".main", "#notes-pane", "#pending-wrap", "#pending-bar", "#pending-list",
+    "#side-full", "#side-scrim", ".side", ".side .side-head", ".side .side-scroll", ".main", "#notes-pane", "#pending-wrap", "#pending-bar", "#pending-list",
   ]) {
     const el = getEl(id);
     if (id.startsWith("#mob-") || id === "#td-sec-needs" || id === "#today-pane") el.hidden = true;
   }
+  getEl("#mob-collie-ico").hidden = false;
+  getEl("#mob-collie-dot").hidden = false;
   getEl("#notes-pane").classList.add("is-hidden");
 
   const docListeners = new Map();
@@ -339,6 +358,8 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     "    syncMobileHomeTopbar: () => syncMobileHomeTopbar(),",
     "    syncNotebookVisibility: (o) => syncNotebookVisibility(o),",
     "    syncVHConsumers: (v) => syncVHConsumers(v),",
+    "    renderCollieHead: (r) => renderCollieHead(r),",
+    "    chpAnchorBtnEl: () => chpAnchorBtnEl(),",
     "    getCollieScroller: () => viewScroller('collie'),",
     "    onViewportResize: () => { syncSideOverlayMode(); },",
     "  };",
@@ -384,7 +405,15 @@ async function runAll() {
       assert.equal(E.T.getTodayActive(), true, label + ": cold start with Today content lands in Today view");
       assert.equal(E.ctx.location.hash, "#/collie?view=today", label + ": hash set to #/collie?view=today");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), true, label + ": mobile home topbar active");
-      assert.equal(E.getEl("#mob-drawer-btn").hidden, false, label + ": drawer hamburger button visible");
+      assert.equal(E.getEl("#mob-head-left").hidden, false, label + ": left head slot visible");
+      assert.equal(E.getEl("#mob-drawer-btn").hidden, false, label + ": drawer button visible");
+      assert.equal(E.getEl("#mob-collie-btn").hidden, false, label + ": mobile Collie dog-head button visible");
+      assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#mob-collie-btn"), label + ": popover anchors to #mob-collie-btn on mobile");
+      E.T.renderCollieHead({ status: "working", alive: true, model: "claude-opus-4-6", context: 32 });
+      assert.ok(E.getEl("#mob-collie-dot").className.includes("working"), label + ": mobile Collie dot mirrors working state");
+      E.T.renderCollieHead({ status: "idle", alive: true, model: "claude-opus-4-6", context: 84 });
+      assert.equal(E.getEl("#mob-collie-btn").classList.contains("is-warn"), true, label + ": mobile Collie button surfaces context warn state");
+      assert.ok(E.getEl("#mob-collie-dot").className.includes("warn"), label + ": mobile Collie dot mirrors warn state");
       assert.equal(E.getEl("#mob-home-seg").hidden, false, label + ": segmented Today/Chat capsule visible");
       assert.equal(E.getEl("#mob-seg-today").getAttribute("aria-selected"), "true", label + ": Today tab selected");
       assert.equal(E.getEl("#mob-seg-chat").getAttribute("aria-selected"), "false", label + ": Chat tab unselected");
@@ -548,23 +577,40 @@ async function runAll() {
 
       assert.equal(E.getEl("#mob-drawer-dot").hidden, false, label + ": drawer button dot lights up when background worker is running");
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping ☰ opens mobile light drawer");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping drawer button opens mobile bottom sheet");
       assert.equal(E.getEl("#app").classList.contains("mob-drawer-open"), true, label + ": #app gets .mob-drawer-open");
-      assert.equal(E.getEl(".main").inert, true, label + ": .main becomes inert while drawer is open");
-      assert.equal(E.getEl("#mob-drawer-close").hidden, false, label + ": drawer close button revealed");
-      assert.equal(E.getEl("#side-full").getAttribute("role"), "dialog", label + ": drawer exposes dialog role");
+      assert.equal(E.getEl(".main").inert, true, label + ": .main becomes inert while sheet is open");
+      assert.equal(E.getEl("#mob-sheet-handle").hidden, false, label + ": bottom sheet drag handle revealed");
+      assert.equal(E.getEl("#mob-drawer-close").hidden, false, label + ": sheet close button revealed");
+      assert.equal(E.getEl("#side-full").getAttribute("role"), "dialog", label + ": sheet exposes dialog role");
 
-      // Escape closes drawer without exiting Today view.
+      // Tapping drag handle closes bottom sheet cleanly.
+      E.getEl("#mob-sheet-handle").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": tapping drag handle closes bottom sheet");
+      assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on handle close");
+
+      // Re-open, then Escape closes sheet without exiting Today view.
+      E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": bottom sheet re-opens");
       E.doc.dispatch("keydown", { key: "Escape" });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": Escape closes mobile light drawer");
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": Escape closes mobile bottom sheet");
       assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on close");
-      assert.equal(E.T.getTodayActive(), true, label + ": Escape on open drawer does not exit Today");
+      assert.equal(E.T.getTodayActive(), true, label + ": Escape on open sheet does not exit Today");
 
-      // Re-open drawer then resize to desktop (>760px) -> auto-cleans drawer and restores desktop Today topbar.
+      // Re-open, then click scrim closes sheet cleanly.
+      E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), true);
+      E.getEl("#mob-drawer-scrim").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": scrim tap closes mobile bottom sheet");
+
+      // Re-open sheet then resize to desktop (>760px) -> auto-cleans sheet and restores desktop Today topbar.
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       assert.equal(E.T.getMobDrawerOpen(), true);
       E.setWidth(1280);
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": desktop resize closes mobile drawer");
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": desktop resize closes mobile sheet");
+      assert.equal(E.getEl("#mob-sheet-handle").hidden, true, label + ": desktop hides sheet handle");
+      assert.equal(E.getEl("#mob-collie-btn").hidden, true, label + ": desktop hides mobile Collie button");
+      assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#collie-head-btn"), label + ": desktop anchors popover back to #collie-head-btn");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), false, label + ": desktop removes .is-mob-home-bar");
       assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": desktop keeps #open-notes-btn visible");
     }
