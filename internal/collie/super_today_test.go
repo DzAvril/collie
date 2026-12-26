@@ -1117,7 +1117,7 @@ func TestSuperTodayQuietBucketAggregationAndDateBoundaries(t *testing.T) {
 	}
 }
 
-func TestTodayViewStandalonePeerEventClearsRootID(t *testing.T) {
+func TestTodayViewStandalonePeerEventMovesToQuiet(t *testing.T) {
 	t.Parallel()
 	sp, _, _ := newPendingTestEnv(t)
 	loc := time.Local
@@ -1125,28 +1125,93 @@ func TestTodayViewStandalonePeerEventClearsRootID(t *testing.T) {
 	dayStart := time.Date(2026, 12, 26, 0, 0, 0, 0, loc)
 	sp.mu.Lock()
 	sp.nowFn = func() time.Time { return now }
-	sp.st.Entries = append(sp.st.Entries, &Entry{
-		ID:     "e901",
-		Role:   "event",
-		Tone:   "done",
-		Thread: mainThread,
-		Text:   "已发协查给 Bob 的 Collie（免确认直发）：核实任务进度",
-		At:     now.Add(-10 * time.Minute),
-	})
+	sp.st.Entries = append(sp.st.Entries,
+		&Entry{
+			ID:     "e901",
+			Role:   "event",
+			Tone:   "done",
+			Thread: mainThread,
+			Text:   "已发协查给 Bob 的 Collie（免确认直发）：核实任务进度",
+			At:     now.Add(-10 * time.Minute),
+		},
+		&Entry{
+			ID:     "e902",
+			Role:   "event",
+			Tone:   "error",
+			Thread: mainThread,
+			Text:   "Background check failed: permission denied",
+			At:     now.Add(-9 * time.Minute),
+		},
+		&Entry{
+			ID:     "e903",
+			Role:   "event",
+			Tone:   "blocked",
+			Thread: mainThread,
+			Text:   "Waiting for approval before continuing",
+			At:     now.Add(-8 * time.Minute),
+		},
+		&Entry{
+			ID:     "e904",
+			Role:   "event",
+			Tone:   "done",
+			Topic:  "Release Prep",
+			Thread: mainThread,
+			Text:   "Build check completed",
+			At:     now.Add(-7 * time.Minute),
+		},
+		&Entry{
+			ID:     "e905",
+			Role:   "user",
+			Thread: mainThread,
+			Text:   "Quick status check",
+			At:     now.Add(-6 * time.Minute),
+		},
+		&Entry{
+			ID:     "e906",
+			Role:   "collie",
+			Thread: mainThread,
+			Re:     &Quote{Entry: "e905"},
+			Text:   "Everything is green.",
+			At:     now.Add(-5 * time.Minute),
+		},
+	)
 	sp.mu.Unlock()
 
 	tv := sp.s.buildTodayView(context.Background(), now, dayStart, dayStart, "2026-12-26")
-	var found *todayTopicItem
-	for i := range tv.Recent {
-		if tv.Recent[i].LatestID == "e901" {
-			found = &tv.Recent[i]
-			break
+
+	recentByLatest := map[string]todayTopicItem{}
+	for _, it := range tv.Recent {
+		recentByLatest[it.LatestID] = it
+	}
+	quietByID := map[string]todayQuietItem{}
+	for _, q := range tv.Quiet {
+		quietByID[q.ID] = q
+	}
+
+	// Pure untagged done/peer receipt event moves to Quiet, NOT Recent.
+	if _, inRecent := recentByLatest["e901"]; inRecent {
+		t.Fatalf("pure untagged done/peer event e901 must NOT stay in Recent: %+v", tv.Recent)
+	}
+	if _, inQuiet := quietByID["e901"]; !inQuiet {
+		t.Fatalf("expected pure untagged done/peer event e901 in Quiet, got %+v", tv.Quiet)
+	}
+
+	// Error and blocked pure untagged events MUST stay in Recent (with RootID cleared).
+	for _, id := range []string{"e902", "e903"} {
+		it, ok := recentByLatest[id]
+		if !ok {
+			t.Fatalf("alert event %s must stay in Recent, got %+v", id, tv.Recent)
+		}
+		if it.RootID != "" {
+			t.Fatalf("standalone alert event %s must clear RootID, got %q", id, it.RootID)
 		}
 	}
-	if found == nil {
-		t.Fatalf("expected standalone peer event e901 in Recent, got %+v", tv.Recent)
+
+	// Named topic event and untagged user/collie conversation MUST stay in Recent.
+	if _, ok := recentByLatest["e904"]; !ok {
+		t.Fatalf("named topic event e904 must stay in Recent, got %+v", tv.Recent)
 	}
-	if found.RootID != "" {
-		t.Fatalf("standalone event-only item must clear RootID so Today does not 404 topic lookup, got RootID=%q", found.RootID)
+	if _, ok := recentByLatest["e906"]; !ok {
+		t.Fatalf("untagged user/collie thread e906 must stay in Recent, got %+v", tv.Recent)
 	}
 }

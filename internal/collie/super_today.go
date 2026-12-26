@@ -601,6 +601,7 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 
 	recent := make([]todayTopicItem, 0, len(bucketOrder))
 	done := make([]todayTopicItem, 0, len(bucketOrder))
+	quietFromEvents := make([]todayQuietItem, 0)
 	totalArtifacts := 0
 
 	for _, bKey := range bucketOrder {
@@ -780,9 +781,33 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 			Artifacts:     artifacts,
 		}
 
-		// Classify into done vs recent (mutually exclusive — zero duplicate rows).
+		// Classify into done vs recent vs quiet (mutually exclusive — zero duplicate rows).
 		hasArtifacts := len(artifacts) > 0
 		liveBlocking := isToday && (hasPending || hasActiveWorker || hasBlockedWorker || errorKind != "")
+		hasEventAlert := false
+		for _, e := range b.entries {
+			if e != nil && (e.Tone == "error" || e.Tone == "blocked") {
+				hasEventAlert = true
+				break
+			}
+		}
+		isPureUntaggedEvent := b.topic == "" && itemRootID == ""
+		if isPureUntaggedEvent && !closed && !hasArtifacts && !hasPending && !hasActiveWorker && !hasBlockedWorker && !hasEventAlert && errorKind == "" {
+			reason := ""
+			if summary != "" && summary != title {
+				reason = summary
+			}
+			quietFromEvents = append(quietFromEvents, todayQuietItem{
+				ID:      firstNonEmpty(b.latestID, b.rootID),
+				Kind:    "event",
+				Title:   title,
+				Time:    timeStr,
+				FiredAt: displayAt,
+				Status:  "silent",
+				Reason:  reason,
+			})
+			continue
+		}
 		if closed {
 			item.Status = "done"
 			item.DoneReason = "closed"
@@ -854,6 +879,15 @@ func (s *Server) buildTodayView(ctx context.Context, now, todayStart, dayStart t
 	}
 
 	quiet := collectTodayQuietRuns(allTimers, builtinTimers, dayStart, dayEnd, dateStr, loc)
+	if len(quietFromEvents) > 0 {
+		quiet = append(quiet, quietFromEvents...)
+		sort.SliceStable(quiet, func(i, j int) bool {
+			if !quiet[i].FiredAt.Equal(quiet[j].FiredAt) {
+				return quiet[i].FiredAt.After(quiet[j].FiredAt)
+			}
+			return quiet[i].ID < quiet[j].ID
+		})
+	}
 
 	openPendingCount := 0
 	if isToday {
