@@ -105,10 +105,27 @@ CREATE TABLE IF NOT EXISTS peers (
     protocol_ver    INTEGER NOT NULL DEFAULT 1,
     last_ok_at      INTEGER NOT NULL DEFAULT 0,
     last_active_at  INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT NOT NULL DEFAULT '',
+    last_error_at   INTEGER NOT NULL DEFAULT 0,
+    revoked_reason  TEXT NOT NULL DEFAULT '',
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS peers_inbound_hash ON peers(inbound_hash) WHERE inbound_hash != '';
+CREATE TABLE IF NOT EXISTS peer_pending_repairs (
+    peer_id          TEXT PRIMARY KEY,
+    hub_id           TEXT NOT NULL UNIQUE,
+    remote_name      TEXT NOT NULL DEFAULT '',
+    remote_bio       TEXT NOT NULL DEFAULT '',
+    remote_avatar    TEXT NOT NULL DEFAULT '',
+    addrs            TEXT NOT NULL DEFAULT '[]',
+    link_mode        TEXT NOT NULL DEFAULT 'direct',
+    inbound_hash     TEXT NOT NULL DEFAULT '',
+    protocol_ver     INTEGER NOT NULL DEFAULT 1,
+    request_approval INTEGER NOT NULL DEFAULT 1,
+    created_at       INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS peer_pending_repairs_inbound_hash ON peer_pending_repairs(inbound_hash) WHERE inbound_hash != '';
 CREATE TABLE IF NOT EXISTS peer_outbox (
     seq         INTEGER PRIMARY KEY AUTOINCREMENT,
     id          TEXT NOT NULL UNIQUE,
@@ -382,6 +399,33 @@ func migrateDB(db *sql.DB) error {
 	}
 	if !hasPeerAutoApproveSend {
 		if _, err := db.Exec(`ALTER TABLE peers ADD COLUMN auto_approve_send INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	hasPeerLastError, err := tableHasColumn(db, "peers", "last_error")
+	if err != nil {
+		return err
+	}
+	if !hasPeerLastError {
+		if _, err := db.Exec(`ALTER TABLE peers ADD COLUMN last_error TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	hasPeerLastErrorAt, err := tableHasColumn(db, "peers", "last_error_at")
+	if err != nil {
+		return err
+	}
+	if !hasPeerLastErrorAt {
+		if _, err := db.Exec(`ALTER TABLE peers ADD COLUMN last_error_at INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	hasPeerRevokedReason, err := tableHasColumn(db, "peers", "revoked_reason")
+	if err != nil {
+		return err
+	}
+	if !hasPeerRevokedReason {
+		if _, err := db.Exec(`ALTER TABLE peers ADD COLUMN revoked_reason TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}

@@ -1254,9 +1254,17 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 	}
 
 	client := newPeerHTTPClient(4 * time.Second)
-	var lastDialErr error
+	var (
+		lastDialErr        error
+		confirmed401Addr   string
+		confirmed401Detail string
+		confirmed401Lat    int64
+		mismatchAddr       string
+		mismatchDetail     string
+		mismatchLat        int64
+	)
 	for _, addr := range p.Addrs {
-		postOnce := func(payload []byte) (int, int64, struct {
+		postOnce := func(payload []byte) (int, http.Header, []byte, int64, struct {
 			OK        bool   `json:"ok"`
 			Delivery  string `json:"delivery"`
 			Duplicate bool   `json:"duplicate"`
@@ -1271,32 +1279,36 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 			start := time.Now()
 			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/inbox", bytes.NewReader(payload))
 			if err != nil {
-				return 0, 0, remoteResp, err
+				return 0, nil, nil, 0, remoteResp, err
 			}
 			httpReq.Header.Set("Authorization", "Bearer "+outTok)
 			httpReq.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(httpReq)
 			if err != nil {
-				return 0, 0, remoteResp, err
+				return 0, nil, nil, 0, remoteResp, err
 			}
 			respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 			resp.Body.Close()
 			lat := time.Since(start).Milliseconds()
 			_ = json.Unmarshal(respBytes, &remoteResp)
-			return resp.StatusCode, lat, remoteResp, nil
+			return resp.StatusCode, resp.Header, respBytes, lat, remoteResp, nil
 		}
 
-		statusCode, lat, remoteResp, err := postOnce(rawPayload)
+		statusCode, respHdr, respBytes, lat, remoteResp, err := postOnce(rawPayload)
 		if err != nil {
 			lastDialErr = err
+			continue
+		}
+		if statusCode >= 500 {
+			lastDialErr = fmt.Errorf("HTTP %d", statusCode)
 			continue
 		}
 		downgradedOn400 := false
 		if statusCode == http.StatusBadRequest && !usedFallback && strings.Contains(strings.ToLower(remoteResp.Error), "invalid kind") {
 			if degraded, changed := degradePeerPayloadForV1(env); changed {
 				degradedBytes, _ := json.Marshal(degraded)
-				if retryCode, retryLat, retryResp, retryErr := postOnce(degradedBytes); retryErr == nil {
-					statusCode, lat, remoteResp = retryCode, retryLat, retryResp
+				if retryCode, retryHdr, retryBytes, retryLat, retryResp, retryErr := postOnce(degradedBytes); retryErr == nil {
+					statusCode, respHdr, respBytes, lat, remoteResp = retryCode, retryHdr, retryBytes, retryLat, retryResp
 					downgradedOn400 = true
 				}
 			}
@@ -1312,6 +1324,7 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 				_, _ = pm.db.Exec(`UPDATE peers SET addrs=?, last_ok_at=?, last_active_at=?, updated_at=? WHERE id=?`,
 					string(addrsJSON), nowUnix, nowUnix, nowUnix, p.ID)
 			}
+			pm.markPeerAuthHealthy(p.ID)
 			recView.Status = "delivered"
 			recView.Addr = addr
 			recView.LatencyMs = lat
@@ -1319,17 +1332,39 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 			return recView
 		}
 
+		if statusCode == http.StatusUnauthorized {
+			cls, detail := classifyPeer401(respHdr, respBytes, p.HubID)
+			if cls == peer401ConfirmedCollie {
+				if confirmed401Addr == "" {
+					confirmed401Addr = addr
+					confirmed401Detail = detail
+					confirmed401Lat = lat
+				}
+			} else if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = detail
+				mismatchLat = lat
+			}
+			continue
+		}
+		if isRemoteHubMismatch(respHdr, p.HubID) {
+			if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = "hub_id mismatch"
+				mismatchLat = lat
+			}
+			continue
+		}
+
 		msg := strings.TrimSpace(remoteResp.Error)
 		switch statusCode {
 		case http.StatusForbidden:
-			if strings.Contains(msg, "blocked") {
+			if blocked, _ := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
+				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
 				recView.Error = "对方已拉黑当前连接"
 			} else {
 				recView.Error = "对方已暂停接收好友来信"
 			}
-		case http.StatusUnauthorized:
-			_ = pm.HandleRemoteRevoke(p, "unauthorized")
-			recView.Error = "令牌已失效（对方已撤销或解绑）"
 		case http.StatusTooManyRequests:
 			recView.Error = "对方收件箱触发限流"
 		default:
@@ -1345,6 +1380,26 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 	}
 
 	recView.Status = "failed"
+	if confirmed401Addr != "" {
+		degraded, count := pm.recordInferredAuth401(p, peerReasonBroadcast401, confirmed401Addr, confirmed401Detail)
+		recView.Addr = confirmed401Addr
+		recView.LatencyMs = confirmed401Lat
+		if degraded {
+			recView.Error = fmt.Sprintf("连续 %d 次鉴权失败，已标记为鉴权异常（保留凭据，可测试连通或更新地址）", count)
+		} else if count > 0 {
+			recView.Error = fmt.Sprintf("对端鉴权失败（第 %d/%d 次），暂保留连接，请稍后重试", count, peerAuthFailThreshold)
+		} else {
+			recView.Error = "对端鉴权失败（当前状态未变更），请稍后重试"
+		}
+		return recView
+	}
+	if mismatchAddr != "" {
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		recView.Addr = mismatchAddr
+		recView.LatencyMs = mismatchLat
+		recView.Error = fmt.Sprintf("地址失配或非 Collie 网关拦截（%s）", mismatchAddr)
+		return recView
+	}
 	if lastDialErr != nil {
 		recView.Error = "连接不可达：" + lastDialErr.Error()
 	} else {

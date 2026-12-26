@@ -75,44 +75,60 @@
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
   }
+  function peerOverviewReasonText(reason) {
+    switch (String(reason || "").trim().toLowerCase()) {
+      case "remote_revoke": return tx("peer.reason.remote_revoke", "对端已移除");
+      case "remote_blocked": return tx("peer.reason.remote_blocked", "对端已拉黑");
+      case "poll_401": return tx("peer.reason.poll_401", "轮询鉴权失败");
+      case "ping_401": return tx("peer.reason.ping_401", "探活鉴权失败");
+      case "send_401": return tx("peer.reason.send_401", "发信鉴权失败");
+      case "broadcast_401": return tx("peer.reason.broadcast_401", "广播鉴权失败");
+      default: return "";
+    }
+  }
   function peerCardSummary(pr) {
     const enabled = pr ? pr.enabled !== false : (__S.sup.peers_summary ? __S.sup.peers_summary.enabled !== false : true);
     const list = Array.isArray(pr?.peers) ? pr.peers : [];
     const total = pr ? list.length : (__S.sup.peers_summary?.total || 0);
     const active = pr ? list.filter((x) => x.status === "active").length : (__S.sup.peers_summary?.active || 0);
     const paused = pr ? list.filter((x) => x.status === "paused").length : (__S.sup.peers_summary?.paused || 0);
+    const authFailed = pr ? list.filter((x) => x.status === "auth_failed").length : (__S.sup.peers_summary?.auth_failed || 0);
     const revoked = pr ? list.filter((x) => x.status === "revoked_by_peer").length : (__S.sup.peers_summary?.revoked || 0);
-    const pendingIn = pr ? list.filter((x) => x.status === "pending_incoming").length : (__S.sup.peers_summary?.pending_incoming || 0);
+    const pendingIn = pr ? list.filter((x) => x.status === "pending_incoming" || x.pending_repair === true).length : (__S.sup.peers_summary?.pending_incoming || 0);
     const pendingOut = pr ? list.filter((x) => x.status === "pending_outgoing").length : (__S.sup.peers_summary?.pending_outgoing || 0);
     if (pendingIn > 0) {
       return {
-        enabled, total, active, paused, revoked, pendingIn, pendingOut,
+        enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut,
         state: "paused", stateLbl: tx("peer.sum.pendingState", "{n} 条待审批", { n: pendingIn }),
         hint: active > 0 ? tx("peer.sum.pendingHintWithActive", "{n} 位狗友直连 · 有新申请", { n: active }) : tx("peer.sum.pendingHint", "有狗友申请待你通过"),
         act: tx("common.reviewChev", "去审批 ›"),
       };
     }
     if (!enabled) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedHint", "收件箱暂停接收"), act: tx("common.manage", "管理 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedHint", "收件箱暂停接收"), act: tx("common.manage", "管理 ›") };
     }
     if (total === 0) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "unconfigured", stateLbl: tx("peer.sum.unpairedState", "未配对"), hint: tx("peer.sum.unpairedHint", "分享名片链接或扫码加狗友"), act: tx("common.addChev", "去添加 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "unconfigured", stateLbl: tx("peer.sum.unpairedState", "未配对"), hint: tx("peer.sum.unpairedHint", "分享名片链接或扫码加狗友"), act: tx("common.addChev", "去添加 ›") };
     }
     if (active === 0 && pendingOut > 0) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "connecting", stateLbl: tx("peer.sum.waitingState", "等待通过"), hint: tx("peer.sum.waitingHint", "{n} 条申请待对方通过", { n: pendingOut }), act: tx("common.viewChev", "查看 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "connecting", stateLbl: tx("peer.sum.waitingState", "等待通过"), hint: tx("peer.sum.waitingHint", "{n} 条申请待对方通过", { n: pendingOut }), act: tx("common.viewChev", "查看 ›") };
     }
     if (active === 0) {
-      if (paused === 0 && revoked > 0) {
-        return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.revokedState", "需重配"), hint: tx("peer.sum.revokedHint", "{n} 位狗友令牌已失效，需重新配对", { n: revoked }), act: tx("common.manage", "管理 ›") };
+      if (paused === 0 && authFailed > 0 && revoked === 0) {
+        return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.authFailedState", "鉴权异常"), hint: tx("peer.sum.authFailedHint", "{n} 位狗友鉴权失败，可重试连通或更新地址", { n: authFailed }), act: tx("common.manage", "管理 ›") };
       }
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedPeersHint", "{n} 位狗友已暂停", { n: paused }), act: tx("common.manage", "管理 ›") };
+      if (paused === 0 && (revoked > 0 || authFailed > 0)) {
+        return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.revokedState", "需重配"), hint: tx("peer.sum.revokedHint", "{n} 位狗友令牌已失效，需重新配对", { n: revoked + authFailed }), act: tx("common.manage", "管理 ›") };
+      }
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedPeersHint", "{n} 位狗友已暂停", { n: paused }), act: tx("common.manage", "管理 ›") };
     }
     const extra = [];
     if (paused > 0) extra.push(tx("peer.sum.extraPaused", "{n} 位暂停", { n: paused }));
+    if (authFailed > 0) extra.push(tx("peer.sum.extraAuthFailed", "{n} 位鉴权异常", { n: authFailed }));
     if (revoked > 0) extra.push(tx("peer.sum.extraRevoked", "{n} 位需重配", { n: revoked }));
     if (pendingOut > 0) extra.push(tx("peer.sum.extraOut", "{n} 条待通过", { n: pendingOut }));
     return {
-      enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "connected", stateLbl: tx("int.st.connected", "已连通"),
+      enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "connected", stateLbl: tx("int.st.connected", "已连通"),
       hint: extra.length ? tx("peer.sum.activeExtraHint", "{n} 位活跃 · {extra}", { n: active, extra: extra.join(" · ") }) : tx("peer.sum.activeHint", "{n} 位狗友直连", { n: active }),
       act: tx("common.manage", "管理 ›"),
     };
@@ -136,19 +152,27 @@
       const isIn = p.status === "pending_incoming";
       const isOut = p.status === "pending_outgoing";
       const isRevoked = p.status === "revoked_by_peer";
+      const isAuthFailed = p.status === "auth_failed";
       const isPullOffline = p.link_mode === "pull_server" && p.status === "active" && peerInfo.enabled && !p.pull_online;
       const outboxPending = Number(p.outbox_pending) || 0;
-      const stDot = isIn || isRevoked ? "paused" : isOut ? "connecting" : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? "disabled" : "connected") : "disabled") : p.status === "paused" ? "paused" : "disabled";
-      const stLbl = isIn ? tx("peer.row.pendingIn", "待你审批") : isOut ? tx("peer.row.pendingOut", "等待对方通过") : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? tx("peer.row.offline", "离线") : tx("int.st.connected", "已连通")) : tx("peer.row.globalPaused", "总开关已暂停")) : p.status === "paused" ? tx("int.st.disabled", "已暂停") : tx("peer.row.revoked", "已失效 · 需重配");
+      const stDot = isIn || isRevoked || isAuthFailed ? "paused" : isOut ? "connecting" : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? "disabled" : "connected") : "disabled") : p.status === "paused" ? "paused" : "disabled";
+      const reasonLbl = (isRevoked || isAuthFailed) ? peerOverviewReasonText(p.revoked_reason) : "";
+      const stBase = isIn ? tx("peer.row.pendingIn", "待你审批")
+        : isOut ? tx("peer.row.pendingOut", "等待对方通过")
+        : isAuthFailed ? tx("peer.row.authFailed", "鉴权异常")
+        : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? tx("peer.row.offline", "离线") : tx("int.st.connected", "已连通")) : tx("peer.row.globalPaused", "总开关已暂停"))
+        : p.status === "paused" ? tx("int.st.disabled", "已暂停")
+        : tx("peer.row.revoked", "已失效 · 需重配");
+      const stLbl = reasonLbl ? `${stBase} · ${reasonLbl}` : stBase;
       const note = String(p.note || "").trim();
       return `<li class="peer-ov-row">
             <div class="peer-ov-main">
               <div class="peer-ov-name"><span class="sdot ${stDot}" aria-hidden="true"></span><span>${esc(p.name)}</span>${note ? `<span class="peer-ov-note" title="${esc(note)}">${esc(note)}</span>` : ""}<span class="mono">@${esc(p.id)}</span></div>
               <div class="peer-ov-meta">
                 <span class="peer-ov-mode">${esc(PEER_MODE_TEXT[p.mode] || p.mode)}</span>
-                <span>${esc(stLbl)}</span>
-                ${!isIn && !isOut && !isRevoked ? `<span>${esc(tx("peer.row.todayCount", "今日 {n} 条", { n: Number(p.today_count) || 0 }))}</span>` : ""}
-                ${!isIn && !isOut && !isRevoked && outboxPending > 0 ? `<span>${esc(tx("peer.outboxPending", "暂存 {n} 条", { n: outboxPending }))}</span>` : ""}
+                <span${p.last_error ? ` title="${esc(p.last_error)}"` : ""}>${esc(stLbl)}</span>
+                ${!isIn && !isOut && !isRevoked && !isAuthFailed ? `<span>${esc(tx("peer.row.todayCount", "今日 {n} 条", { n: Number(p.today_count) || 0 }))}</span>` : ""}
+                ${!isIn && !isOut && !isRevoked && !isAuthFailed && outboxPending > 0 ? `<span>${esc(tx("peer.outboxPending", "暂存 {n} 条", { n: outboxPending }))}</span>` : ""}
               </div>
             </div>
             ${isRevoked

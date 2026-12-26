@@ -584,6 +584,8 @@
       compactSup.peers_summary = {
         enabled: rawSup.peers_summary.enabled !== false,
         active: Number(rawSup.peers_summary.active) || 0,
+        auth_failed: Number(rawSup.peers_summary.auth_failed) || 0,
+        revoked: Number(rawSup.peers_summary.revoked) || 0,
         pending_incoming: Number(rawSup.peers_summary.pending_incoming) || 0,
       };
     }

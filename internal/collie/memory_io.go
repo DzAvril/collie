@@ -494,7 +494,7 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 		}
 		p.Mode = normMode
 		switch p.Status {
-		case "active", "paused", "revoked_by_peer", "pending_incoming", "pending_outgoing":
+		case "active", "paused", "auth_failed", "revoked_by_peer", "pending_incoming", "pending_outgoing":
 		default:
 			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法好友状态"}
 		}

@@ -2923,7 +2923,7 @@ func cliPeerCircle(args []string) error {
 func parsePeerPair(args []string) (inviteCode, name, mode string, err error) {
 	fs := newCLIFlagSet("peer pair", os.Stdout, os.Stderr, "")
 	nameFlag := fs.String("name", "", "display name for this peer")
-	modeFlag := fs.String("mode", "advise", "handling mode: advise | notify | propose")
+	modeFlag := fs.String("mode", "", "handling mode: advise | notify | propose")
 	reordered := reorderFlagsFirst(args, map[string]bool{"name": true, "mode": true})
 	if err := fs.Parse(reordered); err != nil {
 		return "", "", "", err
@@ -3226,6 +3226,12 @@ func cliPeer(args []string) error {
 			}
 			if p.OutboxPending > 0 {
 				line += fmt.Sprintf("  queued=%d", p.OutboxPending)
+			}
+			if p.RevokedReason != "" {
+				line += "  reason=" + p.RevokedReason
+			}
+			if p.LastError != "" && (p.Status == "auth_failed" || p.Status == "revoked_by_peer") {
+				line += "  err=" + clip(oneLine(p.LastError), 80)
 			}
 			if p.Note != "" {
 				line += "  note: " + p.Note

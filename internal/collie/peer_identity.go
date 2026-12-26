@@ -138,7 +138,7 @@ func (s *Server) peerCard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p := peerFromCtx(r)
 	if p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
 	var card PeerCardPayload

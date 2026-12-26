@@ -744,46 +744,60 @@ func TestPolishBatch2Peer401DegradeAndMemoryBackup(t *testing.T) {
 		t.Fatalf("expected invalid peers-config.json (empty hub_id) to fail validation")
 	}
 
-	// 3b) Hub B silently deletes Hub A's inbound token hash (simulating revoke/reinstall while Hub A was offline) -> PingPeer gets 401 -> auto-degrades!
+	// 3b) Hub B silently invalidates Hub A's inbound token hash -> single 401 ping must NOT wipe credentials;
+	//     after 3 backed-off consecutive 401 confirmations it degrades to self-healing auth_failed while keeping keys.
+	hubA.sup.peers.authFailMinGap = -1
 	if _, err := hubB.sup.db.Exec(`UPDATE peers SET inbound_hash='revoked-mismatch', status='revoked_by_peer' WHERE id=?`, aPeerIDOnB); err != nil {
 		t.Fatal(err)
 	}
-	pingRes, pingCode := hubA.sup.peers.PingPeer(context.Background(), bPeerIDOnA)
-	if pingCode != 200 || pingRes.OK || !pingRes.Degraded || pingRes.Status != "revoked_by_peer" {
-		t.Fatalf("expected 401 ping to auto-degrade peer: code=%d res=%+v", pingCode, pingRes)
+	pingRes1, pingCode1 := hubA.sup.peers.PingPeer(context.Background(), bPeerIDOnA)
+	if pingCode1 != 200 || pingRes1.OK || pingRes1.Degraded || pingRes1.Status != "active" {
+		t.Fatalf("1st 401 ping must stay active and preserve credentials: code=%d res=%+v", pingCode1, pingRes1)
 	}
-	if tok := hubA.sup.secrets.GetKey("peer:"+bPeerIDOnA, "outbound_token"); tok != "" {
-		t.Fatalf("outbound token must be deleted after 401 auto-degrade")
+	if tok := hubA.sup.secrets.GetKey("peer:"+bPeerIDOnA, "outbound_token"); tok == "" {
+		t.Fatalf("outbound token must be preserved after 1st 401 ping")
+	}
+	_, _ = hubA.sup.peers.PingPeer(context.Background(), bPeerIDOnA)
+	pingRes, pingCode := hubA.sup.peers.PingPeer(context.Background(), bPeerIDOnA)
+	if pingCode != 200 || pingRes.OK || !pingRes.Degraded || pingRes.Status != "auth_failed" {
+		t.Fatalf("expected 3rd 401 ping to degrade peer to auth_failed: code=%d res=%+v", pingCode, pingRes)
+	}
+	if tok := hubA.sup.secrets.GetKey("peer:"+bPeerIDOnA, "outbound_token"); tok == "" {
+		t.Fatalf("outbound token must be preserved in self-healing auth_failed state")
 	}
 	pB, _ := hubA.sup.peers.GetPeer(bPeerIDOnA)
-	if pB == nil || pB.Status != "revoked_by_peer" {
-		t.Fatalf("expected peer B status=revoked_by_peer, got %+v", pB)
+	if pB == nil || pB.Status != "auth_failed" || pB.RevokedReason != peerReasonPing401 {
+		t.Fatalf("expected peer B status=auth_failed reason=ping_401, got %+v", pB)
 	}
 	if palsCtx := hubA.sup.activePalsStartContext(); strings.Contains(palsCtx, "Beta的边牧") {
-		t.Fatalf("revoked peer must be excluded from activePalsStartContext:\n%s", palsCtx)
+		t.Fatalf("auth_failed peer must be excluded from activePalsStartContext:\n%s", palsCtx)
 	}
 
-	// 3c) Hub C silently revokes Hub A -> SendToPeer gets 401 -> auto-degrades!
+	// 3c) Hub C silently invalidates Hub A -> 3 consecutive 401 sends degrade to auth_failed (502, keys preserved).
 	if _, err := hubC.sup.db.Exec(`UPDATE peers SET inbound_hash='revoked-mismatch-c', status='revoked_by_peer' WHERE id=?`, aPeerIDOnC); err != nil {
 		t.Fatal(err)
 	}
-	_, sendCode, sendErr := hubA.sup.peers.SendToPeer(context.Background(), cPeerIDOnA, PeerSendRequest{
-		Kind:          "ask",
-		TopicID:       "ping-check",
-		Body:          "Hello?",
-		Confirm:       true,
-		ApprovalToken: hubA.approveSend(),
-	}, hubA.token)
-	if sendErr == nil || sendCode != 502 || !strings.Contains(sendErr.Error(), "已自动降级为需重配") {
-		t.Fatalf("expected 502 auto-degrade error on send to revoked peer, got code=%d err=%v", sendCode, sendErr)
+	var sendCode int
+	var sendErr error
+	for i := 0; i < 3; i++ {
+		_, sendCode, sendErr = hubA.sup.peers.SendToPeer(context.Background(), cPeerIDOnA, PeerSendRequest{
+			Kind:          "ask",
+			TopicID:       "ping-check",
+			Body:          "Hello?",
+			Confirm:       true,
+			ApprovalToken: hubA.approveSend(),
+		}, hubA.token)
+	}
+	if sendErr == nil || sendCode != 502 || !strings.Contains(sendErr.Error(), "鉴权异常") {
+		t.Fatalf("expected 502 auth_failed error after 3rd 401 send, got code=%d err=%v", sendCode, sendErr)
 	}
 	pC, _ := hubA.sup.peers.GetPeer(cPeerIDOnA)
-	if pC == nil || pC.Status != "revoked_by_peer" {
-		t.Fatalf("expected peer C status=revoked_by_peer after 401 send, got %+v", pC)
+	if pC == nil || pC.Status != "auth_failed" || pC.RevokedReason != peerReasonSend401 {
+		t.Fatalf("expected peer C status=auth_failed reason=send_401 after 3rd 401 send, got %+v", pC)
 	}
 	sum := hubA.sup.peers.Summary()
-	if sum.Active != 0 || sum.Revoked != 2 {
-		t.Fatalf("expected Active=0 Revoked=2 after both degraded, got %+v", sum)
+	if sum.Active != 0 || sum.AuthFailed != 2 {
+		t.Fatalf("expected Active=0 AuthFailed=2 after both degraded, got %+v", sum)
 	}
 
 	// 3d) Web UI static check: revoked peer displays "已失效 · 需重配" + inline one-click repair CTA.

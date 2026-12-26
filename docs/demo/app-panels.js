@@ -914,44 +914,60 @@ window.__collieRegisterPanels = function(__H) {
     if (item.extra?.engine === "gitforge") return item.health?.detail ? locInt(item.health.detail) : tx("int.pollingReady", "轮询就绪");
     return tx("int.wsOnline", "长连接在线");
   }
+  function peerOverviewReasonText(reason) {
+    switch (String(reason || "").trim().toLowerCase()) {
+      case "remote_revoke": return tx("peer.reason.remote_revoke", "对端已移除");
+      case "remote_blocked": return tx("peer.reason.remote_blocked", "对端已拉黑");
+      case "poll_401": return tx("peer.reason.poll_401", "轮询鉴权失败");
+      case "ping_401": return tx("peer.reason.ping_401", "探活鉴权失败");
+      case "send_401": return tx("peer.reason.send_401", "发信鉴权失败");
+      case "broadcast_401": return tx("peer.reason.broadcast_401", "广播鉴权失败");
+      default: return "";
+    }
+  }
   function peerCardSummary(pr) {
     const enabled = pr ? pr.enabled !== false : (__S.sup.peers_summary ? __S.sup.peers_summary.enabled !== false : true);
     const list = Array.isArray(pr?.peers) ? pr.peers : [];
     const total = pr ? list.length : (__S.sup.peers_summary?.total || 0);
     const active = pr ? list.filter((x) => x.status === "active").length : (__S.sup.peers_summary?.active || 0);
     const paused = pr ? list.filter((x) => x.status === "paused").length : (__S.sup.peers_summary?.paused || 0);
+    const authFailed = pr ? list.filter((x) => x.status === "auth_failed").length : (__S.sup.peers_summary?.auth_failed || 0);
     const revoked = pr ? list.filter((x) => x.status === "revoked_by_peer").length : (__S.sup.peers_summary?.revoked || 0);
-    const pendingIn = pr ? list.filter((x) => x.status === "pending_incoming").length : (__S.sup.peers_summary?.pending_incoming || 0);
+    const pendingIn = pr ? list.filter((x) => x.status === "pending_incoming" || x.pending_repair === true).length : (__S.sup.peers_summary?.pending_incoming || 0);
     const pendingOut = pr ? list.filter((x) => x.status === "pending_outgoing").length : (__S.sup.peers_summary?.pending_outgoing || 0);
     if (pendingIn > 0) {
       return {
-        enabled, total, active, paused, revoked, pendingIn, pendingOut,
+        enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut,
         state: "paused", stateLbl: tx("peer.sum.pendingState", "{n} 条待审批", { n: pendingIn }),
         hint: active > 0 ? tx("peer.sum.pendingHintWithActive", "{n} 位狗友直连 · 有新申请", { n: active }) : tx("peer.sum.pendingHint", "有狗友申请待你通过"),
         act: tx("common.reviewChev", "去审批 ›"),
       };
     }
     if (!enabled) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedHint", "收件箱暂停接收"), act: tx("common.manage", "管理 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedHint", "收件箱暂停接收"), act: tx("common.manage", "管理 ›") };
     }
     if (total === 0) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "unconfigured", stateLbl: tx("peer.sum.unpairedState", "未配对"), hint: tx("peer.sum.unpairedHint", "分享名片链接或扫码加狗友"), act: tx("common.addChev", "去添加 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "unconfigured", stateLbl: tx("peer.sum.unpairedState", "未配对"), hint: tx("peer.sum.unpairedHint", "分享名片链接或扫码加狗友"), act: tx("common.addChev", "去添加 ›") };
     }
     if (active === 0 && pendingOut > 0) {
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "connecting", stateLbl: tx("peer.sum.waitingState", "等待通过"), hint: tx("peer.sum.waitingHint", "{n} 条申请待对方通过", { n: pendingOut }), act: tx("common.viewChev", "查看 ›") };
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "connecting", stateLbl: tx("peer.sum.waitingState", "等待通过"), hint: tx("peer.sum.waitingHint", "{n} 条申请待对方通过", { n: pendingOut }), act: tx("common.viewChev", "查看 ›") };
     }
     if (active === 0) {
-      if (paused === 0 && revoked > 0) {
-        return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.revokedState", "需重配"), hint: tx("peer.sum.revokedHint", "{n} 位狗友令牌已失效，需重新配对", { n: revoked }), act: tx("common.manage", "管理 ›") };
+      if (paused === 0 && authFailed > 0 && revoked === 0) {
+        return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.authFailedState", "鉴权异常"), hint: tx("peer.sum.authFailedHint", "{n} 位狗友鉴权失败，可重试连通或更新地址", { n: authFailed }), act: tx("common.manage", "管理 ›") };
       }
-      return { enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedPeersHint", "{n} 位狗友已暂停", { n: paused }), act: tx("common.manage", "管理 ›") };
+      if (paused === 0 && (revoked > 0 || authFailed > 0)) {
+        return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "paused", stateLbl: tx("peer.sum.revokedState", "需重配"), hint: tx("peer.sum.revokedHint", "{n} 位狗友令牌已失效，需重新配对", { n: revoked + authFailed }), act: tx("common.manage", "管理 ›") };
+      }
+      return { enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "disabled", stateLbl: tx("int.st.disabled", "已暂停"), hint: tx("peer.sum.pausedPeersHint", "{n} 位狗友已暂停", { n: paused }), act: tx("common.manage", "管理 ›") };
     }
     const extra = [];
     if (paused > 0) extra.push(tx("peer.sum.extraPaused", "{n} 位暂停", { n: paused }));
+    if (authFailed > 0) extra.push(tx("peer.sum.extraAuthFailed", "{n} 位鉴权异常", { n: authFailed }));
     if (revoked > 0) extra.push(tx("peer.sum.extraRevoked", "{n} 位需重配", { n: revoked }));
     if (pendingOut > 0) extra.push(tx("peer.sum.extraOut", "{n} 条待通过", { n: pendingOut }));
     return {
-      enabled, total, active, paused, revoked, pendingIn, pendingOut, state: "connected", stateLbl: tx("int.st.connected", "已连通"),
+      enabled, total, active, paused, authFailed, revoked, pendingIn, pendingOut, state: "connected", stateLbl: tx("int.st.connected", "已连通"),
       hint: extra.length ? tx("peer.sum.activeExtraHint", "{n} 位活跃 · {extra}", { n: active, extra: extra.join(" · ") }) : tx("peer.sum.activeHint", "{n} 位狗友直连", { n: active }),
       act: tx("common.manage", "管理 ›"),
     };
@@ -975,19 +991,27 @@ window.__collieRegisterPanels = function(__H) {
       const isIn = p.status === "pending_incoming";
       const isOut = p.status === "pending_outgoing";
       const isRevoked = p.status === "revoked_by_peer";
+      const isAuthFailed = p.status === "auth_failed";
       const isPullOffline = p.link_mode === "pull_server" && p.status === "active" && peerInfo.enabled && !p.pull_online;
       const outboxPending = Number(p.outbox_pending) || 0;
-      const stDot = isIn || isRevoked ? "paused" : isOut ? "connecting" : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? "disabled" : "connected") : "disabled") : p.status === "paused" ? "paused" : "disabled";
-      const stLbl = isIn ? tx("peer.row.pendingIn", "待你审批") : isOut ? tx("peer.row.pendingOut", "等待对方通过") : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? tx("peer.row.offline", "离线") : tx("int.st.connected", "已连通")) : tx("peer.row.globalPaused", "总开关已暂停")) : p.status === "paused" ? tx("int.st.disabled", "已暂停") : tx("peer.row.revoked", "已失效 · 需重配");
+      const stDot = isIn || isRevoked || isAuthFailed ? "paused" : isOut ? "connecting" : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? "disabled" : "connected") : "disabled") : p.status === "paused" ? "paused" : "disabled";
+      const reasonLbl = (isRevoked || isAuthFailed) ? peerOverviewReasonText(p.revoked_reason) : "";
+      const stBase = isIn ? tx("peer.row.pendingIn", "待你审批")
+        : isOut ? tx("peer.row.pendingOut", "等待对方通过")
+        : isAuthFailed ? tx("peer.row.authFailed", "鉴权异常")
+        : p.status === "active" ? (peerInfo.enabled ? (isPullOffline ? tx("peer.row.offline", "离线") : tx("int.st.connected", "已连通")) : tx("peer.row.globalPaused", "总开关已暂停"))
+        : p.status === "paused" ? tx("int.st.disabled", "已暂停")
+        : tx("peer.row.revoked", "已失效 · 需重配");
+      const stLbl = reasonLbl ? `${stBase} · ${reasonLbl}` : stBase;
       const note = String(p.note || "").trim();
       return `<li class="peer-ov-row">
             <div class="peer-ov-main">
               <div class="peer-ov-name"><span class="sdot ${stDot}" aria-hidden="true"></span><span>${esc(p.name)}</span>${note ? `<span class="peer-ov-note" title="${esc(note)}">${esc(note)}</span>` : ""}<span class="mono">@${esc(p.id)}</span></div>
               <div class="peer-ov-meta">
                 <span class="peer-ov-mode">${esc(PEER_MODE_TEXT[p.mode] || p.mode)}</span>
-                <span>${esc(stLbl)}</span>
-                ${!isIn && !isOut && !isRevoked ? `<span>${esc(tx("peer.row.todayCount", "今日 {n} 条", { n: Number(p.today_count) || 0 }))}</span>` : ""}
-                ${!isIn && !isOut && !isRevoked && outboxPending > 0 ? `<span>${esc(tx("peer.outboxPending", "暂存 {n} 条", { n: outboxPending }))}</span>` : ""}
+                <span${p.last_error ? ` title="${esc(p.last_error)}"` : ""}>${esc(stLbl)}</span>
+                ${!isIn && !isOut && !isRevoked && !isAuthFailed ? `<span>${esc(tx("peer.row.todayCount", "今日 {n} 条", { n: Number(p.today_count) || 0 }))}</span>` : ""}
+                ${!isIn && !isOut && !isRevoked && !isAuthFailed && outboxPending > 0 ? `<span>${esc(tx("peer.outboxPending", "暂存 {n} 条", { n: outboxPending }))}</span>` : ""}
               </div>
             </div>
             ${isRevoked
@@ -4494,9 +4518,77 @@ window.__collieRegisterPanels = function(__H) {
     return k ? "ask" : "";
   }
 
+  function peerReasonLabel(reason) {
+    switch (String(reason || "").trim().toLowerCase()) {
+      case "remote_revoke": return tx("peer.reason.remote_revoke", "对端已移除");
+      case "remote_blocked": return tx("peer.reason.remote_blocked", "对端已拉黑");
+      case "poll_401": return tx("peer.reason.poll_401", "轮询鉴权失败");
+      case "ping_401": return tx("peer.reason.ping_401", "探活鉴权失败");
+      case "send_401": return tx("peer.reason.send_401", "发信鉴权失败");
+      case "broadcast_401": return tx("peer.reason.broadcast_401", "广播鉴权失败");
+      default: return "";
+    }
+  }
+
+  function peerErrorTriggerAddr(p) {
+    const raw = String(p?.last_error || "");
+    const m = raw.match(/https?:\/\/[^\s)）]+/i);
+    if (m && m[0]) return m[0];
+    return String(p?.primary_addr || "").trim();
+  }
+
+  function peerShortAddrHost(addr) {
+    return String(addr || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  }
+
+  function findSameNameActivePeerForRevoked(peer, allPeers) {
+    if (!peer || peer.status !== "revoked_by_peer" || !Array.isArray(allPeers)) return null;
+    const normName = String(peer.name || "").trim().toLowerCase();
+    if (!normName) return null;
+    const oldHub = String(peer.hub_id || "").trim();
+    let best = null;
+    let bestTs = -1;
+    for (const cand of allPeers) {
+      if (!cand || cand.status !== "active" || cand.id === peer.id) continue;
+      const candHub = String(cand.hub_id || "").trim();
+      if (oldHub && candHub && candHub === oldHub) continue;
+      if (String(cand.name || "").trim().toLowerCase() !== normName) continue;
+      const ts = +new Date(cand.updated_at || cand.created_at || 0) || 0;
+      if (!best || ts >= bestTs) {
+        best = cand;
+        bestTs = ts;
+      }
+    }
+    if (!best) return null;
+    const oldNote = String(peer.note || "").trim();
+    const targetNote = String(best.note || "").trim();
+    return { target: best, willInheritNote: !!(oldNote && !targetNote), oldNote };
+  }
+
+  function hasSameNameRevokedDuplicateFor(peer, allPeers) {
+    if (!peer || peer.status !== "active" || !Array.isArray(allPeers)) return false;
+    const normName = String(peer.name || "").trim().toLowerCase();
+    if (!normName) return false;
+    const curHub = String(peer.hub_id || "").trim();
+    return allPeers.some((cand) => {
+      if (!cand || cand.status !== "revoked_by_peer" || cand.id === peer.id) return false;
+      const candHub = String(cand.hub_id || "").trim();
+      if (curHub && candHub && candHub === curHub) return false;
+      return String(cand.name || "").trim().toLowerCase() === normName;
+    });
+  }
+
   function peerHistorySubtitle(p, d) {
     const isRevoked = p?.status === "revoked_by_peer";
-    if (isRevoked) return tx("peer.revokedStatus", "已失效 · 需重配");
+    const isAuthFailed = p?.status === "auth_failed";
+    if (isRevoked) {
+      const rLbl = peerReasonLabel(p?.revoked_reason);
+      return rLbl ? `${tx("peer.revokedStatus", "已失效 · 需重配")} · ${rLbl}` : tx("peer.revokedStatus", "已失效 · 需重配");
+    }
+    if (isAuthFailed) {
+      const rLbl = peerReasonLabel(p?.revoked_reason);
+      return rLbl ? `${tx("peer.authFailedStatus", "鉴权异常")} · ${rLbl}` : tx("peer.authFailedStatus", "鉴权异常");
+    }
     if (p) {
       const subParts = [];
       const modeShort = peerModeInfo(p.mode || "advise").short;
@@ -4542,7 +4634,7 @@ window.__collieRegisterPanels = function(__H) {
       }
       const p = d.historyPeer || (d.data?.peers || []).find((x) => x.id === d.historyPeerId) || null;
       const peerName = p?.name || d.historyFallbackName || d.historyPeerId;
-      const isRevoked = p?.status === "revoked_by_peer";
+      const isRevoked = p?.status === "revoked_by_peer" || p?.status === "auth_failed";
       if (iconEl) iconEl.innerHTML = `<span class="pm-hist-av">${peerAvatarImgHTML(p || d.historyPeerId, peerName)}</span>`;
       if (titleEl) titleEl.textContent = peerName;
       if (stateEl) stateEl.innerHTML = "";
@@ -4583,7 +4675,7 @@ window.__collieRegisterPanels = function(__H) {
 
     const p = d.historyPeer || (d.data?.peers || []).find((x) => x.id === d.historyPeerId) || null;
     const peerName = p?.name || d.historyFallbackName || d.historyPeerId;
-    const isRevoked = p?.status === "revoked_by_peer";
+    const isRevoked = p?.status === "revoked_by_peer" || p?.status === "auth_failed";
 
     if (d.historyLoading && !d.historyMsgs.length) {
       slot.innerHTML = `<div class="pm-hist-state" role="status"><span class="int-spinner" aria-hidden="true"></span><span>${esc(tx("peer.historyLoading", "正在加载往来对话…"))}</span></div>`;
@@ -4971,6 +5063,7 @@ window.__collieRegisterPanels = function(__H) {
       fromInviteLink: !!pasteRaw,
       pairName,
       pairMode: "advise",
+      pairModeTouched: false,
       pairing: false,
       pairErr: "",
       scanning: false,
@@ -4978,6 +5071,9 @@ window.__collieRegisterPanels = function(__H) {
       approveModes: {}, // peerId -> selected mode before clicking Approve
       pingState: {}, // peerId -> {busy, ok, msg}
       showAddrIds: {}, // peerId -> bool
+      addrEditingId: "",
+      addrDraft: "",
+      addrBusyId: "",
       confirmRevokeId: "",
       busyPeerId: "",
       autoApproveBusyId: "",
@@ -5495,6 +5591,7 @@ window.__collieRegisterPanels = function(__H) {
           }
         } else if (tgt.kind === "add") {
           d.pairMode = next;
+          d.pairModeTouched = true;
           patchPeerScanPanel();
         } else if (tgt.kind === "approve") {
           d.approveModes[tgt.peerId] = next;
@@ -5556,7 +5653,7 @@ window.__collieRegisterPanels = function(__H) {
     if (!d || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
     if (d.autoApproveBusyId === pid || d.busyPeerId === pid) return;
     const p = (d.data?.peers || []).find((x) => x.id === pid);
-    if (!p || p.auto_approve_by_env === true || p.status === "revoked_by_peer" || p.status === "pending_incoming" || p.status === "pending_outgoing") return;
+    if (!p || p.auto_approve_by_env === true || p.status === "revoked_by_peer" || p.status === "auth_failed" || p.status === "pending_incoming" || p.status === "pending_outgoing") return;
     const prevVal = p.auto_approve_send === true;
     const nextVal = !!next;
     if (prevVal === nextVal) return;
@@ -5595,6 +5692,145 @@ window.__collieRegisterPanels = function(__H) {
     }
   }
 
+  async function pingPeerById(pid) {
+    const d = __S.intModalDraft;
+    if (!d || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
+    if (d.pingState[pid]?.busy) return;
+    d.pingState[pid] = { busy: true, ok: false, msg: tx("peer.pingBusy", "探测中…") };
+    patchPeerHeaderAndList();
+    try {
+      const res = await api(`/api/super/peers/${encodeURIComponent(pid)}/ping`, { method: "POST" });
+      const latTxt = Number(res.latency_ms) > 0 ? `${res.latency_ms}ms` : "<1ms";
+      const okMsg = res.link_mode === "pull_server"
+        ? (Number(res.outbox_pending) > 0
+            ? tx("peer.pingOnlinePending", "在线 · 暂存 {n} 条", { n: Number(res.outbox_pending) })
+            : tx("peer.pingOnline", "在线"))
+        : tx("peer.pingOk", "已连通 · {lat}{paused}", { lat: latTxt, paused: res.paused ? tx("peer.pingRemotePaused", "（对方暂停）") : "" });
+      d.pingState[pid] = res.ok
+        ? { busy: false, ok: true, msg: okMsg }
+        : { busy: false, ok: false, msg: res.error || tx("peer.pingFailed", "连接失败") };
+      if (res.ok || res.link_mode === "pull_server" || res.degraded || res.status === "revoked_by_peer" || res.status === "auth_failed") {
+        const pr = await fetchSuperPeers({ force: true }).catch(() => null);
+        if (pr && __S.intModalDraft === d) { __S.peersPayload = pr; d.data = pr; d._dataSig = peerDataSig(pr); }
+        if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+      }
+      if (__S.intModalDraft === d) patchPeerHeaderAndList();
+    } catch (err) {
+      if (__S.intModalDraft === d) {
+        d.pingState[pid] = { busy: false, ok: false, msg: err.message };
+        patchPeerHeaderAndList();
+      }
+    }
+  }
+
+  function startPeerAddrEdit(pid) {
+    const d = __S.intModalDraft;
+    if (!d || __S.intModalKind !== "peers" || !intModal?.open) return;
+    const p = (d.data?.peers || []).find((x) => x.id === pid);
+    if (!p || p.status === "revoked_by_peer" || p.link_mode === "pull_server") return;
+    d.showAddrIds[pid] = true;
+    d.addrEditingId = pid;
+    d.addrDraft = Array.isArray(p.addrs) ? p.addrs.join(", ") : String(p.primary_addr || "");
+    d.addrBusyId = "";
+    patchPeerHeaderAndList();
+    const inp = $("#peer-list-slot")?.querySelector?.(`[data-peer-addr-input="${pid}"]`);
+    if (inp) {
+      inp.focus?.();
+      if (typeof inp.select === "function") inp.select();
+    }
+  }
+
+  async function commitPeerAddrEdit(pid, save) {
+    const d = __S.intModalDraft;
+    if (!d || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
+    if (d.addrEditingId !== pid || d.addrBusyId === pid) return;
+    if (!save) {
+      d.addrEditingId = "";
+      d.addrDraft = "";
+      patchPeerHeaderAndList();
+      return;
+    }
+    const slot = $("#peer-list-slot");
+    const inp = slot?.querySelector?.(`[data-peer-addr-input="${pid}"]`);
+    const raw = String(inp?.value != null ? inp.value : (d.addrDraft || "")).trim();
+    const addrs = raw.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean);
+    if (!addrs.length) {
+      toast(tx("peer.editAddrEmptyToast", "请至少填写一个有效地址"), "attn");
+      inp?.focus?.();
+      return;
+    }
+    const p = (d.data?.peers || []).find((x) => x.id === pid);
+    d.addrBusyId = pid;
+    d.addrDraft = raw;
+    if (inp) inp.disabled = true;
+    try {
+      const res = await api(`/api/super/peers/${encodeURIComponent(pid)}`, {
+        method: "PATCH",
+        body: { addrs },
+      });
+      const pr = await fetchSuperPeers({ force: true });
+      __S.peersPayload = pr;
+      if (__S.intModalDraft !== d) return;
+      d.data = pr;
+      d._dataSig = peerDataSig(pr);
+      d.addrEditingId = "";
+      d.addrDraft = "";
+      d.addrBusyId = "";
+      patchPeerHeaderAndList();
+      toast(tx("peer.editAddrSavedToast", "已更新「{name}」的连接地址", { name: res?.peer?.name || p?.name || pid }));
+      if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+    } catch (err) {
+      if (__S.intModalDraft === d) {
+        d.addrBusyId = "";
+        patchPeerHeaderAndList();
+      }
+      toast(err.message, "attn");
+    }
+  }
+
+  async function cleanupDuplicateRevokedPeer(oldPeerId, targetPeerId) {
+    const d = __S.intModalDraft;
+    if (!d || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
+    if (d.busyPeerId) return;
+    const peers = Array.isArray(d.data?.peers) ? d.data.peers : [];
+    const oldPeer = peers.find((x) => x.id === oldPeerId);
+    const targetPeer = peers.find((x) => x.id === targetPeerId);
+    if (!oldPeer || oldPeer.status !== "revoked_by_peer" || !targetPeer || targetPeer.status !== "active") return;
+    const oldNote = String(oldPeer.note || "").trim();
+    const targetNote = String(targetPeer.note || "").trim();
+    const shouldInherit = !!(oldNote && !targetNote);
+    d.busyPeerId = oldPeerId;
+    patchPeerHeaderAndList();
+    try {
+      if (shouldInherit) {
+        await api(`/api/super/peers/${encodeURIComponent(targetPeer.id)}`, {
+          method: "PATCH",
+          body: { note: oldNote },
+        });
+      }
+      await api(`/api/super/peers/${encodeURIComponent(oldPeer.id)}`, { method: "DELETE" });
+      const pr = await fetchSuperPeers({ force: true });
+      __S.peersPayload = pr;
+      if (__S.intModalDraft !== d) return;
+      d.data = pr;
+      d._dataSig = peerDataSig(pr);
+      d.busyPeerId = "";
+      if (d.confirmRevokeId === oldPeerId) d.confirmRevokeId = "";
+      patchPeerHeaderAndList();
+      const displayName = targetPeer.name || oldPeer.name || oldPeerId;
+      toast(shouldInherit
+        ? tx("peer.dupCleanedInheritToast", "已清理旧记录，并将备注继承到「{name}」", { name: displayName })
+        : tx("peer.dupCleanedToast", "已清理「{name}」的失效旧记录", { name: displayName }));
+      if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
+    } catch (err) {
+      if (__S.intModalDraft === d) {
+        d.busyPeerId = "";
+        patchPeerHeaderAndList();
+      }
+      toast(err.message, "attn");
+    }
+  }
+
   function populatePeerActionPopover(peerId) {
     const d = __S.intModalDraft;
     const pop = $("#peer-action-popover");
@@ -5604,18 +5840,22 @@ window.__collieRegisterPanels = function(__H) {
     const pingBusy = !!d.pingState[p.id]?.busy;
     const isPaused = p.status === "paused";
     const isRevoked = p.status === "revoked_by_peer";
+    const isAuthFailed = p.status === "auth_failed";
     const isPending = p.status === "pending_incoming" || p.status === "pending_outgoing";
+    const canEditAddr = !isRevoked && p.link_mode !== "pull_server";
     const autoByEnv = p.auto_approve_by_env === true;
-    const autoOn = !isRevoked && !isPending && (p.auto_approve_send === true || autoByEnv);
+    const autoOn = !isRevoked && !isAuthFailed && !isPending && (p.auto_approve_send === true || autoByEnv);
     const autoBusy = d.autoApproveBusyId === p.id;
-    const autoDisabled = d.busyPeerId === p.id || autoBusy || isRevoked || isPending || autoByEnv;
+    const autoDisabled = d.busyPeerId === p.id || autoBusy || isRevoked || isAuthFailed || isPending || autoByEnv;
     const autoTitle = autoByEnv
       ? tx("peer.autoApproveEnvTitle", "由环境变量白名单锁定开启")
       : isRevoked
         ? tx("peer.autoApproveRevokedTitle", "连接已失效，无法开启")
-        : isPending
-          ? tx("peer.autoApprovePendingTitle", "待对方确认后可开启")
-          : tx("peer.autoApproveTip", "开启后发信跳过确认卡，发出后仍留回执");
+        : isAuthFailed
+          ? tx("peer.autoApproveAuthFailedTitle", "连接鉴权异常，请先恢复连通")
+          : isPending
+            ? tx("peer.autoApprovePendingTitle", "待对方确认后可开启")
+            : tx("peer.autoApproveTip", "开启后发信跳过确认卡，发出后仍留回执");
     const restoreToggleFocus = pop.contains(document.activeElement) && document.activeElement?.dataset?.pmAct === "toggle-auto-approve";
     const roleMenu = supportsFocusGroup() ? "" : ' role="menu"';
     const roleItem = supportsFocusGroup() ? "" : ' role="menuitem"';
@@ -5624,7 +5864,7 @@ window.__collieRegisterPanels = function(__H) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>${esc(tx("peer.historyMenu", "查看双人对话"))}</span>
       </button>
-      ${!isRevoked ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="compose">
+      ${!isRevoked && !isAuthFailed ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="compose">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg>
         <span>${esc(tx("peer.composeMenu", "发消息"))}</span>
       </button>` : ""}
@@ -5640,7 +5880,7 @@ window.__collieRegisterPanels = function(__H) {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
         <span>${esc(tx("peer.renameMenu", "修改备注名"))}</span>
       </button>
-      ${isRevoked ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="copy-repair-cmd">
+      ${isRevoked || isAuthFailed ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="copy-repair-cmd">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         <span>${esc(tx("peer.repairCopyCmdBtn", "复制重配口令"))}</span>
       </button>
@@ -5651,6 +5891,10 @@ window.__collieRegisterPanels = function(__H) {
       ${!isRevoked ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="ping" ${pingBusy ? "disabled" : ""}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16.05a6 6 0 0 1 7 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor" stroke="none"/></svg>
         <span>${esc(pingBusy ? tx("peer.pingBusy", "探测中…") : tx("peer.pingBtn", "测试连通"))}</span>
+      </button>` : ""}
+      ${canEditAddr ? `<button type="button" class="pm-pop-act"${roleItem} data-pm-act="edit-addr">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span>${esc(tx("peer.editAddrMenu", "更新连接地址"))}</span>
       </button>` : ""}
       <button type="button" class="pm-pop-act"${roleItem} data-pm-act="addr">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
@@ -5711,37 +5955,19 @@ window.__collieRegisterPanels = function(__H) {
           return;
         }
         if (act === "ping") {
-          d.pingState[p.id] = { busy: true, ok: false, msg: tx("peer.pingBusy", "探测中…") };
-          patchPeerHeaderAndList();
-          try {
-            const res = await api(`/api/super/peers/${encodeURIComponent(p.id)}/ping`, { method: "POST" });
-            const latTxt = Number(res.latency_ms) > 0 ? `${res.latency_ms}ms` : "<1ms";
-            const okMsg = res.link_mode === "pull_server"
-              ? (Number(res.outbox_pending) > 0
-                  ? tx("peer.pingOnlinePending", "在线 · 暂存 {n} 条", { n: Number(res.outbox_pending) })
-                  : tx("peer.pingOnline", "在线"))
-              : tx("peer.pingOk", "已连通 · {lat}{paused}", { lat: latTxt, paused: res.paused ? tx("peer.pingRemotePaused", "（对方暂停）") : "" });
-            d.pingState[p.id] = res.ok
-              ? { busy: false, ok: true, msg: okMsg }
-              : { busy: false, ok: false, msg: res.error || tx("peer.pingFailed", "连接失败") };
-            if (res.ok || res.link_mode === "pull_server" || res.degraded || res.status === "revoked_by_peer") {
-              const pr = await fetchSuperPeers({ force: true }).catch(() => null);
-              if (pr && __S.intModalDraft === d) { __S.peersPayload = pr; d.data = pr; d._dataSig = peerDataSig(pr); }
-              if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
-            }
-            if (__S.intModalDraft === d) patchPeerHeaderAndList();
-          } catch (err) {
-            if (__S.intModalDraft === d) {
-              d.pingState[p.id] = { busy: false, ok: false, msg: err.message };
-              patchPeerHeaderAndList();
-            }
-          }
+          pingPeerById(p.id);
+        } else if (act === "edit-addr") {
+          startPeerAddrEdit(p.id);
         } else if (act === "note") {
           startPeerNote(p.id);
         } else if (act === "rename") {
           startPeerRename(p.id);
         } else if (act === "addr") {
           d.showAddrIds[p.id] = !d.showAddrIds[p.id];
+          if (!d.showAddrIds[p.id] && d.addrEditingId === p.id) {
+            d.addrEditingId = "";
+            d.addrDraft = "";
+          }
           patchPeerHeaderAndList();
         } else if (act === "toggle-pause") {
           togglePeerPause(p.id, !isPaused);
@@ -6191,7 +6417,7 @@ window.__collieRegisterPanels = function(__H) {
     if (!peers) {
       const data = d.data || { peers: [] };
       peers = Array.isArray(data.peers) ? data.peers : [];
-      incoming = peers.filter((p) => p.status === "pending_incoming");
+      incoming = peers.filter((p) => p.status === "pending_incoming" || p.pending_repair === true);
     }
     // Tab badge rules: show restrained amber badge when incoming > 0; hide total count at 0 or when pending badge is visible.
     const countEl = $("#peer-tab-friends-cnt");
@@ -6303,12 +6529,15 @@ window.__collieRegisterPanels = function(__H) {
       const memberHTML = members.slice(0, 4).map((m) => {
         const isQueued = m.link_mode === "pull_server" && m.status === "active" && !m.pull_online;
         const isPaused = m.status === "paused";
+        const isAuthFailed = m.status === "auth_failed";
         const dotCls = m.status !== "active" ? "paused" : isQueued ? "muted" : "ok";
         const suffix = isQueued
           ? `(${tx("peer.circleMemberQueued", "暂存")})`
-          : isPaused
-            ? `(${tx("peer.circleMemberPaused", "暂停")})`
-            : "";
+          : isAuthFailed
+            ? `(${tx("peer.circleMemberAuthFailed", "鉴权异常")})`
+            : isPaused
+              ? `(${tx("peer.circleMemberPaused", "暂停")})`
+              : "";
         return `<span class="pm-circle-mem"><span class="pm-sdot ${dotCls}" aria-hidden="true"></span><span>${esc((m.name || m.id) + suffix)}</span></span>`;
       }).join("");
       const extraCnt = members.length > 4 ? `+${members.length - 4}` : "";
@@ -6376,7 +6605,7 @@ window.__collieRegisterPanels = function(__H) {
     if (!d || __S.intModalKind !== "peers" || !intModal) return;
     const data = d.data || { hub_id: "", hub_name: tx("peer.myCollie", "我的 Collie"), enabled: true, addrs: [], peers: [], blocklist: [] };
     const peers = Array.isArray(data.peers) ? data.peers : [];
-    const incoming = peers.filter((p) => p.status === "pending_incoming");
+    const incoming = peers.filter((p) => p.status === "pending_incoming" || p.pending_repair === true);
     const outgoing = peers.filter((p) => p.status === "pending_outgoing");
     const paired = peers.filter((p) => p.status !== "pending_incoming" && p.status !== "pending_outgoing");
     const blocklist = Array.isArray(data.blocklist) ? data.blocklist : [];
@@ -6422,13 +6651,17 @@ window.__collieRegisterPanels = function(__H) {
         </div>
         ${incoming.map((p) => {
           const busy = d.busyPeerId === p.id;
+          const isRepairReq = p.pending_repair === true && p.status !== "pending_incoming";
           const selMode = d.approveModes[p.id] || p.mode || "advise";
-          const metaNote = p.created_at ? tx("peer.reqMetaAgo", "请求成为狗友 · {ago}", { ago: ago(p.created_at) }) : tx("peer.reqMeta", "请求成为狗友");
-          return `<article class="pm-req-card">
+          const reqTs = isRepairReq ? (p.pending_repair_at || p.updated_at) : p.created_at;
+          const metaNote = isRepairReq
+            ? (reqTs ? tx("peer.reqRepairMetaAgo", "请求重配刷新凭证 · {ago}（不影响原连接）", { ago: ago(reqTs) }) : tx("peer.reqRepairMeta", "请求重配刷新凭证（不影响原连接）"))
+            : (p.created_at ? tx("peer.reqMetaAgo", "请求成为狗友 · {ago}", { ago: ago(p.created_at) }) : tx("peer.reqMeta", "请求成为狗友"));
+          return `<article class="pm-req-card"${isRepairReq ? ` data-peer-repair-card="${esc(p.id)}"` : ""}>
             <div class="pm-req-top">
               <div class="pm-peer-ident">
                 <span class="pm-sdot attn" aria-hidden="true"></span>
-                <div class="pm-line1">${pendingNameCellHTML(p, d)}${pendingNoteCellHTML(p, d)}</div>
+                <div class="pm-line1">${isRepairReq ? `<span class="pm-peer-name">${esc(p.name)}</span>` : `${pendingNameCellHTML(p, d)}${pendingNoteCellHTML(p, d)}`}</div>
                 <div class="pm-peer-meta"><span>${esc(metaNote)}</span></div>
               </div>
               <button type="button" class="pm-pick" aria-haspopup="menu" aria-expanded="false" data-peer-mode-target="approve" data-peer-id="${esc(p.id)}" ${busy ? "disabled" : ""}>
@@ -6437,10 +6670,10 @@ window.__collieRegisterPanels = function(__H) {
               </button>
             </div>
             <div class="pm-req-acts">
-              <button type="button" class="btn primary sm" data-peer-approve="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(busy ? tx("peer.processing", "处理中…") : tx("peer.approve", "通过"))}</button>
-              <button type="button" class="pm-text-act" data-peer-reject="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.reject", "拒绝"))}</button>
-              <span class="spacer"></span>
-              <button type="button" class="pm-text-act is-danger" data-peer-reject-block="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.rejectBlock", "拒绝并拉黑"))}</button>
+              <button type="button" class="btn primary sm" data-peer-approve="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(busy ? tx("peer.processing", "处理中…") : (isRepairReq ? tx("peer.approveRepair", "通过重配") : tx("peer.approve", "通过")))}</button>
+              <button type="button" class="pm-text-act" data-peer-reject="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(isRepairReq ? tx("peer.ignoreRepair", "忽略") : tx("peer.reject", "拒绝"))}</button>
+              ${!isRepairReq ? `<span class="spacer"></span>
+              <button type="button" class="pm-text-act is-danger" data-peer-reject-block="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.rejectBlock", "拒绝并拉黑"))}</button>` : ""}
             </div>
           </article>`;
         }).join("")}
@@ -6465,53 +6698,73 @@ window.__collieRegisterPanels = function(__H) {
 
       const isPaused = p.status === "paused";
       const isRevoked = p.status === "revoked_by_peer";
+      const isAuthFailed = p.status === "auth_failed";
+      const isUnhealthy = isRevoked || isAuthFailed;
       const autoByEnv = p.auto_approve_by_env === true;
-      const autoApprove = !isRevoked && (p.auto_approve_send === true || autoByEnv);
+      const autoApprove = !isUnhealthy && (p.auto_approve_send === true || autoByEnv);
       const autoApproveBadge = autoApprove
         ? `<span class="pm-auto-meta" title="${esc(autoByEnv ? tx("peer.autoApproveEnvTitle", "由环境变量白名单锁定开启") : tx("peer.autoApproveTip", "开启后发信跳过确认卡，发出后仍留回执"))}">· ${esc(tx("peer.autoApproveMeta", "免确认"))}</span>`
         : "";
       const globalOff = data.enabled === false;
       const isPullOffline = p.link_mode === "pull_server" && p.status === "active" && !globalOff && !p.pull_online;
       const outboxPending = Number(p.outbox_pending) || 0;
-      const dotCls = isRevoked ? "attn" : isPaused ? "paused" : (p.status === "active" && (globalOff || isPullOffline)) ? "muted" : "ok";
-      const pendingSuffix = !isRevoked && outboxPending > 0
+      const dotCls = isUnhealthy ? "attn" : isPaused ? "paused" : (p.status === "active" && (globalOff || isPullOffline)) ? "muted" : "ok";
+      const pendingSuffix = !isUnhealthy && outboxPending > 0
         ? ` · ${tx("peer.outboxPending", "暂存 {n} 条", { n: outboxPending })}`
         : "";
+      const reasonLbl = isUnhealthy ? peerReasonLabel(p.revoked_reason) : "";
+      const errAddr = isUnhealthy ? peerErrorTriggerAddr(p) : "";
+      const errHost = errAddr ? peerShortAddrHost(errAddr) : "";
       const statusText = (isRevoked
-        ? tx("peer.revokedStatus", "已失效 · 需重配")
+        ? (reasonLbl ? `${tx("peer.revokedStatus", "已失效 · 需重配")} · ${reasonLbl}` : tx("peer.revokedStatus", "已失效 · 需重配"))
+        : isAuthFailed
+          ? (reasonLbl ? `${tx("peer.authFailedStatus", "鉴权异常")} · ${reasonLbl}` : tx("peer.authFailedStatus", "鉴权异常"))
           : isPaused
             ? tx("peer.pausedStatus", "已暂停接收")
             : globalOff
               ? tx("peer.row.globalPaused", "总开关已暂停")
               : tx("peer.todayActive", "今日 {n} 条{ago}", { n: Number(p.today_count) || 0, ago: p.last_ok_at ? ` · ${ago(p.last_ok_at)}` : "" })) + pendingSuffix;
       const ping = d.pingState[p.id];
-      const showAddr = !!d.showAddrIds[p.id];
+      const isEditingAddr = d.addrEditingId === p.id;
+      const showAddr = !!d.showAddrIds[p.id] || isEditingAddr;
+      const canEditAddr = !isRevoked && p.link_mode !== "pull_server";
       const confirming = d.confirmRevokeId === p.id;
+      const dupMatch = isRevoked ? findSameNameActivePeerForRevoked(p, peers) : null;
       const mInfo = peerModeInfo(p.mode || "advise");
-      const cleanAddr = String(p.primary_addr || "").replace(/^https?:\/\//, "");
-      const addrSummary = [cleanAddr, p.id ? `@${p.id}` : "", p.hub_id || ""].filter(Boolean).join(" · ");
+      const allAddrsText = Array.isArray(p.addrs) && p.addrs.length
+        ? p.addrs.map(peerShortAddrHost).filter(Boolean).join(", ")
+        : peerShortAddrHost(p.primary_addr || "");
+      const addrSummary = [allAddrsText, p.id ? `@${p.id}` : "", p.hub_id || ""].filter(Boolean).join(" · ");
+      const errDetailParts = [];
+      if (reasonLbl) errDetailParts.push(reasonLbl);
+      if (p.last_error) errDetailParts.push(p.last_error);
+      if (p.last_error_at) errDetailParts.push(ago(p.last_error_at));
 
-      return `<div class="pm-friend-row${isPaused || isRevoked ? " is-paused" : ""}" data-peer-row-history="${esc(p.id)}" data-peer-name="${esc(p.name)}">
+      return `<div class="pm-friend-row${isPaused || isUnhealthy ? " is-paused" : ""}" data-peer-row-history="${esc(p.id)}" data-peer-name="${esc(p.name)}">
         <div class="pm-friend-main">
           <div class="pm-peer-ident is-clickable">
             <span class="pm-sdot ${dotCls}" aria-hidden="true"></span>
             <div class="pm-line1">${peerNameCellHTML(p, d)}${peerNoteCellHTML(p, d)}</div>
             <div class="pm-peer-meta tnum">
-              <span>${esc(statusText)}</span>
+              <span${p.last_error ? ` title="${esc(p.last_error)}"` : ""}>${esc(statusText)}</span>
+              ${isUnhealthy && errHost ? `<span class="pm-err-addr" title="${esc(errAddr)}">· ${esc(errHost)}</span>` : ""}
               ${autoApproveBadge}
               ${ping?.msg ? `<span class="${ping.busy ? "pm-ping-busy" : ping.ok ? "pm-ping-ok" : "pm-ping-err"}" role="status">· ${esc(ping.msg)}</span>` : ""}
             </div>
           </div>
           <div class="pm-friend-controls">
-            <button type="button" class="pm-row-act pm-hist-trigger" data-peer-history="${esc(p.id)}" data-peer-name="${esc(p.name)}" title="${esc(tx("peer.historyBtnTitle", "查看与 {name} 的双人往来对话", { name: p.name }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.historyBtn", "对话"))}</button>
-            ${!isRevoked ? `<button type="button" class="pm-row-act" data-peer-compose="${esc(p.id)}" data-peer-name="${esc(p.name)}" title="${esc(tx("peer.composeTitle", "一键在主对话给 {name} 发消息", { name: p.name }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.composeBtn", "发信"))}</button>` : ""}
-            <button type="button" class="pm-row-ico-act" data-peer-search="${esc(p.id)}" data-peer-name="${esc(p.name)}" aria-label="${esc(tx("peer.searchTitle", "在主对话中搜索与 {name} 的往来", { name: p.name }))}" title="${esc(tx("peer.searchTitle", "在主对话中搜索与 {name} 的往来", { name: p.name }))}" ${busy ? "disabled" : ""}>
+            ${!isAuthFailed ? `<button type="button" class="pm-row-act pm-hist-trigger" data-peer-history="${esc(p.id)}" data-peer-name="${esc(p.name)}" title="${esc(tx("peer.historyBtnTitle", "查看与 {name} 的双人往来对话", { name: p.name }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.historyBtn", "对话"))}</button>` : ""}
+            ${!isUnhealthy ? `<button type="button" class="pm-row-act" data-peer-compose="${esc(p.id)}" data-peer-name="${esc(p.name)}" title="${esc(tx("peer.composeTitle", "一键在主对话给 {name} 发消息", { name: p.name }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.composeBtn", "发信"))}</button>` : ""}
+            ${!isAuthFailed ? `<button type="button" class="pm-row-ico-act" data-peer-search="${esc(p.id)}" data-peer-name="${esc(p.name)}" aria-label="${esc(tx("peer.searchTitle", "在主对话中搜索与 {name} 的往来", { name: p.name }))}" title="${esc(tx("peer.searchTitle", "在主对话中搜索与 {name} 的往来", { name: p.name }))}" ${busy ? "disabled" : ""}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
-            </button>
-            ${isRevoked ? `<button type="button" class="pm-repair-btn" data-peer-copy-repair="${esc(p.id)}" data-peer-name="${esc(p.name)}" ${busy ? "disabled" : ""} title="${esc(tx("peer.repairCopyTitle", "复制我的邀请链接发给对方重新配对"))}">
+            </button>` : ""}
+            ${isAuthFailed ? `<button type="button" class="pm-row-act" data-peer-ping="${esc(p.id)}" ${busy || ping?.busy ? "disabled" : ""}>${esc(ping?.busy ? tx("peer.pingBusy", "探测中…") : tx("peer.pingBtn", "测试连通"))}</button>${canEditAddr ? `<button type="button" class="pm-row-act" data-peer-edit-addr="${esc(p.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.editAddrBtn", "改址"))}</button>` : ""}<button type="button" class="pm-row-act is-danger" data-peer-ask-revoke="${esc(p.id)}" title="${esc(tx("peer.removeShortTitle", "移除该失效狗友（需二次确认）"))}" ${busy ? "disabled" : ""}>${esc(tx("peer.removeShortBtn", "移除"))}</button>`
+              : isRevoked ? `<button type="button" class="pm-repair-btn" data-peer-copy-repair="${esc(p.id)}" data-peer-name="${esc(p.name)}" ${busy ? "disabled" : ""} title="${esc(tx("peer.repairCopyTitle", "复制我的邀请链接发给对方重新配对"))}">
               <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <span>${esc(tx("peer.repairCopyBtn", "复制邀请链接重配"))}</span>
-            </button>` : isPaused ? `<button type="button" class="pm-paused-tag" data-peer-pause="${esc(p.id)}" aria-checked="false" title="${esc(tx("peer.resumeRecvTitle", "点击恢复接收"))}" ${busy ? "disabled" : ""}>${esc(tx("peer.pausedTag", "已停用"))}</button>` : `<button type="button" class="pm-pick is-quiet" aria-haspopup="menu" aria-expanded="false" data-peer-mode-target="peer" data-peer-id="${esc(p.id)}" title="${esc(tx("peer.adjustModeTitle", "调整接待方式"))}" ${busy ? "disabled" : ""}>
+            </button><button type="button" class="pm-row-act is-danger" data-peer-ask-revoke="${esc(p.id)}" title="${esc(tx("peer.removeShortTitle", "移除该失效狗友（需二次确认）"))}" ${busy ? "disabled" : ""}>${esc(tx("peer.removeShortBtn", "移除"))}</button>`
+              : isPaused ? `<button type="button" class="pm-paused-tag" data-peer-pause="${esc(p.id)}" aria-checked="false" title="${esc(tx("peer.resumeRecvTitle", "点击恢复接收"))}" ${busy ? "disabled" : ""}>${esc(tx("peer.pausedTag", "已停用"))}</button>`
+              : `<button type="button" class="pm-pick is-quiet" aria-haspopup="menu" aria-expanded="false" data-peer-mode-target="peer" data-peer-id="${esc(p.id)}" title="${esc(tx("peer.adjustModeTitle", "调整接待方式"))}" ${busy ? "disabled" : ""}>
               <span class="pm-pick-txt">${esc(mInfo.short)}</span>
               <svg class="pm-pick-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
             </button>`}
@@ -6521,8 +6774,27 @@ window.__collieRegisterPanels = function(__H) {
           </div>
         </div>
         ${showAddr ? `<div class="pm-addr-drawer">
-          <span>${esc(addrSummary || "-")}</span>
-          <button type="button" class="pm-text-act" data-peer-hide-addr="${esc(p.id)}">${esc(tx("common.collapse", "收起"))}</button>
+          <div class="pm-addr-line">
+            <span>${esc(addrSummary || "-")}</span>
+            <div class="pm-addr-acts">
+              ${canEditAddr && !isEditingAddr ? `<button type="button" class="pm-text-act" data-peer-edit-addr="${esc(p.id)}">${esc(tx("peer.editAddrBtn", "改址"))}</button>` : ""}
+              <button type="button" class="pm-text-act" data-peer-hide-addr="${esc(p.id)}">${esc(tx("common.collapse", "收起"))}</button>
+            </div>
+          </div>
+          ${errDetailParts.length ? `<div class="pm-addr-err">${esc(errDetailParts.join(" · "))}</div>` : ""}
+          ${isEditingAddr ? `<form class="pm-addr-form" data-peer-addr-form="${esc(p.id)}">
+            <input type="text" class="pm-addr-input" data-peer-addr-input="${esc(p.id)}" value="${esc(d.addrDraft)}" placeholder="${esc(tx("peer.editAddrPlaceholder", "输入 http(s):// 地址，多个用逗号分隔"))}" spellcheck="false" autocomplete="off" ${d.addrBusyId === p.id ? "disabled" : ""}>
+            <button type="submit" class="pm-text-act" ${d.addrBusyId === p.id ? "disabled" : ""}>${esc(tx("peer.editAddrSave", "保存地址"))}</button>
+            <button type="button" class="pm-text-act" data-peer-addr-cancel="${esc(p.id)}" ${d.addrBusyId === p.id ? "disabled" : ""}>${esc(tx("common.cancel", "取消"))}</button>
+          </form>` : ""}
+        </div>` : ""}
+        ${dupMatch && !confirming ? `<div class="pm-dup-hint" data-peer-dup-row="${esc(p.id)}">
+          <span>${esc(dupMatch.willInheritNote
+            ? tx("peer.dupHintInherit", "已有同名活跃连接 · 可一键清理此旧记录并继承备注「{note}」", { note: dupMatch.oldNote })
+            : tx("peer.dupHintClean", "已有同名活跃连接 · 可一键清理此失效旧记录"))}</span>
+          <button type="button" class="pm-text-act" data-peer-cleanup-dup="${esc(p.id)}" data-peer-dup-target="${esc(dupMatch.target.id)}" ${busy ? "disabled" : ""}>${esc(dupMatch.willInheritNote
+            ? tx("peer.dupCleanInheritBtn", "清理旧记录并继承备注")
+            : tx("peer.dupCleanBtn", "清理旧记录"))}</button>
         </div>` : ""}
         ${confirming ? `<div class="pm-inline-confirm" role="alert">
           <span>${tx("peer.revokeConfirm", "断开与 <strong>{name}</strong> 的连接？", { name: esc(p.name) })}</span>
@@ -6842,13 +7114,18 @@ window.__collieRegisterPanels = function(__H) {
     const d = __S.intModalDraft;
     if (!d || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
     const p = (d.data?.peers || []).find((x) => x.id === pid);
-    if (!p || p.status !== "pending_incoming") return;
-    const stage = collectPendingStage(pid);
+    const isRepairReq = !!(p && p.pending_repair === true && p.status !== "pending_incoming");
+    if (!p || (p.status !== "pending_incoming" && !isRepairReq)) return;
+    const stage = isRepairReq ? { name: p.name || "", note: p.note || "" } : collectPendingStage(pid);
     const mode = d.approveModes[pid] || "";
     d.busyPeerId = pid;
     patchPeerHeaderAndList();
     try {
       const body = { name: stage.name || p.name || "", note: stage.note || "" };
+      if (isRepairReq) {
+        delete body.name;
+        delete body.note;
+      }
       if (mode) body.mode = mode;
       const res = await api(`/api/super/peers/${encodeURIComponent(pid)}/approve`, {
         method: "POST",
@@ -6867,7 +7144,10 @@ window.__collieRegisterPanels = function(__H) {
       d.pendingNoteDraft = "";
       d.busyPeerId = "";
       patchPeerHeaderAndList();
-      toast(tx("peer.approvedToast", "已通过「{name}」的狗友申请", { name: res.peer?.name || stage.name || tx("peer.short", "狗友") }));
+      const dupHint = hasSameNameRevokedDuplicateFor(res.peer, pr?.peers)
+        ? tx("peer.dupNoticeToastSuffix", "（检测到同名失效旧记录，可在列表中一键清理）")
+        : "";
+      toast(tx("peer.approvedToast", "已通过「{name}」的狗友申请", { name: res.peer?.name || stage.name || tx("peer.short", "狗友") }) + dupHint);
       if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
     } catch (err) {
       if (__S.intModalDraft === d) { d.busyPeerId = ""; patchPeerHeaderAndList(); }
@@ -7615,7 +7895,7 @@ window.__collieRegisterPanels = function(__H) {
       patchPeerScanPanel();
       try {
         const res = await api("/api/super/peers/pair", {
-          body: { invite_code: parsed.inviteCode || d.pasteRaw.trim(), name: d.pairName.trim(), mode: d.pairMode },
+          body: { invite_code: parsed.inviteCode || d.pasteRaw.trim(), name: d.pairName.trim(), mode: d.pairModeTouched ? d.pairMode : "" },
         });
         const pr = await fetchSuperPeers({ force: true });
         __S.peersPayload = pr;
@@ -7625,12 +7905,16 @@ window.__collieRegisterPanels = function(__H) {
         d.pairing = false;
         d.pasteRaw = "";
         d.pairName = "";
+        d.pairModeTouched = false;
         d.fromInviteLink = false;
         switchPeerTab("friends");
         patchPeerScanPanel();
-        toast(res.pending
+        const dupHint = hasSameNameRevokedDuplicateFor(res.peer, pr?.peers)
+          ? tx("peer.dupNoticeToastSuffix", "（检测到同名失效旧记录，可在列表中一键清理）")
+          : "";
+        toast((res.pending
           ? tx("peer.sentReqToast", "已向「{name}」发送狗友申请", { name: res.peer?.name || tx("peer.short", "狗友") })
-          : tx("peer.pairedToast", "已与「{name}」完成双向直连配对", { name: res.peer?.name || tx("peer.short", "狗友") }));
+          : tx("peer.pairedToast", "已与「{name}」完成双向直连配对", { name: res.peer?.name || tx("peer.short", "狗友") })) + dupHint);
         if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
       } catch (err) {
         if (!intModal?.open || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
@@ -7674,7 +7958,7 @@ window.__collieRegisterPanels = function(__H) {
     });
     slot.querySelectorAll("[data-peer-row-history]").forEach((row) => {
       row.addEventListener("click", (ev) => {
-        if (ev.target?.closest?.("button, input, form, a, .pm-friend-controls, .pm-addr-drawer, .pm-inline-confirm")) return;
+        if (ev.target?.closest?.("button, input, form, a, .pm-friend-controls, .pm-addr-drawer, .pm-inline-confirm, .pm-dup-hint")) return;
         const pid = row.dataset.peerRowHistory;
         if (pid) enterPeerHistory(pid, { fallbackName: row.dataset.peerName || "" });
       });
@@ -7761,9 +8045,44 @@ window.__collieRegisterPanels = function(__H) {
       btn.addEventListener("click", () => copyMyPeerInviteForRepair(btn.dataset.peerName || "", btn, d));
     });
 
+    slot.querySelectorAll("[data-peer-ping]").forEach((btn) => {
+      btn.addEventListener("click", () => pingPeerById(btn.dataset.peerPing));
+    });
+
+    slot.querySelectorAll("[data-peer-edit-addr]").forEach((btn) => {
+      btn.addEventListener("click", () => startPeerAddrEdit(btn.dataset.peerEditAddr));
+    });
+
+    slot.querySelectorAll("[data-peer-addr-form]").forEach((form) => {
+      const pid = form.dataset.peerAddrForm;
+      const inp = form.querySelector("[data-peer-addr-input]");
+      inp?.addEventListener("input", (ev) => { d.addrDraft = ev.target.value; });
+      bindPeerInlineFormKeys(form, inp, () => commitPeerAddrEdit(pid, true), () => commitPeerAddrEdit(pid, false));
+    });
+    slot.querySelectorAll("[data-peer-addr-cancel]").forEach((btn) => {
+      btn.addEventListener("click", () => commitPeerAddrEdit(btn.dataset.peerAddrCancel, false));
+    });
+
+    slot.querySelectorAll("[data-peer-ask-revoke]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.peerAskRevoke;
+        d.confirmRevokeId = d.confirmRevokeId === pid ? "" : pid;
+        patchPeerHeaderAndList();
+      });
+    });
+
+    slot.querySelectorAll("[data-peer-cleanup-dup]").forEach((btn) => {
+      btn.addEventListener("click", () => cleanupDuplicateRevokedPeer(btn.dataset.peerCleanupDup, btn.dataset.peerDupTarget));
+    });
+
     slot.querySelectorAll("[data-peer-hide-addr]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        delete d.showAddrIds[btn.dataset.peerHideAddr];
+        const pid = btn.dataset.peerHideAddr;
+        delete d.showAddrIds[pid];
+        if (d.addrEditingId === pid) {
+          d.addrEditingId = "";
+          d.addrDraft = "";
+        }
         patchPeerHeaderAndList();
       });
     });
@@ -7773,12 +8092,14 @@ window.__collieRegisterPanels = function(__H) {
     });
 
     const runReject = async (pid, block) => {
+      const curPeer = (d.data?.peers || []).find((x) => x.id === pid);
+      const isRepairReq = !!(curPeer && curPeer.pending_repair === true && curPeer.status !== "pending_incoming");
       d.busyPeerId = pid;
       patchPeerHeaderAndList();
       try {
         await api(`/api/super/peers/${encodeURIComponent(pid)}/reject`, {
           method: "POST",
-          body: { block: !!block },
+          body: { block: !isRepairReq && !!block },
         });
         const pr = await fetchSuperPeers({ force: true });
         __S.peersPayload = pr;
@@ -7788,7 +8109,9 @@ window.__collieRegisterPanels = function(__H) {
         delete d.approveModes[pid];
         d.busyPeerId = "";
         patchPeerHeaderAndList();
-        toast(block ? tx("peer.rejectedBlockToast", "已拒绝申请并拉黑该狗友") : tx("peer.rejectedToast", "已拒绝该狗友申请"));
+        toast(isRepairReq
+          ? tx("peer.ignoredRepairToast", "已忽略重配申请，原狗友连接不受影响")
+          : (block ? tx("peer.rejectedBlockToast", "已拒绝申请并拉黑该狗友") : tx("peer.rejectedToast", "已拒绝该狗友申请")));
         if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
       } catch (err) {
         if (__S.intModalDraft === d) { d.busyPeerId = ""; patchPeerHeaderAndList(); }

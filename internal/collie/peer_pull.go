@@ -157,9 +157,10 @@ func (pm *PeerManager) countPendingIncoming() int {
 	if pm == nil || pm.db == nil {
 		return 0
 	}
-	var n int
+	var n, repairs int
 	_ = pm.db.QueryRow(`SELECT COUNT(*) FROM peers WHERE status = 'pending_incoming'`).Scan(&n)
-	return n
+	_ = pm.db.QueryRow(`SELECT COUNT(*) FROM peer_pending_repairs`).Scan(&repairs)
+	return n + repairs
 }
 
 func (pm *PeerManager) wakePollWaiter(peerID string, sig pollWakeSignal) {
@@ -509,7 +510,7 @@ func (pm *PeerManager) fetchOutboxBatch(peerID string, limit int) ([]PeerOutboxE
 		SELECT seq, id, event_type, payload, created_at
 		FROM peer_outbox
 		WHERE peer_id = ? AND expires_at > ?
-		ORDER BY seq ASC
+		ORDER BY CASE WHEN event_type = 'activate' THEN 0 ELSE 1 END, seq ASC
 		LIMIT ?`, peerID, nowUnix, limit+1)
 	if err != nil {
 		return nil, false, err
@@ -647,7 +648,7 @@ func makeSyntheticRevokeEvent(reason string, nowUnix int64) PeerOutboxEvent {
 func (s *Server) peerPoll(w http.ResponseWriter, r *http.Request) {
 	p := peerFromCtx(r)
 	if p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
 	s.sup.peerManager().HandlePoll(w, r, p)
@@ -658,11 +659,18 @@ func (s *Server) peerPoll(w http.ResponseWriter, r *http.Request) {
 // blocked while the peer is still `pending_incoming`.
 func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Peer) {
 	if pm == nil || p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, pm, http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
+		return
+	}
+	if hubID, _, _ := pm.Identity(); hubID != "" {
+		w.Header().Set(peerHubIDHeaderName, hubID)
+	}
+	if isPendingRepairPoll(r.Context()) {
+		pm.handlePendingRepairPoll(w, r, p)
 		return
 	}
 	if normalizePeerLinkMode(p.LinkMode) != peerLinkPullServer {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "peer not in pull mode"})
+		writePeerAuthError(w, pm, http.StatusForbidden, peerAuthValPaused, "peer not in pull mode")
 		return
 	}
 	ackIDs, err := parsePollAckParam(r.URL.Query().Get("ack"))
@@ -673,7 +681,7 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 	// Hard pre-approval boundary: pending_incoming peers must never mutate or
 	// acknowledge outbox rows.
 	if p.Status == "pending_incoming" && len(ackIDs) > 0 {
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "peer pending approval"})
+		writePeerAuthError(w, pm, http.StatusForbidden, peerAuthValPending, "peer pending approval")
 		return
 	}
 	waitSec := parsePollWaitParam(r.URL.Query().Get("wait"))
@@ -767,12 +775,18 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 	switch cur.Status {
 	case "paused":
 		dropOnlineLease = true
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "peer paused"})
+		writePeerAuthError(w, pm, http.StatusForbidden, peerAuthValPaused, "peer paused")
 		return
 	case "blocked":
 		dropOnlineLease = true
-		writeJSON(w, http.StatusForbidden, map[string]any{"error": "peer blocked"})
+		writePeerAuthError(w, pm, http.StatusForbidden, peerAuthValBlocked, "peer blocked")
 		return
+	case "auth_failed":
+		// This request already authenticated with a valid inbound Bearer token;
+		// heal auth_failed back to active before serving outbox instead of
+		// misclassifying it as peer_revoked.
+		pm.healAuthFailedPeer(cur)
+		fallthrough
 	case "active":
 		events, hasMore, err := pm.fetchOutboxBatch(p.ID, peerOutboxBatchLimit)
 		if err != nil {
@@ -788,7 +802,7 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 		// Never read or expose outbox events while pending approval.
 	default:
 		revoked = true
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "peer revoked"})
+		writePeerAuthError(w, pm, http.StatusUnauthorized, peerAuthValRevoked, "peer revoked")
 		return
 	}
 
@@ -832,6 +846,9 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 			})
 			return
 		}
+		if cur.Status == "auth_failed" {
+			pm.healAuthFailedPeer(cur)
+		}
 		if cur.Status != "active" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -853,6 +870,132 @@ func (pm *PeerManager) HandlePoll(w http.ResponseWriter, r *http.Request, p *Pee
 		return
 	case <-r.Context().Done():
 		clientAborted = true
+		return
+	}
+}
+
+func repairPollWaiterKey(peerID string) string {
+	return "repair:" + peerID
+}
+
+// handlePendingRepairPoll serves GET /api/peer/poll for a staged renewal token
+// in peer_pending_repairs without ever touching the live peer's waiter, online
+// lease, last_ok_at, or outbox until the owner explicitly approves the renewal.
+func (pm *PeerManager) handlePendingRepairPoll(w http.ResponseWriter, r *http.Request, p *Peer) {
+	ackIDs, err := parsePollAckParam(r.URL.Query().Get("ack"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if len(ackIDs) > 0 {
+		writePeerAuthError(w, pm, http.StatusForbidden, peerAuthValPending, "peer pending approval")
+		return
+	}
+	waitSec := parsePollWaitParam(r.URL.Query().Get("wait"))
+
+	waiterKey := repairPollWaiterKey(p.ID)
+	waiter := &pollWaiter{
+		ch:       make(chan pollWakeSignal, 1),
+		replaced: make(chan struct{}),
+	}
+	pm.mu.Lock()
+	if pm.stopped {
+		pm.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if old := pm.pollWaiters[waiterKey]; old != nil {
+		old.closeReplacedLocked()
+	}
+	pm.pollWaiters[waiterKey] = waiter
+	pm.mu.Unlock()
+
+	defer func() {
+		pm.mu.Lock()
+		if pm.pollWaiters[waiterKey] == waiter {
+			delete(pm.pollWaiters, waiterKey)
+		}
+		pm.mu.Unlock()
+	}()
+
+	deliverIfPromoted := func() bool {
+		cur, err := pm.GetPeer(p.ID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return true
+		}
+		if cur != nil && cur.Status == "active" && cur.InboundHash == p.InboundHash && p.InboundHash != "" {
+			events, hasMore, err := pm.fetchOutboxBatch(p.ID, peerOutboxBatchLimit)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+				return true
+			}
+			if len(events) > 0 {
+				pm.touchPeerLastOK(p.ID, true)
+				writeJSON(w, http.StatusOK, peerPollResp{Events: events, HasMore: hasMore})
+				return true
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return true
+		}
+		return false
+	}
+
+	repair, err := pm.getPendingRepair(p.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if repair == nil {
+		if deliverIfPromoted() {
+			return
+		}
+		writeJSON(w, http.StatusOK, peerPollResp{
+			Events:  []PeerOutboxEvent{makeSyntheticRevokeEvent("rejected", pm.now().Unix())},
+			HasMore: false,
+		})
+		return
+	}
+	if repair.InboundHash != p.InboundHash {
+		writePeerAuthError(w, pm, http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
+		return
+	}
+
+	if waitSec <= 0 {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	timer := time.NewTimer(time.Duration(waitSec) * time.Second)
+	defer timer.Stop()
+
+	select {
+	case <-waiter.replaced:
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case sig := <-waiter.ch:
+		select {
+		case <-waiter.replaced:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		default:
+		}
+		if sig.kind == pollWakeRevoke {
+			writeJSON(w, http.StatusOK, peerPollResp{
+				Events:  []PeerOutboxEvent{makeSyntheticRevokeEvent(sig.reason, pm.now().Unix())},
+				HasMore: false,
+			})
+			return
+		}
+		if deliverIfPromoted() {
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case <-timer.C:
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case <-r.Context().Done():
 		return
 	}
 }
@@ -942,7 +1085,7 @@ func (pm *PeerManager) reconcilePollers() {
 				if p == nil || normalizePeerLinkMode(p.LinkMode) != peerLinkPullClient {
 					continue
 				}
-				if p.Status != "active" && p.Status != "pending_outgoing" {
+				if p.Status != "active" && p.Status != "pending_outgoing" && p.Status != "auth_failed" {
 					continue
 				}
 				if len(p.Addrs) == 0 {
@@ -1102,7 +1245,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 			}
 			continue
 		}
-		if p == nil || normalizePeerLinkMode(p.LinkMode) != peerLinkPullClient || (p.Status != "active" && p.Status != "pending_outgoing") {
+		if p == nil || normalizePeerLinkMode(p.LinkMode) != peerLinkPullClient || (p.Status != "active" && p.Status != "pending_outgoing" && p.Status != "auth_failed") {
 			return
 		}
 		outTok := ""
@@ -1124,10 +1267,15 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 
 		pollStart := time.Now()
 		var (
-			gotResp     bool
-			statusCode  int
-			respBody    []byte
-			workingAddr string
+			gotResp            bool
+			statusCode         int
+			respBody           []byte
+			workingAddr        string
+			blocked403         bool
+			confirmed401Addr   string
+			confirmed401Detail string
+			mismatchAddr       string
+			mismatchDetail     string
 		)
 		for _, addr := range p.Addrs {
 			if ctx.Err() != nil {
@@ -1147,6 +1295,42 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 			if resp.StatusCode >= 500 {
 				continue
 			}
+			if resp.StatusCode == http.StatusUnauthorized {
+				cls, detail := classifyPeer401(resp.Header, body, p.HubID)
+				if cls == peer401ConfirmedCollie {
+					if confirmed401Addr == "" {
+						confirmed401Addr = addr
+						confirmed401Detail = detail
+					}
+				} else if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = detail
+				}
+				continue
+			}
+			if resp.StatusCode == http.StatusForbidden {
+				blocked, mismatch := isConfirmedPeerBlocked403(resp.Header, body, p.HubID)
+				if mismatch {
+					if mismatchAddr == "" {
+						mismatchAddr = addr
+						mismatchDetail = "hub_id mismatch"
+					}
+					continue
+				}
+				gotResp = true
+				statusCode = resp.StatusCode
+				respBody = body
+				workingAddr = addr
+				blocked403 = blocked
+				break
+			}
+			if isRemoteHubMismatch(resp.Header, p.HubID) {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "hub_id mismatch"
+				}
+				continue
+			}
 			gotResp = true
 			statusCode = resp.StatusCode
 			respBody = body
@@ -1159,6 +1343,32 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				return
 			}
 			pm.setClientPollOnline(p.ID, false)
+			if confirmed401Addr != "" {
+				degraded, count := pm.recordInferredAuth401(p, peerReasonPoll401, confirmed401Addr, confirmed401Detail)
+				var delay time.Duration
+				switch {
+				case degraded:
+					delay = pm.pollAuthFailedDuration()
+				case count > 0:
+					delay = pm.authFailRetryDelay(count)
+				default:
+					backoff = pm.nextPollBackoff(backoff)
+					delay = backoff
+				}
+				if !sleepContext(ctx, jitterDuration(delay)) {
+					return
+				}
+				continue
+			}
+			if mismatchAddr != "" {
+				pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+			}
+			if p.Status == "auth_failed" {
+				if !sleepContext(ctx, jitterDuration(pm.pollAuthFailedDuration())) {
+					return
+				}
+				continue
+			}
 			backoff = pm.nextPollBackoff(backoff)
 			if !sleepContext(ctx, jitterDuration(backoff)) {
 				return
@@ -1170,6 +1380,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 		case http.StatusNoContent:
 			pendingAck = nil
 			backoff = 0
+			pm.markPeerAuthHealthy(p.ID)
 			pm.setClientPollOnline(p.ID, true)
 			pm.promotePeerAddr(p, workingAddr)
 			pm.touchPeerLastOK(p.ID, false)
@@ -1182,6 +1393,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 		case http.StatusOK:
 			pendingAck = nil
 			backoff = 0
+			pm.markPeerAuthHealthy(p.ID)
 			pm.setClientPollOnline(p.ID, true)
 			pm.promotePeerAddr(p, workingAddr)
 			pm.touchPeerLastOK(p.ID, true)
@@ -1202,7 +1414,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				continue
 			}
 
-			acked, hit429, stopPoller, transientErr := pm.consumePollEvents(p.ID, pr.Events)
+			acked, hit429, stopPoller, transientErr := pm.consumePollEventsFromAddr(p.ID, workingAddr, pr.Events)
 			if stopPoller {
 				return
 			}
@@ -1230,11 +1442,6 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 			}
 			// Immediately loop to piggyback ACK on next poll (or drain has_more).
 
-		case http.StatusUnauthorized:
-			pm.setClientPollOnline(p.ID, false)
-			_ = pm.HandleRemoteRevoke(p, "revoked")
-			return
-
 		case http.StatusForbidden:
 			pm.setClientPollOnline(p.ID, false)
 			var errObj struct {
@@ -1242,8 +1449,8 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 			}
 			_ = json.Unmarshal(respBody, &errObj)
 			errLower := strings.ToLower(strings.TrimSpace(errObj.Error))
-			if strings.Contains(errLower, "blocked") {
-				_ = pm.HandleRemoteRevoke(p, "blocked")
+			if blocked403 {
+				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, workingAddr)
 				return
 			}
 			if strings.Contains(errLower, "pending") {
@@ -1282,6 +1489,10 @@ func (pm *PeerManager) promotePeerAddr(p *Peer, workingAddr string) {
 }
 
 func (pm *PeerManager) consumePollEvents(peerID string, events []PeerOutboxEvent) (acked []string, hit429, stopPoller, transientErr bool) {
+	return pm.consumePollEventsFromAddr(peerID, "", events)
+}
+
+func (pm *PeerManager) consumePollEventsFromAddr(peerID, workingAddr string, events []PeerOutboxEvent) (acked []string, hit429, stopPoller, transientErr bool) {
 	for _, ev := range events {
 		cur, err := pm.GetPeer(peerID)
 		if err != nil {
@@ -1350,7 +1561,7 @@ func (pm *PeerManager) consumePollEvents(peerID string, events []PeerOutboxEvent
 				Reason string `json:"reason"`
 			}
 			_ = json.Unmarshal(ev.Payload, &body)
-			_ = pm.HandleRemoteRevoke(cur, body.Reason)
+			_ = pm.handleRemoteRevokeWithAddr(cur, body.Reason, workingAddr)
 			stopPoller = true
 			return
 
@@ -1399,12 +1610,16 @@ func (pm *PeerManager) applyPullActivate(p *Peer, raw json.RawMessage) error {
 	}
 	p.Avatar = SanitizePeerAvatar(req.Avatar)
 	p.Status = "active"
+	p.LastError = ""
+	p.LastErrorAt = 0
+	p.RevokedReason = ""
 	p.LastOKAt = nowUnix
 	p.LastActiveAt = nowUnix
 	p.UpdatedAt = nowUnix
 	if err := pm.savePeer(p); err != nil {
 		return err
 	}
+	pm.clearAuthFailState(p.ID)
 	if pm.sp != nil {
 		pm.sp.mu.Lock()
 		pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 已通过你的好狗友申请，现在可以双向协作了", p.Name), "peer:"+p.ID, "done")

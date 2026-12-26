@@ -18,6 +18,7 @@ const (
 )
 
 type peerCtxKey struct{}
+type peerPendingRepairCtxKey struct{}
 
 // peerRoutes registers two strictly separated route surfaces:
 //  1. `/api/peer/*`: narrow peer-to-peer endpoints authenticated ONLY by
@@ -58,6 +59,22 @@ func (s *Server) peerRoutes(mux *http.ServeMux) {
 	api("POST /api/super/peer-broadcasts/{broadcast_id}/retry", s.superPeersBroadcastRetry)
 }
 
+// writePeerAuthError writes a narrow /api/peer/* auth/state rejection with
+// anti-spoofing headers (`X-Collie-Auth` and `X-Collie-Hub-ID`) so peer clients
+// can distinguish genuine Collie rejections from reverse-proxy/WAF 401s or a
+// different Collie Hub listening at a stale address.
+func writePeerAuthError(w http.ResponseWriter, pm *PeerManager, statusCode int, authVal, errMsg string) {
+	if pm != nil {
+		if hubID, _, _ := pm.Identity(); hubID != "" {
+			w.Header().Set(peerHubIDHeaderName, hubID)
+		}
+	}
+	if authVal != "" {
+		w.Header().Set(peerAuthHeaderName, authVal)
+	}
+	writeJSON(w, statusCode, map[string]any{"error": errMsg})
+}
+
 // peerAuth strictly validates `Authorization: Bearer clp_...` against the
 // isolated SQLite `peers` table. It never reads cookies or query parameters,
 // never grants access to any non-peer endpoint, and delays failed attempts.
@@ -74,19 +91,22 @@ func (s *Server) peerAuth(h http.HandlerFunc, scope peerAuthScope) http.Handler 
 			if authFailDelay > 0 {
 				time.Sleep(authFailDelay)
 			}
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+			writePeerAuthError(w, pm, http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 			return
 		}
 		tok := strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
-		res := pm.Authenticate(tok, scope)
+		res := pm.AuthenticateContext(r.Context(), tok, scope)
 		if res.statusCode != http.StatusOK {
 			if res.statusCode == http.StatusUnauthorized && authFailDelay > 0 {
 				time.Sleep(authFailDelay)
 			}
-			writeJSON(w, res.statusCode, map[string]any{"error": res.errMsg})
+			writePeerAuthError(w, pm, res.statusCode, res.authHeader, res.errMsg)
 			return
 		}
 		ctx := context.WithValue(r.Context(), peerCtxKey{}, res.peer)
+		if res.pendingRepair {
+			ctx = context.WithValue(ctx, peerPendingRepairCtxKey{}, true)
+		}
 		h.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -94,6 +114,14 @@ func (s *Server) peerAuth(h http.HandlerFunc, scope peerAuthScope) http.Handler 
 func peerFromCtx(r *http.Request) *Peer {
 	p, _ := r.Context().Value(peerCtxKey{}).(*Peer)
 	return p
+}
+
+func isPendingRepairPoll(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(peerPendingRepairCtxKey{}).(bool)
+	return v
 }
 
 // peerAddrs computes the reachable HTTP(S) base URLs to advertise in peer
@@ -166,8 +194,14 @@ func (s *Server) peerPairAccept(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, code, err := pm.AcceptPair(r.Context(), req, s.peerAddrs(r))
 	if err != nil {
-		if code == http.StatusUnauthorized && pairFailDelay > 0 {
-			time.Sleep(pairFailDelay)
+		if hubID, _, _ := pm.Identity(); hubID != "" {
+			w.Header().Set(peerHubIDHeaderName, hubID)
+		}
+		if code == http.StatusUnauthorized {
+			w.Header().Set(peerAuthHeaderName, peerAuthValUnauthorized)
+			if pairFailDelay > 0 {
+				time.Sleep(pairFailDelay)
+			}
 		}
 		body := map[string]any{"ok": false, "error": err.Error()}
 		if c := peerErrorCode(err); c != "" {
@@ -182,7 +216,7 @@ func (s *Server) peerPairAccept(w http.ResponseWriter, r *http.Request) {
 func (s *Server) peerPairActivate(w http.ResponseWriter, r *http.Request) {
 	p := peerFromCtx(r)
 	if p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
 	var req peerPairActivateReq
@@ -200,9 +234,13 @@ func (s *Server) peerPairActivate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) peerPing(w http.ResponseWriter, r *http.Request) {
 	pm := s.sup.peerManager()
-	_, hubName, enabled := pm.Identity()
+	hubID, hubName, enabled := pm.Identity()
+	if hubID != "" {
+		w.Header().Set(peerHubIDHeaderName, hubID)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
+		"hub_id":       hubID,
 		"hub_name":     hubName,
 		"version":      version,
 		"protocol_ver": peerProtocolVer,
@@ -214,7 +252,7 @@ func (s *Server) peerPing(w http.ResponseWriter, r *http.Request) {
 func (s *Server) peerInbox(w http.ResponseWriter, r *http.Request) {
 	p := peerFromCtx(r)
 	if p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
 	var payload PeerInboxPayload
@@ -232,7 +270,7 @@ func (s *Server) peerInbox(w http.ResponseWriter, r *http.Request) {
 func (s *Server) peerRevokeInbound(w http.ResponseWriter, r *http.Request) {
 	p := peerFromCtx(r)
 	if p == nil {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		writePeerAuthError(w, s.sup.peerManager(), http.StatusUnauthorized, peerAuthValUnauthorized, "unauthorized")
 		return
 	}
 	var body struct {

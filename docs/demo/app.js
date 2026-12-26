@@ -72334,7 +72334,7 @@
     for (const p of rawPeers) {
       if (!p || typeof p !== "object") continue;
       const st = String(p.status || "").trim().toLowerCase();
-      if (st === "pending_incoming" || st === "pending_outgoing" || st === "revoked_by_peer" || st === "rejected") continue;
+      if (st === "pending_incoming" || st === "pending_outgoing" || st === "revoked_by_peer" || st === "auth_failed" || st === "rejected") continue;
       const id = String(p.id || "").trim();
       const name = String(p.name || id).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
       if (!name) continue;

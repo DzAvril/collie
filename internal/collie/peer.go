@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -62,6 +63,32 @@ const (
 	peerErrCodeLoopbackOnlyGenerate = "peer_loopback_only_generate"
 	peerErrCodeHumanUIRequired      = "human_ui_required"
 	peerErrCodeAutoSendRateLimited  = "peer_auto_send_rate_limited"
+
+	// Narrow /api/peer/* anti-spoofing headers so clients distinguish genuine
+	// Collie auth rejections from proxy/WAF 401s or a different Collie Hub at
+	// a stale candidate address.
+	peerAuthHeaderName      = "X-Collie-Auth"
+	peerHubIDHeaderName     = "X-Collie-Hub-ID"
+	peerAuthValUnauthorized = "peer_unauthorized"
+	peerAuthValRevoked      = "peer_revoked"
+	peerAuthValBlocked      = "peer_blocked"
+	peerAuthValPaused       = "peer_paused"
+	peerAuthValPending      = "peer_pending"
+
+	// Canonical peer degradation / revocation reasons stored in peers.revoked_reason.
+	peerReasonRemoteRevoke  = "remote_revoke"
+	peerReasonRemoteBlocked = "remote_blocked"
+	peerReasonPoll401       = "poll_401"
+	peerReasonPing401       = "ping_401"
+	peerReasonSend401       = "send_401"
+	peerReasonBroadcast401  = "broadcast_401"
+
+	// Inferred 401 confirmation & self-healing thresholds.
+	peerAuthFailThreshold      = 3
+	peerAuthFailMinGap         = 2 * time.Second
+	peerAuthFailResetWindow    = 15 * time.Minute
+	peerAuthFailRetryBase      = 5 * time.Second
+	peerPollAuthFailedInterval = 3 * time.Minute
 )
 
 // peerCodedError carries a stable code alongside a human-readable message.
@@ -147,13 +174,16 @@ type Peer struct {
 	Avatar          string   `json:"avatar,omitempty"` // peer-synced assistant bitmap data URL (sanitized; "" = default border collie)
 	Addrs           []string `json:"addrs"`
 	Mode            string   `json:"mode"`              // notify | advise | propose
-	Status          string   `json:"status"`            // active | paused | revoked_by_peer
+	Status          string   `json:"status"`            // active | paused | auth_failed | revoked_by_peer | pending_incoming | pending_outgoing
 	LinkMode        string   `json:"link_mode"`         // direct | pull_server | pull_client
 	AutoApproveSend bool     `json:"auto_approve_send"` // human-UI-only toggle: skip send confirmation card for this peer (default false)
 	InboundHash     string   `json:"-"`                 // SHA-256 hex of remote's inbound clp_ token
 	ProtocolVer     int      `json:"protocol_ver"`
 	LastOKAt        int64    `json:"last_ok_at"`
 	LastActiveAt    int64    `json:"last_active_at"`
+	LastError       string   `json:"last_error,omitempty"`
+	LastErrorAt     int64    `json:"last_error_at,omitempty"`
+	RevokedReason   string   `json:"revoked_reason,omitempty"`
 	CreatedAt       int64    `json:"created_at"`
 	UpdatedAt       int64    `json:"updated_at"`
 }
@@ -179,6 +209,11 @@ type PeerView struct {
 	TodayCount       int        `json:"today_count"`
 	LastOKAt         *time.Time `json:"last_ok_at,omitempty"`
 	LastActiveAt     *time.Time `json:"last_active_at,omitempty"`
+	LastError        string     `json:"last_error,omitempty"`
+	LastErrorAt      *time.Time `json:"last_error_at,omitempty"`
+	RevokedReason    string     `json:"revoked_reason,omitempty"`
+	PendingRepair    bool       `json:"pending_repair,omitempty"`
+	PendingRepairAt  *time.Time `json:"pending_repair_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
 }
@@ -189,6 +224,7 @@ type PeersSummary struct {
 	Active          int  `json:"active"`
 	Online          int  `json:"online"`
 	Paused          int  `json:"paused"`
+	AuthFailed      int  `json:"auth_failed,omitempty"`
 	Revoked         int  `json:"revoked,omitempty"`
 	PendingIncoming int  `json:"pending_incoming,omitempty"`
 	PendingOutgoing int  `json:"pending_outgoing,omitempty"`
@@ -406,10 +442,38 @@ const (
 
 // peerAuthOutcome classifies an incoming /api/peer/* Bearer token check.
 type peerAuthOutcome struct {
-	peer       *Peer
-	pending    bool
-	statusCode int
-	errMsg     string
+	peer          *Peer
+	pending       bool
+	pendingRepair bool
+	statusCode    int
+	errMsg        string
+	authHeader    string
+}
+
+// peerPendingRepair stages an incoming re-pair / credential-renewal request for
+// an already-paired peer so an unapproved request never overwrites or disrupts
+// live credentials, status, outbox, or Pal Circle memberships until the owner
+// explicitly clicks Approve.
+type peerPendingRepair struct {
+	PeerID          string
+	HubID           string
+	RemoteName      string
+	RemoteBio       string
+	RemoteAvatar    string
+	Addrs           []string
+	LinkMode        string
+	InboundHash     string
+	ProtocolVer     int
+	RequestApproval bool
+	CreatedAt       int64
+}
+
+type peerAuthFailState struct {
+	count      int
+	firstAt    time.Time
+	lastAt     time.Time
+	lastSource string
+	lastAddr   string
 }
 
 type peerAutoSendLimiter struct {
@@ -420,6 +484,7 @@ type peerAutoSendLimiter struct {
 type PeerManager struct {
 	sp      *Super
 	db      *sql.DB
+	roDB    *sql.DB // dedicated read-only WAL pool for Authenticate; nil falls back to db
 	secrets *SecretStore
 
 	mu      sync.Mutex
@@ -465,22 +530,31 @@ type PeerManager struct {
 	pollerWG            sync.WaitGroup
 	started             bool
 	stopped             bool
-	pollWaitSec         int
-	pollOnlineWindow    time.Duration
-	pollRetry429        time.Duration
-	pollPausedInterval  time.Duration
-	pollBackoffBase     time.Duration
-	summaryCache        PeersSummary
-	summaryCached       bool
-	summaryCachedAt     time.Time
-	summaryGen          uint64
-	summaryTTL          time.Duration // optional test override; defaults to peerSummaryCacheTTL
+	pollWaitSec            int
+	pollOnlineWindow       time.Duration
+	pollRetry429           time.Duration
+	pollPausedInterval     time.Duration
+	pollBackoffBase        time.Duration
+	pollAuthFailedInterval time.Duration
+	authFailStates         map[string]*peerAuthFailState
+	authFailMinGap         time.Duration // 0 => peerAuthFailMinGap; < 0 => 0 (tests)
+	authFailBackoffBase    time.Duration
+	summaryCache           PeersSummary
+	summaryCached          bool
+	summaryCachedAt        time.Time
+	summaryGen             uint64
+	summaryTTL             time.Duration // optional test override; defaults to peerSummaryCacheTTL
 }
 
 func newPeerManager(sp *Super, db *sql.DB, secrets *SecretStore) *PeerManager {
+	var roDB *sql.DB
+	if sp != nil && sp.roDB != nil && (db == nil || db == sp.db) {
+		roDB = sp.roDB
+	}
 	pm := &PeerManager{
 		sp:               sp,
 		db:               db,
+		roDB:             roDB,
 		secrets:          secrets,
 		enabled:          true,
 		cardMode:         "advise",
@@ -500,9 +574,23 @@ func newPeerManager(sp *Super, db *sql.DB, secrets *SecretStore) *PeerManager {
 		clientPollOnline: map[string]bool{},
 		pollers:          map[string]*peerPoller{},
 		pollWaitSec:      peerPollDefaultWaitSec,
+		authFailStates:   map[string]*peerAuthFailState{},
 	}
 	pm.initIdentity()
 	return pm
+}
+
+func (pm *PeerManager) readDB() *sql.DB {
+	if pm == nil {
+		return nil
+	}
+	if pm.roDB != nil {
+		return pm.roDB
+	}
+	if pm.sp != nil && pm.sp.roDB != nil && (pm.db == nil || pm.db == pm.sp.db) {
+		return pm.sp.roDB
+	}
+	return pm.db
 }
 
 func (pm *PeerManager) now() time.Time {
@@ -1581,6 +1669,7 @@ func scanPeer(scan func(dest ...any) error) (*Peer, error) {
 		&p.ID, &p.HubID, &p.Name, &addrsRaw, &p.Mode, &p.Status,
 		&p.InboundHash, &p.ProtocolVer, &p.LastOKAt, &p.LastActiveAt, &p.CreatedAt, &p.UpdatedAt,
 		&p.Note, &p.Avatar, &p.LinkMode, &autoApproveInt,
+		&p.LastError, &p.LastErrorAt, &p.RevokedReason,
 	); err != nil {
 		return nil, err
 	}
@@ -1602,14 +1691,15 @@ func scanPeer(scan func(dest ...any) error) (*Peer, error) {
 	return &p, nil
 }
 
+const peerSelectCols = `id, hub_id, name, addrs, mode, status, inbound_hash, protocol_ver,
+		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send,
+		       last_error, last_error_at, revoked_reason`
+
 func (pm *PeerManager) ListPeers() ([]*Peer, error) {
 	if pm == nil || pm.db == nil {
 		return nil, nil
 	}
-	rows, err := pm.db.Query(`
-		SELECT id, hub_id, name, addrs, mode, status, inbound_hash, protocol_ver,
-		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send
-		FROM peers ORDER BY created_at ASC, id ASC`)
+	rows, err := pm.db.Query(`SELECT ` + peerSelectCols + ` FROM peers ORDER BY created_at ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -1633,10 +1723,7 @@ func (pm *PeerManager) GetPeer(id string) (*Peer, error) {
 	if id == "" {
 		return nil, nil
 	}
-	row := pm.db.QueryRow(`
-		SELECT id, hub_id, name, addrs, mode, status, inbound_hash, protocol_ver,
-		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send
-		FROM peers WHERE id = ?`, id)
+	row := pm.db.QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE id = ?`, id)
 	p, err := scanPeer(row.Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1652,10 +1739,7 @@ func (pm *PeerManager) GetPeerByHubID(hubID string) (*Peer, error) {
 	if hubID == "" {
 		return nil, nil
 	}
-	row := pm.db.QueryRow(`
-		SELECT id, hub_id, name, addrs, mode, status, inbound_hash, protocol_ver,
-		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send
-		FROM peers WHERE hub_id = ?`, hubID)
+	row := pm.db.QueryRow(`SELECT `+peerSelectCols+` FROM peers WHERE hub_id = ?`, hubID)
 	p, err := scanPeer(row.Scan)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -1699,8 +1783,8 @@ func (pm *PeerManager) savePeer(p *Peer) error {
 	linkMode := normalizePeerLinkMode(p.LinkMode)
 	_, err := pm.db.Exec(`
 		INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, auto_approve_send, inbound_hash, protocol_ver,
-		                  last_ok_at, last_active_at, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		                  last_ok_at, last_active_at, last_error, last_error_at, revoked_reason, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(hub_id) DO UPDATE SET
 			name=excluded.name,
 			note=excluded.note,
@@ -1714,9 +1798,12 @@ func (pm *PeerManager) savePeer(p *Peer) error {
 			protocol_ver=excluded.protocol_ver,
 			last_ok_at=excluded.last_ok_at,
 			last_active_at=excluded.last_active_at,
+			last_error=excluded.last_error,
+			last_error_at=excluded.last_error_at,
+			revoked_reason=excluded.revoked_reason,
 			updated_at=excluded.updated_at`,
 		p.ID, p.HubID, p.Name, p.Note, avatar, string(addrsJSON), p.Mode, p.Status, linkMode, boolToInt(p.AutoApproveSend), p.InboundHash, p.ProtocolVer,
-		p.LastOKAt, p.LastActiveAt, p.CreatedAt, p.UpdatedAt)
+		p.LastOKAt, p.LastActiveAt, p.LastError, p.LastErrorAt, p.RevokedReason, p.CreatedAt, p.UpdatedAt)
 	if err == nil {
 		pm.invalidateSummaryCache()
 	}
@@ -1825,6 +1912,8 @@ func peerToView(p *Peer, todayCount int) PeerView {
 		AutoApproveSend: p.AutoApproveSend,
 		ProtocolVer:     p.ProtocolVer,
 		TodayCount:      todayCount,
+		LastError:       p.LastError,
+		RevokedReason:   p.RevokedReason,
 		CreatedAt:       time.Unix(p.CreatedAt, 0),
 		UpdatedAt:       time.Unix(p.UpdatedAt, 0),
 	}
@@ -1838,6 +1927,10 @@ func peerToView(p *Peer, todayCount int) PeerView {
 	if p.LastActiveAt > 0 {
 		t := time.Unix(p.LastActiveAt, 0)
 		v.LastActiveAt = &t
+	}
+	if p.LastErrorAt > 0 {
+		t := time.Unix(p.LastErrorAt, 0)
+		v.LastErrorAt = &t
 	}
 	return v
 }
@@ -1859,6 +1952,123 @@ func (pm *PeerManager) enrichPeerView(v *PeerView, p *Peer, outboxPending int) {
 	}
 }
 
+func scanPendingRepair(scan func(dest ...any) error) (*peerPendingRepair, error) {
+	var r peerPendingRepair
+	var addrsRaw string
+	var reqAppInt int
+	if err := scan(
+		&r.PeerID, &r.HubID, &r.RemoteName, &r.RemoteBio, &r.RemoteAvatar,
+		&addrsRaw, &r.LinkMode, &r.InboundHash, &r.ProtocolVer, &reqAppInt, &r.CreatedAt,
+	); err != nil {
+		return nil, err
+	}
+	r.RequestApproval = reqAppInt != 0
+	_ = json.Unmarshal([]byte(addrsRaw), &r.Addrs)
+	if r.Addrs == nil {
+		r.Addrs = []string{}
+	}
+	r.RemoteAvatar = SanitizePeerAvatar(r.RemoteAvatar)
+	r.LinkMode = normalizePeerLinkMode(r.LinkMode)
+	if r.ProtocolVer <= 0 {
+		r.ProtocolVer = 1
+	}
+	return &r, nil
+}
+
+const peerPendingRepairCols = `peer_id, hub_id, remote_name, remote_bio, remote_avatar, addrs, link_mode, inbound_hash, protocol_ver, request_approval, created_at`
+
+func (pm *PeerManager) getPendingRepair(peerID string) (*peerPendingRepair, error) {
+	if pm == nil || pm.db == nil || strings.TrimSpace(peerID) == "" {
+		return nil, nil
+	}
+	row := pm.db.QueryRow(`SELECT `+peerPendingRepairCols+` FROM peer_pending_repairs WHERE peer_id = ?`, strings.TrimSpace(peerID))
+	r, err := scanPendingRepair(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
+}
+
+func (pm *PeerManager) getPendingRepairByInboundHash(ctx context.Context, rdb *sql.DB, hash string) (*peerPendingRepair, error) {
+	if rdb == nil || strings.TrimSpace(hash) == "" {
+		return nil, nil
+	}
+	row := rdb.QueryRowContext(ctx, `SELECT `+peerPendingRepairCols+` FROM peer_pending_repairs WHERE inbound_hash = ?`, hash)
+	r, err := scanPendingRepair(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
+}
+
+func (pm *PeerManager) listPendingRepairs() map[string]*peerPendingRepair {
+	out := map[string]*peerPendingRepair{}
+	if pm == nil || pm.db == nil {
+		return out
+	}
+	rows, err := pm.db.Query(`SELECT ` + peerPendingRepairCols + ` FROM peer_pending_repairs`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if r, err := scanPendingRepair(rows.Scan); err == nil && r != nil {
+			out[r.PeerID] = r
+		}
+	}
+	return out
+}
+
+func (pm *PeerManager) savePendingRepair(r *peerPendingRepair) error {
+	if pm == nil || pm.db == nil || r == nil {
+		return errors.New("peer db unavailable")
+	}
+	addrsJSON, _ := json.Marshal(selectPeerAddrs(r.Addrs, 6))
+	avatar := SanitizePeerAvatar(r.RemoteAvatar)
+	linkMode := normalizePeerLinkMode(r.LinkMode)
+	_, err := pm.db.Exec(`
+		INSERT INTO peer_pending_repairs(peer_id, hub_id, remote_name, remote_bio, remote_avatar, addrs, link_mode, inbound_hash, protocol_ver, request_approval, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(peer_id) DO UPDATE SET
+			hub_id=excluded.hub_id,
+			remote_name=excluded.remote_name,
+			remote_bio=excluded.remote_bio,
+			remote_avatar=excluded.remote_avatar,
+			addrs=excluded.addrs,
+			link_mode=excluded.link_mode,
+			inbound_hash=excluded.inbound_hash,
+			protocol_ver=excluded.protocol_ver,
+			request_approval=excluded.request_approval,
+			created_at=excluded.created_at`,
+		r.PeerID, r.HubID, r.RemoteName, r.RemoteBio, avatar, string(addrsJSON), linkMode, r.InboundHash, r.ProtocolVer, boolToInt(r.RequestApproval), r.CreatedAt)
+	if err == nil {
+		pm.invalidateSummaryCache()
+	}
+	return err
+}
+
+func (pm *PeerManager) deletePendingRepair(peerID string) error {
+	if pm == nil || pm.db == nil || strings.TrimSpace(peerID) == "" {
+		return nil
+	}
+	_, err := pm.db.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, strings.TrimSpace(peerID))
+	if err == nil {
+		pm.invalidateSummaryCache()
+	}
+	return err
+}
+
+func applyPendingRepairToView(v *PeerView, repair *peerPendingRepair) {
+	if v == nil || repair == nil {
+		return
+	}
+	v.PendingRepair = true
+	if repair.CreatedAt > 0 {
+		t := time.Unix(repair.CreatedAt, 0)
+		v.PendingRepairAt = &t
+	}
+}
+
 func (pm *PeerManager) ListViews() ([]PeerView, error) {
 	list, err := pm.ListPeers()
 	if err != nil {
@@ -1866,10 +2076,12 @@ func (pm *PeerManager) ListViews() ([]PeerView, error) {
 	}
 	counts := pm.todayCountsByPeer()
 	outboxCounts := pm.outboxCountsByPeer()
+	repairs := pm.listPendingRepairs()
 	out := make([]PeerView, 0, len(list))
 	for _, p := range list {
 		v := peerToView(p, counts[p.ID])
 		pm.enrichPeerView(&v, p, outboxCounts[p.ID])
+		applyPendingRepairToView(&v, repairs[p.ID])
 		out = append(out, v)
 	}
 	return out, nil
@@ -1896,6 +2108,7 @@ func (pm *PeerManager) Summary() PeersSummary {
 	if err != nil {
 		return s
 	}
+	repairs := pm.listPendingRepairs()
 	cutoff := now.Add(-15 * time.Minute).Unix()
 	s.Total = len(list)
 	pm.mu.Lock()
@@ -1914,12 +2127,17 @@ func (pm *PeerManager) Summary() PeersSummary {
 			}
 		case "paused":
 			s.Paused++
+		case "auth_failed":
+			s.AuthFailed++
 		case "revoked_by_peer":
 			s.Revoked++
 		case "pending_incoming":
 			s.PendingIncoming++
 		case "pending_outgoing":
 			s.PendingOutgoing++
+		}
+		if p.Status != "pending_incoming" && repairs[p.ID] != nil {
+			s.PendingIncoming++
 		}
 	}
 	if pm.summaryGen == gen {
@@ -1942,6 +2160,9 @@ func (pm *PeerManager) GetPeerView(peerID string) (*PeerView, error) {
 	counts := pm.todayCountsByPeer()
 	v := peerToView(p, counts[p.ID])
 	pm.enrichPeerView(&v, p, pm.outboxPendingForPeer(p.ID))
+	if r, _ := pm.getPendingRepair(p.ID); r != nil {
+		applyPendingRepairToView(&v, r)
+	}
 	return &v, nil
 }
 
@@ -2473,8 +2694,20 @@ func (pm *PeerManager) unregisterPendingToken(tok string) {
 // Authenticate checks an incoming `Authorization: Bearer clp_...` token against
 // the isolated `peers` table according to the endpoint scope.
 func (pm *PeerManager) Authenticate(tok string, scope peerAuthScope) peerAuthOutcome {
-	if pm == nil || !isValidPeerTokenFormat(tok) {
-		return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized"}
+	return pm.AuthenticateContext(context.Background(), tok, scope)
+}
+
+// AuthenticateContext is like Authenticate but propagates request context to
+// the dedicated read-only SQLite pool (`roDB`, falling back to `pm.db`).
+// Any non-sql.ErrNoRows DB or context error returns 503 Service Unavailable
+// rather than 401 Unauthorized so SQLite lock/checkpoint jitter never triggers
+// false peer revocation.
+func (pm *PeerManager) AuthenticateContext(ctx context.Context, tok string, scope peerAuthScope) peerAuthOutcome {
+	if pm == nil {
+		return peerAuthOutcome{statusCode: http.StatusServiceUnavailable, errMsg: "peer inbox unavailable"}
+	}
+	if !isValidPeerTokenFormat(tok) {
+		return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized", authHeader: peerAuthValUnauthorized}
 	}
 	gotHash := hashToken(tok)
 
@@ -2494,14 +2727,19 @@ func (pm *PeerManager) Authenticate(tok string, scope peerAuthScope) peerAuthOut
 		pm.mu.Unlock()
 	}
 
-	if pm.db == nil {
-		return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized"}
+	rdb := pm.readDB()
+	if rdb == nil {
+		return peerAuthOutcome{statusCode: http.StatusServiceUnavailable, errMsg: "peer auth store unavailable"}
 	}
-	row := pm.db.QueryRow(`
-		SELECT id, hub_id, name, addrs, mode, status, inbound_hash, protocol_ver,
-		       last_ok_at, last_active_at, created_at, updated_at, note, avatar, link_mode, auto_approve_send
-		FROM peers WHERE inbound_hash = ?`, gotHash)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	row := rdb.QueryRowContext(ctx, `SELECT `+peerSelectCols+` FROM peers WHERE inbound_hash = ?`, gotHash)
 	p, err := scanPeer(row.Scan)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		log.Printf("peer auth read error (returning 503): %v", err)
+		return peerAuthOutcome{statusCode: http.StatusServiceUnavailable, errMsg: "peer auth temporarily unavailable"}
+	}
 	if err == nil && p != nil && subtle.ConstantTimeCompare([]byte(p.InboundHash), []byte(gotHash)) == 1 {
 		switch scope {
 		case peerAuthActivate:
@@ -2511,55 +2749,431 @@ func (pm *PeerManager) Authenticate(tok string, scope peerAuthScope) peerAuthOut
 			return peerAuthOutcome{peer: p, statusCode: http.StatusConflict, errMsg: "peer not pending activation"}
 		case peerAuthRevoke:
 			switch p.Status {
-			case "active", "paused", "pending_outgoing", "pending_incoming":
+			case "active", "paused", "auth_failed", "pending_outgoing", "pending_incoming":
 				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
 			case "blocked":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked", authHeader: peerAuthValBlocked}
 			default:
-				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked"}
+				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked", authHeader: peerAuthValRevoked}
 			}
 		case peerAuthPoll:
 			switch p.Status {
 			case "active":
 				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
+			case "auth_failed":
+				pm.healAuthFailedPeer(p)
+				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
 			case "pending_incoming":
 				if normalizePeerLinkMode(p.LinkMode) == peerLinkPullServer {
 					return peerAuthOutcome{peer: p, pending: true, statusCode: http.StatusOK}
 				}
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
 			case "paused":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer paused"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer paused", authHeader: peerAuthValPaused}
 			case "blocked":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked", authHeader: peerAuthValBlocked}
 			case "pending_outgoing":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
 			default:
-				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked"}
+				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked", authHeader: peerAuthValRevoked}
 			}
 		default: // peerAuthInbox, peerAuthPing
 			switch p.Status {
 			case "active":
 				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
+			case "auth_failed":
+				pm.healAuthFailedPeer(p)
+				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
 			case "pending_incoming", "pending_outgoing":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
 			case "paused":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer paused"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer paused", authHeader: peerAuthValPaused}
 			case "blocked":
-				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked"}
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked", authHeader: peerAuthValBlocked}
 			default:
-				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked"}
+				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked", authHeader: peerAuthValRevoked}
 			}
+		}
+	}
+
+	// Check staged pending renewal tokens (approval-first boundary: pull_server
+	// renewal tokens may ONLY hang on GET /api/peer/poll via an isolated repair
+	// waiter; inbox/ping remain strictly 403-blocked until the owner approves).
+	repair, repairErr := pm.getPendingRepairByInboundHash(ctx, rdb, gotHash)
+	if repairErr != nil {
+		log.Printf("peer auth pending-repair read error (returning 503): %v", repairErr)
+		return peerAuthOutcome{statusCode: http.StatusServiceUnavailable, errMsg: "peer auth temporarily unavailable"}
+	}
+	if repair != nil && subtle.ConstantTimeCompare([]byte(repair.InboundHash), []byte(gotHash)) == 1 {
+		synthetic := &Peer{
+			ID:          repair.PeerID,
+			HubID:       repair.HubID,
+			Name:        repair.RemoteName,
+			Status:      "pending_incoming",
+			LinkMode:    repair.LinkMode,
+			InboundHash: repair.InboundHash,
+			ProtocolVer: repair.ProtocolVer,
+		}
+		switch scope {
+		case peerAuthPoll:
+			if normalizePeerLinkMode(repair.LinkMode) == peerLinkPullServer {
+				return peerAuthOutcome{peer: synthetic, pending: true, pendingRepair: true, statusCode: http.StatusOK}
+			}
+			return peerAuthOutcome{peer: synthetic, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
+		case peerAuthInbox, peerAuthPing:
+			return peerAuthOutcome{peer: synthetic, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
+		default:
+			return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized", authHeader: peerAuthValUnauthorized}
 		}
 	}
 
 	// Check if this token belonged to a blocked hub so blocked peers get 403 immediately.
 	var blockedHash string
-	if pm.db.QueryRow(`SELECT token_hash FROM peer_blocklist WHERE token_hash = ? AND token_hash != ''`, gotHash).Scan(&blockedHash) == nil &&
-		subtle.ConstantTimeCompare([]byte(blockedHash), []byte(gotHash)) == 1 {
-		return peerAuthOutcome{statusCode: http.StatusForbidden, errMsg: "peer blocked"}
+	blkErr := rdb.QueryRowContext(ctx, `SELECT token_hash FROM peer_blocklist WHERE token_hash = ? AND token_hash != ''`, gotHash).Scan(&blockedHash)
+	if blkErr == nil && subtle.ConstantTimeCompare([]byte(blockedHash), []byte(gotHash)) == 1 {
+		return peerAuthOutcome{statusCode: http.StatusForbidden, errMsg: "peer blocked", authHeader: peerAuthValBlocked}
+	}
+	if blkErr != nil && !errors.Is(blkErr, sql.ErrNoRows) {
+		log.Printf("peer auth blocklist read error (returning 503): %v", blkErr)
+		return peerAuthOutcome{statusCode: http.StatusServiceUnavailable, errMsg: "peer auth temporarily unavailable"}
 	}
 
-	return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized"}
+	return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized", authHeader: peerAuthValUnauthorized}
+}
+
+type peer401Class int
+
+const (
+	// peer401Mismatch indicates the 401 came from a different Collie Hub
+	// (mismatched X-Collie-Hub-ID) or a non-Collie proxy/gateway/WAF.
+	peer401Mismatch peer401Class = iota
+	// peer401ConfirmedCollie indicates a genuine /api/peer/* 401 from the
+	// target Collie Hub (including legacy Collie Hubs without X-Collie-Auth).
+	peer401ConfirmedCollie
+)
+
+func isRemoteHubMismatch(hdr http.Header, expectedHubID string) bool {
+	if hdr == nil || strings.TrimSpace(expectedHubID) == "" {
+		return false
+	}
+	got := strings.TrimSpace(hdr.Get(peerHubIDHeaderName))
+	return got != "" && got != strings.TrimSpace(expectedHubID)
+}
+
+func classifyPeer401(hdr http.Header, body []byte, expectedHubID string) (peer401Class, string) {
+	if isRemoteHubMismatch(hdr, expectedHubID) {
+		got := strings.TrimSpace(hdr.Get(peerHubIDHeaderName))
+		return peer401Mismatch, fmt.Sprintf("hub_id mismatch (%s != %s)", got, strings.TrimSpace(expectedHubID))
+	}
+	if hdr != nil {
+		authVal := strings.ToLower(strings.TrimSpace(hdr.Get(peerAuthHeaderName)))
+		if authVal != "" {
+			if authVal == peerAuthValUnauthorized || authVal == peerAuthValRevoked {
+				return peer401ConfirmedCollie, authVal
+			}
+			return peer401Mismatch, fmt.Sprintf("unexpected %s=%q", peerAuthHeaderName, authVal)
+		}
+		if strings.TrimSpace(hdr.Get("WWW-Authenticate")) != "" {
+			return peer401Mismatch, "proxy/gateway WWW-Authenticate"
+		}
+		ct := strings.ToLower(strings.TrimSpace(hdr.Get("Content-Type")))
+		if !strings.Contains(ct, "application/json") {
+			return peer401Mismatch, "non-JSON proxy 401"
+		}
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || len(obj) != 1 {
+		return peer401Mismatch, "non-Collie 401 body"
+	}
+	rawErr, ok := obj["error"].(string)
+	if !ok {
+		return peer401Mismatch, "non-Collie JSON 401"
+	}
+	low := strings.ToLower(strings.TrimSpace(rawErr))
+	if low == "unauthorized" || low == "peer revoked" {
+		return peer401ConfirmedCollie, low
+	}
+	return peer401Mismatch, "non-Collie JSON 401"
+}
+
+func isConfirmedPeerBlocked403(hdr http.Header, body []byte, expectedHubID string) (confirmed bool, hubMismatch bool) {
+	if isRemoteHubMismatch(hdr, expectedHubID) {
+		return false, true
+	}
+	if hdr != nil {
+		authVal := strings.ToLower(strings.TrimSpace(hdr.Get(peerAuthHeaderName)))
+		if authVal != "" {
+			return authVal == peerAuthValBlocked, false
+		}
+		ct := strings.ToLower(strings.TrimSpace(hdr.Get("Content-Type")))
+		if !strings.Contains(ct, "application/json") {
+			return false, false
+		}
+	}
+	var obj struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &obj) != nil {
+		return false, false
+	}
+	return strings.EqualFold(strings.TrimSpace(obj.Error), "peer blocked"), false
+}
+
+func (pm *PeerManager) authFailMinGapDuration() time.Duration {
+	if pm == nil {
+		return peerAuthFailMinGap
+	}
+	pm.mu.Lock()
+	d := pm.authFailMinGap
+	pm.mu.Unlock()
+	if d < 0 {
+		return 0
+	}
+	if d == 0 {
+		return peerAuthFailMinGap
+	}
+	return d
+}
+
+func (pm *PeerManager) authFailRetryDelay(count int) time.Duration {
+	if pm == nil {
+		return peerAuthFailRetryBase
+	}
+	pm.mu.Lock()
+	base := pm.authFailBackoffBase
+	if base <= 0 && pm.pollBackoffBase > 0 {
+		base = 5 * pm.pollBackoffBase
+	}
+	pm.mu.Unlock()
+	if base <= 0 {
+		base = peerAuthFailRetryBase
+	}
+	if count <= 1 {
+		return base
+	}
+	d := base * time.Duration(count+1)
+	if d > 30*time.Second {
+		d = 30 * time.Second
+	}
+	return d
+}
+
+func (pm *PeerManager) pollAuthFailedDuration() time.Duration {
+	if pm == nil {
+		return peerPollAuthFailedInterval
+	}
+	pm.mu.Lock()
+	d := pm.pollAuthFailedInterval
+	pm.mu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return peerPollAuthFailedInterval
+}
+
+func (pm *PeerManager) clearAuthFailState(peerID string) {
+	if pm == nil || peerID == "" {
+		return
+	}
+	pm.mu.Lock()
+	delete(pm.authFailStates, peerID)
+	pm.mu.Unlock()
+}
+
+func formatPeerErrorWithAddr(prefix, addr string) string {
+	prefix = strings.TrimSpace(prefix)
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return prefix
+	}
+	if prefix == "" {
+		return addr
+	}
+	return prefix + " @ " + addr
+}
+
+// recordInferredAuth401 records a confirmed Collie 401 after all candidate
+// addresses have been tried. Only `active` (or already `auth_failed`) peers
+// may accumulate strikes or transition into self-healing `auth_failed`,
+// preserving inbound_hash and outbound_token while strictly refusing to
+// degrade `paused`, `pending_outgoing`, `pending_incoming`, `blocked`, or
+// `revoked_by_peer`.
+func (pm *PeerManager) recordInferredAuth401(p *Peer, source, addr, detail string) (degraded bool, count int) {
+	if pm == nil || pm.db == nil || p == nil {
+		return false, 0
+	}
+	errMsg := formatPeerErrorWithAddr(fmt.Sprintf("HTTP 401 (%s: %s)", source, orStr(strings.TrimSpace(detail), "unauthorized")), addr)
+	if p.Status != "active" && p.Status != "auth_failed" {
+		if p.Status == "paused" || p.Status == "pending_outgoing" {
+			pm.recordTransientPeerError(p.ID, errMsg)
+		}
+		return false, 0
+	}
+	now := pm.now()
+	nowUnix := now.Unix()
+	minGap := pm.authFailMinGapDuration()
+
+	pm.mu.Lock()
+	if pm.authFailStates == nil {
+		pm.authFailStates = map[string]*peerAuthFailState{}
+	}
+	st := pm.authFailStates[p.ID]
+	if st == nil || now.Sub(st.lastAt) > peerAuthFailResetWindow {
+		st = &peerAuthFailState{
+			count:      1,
+			firstAt:    now,
+			lastAt:     now,
+			lastSource: source,
+			lastAddr:   addr,
+		}
+		pm.authFailStates[p.ID] = st
+	} else {
+		if minGap <= 0 || now.Sub(st.lastAt) >= minGap {
+			st.count++
+			st.lastAt = now
+		}
+		st.lastSource = source
+		st.lastAddr = addr
+	}
+	count = st.count
+	pm.mu.Unlock()
+
+	alreadyAuthFailed := p.Status == "auth_failed"
+	if count >= peerAuthFailThreshold || alreadyAuthFailed {
+		res, err := pm.db.Exec(`
+			UPDATE peers
+			SET status='auth_failed', last_error=?, last_error_at=?, revoked_reason=?, updated_at=?
+			WHERE id=? AND status IN ('active','auth_failed')`,
+			errMsg, nowUnix, source, nowUnix, p.ID)
+		if err != nil {
+			log.Printf("peer %s: mark auth_failed: %v", p.ID, err)
+			return alreadyAuthFailed, count
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			// Peer concurrently transitioned away from active/auth_failed (e.g. paused or revoked).
+			return false, count
+		}
+		pm.invalidateSummaryCache()
+		if !alreadyAuthFailed && pm.sp != nil {
+			pm.sp.mu.Lock()
+			pm.sp.addEntryLocked("event", mainThread,
+				fmt.Sprintf("%s 连续鉴权失败，已标记为鉴权异常（保留凭据，可测试连通、更新地址或重新配对）", p.Name),
+				"peer:"+p.ID, "info")
+			pm.sp.mu.Unlock()
+		}
+		pm.notifyChanged()
+		return true, count
+	}
+
+	_, _ = pm.db.Exec(`
+		UPDATE peers
+		SET last_error=?, last_error_at=?, updated_at=?
+		WHERE id=? AND status = 'active'`,
+		errMsg, nowUnix, nowUnix, p.ID)
+	pm.notifyChanged()
+	return false, count
+}
+
+func (pm *PeerManager) recordTransientPeerError(peerID, errMsg string) {
+	if pm == nil || pm.db == nil || peerID == "" || strings.TrimSpace(errMsg) == "" {
+		return
+	}
+	nowUnix := pm.now().Unix()
+	res, err := pm.db.Exec(`
+		UPDATE peers SET last_error=?, last_error_at=?, updated_at=?
+		WHERE id=? AND status IN ('active','pending_outgoing','paused','auth_failed')`,
+		strings.TrimSpace(errMsg), nowUnix, nowUnix, peerID)
+	if err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			pm.notifyChanged()
+		}
+	}
+}
+
+// markPeerAuthHealthy clears in-memory 401 strikes and heals ONLY `auth_failed`
+// back to `active` (clearing last_error / last_error_at / revoked_reason)
+// whenever a ping, poll, or send succeeds. It never transitions `paused` or
+// `pending_outgoing` into `active`.
+func (pm *PeerManager) markPeerAuthHealthy(peerID string) bool {
+	if pm == nil || peerID == "" {
+		return false
+	}
+	pm.clearAuthFailState(peerID)
+	if pm.db == nil {
+		return false
+	}
+	nowUnix := pm.now().Unix()
+	var prevStatus, prevName, prevLinkMode string
+	if err := pm.db.QueryRow(`SELECT status, name, link_mode FROM peers WHERE id = ?`, peerID).Scan(&prevStatus, &prevName, &prevLinkMode); err != nil {
+		return false
+	}
+	if prevStatus != "active" && prevStatus != "auth_failed" {
+		return false
+	}
+	res, err := pm.db.Exec(`
+		UPDATE peers
+		SET status = CASE WHEN status = 'auth_failed' THEN 'active' ELSE status END,
+		    last_error = '', last_error_at = 0, revoked_reason = '',
+		    last_ok_at = ?, updated_at = ?
+		WHERE id = ? AND status IN ('active', 'auth_failed')
+		  AND (status = 'auth_failed' OR last_error != '' OR revoked_reason != '')`,
+		nowUnix, nowUnix, peerID)
+	if err != nil {
+		return false
+	}
+	healed := prevStatus == "auth_failed"
+	if n, _ := res.RowsAffected(); n > 0 {
+		pm.invalidateSummaryCache()
+		if healed && pm.sp != nil {
+			pm.sp.mu.Lock()
+			pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 的好狗友连接鉴权已自动恢复", orStr(prevName, peerID)), "peer:"+peerID, "done")
+			pm.sp.mu.Unlock()
+		}
+		pm.notifyChanged()
+		return healed
+	}
+	return false
+}
+
+// healAuthFailedPeer synchronously heals a peer from `auth_failed` to `active`
+// upon receiving a valid authenticated inbound request from the remote peer.
+func (pm *PeerManager) healAuthFailedPeer(p *Peer) {
+	if pm == nil || p == nil || p.Status != "auth_failed" {
+		return
+	}
+	pm.clearAuthFailState(p.ID)
+	nowUnix := pm.now().Unix()
+	if pm.db != nil {
+		res, err := pm.db.Exec(`
+			UPDATE peers
+			SET status='active', last_error='', last_error_at=0, revoked_reason='',
+			    last_ok_at=?, updated_at=?
+			WHERE id=? AND status='auth_failed'`,
+			nowUnix, nowUnix, p.ID)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				pm.invalidateSummaryCache()
+				if pm.sp != nil {
+					pm.sp.mu.Lock()
+					pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 的好狗友连接鉴权已自动恢复", p.Name), "peer:"+p.ID, "done")
+					pm.sp.mu.Unlock()
+				}
+				if normalizePeerLinkMode(p.LinkMode) == peerLinkPullClient {
+					pm.restartPoller(p.ID)
+				}
+				pm.notifyChanged()
+			}
+		} else {
+			log.Printf("peer %s: inbound heal failed: %v", p.ID, err)
+		}
+	}
+	p.Status = "active"
+	p.LastError = ""
+	p.LastErrorAt = 0
+	p.RevokedReason = ""
+	p.LastOKAt = nowUnix
+	p.UpdatedAt = nowUnix
 }
 
 // ---------------------------------------------------------------- pairing (permanent card + approval-first handshake)
@@ -2772,10 +3386,10 @@ func (pm *PeerManager) AcceptPair(ctx context.Context, req peerPairAcceptReq, se
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("读取好友记录失败：%w", err)
 	}
-	if existing != nil && (existing.Status == "active" || existing.Status == "paused") {
-		return nil, http.StatusConflict, fmt.Errorf("已与 %s 配对，无需重复申请", existing.Name)
-	}
-	if (existing == nil || existing.Status != "pending_incoming") && pm.countPendingIncoming() >= peerMaxPendingIncoming {
+	// Allow in-place re-pair / credential renewal when an already-paired hub_id
+	// presents a valid business card secret (going through approval-first
+	// pending_incoming to preserve security and avoid one-sided 409 deadlocks).
+	if existing == nil && pm.countPendingIncoming() >= peerMaxPendingIncoming {
 		return nil, http.StatusTooManyRequests, fmt.Errorf("待审批好友申请数量已达上限（%d 条），请先处理现有申请", peerMaxPendingIncoming)
 	}
 
@@ -2826,6 +3440,77 @@ func (pm *PeerManager) AcceptPair(ctx context.Context, req peerPairAcceptReq, se
 	}
 
 	nowUnix := pm.now().Unix()
+	remoteProtoVer := req.ProtocolVer
+	if remoteProtoVer <= 0 {
+		remoteProtoVer = 1
+	}
+
+	// Non-destructive staged renewal path: when this hub_id already exists on
+	// our side (active / paused / auth_failed / revoked_by_peer / pending_outgoing),
+	// NEVER overwrite the live peers row, secrets["peer:<id>"], peer_outbox, or
+	// active pollWaiter before the owner explicitly clicks Approve. Stage the
+	// request in peer_pending_repairs + secrets["peer-repair:<id>"] instead so
+	// unapproved or spoofed requests cannot disrupt an online peer and RejectPeer
+	// cleanly discards only the staged renewal without touching the live peer or
+	// its Pal Circle memberships.
+	if existing != nil && existing.Status != "pending_incoming" {
+		prevRepair, _ := pm.getPendingRepair(existing.ID)
+		alreadyPendingRepair := prevRepair != nil
+		repairRec := &peerPendingRepair{
+			PeerID:          existing.ID,
+			HubID:           remoteHubID,
+			RemoteName:      remoteName,
+			RemoteBio:       remoteBio,
+			RemoteAvatar:    remoteAvatar,
+			Addrs:           orderedRemoteAddrs,
+			LinkMode:        linkMode,
+			InboundHash:     inboundHash,
+			ProtocolVer:     remoteProtoVer,
+			RequestApproval: req.RequestApproval,
+			CreatedAt:       nowUnix,
+		}
+		if err := pm.savePendingRepair(repairRec); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("保存好友重配申请失败：%w", err)
+		}
+		pm.closePollWaiter(repairPollWaiterKey(existing.ID))
+		if pm.secrets != nil {
+			if linkMode == peerLinkPullServer {
+				_ = pm.secrets.Delete("peer-repair:" + existing.ID)
+			} else if err := pm.secrets.Update("peer-repair:"+existing.ID, map[string]string{"outbound_token": outboundForA}); err != nil {
+				return nil, http.StatusInternalServerError, fmt.Errorf("保存重配握手令牌失败：%w", err)
+			}
+		}
+		committed = true
+		cleanSelfAddrs := selectPeerAddrs(selfAddrs, 4)
+		if pm.sp != nil && !alreadyPendingRepair {
+			fallbackBase := ""
+			if len(cleanSelfAddrs) > 0 {
+				fallbackBase = cleanSelfAddrs[0]
+			}
+			storedName := orStr(existing.Name, remoteName)
+			pm.sp.notifyEventImmediate(
+				mainThread,
+				fmt.Sprintf("%s发来好狗友重配申请，点此审批", storedName),
+				"peer-req:"+existing.ID,
+				"blocked",
+				fallbackBase,
+			)
+		}
+		pm.notifyChanged()
+		return &peerPairAcceptResp{
+			OK:                true,
+			Status:            "pending",
+			HubID:             selfHubID,
+			HubName:           selfHubName,
+			Bio:               selfHubBio,
+			Avatar:            selfAvatar,
+			Addrs:             cleanSelfAddrs,
+			ChosenAddr:        chosenBAddr,
+			OutboundTokenForB: tokForB,
+			LinkMode:          linkMode,
+			ProtocolVer:       peerProtocolVer,
+		}, http.StatusOK, nil
+	}
 
 	peerID := pm.uniquePeerID(remoteName, remoteHubID)
 	createdAt := nowUnix
@@ -2839,11 +3524,6 @@ func (pm *PeerManager) AcceptPair(ctx context.Context, req peerPairAcceptReq, se
 	}
 	if inviteMode == "" {
 		inviteMode = "advise"
-	}
-
-	remoteProtoVer := req.ProtocolVer
-	if remoteProtoVer <= 0 {
-		remoteProtoVer = 1
 	}
 
 	// The requester's one-line bio seeds this pal's local note. A fresh bio
@@ -2866,25 +3546,29 @@ func (pm *PeerManager) AcceptPair(ctx context.Context, req peerPairAcceptReq, se
 	}
 
 	p := &Peer{
-		ID:           peerID,
-		HubID:        remoteHubID,
-		Name:         remoteName,
-		Note:         seedNote,
-		Avatar:       seedAvatar,
-		Addrs:        orderedRemoteAddrs,
-		Mode:         inviteMode,
-		Status:       "pending_incoming",
-		LinkMode:     linkMode,
-		InboundHash:  inboundHash,
-		ProtocolVer:  remoteProtoVer,
-		LastOKAt:     nowUnix,
-		LastActiveAt: nowUnix,
-		CreatedAt:    createdAt,
-		UpdatedAt:    nowUnix,
+		ID:            peerID,
+		HubID:         remoteHubID,
+		Name:          remoteName,
+		Note:          seedNote,
+		Avatar:        seedAvatar,
+		Addrs:         orderedRemoteAddrs,
+		Mode:          inviteMode,
+		Status:        "pending_incoming",
+		LinkMode:      linkMode,
+		InboundHash:   inboundHash,
+		ProtocolVer:   remoteProtoVer,
+		LastOKAt:      nowUnix,
+		LastActiveAt:  nowUnix,
+		LastError:     "",
+		LastErrorAt:   0,
+		RevokedReason: "",
+		CreatedAt:     createdAt,
+		UpdatedAt:     nowUnix,
 	}
 	if err := pm.savePeer(p); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("保存好友申请失败：%w", err)
 	}
+	pm.clearAuthFailState(peerID)
 	if linkMode == peerLinkPullServer {
 		if pm.secrets != nil {
 			_ = pm.secrets.Delete("peer:" + peerID)
@@ -2940,6 +3624,7 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 	if err != nil {
 		return nil, http.StatusBadRequest, err
 	}
+	modeExplicit := strings.TrimSpace(mode) != ""
 	m, ok := normalizePeerMode(mode)
 	if !ok {
 		return nil, http.StatusBadRequest, fmt.Errorf("不支持的接待级别 %q（可选 notify | advise | propose）", mode)
@@ -2957,13 +3642,8 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 	if err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("检查好友记录失败：%w", err)
 	}
-	if existing != nil {
-		switch existing.Status {
-		case "active", "paused":
-			return nil, http.StatusConflict, fmt.Errorf("已与 %s 配对，无需重复添加", existing.Name)
-		case "pending_incoming":
-			return nil, http.StatusConflict, fmt.Errorf("%s 已向你发来好友申请，请直接在列表中点击「通过」", existing.Name)
-		}
+	if existing != nil && existing.Status == "pending_incoming" {
+		return nil, http.StatusConflict, fmt.Errorf("%s 已向你发来好友申请，请直接在列表中点击「通过」", existing.Name)
 	}
 
 	cleanSelfAddrs := selectPeerAddrs(selfAddrs, 4)
@@ -3072,7 +3752,11 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		return nil, http.StatusBadGateway, fmt.Errorf("对端返回的令牌格式异常")
 	}
 
+	isRepairExisting := existing != nil && existing.Status != "pending_outgoing"
 	displayName := strings.TrimSpace(nameOverride)
+	if displayName == "" && isRepairExisting && existing.Name != "" {
+		displayName = existing.Name
+	}
 	if displayName == "" {
 		displayName = strings.TrimSpace(acceptResp.HubName)
 	}
@@ -3090,9 +3774,15 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 	nowUnix := pm.now().Unix()
 	peerID := pm.uniquePeerID(displayName, inv.HubID)
 	createdAt := nowUnix
+	finalMode := m
+	autoApproveSend := false
 	if existing != nil {
 		peerID = existing.ID
 		createdAt = existing.CreatedAt
+		autoApproveSend = existing.AutoApproveSend
+		if !modeExplicit && existing.Mode != "" {
+			finalMode = existing.Mode
+		}
 	}
 
 	peerStatus := "active"
@@ -3105,18 +3795,18 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		remoteProtoVer = 1
 	}
 
-	// Side A's bio reaches us either in the accept response (live card) or in
-	// the invite payload (the shared card); use whichever is present as the
-	// initial local note. Older peers omit both; keep a note already stored on
-	// a re-paired pending_outgoing row.
+	// Preserve existing local note on in-place re-pair; otherwise seed from
+	// Side A's live card bio or invite payload bio.
 	seedNote := ""
 	if existing != nil {
 		seedNote = existing.Note
 	}
-	if b := normalizePeerBio(acceptResp.Bio); b != "" {
-		seedNote = b
-	} else if b := normalizePeerBio(inv.Bio); b != "" {
-		seedNote = b
+	if !isRepairExisting || seedNote == "" {
+		if b := normalizePeerBio(acceptResp.Bio); b != "" {
+			seedNote = b
+		} else if b := normalizePeerBio(inv.Bio); b != "" {
+			seedNote = b
+		}
 	}
 	seedNote = normalizePeerNote(seedNote)
 	// Side A's avatar arrives in the accept response (live card); older
@@ -3132,25 +3822,30 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 	}
 
 	p := &Peer{
-		ID:           peerID,
-		HubID:        inv.HubID,
-		Name:         displayName,
-		Note:         seedNote,
-		Avatar:       seedAvatar,
-		Addrs:        mergedAddrs,
-		Mode:         m,
-		Status:       peerStatus,
-		LinkMode:     localLinkMode,
-		InboundHash:  inboundHash,
-		ProtocolVer:  remoteProtoVer,
-		LastOKAt:     nowUnix,
-		LastActiveAt: nowUnix,
-		CreatedAt:    createdAt,
-		UpdatedAt:    nowUnix,
+		ID:              peerID,
+		HubID:           inv.HubID,
+		Name:            displayName,
+		Note:            seedNote,
+		Avatar:          seedAvatar,
+		Addrs:           mergedAddrs,
+		Mode:            finalMode,
+		Status:          peerStatus,
+		LinkMode:        localLinkMode,
+		AutoApproveSend: autoApproveSend,
+		InboundHash:     inboundHash,
+		ProtocolVer:     remoteProtoVer,
+		LastOKAt:        nowUnix,
+		LastActiveAt:    nowUnix,
+		LastError:       "",
+		LastErrorAt:     0,
+		RevokedReason:   "",
+		CreatedAt:       createdAt,
+		UpdatedAt:       nowUnix,
 	}
 	if err := pm.savePeer(p); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("保存好友记录失败：%w", err)
 	}
+	pm.clearAuthFailState(peerID)
 	if pm.secrets != nil {
 		if localLinkMode == peerLinkPullClient || !isPending {
 			if err := pm.secrets.Update("peer:"+peerID, map[string]string{"outbound_token": acceptResp.OutboundTokenForB}); err != nil {
@@ -3162,6 +3857,8 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		}
 	}
 	if localLinkMode == peerLinkPullClient {
+		pm.restartPoller(peerID)
+	} else if existing != nil && normalizePeerLinkMode(existing.LinkMode) == peerLinkPullClient {
 		pm.reconcilePollers()
 	}
 	pm.notifyChanged()
@@ -3182,8 +3879,15 @@ func (pm *PeerManager) ApprovePeer(ctx context.Context, id, nameOverride, modeOv
 	if p == nil {
 		return nil, http.StatusNotFound, fmt.Errorf("未找到好友申请 %q", id)
 	}
-	if p.Status != "pending_incoming" {
+	stagedRepair, err := pm.getPendingRepair(p.ID)
+	if err != nil {
+		return nil, http.StatusInternalServerError, err
+	}
+	if p.Status != "pending_incoming" && stagedRepair == nil {
 		return nil, http.StatusConflict, fmt.Errorf("%s 当前不在待审批状态", p.Name)
+	}
+	if stagedRepair != nil {
+		return pm.approvePendingRepair(ctx, p, stagedRepair, nameOverride, modeOverride, noteOverride, selfAddrs)
 	}
 
 	if strings.TrimSpace(modeOverride) != "" {
@@ -3233,7 +3937,7 @@ func (pm *PeerManager) ApprovePeer(ctx context.Context, id, nameOverride, modeOv
 		defer tx.Rollback()
 		res, err := tx.Exec(`
 			UPDATE peers
-			SET name=?, note=?, mode=?, status='active', last_ok_at=?, last_active_at=?, updated_at=?
+			SET name=?, note=?, mode=?, status='active', last_error='', last_error_at=0, revoked_reason='', last_ok_at=?, last_active_at=?, updated_at=?
 			WHERE id=? AND status='pending_incoming'`,
 			p.Name, p.Note, p.Mode, nowUnix, nowUnix, nowUnix, p.ID)
 		if err != nil {
@@ -3255,9 +3959,13 @@ func (pm *PeerManager) ApprovePeer(ctx context.Context, id, nameOverride, modeOv
 		pm.invalidateSummaryCache()
 
 		p.Status = "active"
+		p.LastError = ""
+		p.LastErrorAt = 0
+		p.RevokedReason = ""
 		p.LastOKAt = nowUnix
 		p.LastActiveAt = nowUnix
 		p.UpdatedAt = nowUnix
+		pm.clearAuthFailState(p.ID)
 		pm.wakePollWaiter(p.ID, pollWakeSignal{kind: pollWakeEvent})
 		if pm.sp != nil {
 			pm.sp.mu.Lock()
@@ -3356,12 +4064,16 @@ func (pm *PeerManager) ApprovePeer(ctx context.Context, id, nameOverride, modeOv
 	}
 
 	p.Status = "active"
+	p.LastError = ""
+	p.LastErrorAt = 0
+	p.RevokedReason = ""
 	p.LastOKAt = nowUnix
 	p.LastActiveAt = nowUnix
 	p.UpdatedAt = nowUnix
 	if err := pm.savePeer(p); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("激活好友状态失败：%w", err)
 	}
+	pm.clearAuthFailState(p.ID)
 	if pm.sp != nil {
 		pm.sp.mu.Lock()
 		reqEntryID := pm.sp.latestEntryIDByRefLocked("peer-req:" + p.ID)
@@ -3411,12 +4123,16 @@ func (pm *PeerManager) ActivateOutgoingPeer(p *Peer, req peerPairActivateReq, se
 	// that never carry the field).
 	p.Avatar = SanitizePeerAvatar(req.Avatar)
 	p.Status = "active"
+	p.LastError = ""
+	p.LastErrorAt = 0
+	p.RevokedReason = ""
 	p.LastOKAt = nowUnix
 	p.LastActiveAt = nowUnix
 	p.UpdatedAt = nowUnix
 	if err := pm.savePeer(p); err != nil {
 		return nil, http.StatusInternalServerError, fmt.Errorf("激活好友状态失败：%w", err)
 	}
+	pm.clearAuthFailState(p.ID)
 	if pm.secrets != nil {
 		if err := pm.secrets.Update("peer:"+p.ID, map[string]string{"outbound_token": tokForB}); err != nil {
 			return nil, http.StatusInternalServerError, fmt.Errorf("保存出站令牌失败：%w", err)
@@ -3440,9 +4156,272 @@ func (pm *PeerManager) ActivateOutgoingPeer(p *Peer, req peerPairActivateReq, se
 	}, http.StatusOK, nil
 }
 
-// RejectPeer rejects an incoming `pending_incoming` friend request on Side A,
-// ensuring zero inbound credentials are ever granted, wiping local records,
-// optionally adding the hub to peer_blocklist, and notifying Side B.
+// approvePendingRepair atomically promotes a staged renewal from
+// peer_pending_repairs onto an existing peer row after explicit owner approval,
+// preserving local name/note/mode/auto_approve_send and Pal Circle memberships.
+func (pm *PeerManager) approvePendingRepair(ctx context.Context, p *Peer, repair *peerPendingRepair, nameOverride, modeOverride string, noteOverride *string, selfAddrs []string) (*PeerView, int, error) {
+	if strings.TrimSpace(modeOverride) != "" {
+		m, ok := normalizePeerMode(modeOverride)
+		if !ok {
+			return nil, http.StatusBadRequest, fmt.Errorf("不支持的接待级别 %q（可选 notify | advise | propose）", modeOverride)
+		}
+		p.Mode = m
+	}
+	if n := strings.TrimSpace(nameOverride); n != "" {
+		if r := []rune(n); len(r) > 40 {
+			n = string(r[:40])
+		}
+		p.Name = n
+	}
+	if noteOverride != nil {
+		if err := validatePeerNoteLength(*noteOverride); err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		p.Note = normalizePeerNote(*noteOverride)
+	} else if p.Note == "" && repair.RemoteBio != "" {
+		p.Note = normalizePeerNote(repair.RemoteBio)
+	}
+
+	selfHubID, selfHubName, _ := pm.Identity()
+	selfHubBio := pm.HubBio()
+	cleanSelfAddrs := selectPeerAddrs(selfAddrs, 4)
+	now := pm.now()
+	nowUnix := now.Unix()
+	prevLinkMode := normalizePeerLinkMode(p.LinkMode)
+	nextLinkMode := normalizePeerLinkMode(repair.LinkMode)
+	nextAvatar := SanitizePeerAvatar(repair.RemoteAvatar)
+	if nextAvatar == "" {
+		nextAvatar = p.Avatar
+	}
+
+	if nextLinkMode == peerLinkPullServer {
+		if repair.InboundHash == "" {
+			return nil, http.StatusConflict, fmt.Errorf("缺少对端重配握手凭证，请忽略后让对方重新发起申请")
+		}
+		actPayload, _ := json.Marshal(peerPairActivateReq{
+			HubID:       selfHubID,
+			HubName:     selfHubName,
+			Bio:         selfHubBio,
+			Avatar:      pm.localAssistantAvatar(),
+			Addrs:       cleanSelfAddrs,
+			ProtocolVer: peerProtocolVer,
+		})
+		tx, err := pm.db.Begin()
+		if err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`
+			UPDATE peers
+			SET name=?, note=?, mode=?, avatar=?, addrs='[]', status='active', link_mode='pull_server',
+			    inbound_hash=?, protocol_ver=?, last_error='', last_error_at=0, revoked_reason='',
+			    last_ok_at=?, last_active_at=?, updated_at=?
+			WHERE id=?`,
+			p.Name, p.Note, p.Mode, nextAvatar, repair.InboundHash, repair.ProtocolVer, nowUnix, nowUnix, nowUnix, p.ID); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, p.ID); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("清理暂存重配记录失败：%w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM peer_outbox WHERE peer_id = ? AND event_type = 'activate'`, p.ID); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("更新激活事件失败：%w", err)
+		}
+		expUnix := now.Add(peerOutboxTTL).Unix()
+		if _, err := tx.Exec(`
+			INSERT INTO peer_outbox(id, peer_id, event_type, msg_id, payload, created_at, expires_at)
+			VALUES(?,?,?,?,?,?,?)`,
+			newPeerOutboxID(), p.ID, "activate", "", string(actPayload), nowUnix, expUnix); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("写入激活事件失败：%w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+		}
+		if pm.secrets != nil {
+			_ = pm.secrets.Delete("peer:" + p.ID)
+			_ = pm.secrets.Delete("peer-repair:" + p.ID)
+		}
+		pm.invalidateSummaryCache()
+		p.Status = "active"
+		p.LinkMode = peerLinkPullServer
+		p.Addrs = []string{}
+		p.Avatar = nextAvatar
+		p.InboundHash = repair.InboundHash
+		p.ProtocolVer = repair.ProtocolVer
+		p.LastError = ""
+		p.LastErrorAt = 0
+		p.RevokedReason = ""
+		p.LastOKAt = nowUnix
+		p.LastActiveAt = nowUnix
+		p.UpdatedAt = nowUnix
+		pm.clearAuthFailState(p.ID)
+		pm.closePollWaiter(p.ID)
+		pm.wakePollWaiter(repairPollWaiterKey(p.ID), pollWakeSignal{kind: pollWakeEvent})
+		if prevLinkMode == peerLinkPullClient {
+			pm.reconcilePollers()
+		}
+		if pm.sp != nil {
+			pm.sp.mu.Lock()
+			reqEntryID := pm.sp.latestEntryIDByRefLocked("peer-req:" + p.ID)
+			pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("已通过 %s 的好狗友重配申请", p.Name), "peer:"+p.ID, "done")
+			mgr := pm.sp.integrations
+			pm.sp.mu.Unlock()
+			if reqEntryID != "" && mgr != nil {
+				go mgr.SyncResolved(context.Background(), reqEntryID, fmt.Sprintf("已通过 %s 的好狗友重配申请", p.Name), "")
+			}
+		}
+		pm.notifyChanged()
+		counts := pm.todayCountsByPeer()
+		v := peerToView(p, counts[p.ID])
+		pm.enrichPeerView(&v, p, pm.outboxPendingForPeer(p.ID))
+		return &v, http.StatusOK, nil
+	}
+
+	tokAtoB := ""
+	if pm.secrets != nil {
+		tokAtoB = pm.secrets.GetKey("peer-repair:"+p.ID, "outbound_token")
+	}
+	if tokAtoB == "" {
+		return nil, http.StatusConflict, fmt.Errorf("缺少对端重配握手凭证，请忽略后让对方重新发起申请")
+	}
+
+	nextAddrs := append([]string(nil), repair.Addrs...)
+	nextInboundHash := repair.InboundHash
+	nextProtoVer := repair.ProtocolVer
+
+	if nextInboundHash != "" {
+		chosenAddr, probeErr := probeRemotePing(ctx, nextAddrs, tokAtoB, 4*time.Second)
+		if probeErr != nil {
+			return nil, http.StatusBadGateway, fmt.Errorf("无法联系对方完成重配激活（对方 Hub 可能不在线或已取消申请）：%v", probeErr)
+		}
+		nextAddrs = moveAddrFirst(nextAddrs, chosenAddr)
+	} else {
+		tokForB := newPeerToken()
+		actBody, _ := json.Marshal(peerPairActivateReq{
+			HubID:             selfHubID,
+			HubName:           selfHubName,
+			Bio:               selfHubBio,
+			Avatar:            pm.localAssistantAvatar(),
+			Addrs:             cleanSelfAddrs,
+			OutboundTokenForB: tokForB,
+			ProtocolVer:       peerProtocolVer,
+		})
+		client := newPeerHTTPClient(6 * time.Second)
+		var (
+			chosenAddr  string
+			actResp     peerPairActivateResp
+			lastDialErr error
+		)
+		for _, addr := range nextAddrs {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/pair/activate", bytes.NewReader(actBody))
+			if err != nil {
+				lastDialErr = err
+				continue
+			}
+			req.Header.Set("Authorization", "Bearer "+tokAtoB)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				lastDialErr = err
+				continue
+			}
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, peerMaxReqBytes))
+			resp.Body.Close()
+			var parsed peerPairActivateResp
+			_ = json.Unmarshal(raw, &parsed)
+			if resp.StatusCode == http.StatusOK && parsed.OK {
+				chosenAddr = addr
+				actResp = parsed
+				break
+			}
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				return nil, http.StatusConflict, fmt.Errorf("对方已撤回重配申请或拒绝连接，请点击「忽略」清理该条请求")
+			}
+			msg := strings.TrimSpace(parsed.Error)
+			if msg == "" {
+				msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
+			}
+			lastDialErr = errors.New(msg)
+		}
+		if chosenAddr == "" {
+			return nil, http.StatusBadGateway, fmt.Errorf("无法联系对方完成重配激活（对方 Hub 当前不在线），请待对方在线后重试：%v", lastDialErr)
+		}
+		nextInboundHash = hashToken(tokForB)
+		nextAddrs = moveAddrFirst(selectPeerAddrs(append(nextAddrs, actResp.Addrs...), 6), chosenAddr)
+		if actResp.ProtocolVer > 0 {
+			nextProtoVer = actResp.ProtocolVer
+		}
+		if av := SanitizePeerAvatar(actResp.Avatar); av != "" {
+			nextAvatar = av
+		}
+	}
+
+	tx, err := pm.db.Begin()
+	if err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+	}
+	defer tx.Rollback()
+	addrsJSON, _ := json.Marshal(selectPeerAddrs(nextAddrs, 6))
+	if _, err := tx.Exec(`
+		UPDATE peers
+		SET name=?, note=?, mode=?, avatar=?, addrs=?, status='active', link_mode='direct',
+		    inbound_hash=?, protocol_ver=?, last_error='', last_error_at=0, revoked_reason='',
+		    last_ok_at=?, last_active_at=?, updated_at=?
+		WHERE id=?`,
+		p.Name, p.Note, p.Mode, nextAvatar, string(addrsJSON), nextInboundHash, nextProtoVer, nowUnix, nowUnix, nowUnix, p.ID); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, p.ID); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("清理暂存重配记录失败：%w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, http.StatusInternalServerError, fmt.Errorf("激活重配状态失败：%w", err)
+	}
+	if pm.secrets != nil {
+		if err := pm.secrets.Update("peer:"+p.ID, map[string]string{"outbound_token": tokAtoB}); err != nil {
+			return nil, http.StatusInternalServerError, fmt.Errorf("保存出站令牌失败：%w", err)
+		}
+		_ = pm.secrets.Delete("peer-repair:" + p.ID)
+	}
+	pm.invalidateSummaryCache()
+	p.Status = "active"
+	p.LinkMode = peerLinkDirect
+	p.Addrs = selectPeerAddrs(nextAddrs, 6)
+	p.Avatar = nextAvatar
+	p.InboundHash = nextInboundHash
+	p.ProtocolVer = nextProtoVer
+	p.LastError = ""
+	p.LastErrorAt = 0
+	p.RevokedReason = ""
+	p.LastOKAt = nowUnix
+	p.LastActiveAt = nowUnix
+	p.UpdatedAt = nowUnix
+	pm.clearAuthFailState(p.ID)
+	pm.closePollWaiter(repairPollWaiterKey(p.ID))
+	if prevLinkMode == peerLinkPullServer {
+		pm.closePollWaiter(p.ID)
+	} else if prevLinkMode == peerLinkPullClient {
+		pm.reconcilePollers()
+	}
+	if pm.sp != nil {
+		pm.sp.mu.Lock()
+		reqEntryID := pm.sp.latestEntryIDByRefLocked("peer-req:" + p.ID)
+		pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("已通过 %s 的好狗友重配申请，双方已直连", p.Name), "peer:"+p.ID, "done")
+		mgr := pm.sp.integrations
+		pm.sp.mu.Unlock()
+		if reqEntryID != "" && mgr != nil {
+			go mgr.SyncResolved(context.Background(), reqEntryID, fmt.Sprintf("已通过 %s 的好狗友重配申请", p.Name), "")
+		}
+	}
+	pm.notifyChanged()
+	counts := pm.todayCountsByPeer()
+	v := peerToView(p, counts[p.ID])
+	pm.enrichPeerView(&v, p, pm.outboxPendingForPeer(p.ID))
+	return &v, http.StatusOK, nil
+}
+
+// RejectPeer rejects an incoming `pending_incoming` friend request (or discards
+// a staged pending renewal in `peer_pending_repairs` without modifying or
+// deleting the existing peer or its Pal Circle memberships).
 func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (bool, int, error) {
 	p, err := pm.GetPeer(id)
 	if err != nil {
@@ -3450,6 +4429,38 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 	}
 	if p == nil {
 		return false, http.StatusNotFound, fmt.Errorf("未找到好友申请 %q", id)
+	}
+	stagedRepair, err := pm.getPendingRepair(p.ID)
+	if err != nil {
+		return false, http.StatusInternalServerError, err
+	}
+	if stagedRepair != nil {
+		repairOutTok := ""
+		if pm.secrets != nil {
+			repairOutTok = pm.secrets.GetKey("peer-repair:"+p.ID, "outbound_token")
+		}
+		if err := pm.deletePendingRepair(p.ID); err != nil {
+			return false, http.StatusInternalServerError, err
+		}
+		if pm.secrets != nil {
+			_ = pm.secrets.Delete("peer-repair:" + p.ID)
+		}
+		pm.wakePollWaiter(repairPollWaiterKey(p.ID), pollWakeSignal{kind: pollWakeRevoke, reason: "rejected"})
+		if pm.sp != nil {
+			pm.sp.mu.Lock()
+			reqEntryID := pm.sp.latestEntryIDByRefLocked("peer-req:" + p.ID)
+			mgr := pm.sp.integrations
+			pm.sp.mu.Unlock()
+			if reqEntryID != "" && mgr != nil {
+				go mgr.SyncResolved(context.Background(), reqEntryID, fmt.Sprintf("已忽略 %s 的好狗友重配申请（保留原连接）", p.Name), "")
+			}
+		}
+		pm.notifyChanged()
+		if repairOutTok != "" && len(stagedRepair.Addrs) > 0 {
+			addrs := append([]string(nil), stagedRepair.Addrs...)
+			go notifyRemoteRevoke(addrs, repairOutTok, "rejected")
+		}
+		return false, http.StatusOK, nil
 	}
 	if p.Status != "pending_incoming" {
 		return false, http.StatusConflict, fmt.Errorf("%s 当前不在待审批状态", p.Name)
@@ -3475,6 +4486,9 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 			return false, http.StatusInternalServerError, err
 		}
 	}
+	if _, err := tx.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, p.ID); err != nil {
+		return false, http.StatusInternalServerError, err
+	}
 	if _, err := tx.Exec(`DELETE FROM peer_outbox WHERE peer_id = ?`, p.ID); err != nil {
 		return false, http.StatusInternalServerError, err
 	}
@@ -3490,11 +4504,14 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 
 	if pm.secrets != nil {
 		_ = pm.secrets.Delete("peer:" + p.ID)
+		_ = pm.secrets.Delete("peer-repair:" + p.ID)
 	}
+	pm.closePollWaiter(repairPollWaiterKey(p.ID))
 	pm.prunePeerFromCircles(p.ID)
 	pm.mu.Lock()
 	delete(pm.peerBuckets, p.ID)
 	delete(pm.autoSendLimiters, p.ID)
+	delete(pm.authFailStates, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
 	delete(pm.clientPollOnline, p.ID)
@@ -3624,6 +4641,12 @@ func (pm *PeerManager) UpdatePeerWithOptions(ctx context.Context, id string, opt
 			if p.Status == "revoked_by_peer" && st == "active" {
 				return nil, false, http.StatusConflict, fmt.Errorf("对方已解除连接，请重新扫码或粘贴邀请码配对")
 			}
+			if p.Status == "auth_failed" && st == "active" {
+				p.LastError = ""
+				p.LastErrorAt = 0
+				p.RevokedReason = ""
+				pm.clearAuthFailState(p.ID)
+			}
 			p.Status = st
 		default:
 			return nil, false, http.StatusBadRequest, fmt.Errorf("无效的状态 %q（可选 active | paused | blocked）", *status)
@@ -3672,6 +4695,9 @@ func (pm *PeerManager) UpdatePeerWithOptions(ctx context.Context, id string, opt
 			if p.Status == "revoked_by_peer" {
 				return nil, false, http.StatusConflict, fmt.Errorf("对方已解除连接，不能开启发信免确认")
 			}
+			if p.Status == "auth_failed" {
+				return nil, false, http.StatusConflict, fmt.Errorf("当前连接鉴权异常，请先恢复连通后再开启发信免确认")
+			}
 			return nil, false, http.StatusConflict, fmt.Errorf("好友申请尚未通过，不能开启发信免确认")
 		}
 		p.AutoApproveSend = *autoApproveSend
@@ -3679,6 +4705,9 @@ func (pm *PeerManager) UpdatePeerWithOptions(ctx context.Context, id string, opt
 	p.UpdatedAt = pm.now().Unix()
 	if err := pm.savePeer(p); err != nil {
 		return nil, false, http.StatusInternalServerError, err
+	}
+	if addrsChanged {
+		pm.clearAuthFailState(p.ID)
 	}
 	if status != nil {
 		if normalizePeerLinkMode(p.LinkMode) == peerLinkPullServer && p.Status == "paused" {
@@ -3732,6 +4761,9 @@ func (pm *PeerManager) RevokePeer(ctx context.Context, id string, block bool) (b
 			return false, http.StatusInternalServerError, err
 		}
 	}
+	if _, err := tx.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, p.ID); err != nil {
+		return false, http.StatusInternalServerError, err
+	}
 	if _, err := tx.Exec(`DELETE FROM peer_outbox WHERE peer_id = ?`, p.ID); err != nil {
 		return false, http.StatusInternalServerError, err
 	}
@@ -3747,11 +4779,14 @@ func (pm *PeerManager) RevokePeer(ctx context.Context, id string, block bool) (b
 
 	if pm.secrets != nil {
 		_ = pm.secrets.Delete("peer:" + p.ID)
+		_ = pm.secrets.Delete("peer-repair:" + p.ID)
 	}
+	pm.closePollWaiter(repairPollWaiterKey(p.ID))
 	pm.prunePeerFromCircles(p.ID)
 	pm.mu.Lock()
 	delete(pm.peerBuckets, p.ID)
 	delete(pm.autoSendLimiters, p.ID)
+	delete(pm.authFailStates, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
 	delete(pm.clientPollOnline, p.ID)
@@ -3829,20 +4864,43 @@ func (pm *PeerManager) ReloadAfterImport() {
 }
 
 func (pm *PeerManager) HandleRemoteRevoke(p *Peer, reason string) error {
+	return pm.handleRemoteRevokeWithAddr(p, reason, "")
+}
+
+func (pm *PeerManager) handleRemoteRevokeWithAddr(p *Peer, reason, addr string) error {
 	if p == nil || pm == nil || pm.db == nil {
 		return nil
 	}
 	nowUnix := pm.now().Unix()
+	normReason := strings.ToLower(strings.TrimSpace(reason))
+	revokedReason := peerReasonRemoteRevoke
+	errSummary := "对方已解除连接"
+	if normReason == "blocked" || normReason == peerReasonRemoteBlocked {
+		revokedReason = peerReasonRemoteBlocked
+		errSummary = "对方已拉黑当前连接"
+	} else if normReason == "rejected" {
+		errSummary = "对方拒绝了好友申请"
+	}
+	lastError := formatPeerErrorWithAddr(errSummary, addr)
+	_, _ = pm.db.Exec(`DELETE FROM peer_pending_repairs WHERE peer_id = ?`, p.ID)
 	_, _ = pm.db.Exec(`DELETE FROM peer_outbox WHERE peer_id = ?`, p.ID)
-	if _, err := pm.db.Exec(`UPDATE peers SET status='revoked_by_peer', inbound_hash='', auto_approve_send=0, updated_at=? WHERE id=?`, nowUnix, p.ID); err != nil {
+	if _, err := pm.db.Exec(`
+		UPDATE peers
+		SET status='revoked_by_peer', inbound_hash='', auto_approve_send=0,
+		    last_error=?, last_error_at=?, revoked_reason=?, updated_at=?
+		WHERE id=?`,
+		lastError, nowUnix, revokedReason, nowUnix, p.ID); err != nil {
 		return err
 	}
 	if pm.secrets != nil {
 		_ = pm.secrets.Delete("peer:" + p.ID)
+		_ = pm.secrets.Delete("peer-repair:" + p.ID)
 	}
 	pm.closePollWaiter(p.ID)
+	pm.closePollWaiter(repairPollWaiterKey(p.ID))
 	pm.mu.Lock()
 	delete(pm.autoSendLimiters, p.ID)
+	delete(pm.authFailStates, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
 	delete(pm.clientPollOnline, p.ID)
@@ -3851,9 +4909,9 @@ func (pm *PeerManager) HandleRemoteRevoke(p *Peer, reason string) error {
 	pm.reconcilePollers()
 	if pm.sp != nil {
 		msg := fmt.Sprintf("%s 已解除好狗友连接", p.Name)
-		if reason == "unauthorized" {
-			msg = fmt.Sprintf("%s 的好狗友令牌已失效，已自动降级为需重配", p.Name)
-		} else if p.Status == "pending_outgoing" && (reason == "rejected" || reason == "blocked") {
+		if revokedReason == peerReasonRemoteBlocked {
+			msg = fmt.Sprintf("%s 已拉黑当前好狗友连接", p.Name)
+		} else if p.Status == "pending_outgoing" && normReason == "rejected" {
 			msg = fmt.Sprintf("%s 拒绝了你的好狗友申请", p.Name)
 		}
 		pm.sp.mu.Lock()
@@ -3939,7 +4997,15 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 	}
 
 	client := newPeerHTTPClient(4 * time.Second)
-	var lastErr string
+	var (
+		lastErr            string
+		confirmed401Addr   string
+		confirmed401Detail string
+		confirmed401Lat    int64
+		mismatchAddr       string
+		mismatchDetail     string
+		mismatchLat        int64
+	)
 	for _, addr := range p.Addrs {
 		start := time.Now()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr+"/api/peer/ping", nil)
@@ -3959,6 +5025,7 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 
 		var pr struct {
 			OK          bool   `json:"ok"`
+			HubID       string `json:"hub_id"`
 			HubName     string `json:"hub_name"`
 			Version     string `json:"version"`
 			ProtocolVer int    `json:"protocol_ver"`
@@ -3968,6 +5035,35 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 		}
 		_ = json.Unmarshal(raw, &pr)
 
+		if resp.StatusCode >= 500 {
+			lastErr = fmt.Sprintf("HTTP %d", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			cls, detail := classifyPeer401(resp.Header, raw, p.HubID)
+			if cls == peer401ConfirmedCollie {
+				if confirmed401Addr == "" {
+					confirmed401Addr = addr
+					confirmed401Detail = detail
+					confirmed401Lat = lat
+				}
+			} else if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = detail
+				mismatchLat = lat
+			}
+			lastErr = fmt.Sprintf("HTTP 401 (%s)", detail)
+			continue
+		}
+		if isRemoteHubMismatch(resp.Header, p.HubID) || (strings.TrimSpace(pr.HubID) != "" && p.HubID != "" && strings.TrimSpace(pr.HubID) != p.HubID) {
+			if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = "hub_id mismatch"
+				mismatchLat = lat
+			}
+			lastErr = "hub_id mismatch"
+			continue
+		}
 		if resp.StatusCode == http.StatusOK && pr.OK {
 			nowUnix := pm.now().Unix()
 			reordered := moveAddrFirst(p.Addrs, addr)
@@ -3979,9 +5075,33 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 			// Ping is a fresh identity snapshot: sanitize and store the avatar
 			// (empty clears to the default mark, including older peers).
 			remoteAvatar := SanitizePeerAvatar(pr.Avatar)
-			_, _ = pm.db.Exec(`UPDATE peers SET addrs=?, protocol_ver=?, avatar=?, last_ok_at=?, updated_at=? WHERE id=?`,
+			wasAuthFailed := p.Status == "auth_failed"
+			_, _ = pm.db.Exec(`
+				UPDATE peers
+				SET addrs=?, protocol_ver=?, avatar=?, last_ok_at=?, updated_at=?,
+				    status=CASE WHEN status='auth_failed' THEN 'active' ELSE status END,
+				    last_error=CASE WHEN status IN ('active','auth_failed') THEN '' ELSE last_error END,
+				    last_error_at=CASE WHEN status IN ('active','auth_failed') THEN 0 ELSE last_error_at END,
+				    revoked_reason=CASE WHEN status IN ('active','auth_failed') THEN '' ELSE revoked_reason END
+				WHERE id=?`,
 				string(addrsJSON), remoteVer, remoteAvatar, nowUnix, nowUnix, p.ID)
+			pm.clearAuthFailState(p.ID)
+			pm.invalidateSummaryCache()
+			if wasAuthFailed {
+				if pm.sp != nil {
+					pm.sp.mu.Lock()
+					pm.sp.addEntryLocked("event", mainThread, fmt.Sprintf("%s 的好狗友连接鉴权已恢复", p.Name), "peer:"+p.ID, "done")
+					pm.sp.mu.Unlock()
+				}
+				if linkMode == peerLinkPullClient {
+					pm.restartPoller(p.ID)
+				}
+			}
 			pm.notifyChanged()
+			finalStatus := p.Status
+			if wasAuthFailed {
+				finalStatus = "active"
+			}
 			return PeerPingResult{
 				OK:            true,
 				PeerID:        p.ID,
@@ -3994,34 +5114,80 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 				Paused:        pr.Paused,
 				LinkMode:      linkMode,
 				PullOnline:    linkMode == peerLinkPullClient && pm.isPullOnline(p.ID),
+				Status:        finalStatus,
 			}, http.StatusOK
 		}
 		if resp.StatusCode == http.StatusForbidden {
-			msg := "对方已暂停接收"
-			if strings.Contains(pr.Error, "blocked") {
-				msg = "对方已拉黑当前连接"
+			if blocked, _ := isConfirmedPeerBlocked403(resp.Header, raw, p.HubID); blocked {
+				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
+				return PeerPingResult{
+					OK:        false,
+					PeerID:    p.ID,
+					Addr:      addr,
+					LatencyMs: lat,
+					LinkMode:  linkMode,
+					Status:    "revoked_by_peer",
+					Degraded:  true,
+					Error:     "对方已拉黑当前连接",
+				}, http.StatusOK
 			}
-			return PeerPingResult{OK: false, PeerID: p.ID, Addr: addr, LatencyMs: lat, Paused: true, LinkMode: linkMode, Error: msg}, http.StatusOK
+			return PeerPingResult{OK: false, PeerID: p.ID, Addr: addr, LatencyMs: lat, Paused: true, LinkMode: linkMode, Error: "对方已暂停接收"}, http.StatusOK
 		}
-		if resp.StatusCode == http.StatusUnauthorized {
-			_ = pm.HandleRemoteRevoke(p, "unauthorized")
+		lastErr = fmt.Sprintf("HTTP %d", resp.StatusCode)
+	}
+	if confirmed401Addr != "" {
+		degraded, count := pm.recordInferredAuth401(p, peerReasonPing401, confirmed401Addr, confirmed401Detail)
+		if degraded {
 			return PeerPingResult{
 				OK:        false,
 				PeerID:    p.ID,
-				Addr:      addr,
-				LatencyMs: lat,
+				Addr:      confirmed401Addr,
+				LatencyMs: confirmed401Lat,
 				LinkMode:  linkMode,
-				Status:    "revoked_by_peer",
+				Status:    "auth_failed",
 				Degraded:  true,
-				Error:     "令牌已失效（对方已撤销或解绑），已降级为需重配",
+				Error:     fmt.Sprintf("连续 %d 次鉴权失败（%s），已标记为鉴权异常（保留凭据，可重试、更新地址或重新配对）", count, confirmed401Addr),
 			}, http.StatusOK
 		}
-		lastErr = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		if count == 0 {
+			return PeerPingResult{
+				OK:        false,
+				PeerID:    p.ID,
+				Addr:      confirmed401Addr,
+				LatencyMs: confirmed401Lat,
+				LinkMode:  linkMode,
+				Status:    p.Status,
+				Degraded:  false,
+				Error:     fmt.Sprintf("对端鉴权失败（%s），当前状态（%s）保持不变", confirmed401Addr, p.Status),
+			}, http.StatusOK
+		}
+		return PeerPingResult{
+			OK:        false,
+			PeerID:    p.ID,
+			Addr:      confirmed401Addr,
+			LatencyMs: confirmed401Lat,
+			LinkMode:  linkMode,
+			Status:    p.Status,
+			Degraded:  false,
+			Error:     fmt.Sprintf("对端鉴权失败（第 %d/%d 次，%s），暂保留连接；请稍后重试或检查地址", count, peerAuthFailThreshold, confirmed401Addr),
+		}, http.StatusOK
+	}
+	if mismatchAddr != "" {
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		return PeerPingResult{
+			OK:        false,
+			PeerID:    p.ID,
+			Addr:      mismatchAddr,
+			LatencyMs: mismatchLat,
+			LinkMode:  linkMode,
+			Status:    p.Status,
+			Error:     fmt.Sprintf("地址失配或非 Collie 网关拦截（%s：%s）", mismatchAddr, mismatchDetail),
+		}, http.StatusOK
 	}
 	if lastErr == "" {
 		lastErr = "所有地址均不可达"
 	}
-	return PeerPingResult{OK: false, PeerID: p.ID, LinkMode: linkMode, Error: fmt.Sprintf("%s当前不在线（已探测 %d 个地址）：%s", p.Name, len(p.Addrs), lastErr)}, http.StatusOK
+	return PeerPingResult{OK: false, PeerID: p.ID, LinkMode: linkMode, Status: p.Status, Error: fmt.Sprintf("%s当前不在线（已探测 %d 个地址）：%s", p.Name, len(p.Addrs), lastErr)}, http.StatusOK
 }
 
 // ---------------------------------------------------------------- inbound controlled inbox
@@ -4323,6 +5489,9 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	if p.Status == "revoked_by_peer" {
 		return PeerSendResult{}, http.StatusConflict, fmt.Errorf("%s 已解除好友连接，无法发信", p.Name)
 	}
+	if p.Status == "auth_failed" {
+		return PeerSendResult{}, http.StatusConflict, fmt.Errorf("%s 当前连接鉴权异常，请先测试连通、更新地址或重新配对", p.Name)
+	}
 	isPullServer := normalizePeerLinkMode(p.LinkMode) == peerLinkPullServer
 	outTok := ""
 	if !isPullServer {
@@ -4546,9 +5715,15 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	}
 
 	client := newPeerHTTPClient(4 * time.Second)
-	var lastDialErr error
+	var (
+		lastDialErr        error
+		confirmed401Addr   string
+		confirmed401Detail string
+		mismatchAddr       string
+		mismatchDetail     string
+	)
 	for _, addr := range p.Addrs {
-		postOnce := func(payload []byte) (int, int64, struct {
+		postOnce := func(payload []byte) (int, http.Header, []byte, int64, struct {
 			OK        bool   `json:"ok"`
 			Delivery  string `json:"delivery"`
 			Duplicate bool   `json:"duplicate"`
@@ -4563,24 +5738,28 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			start := time.Now()
 			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/inbox", bytes.NewReader(payload))
 			if err != nil {
-				return 0, 0, remoteResp, err
+				return 0, nil, nil, 0, remoteResp, err
 			}
 			httpReq.Header.Set("Authorization", "Bearer "+outTok)
 			httpReq.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(httpReq)
 			if err != nil {
-				return 0, 0, remoteResp, err
+				return 0, nil, nil, 0, remoteResp, err
 			}
 			respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 			resp.Body.Close()
 			lat := time.Since(start).Milliseconds()
 			_ = json.Unmarshal(respBytes, &remoteResp)
-			return resp.StatusCode, lat, remoteResp, nil
+			return resp.StatusCode, resp.Header, respBytes, lat, remoteResp, nil
 		}
 
-		statusCode, lat, remoteResp, err := postOnce(rawPayload)
+		statusCode, respHdr, respBytes, lat, remoteResp, err := postOnce(rawPayload)
 		if err != nil {
 			lastDialErr = err
+			continue
+		}
+		if statusCode >= 500 {
+			lastDialErr = fmt.Errorf("HTTP %d", statusCode)
 			continue
 		}
 
@@ -4588,8 +5767,8 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		if statusCode == http.StatusBadRequest && !usedFallback && strings.Contains(strings.ToLower(remoteResp.Error), "invalid kind") {
 			if degraded, changed := degradePeerPayloadForV1(env); changed {
 				degradedBytes, _ := json.Marshal(degraded)
-				if retryCode, retryLat, retryResp, retryErr := postOnce(degradedBytes); retryErr == nil {
-					statusCode, lat, remoteResp = retryCode, retryLat, retryResp
+				if retryCode, retryHdr, retryBytes, retryLat, retryResp, retryErr := postOnce(degradedBytes); retryErr == nil {
+					statusCode, respHdr, respBytes, lat, remoteResp = retryCode, retryHdr, retryBytes, retryLat, retryResp
 					downgradedOn400 = true
 				}
 			}
@@ -4607,6 +5786,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 				_, _ = pm.db.Exec(`UPDATE peers SET addrs=?, last_ok_at=?, last_active_at=?, updated_at=? WHERE id=?`,
 					string(addrsJSON), nowUnix, nowUnix, nowUnix, p.ID)
 			}
+			pm.markPeerAuthHealthy(p.ID)
 			pm.invalidateSummaryCache()
 
 			var entryID string
@@ -4652,20 +5832,36 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			}, http.StatusOK, nil
 		}
 
-		// Remote explicitly rejected (paused / blocked / unauthorized / rate limited / bad request).
+		if statusCode == http.StatusUnauthorized {
+			cls, detail := classifyPeer401(respHdr, respBytes, p.HubID)
+			if cls == peer401ConfirmedCollie {
+				if confirmed401Addr == "" {
+					confirmed401Addr = addr
+					confirmed401Detail = detail
+				}
+			} else if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = detail
+			}
+			continue
+		}
+		if isRemoteHubMismatch(respHdr, p.HubID) {
+			if mismatchAddr == "" {
+				mismatchAddr = addr
+				mismatchDetail = "hub_id mismatch"
+			}
+			continue
+		}
+
+		// Remote explicitly rejected (paused / blocked / rate limited / bad request).
 		msg := strings.TrimSpace(remoteResp.Error)
 		switch statusCode {
 		case http.StatusForbidden:
-			if strings.Contains(msg, "blocked") {
+			if blocked, _ := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
+				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
 				return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("%s 已拉黑当前连接，无法发信", p.Name)
 			}
 			return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("%s 当前已暂停接收好友来信", p.Name)
-		case http.StatusUnauthorized:
-			// Degrade locally so expired links leave the active pool immediately,
-			// and map remote peer 401 to 502 so the local browser never mistakes
-			// a revoked peer link for local hub session expiration.
-			_ = pm.HandleRemoteRevoke(p, "unauthorized")
-			return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 的令牌已失效（对方已撤销或解绑），已自动降级为需重配", p.Name)
 		case http.StatusTooManyRequests:
 			return PeerSendResult{}, http.StatusTooManyRequests, fmt.Errorf("%s 收件箱触发限流，请稍后再试", p.Name)
 		default:
@@ -4674,6 +5870,23 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 			}
 			return PeerSendResult{}, statusCode, fmt.Errorf("发往 %s 失败：%s", p.Name, msg)
 		}
+	}
+
+	if confirmed401Addr != "" {
+		// Map remote peer 401 to 502 so the local browser never mistakes a peer
+		// auth failure for local hub session expiration.
+		degraded, count := pm.recordInferredAuth401(p, peerReasonSend401, confirmed401Addr, confirmed401Detail)
+		if degraded {
+			return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 连续 %d 次鉴权失败（%s），已标记为鉴权异常（保留凭据，可测试连通、更新地址或重新配对）", p.Name, count, confirmed401Addr)
+		}
+		if count == 0 {
+			return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 返回鉴权失败（%s），当前状态（%s）保持不变", p.Name, confirmed401Addr, p.Status)
+		}
+		return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 返回鉴权失败（第 %d/%d 次，%s），暂保留连接，请稍后重试", p.Name, count, peerAuthFailThreshold, confirmed401Addr)
+	}
+	if mismatchAddr != "" {
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("发往 %s 失败：地址失配或非 Collie 网关拦截（%s）", p.Name, mismatchAddr)
 	}
 
 	errDetail := ""
