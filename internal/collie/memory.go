@@ -1530,7 +1530,7 @@ func isHandoffHeadingLine(line string) bool {
 
 type handoffSection struct {
 	heading       string
-	priority      int // 3=Active, 2=Open, 1=Decided, 0=other/preamble
+	priority      int // 3=Decided, 2=Open, 1=Active, 0=other/preamble
 	trailingBlank bool
 	units         [][]string // atomic whole-line / multi-line bullet units
 }
@@ -1542,11 +1542,11 @@ func handoffSectionPriority(line string) (int, bool) {
 	}
 	name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "## ")))
 	switch {
-	case name == "active" || strings.HasPrefix(name, "active ") || strings.HasPrefix(name, "active(") || strings.HasPrefix(name, "active:") || strings.HasPrefix(name, "active："):
+	case name == "decided" || strings.HasPrefix(name, "decided ") || strings.HasPrefix(name, "decided(") || strings.HasPrefix(name, "decided:") || strings.HasPrefix(name, "decided："):
 		return 3, true
 	case name == "open" || strings.HasPrefix(name, "open ") || strings.HasPrefix(name, "open(") || strings.HasPrefix(name, "open:") || strings.HasPrefix(name, "open："):
 		return 2, true
-	case name == "decided" || strings.HasPrefix(name, "decided ") || strings.HasPrefix(name, "decided(") || strings.HasPrefix(name, "decided:") || strings.HasPrefix(name, "decided："):
+	case name == "active" || strings.HasPrefix(name, "active ") || strings.HasPrefix(name, "active(") || strings.HasPrefix(name, "active:") || strings.HasPrefix(name, "active："):
 		return 1, true
 	default:
 		return 0, true
@@ -1588,9 +1588,16 @@ func renderHandoffSections(sections []handoffSection) string {
 }
 
 // clipHandoffBySectionPriority trims oversized ## Decided / ## Open / ## Active
-// handoff sheets by shrinking lowest-priority sections first (other/preamble ->
-// ## Decided -> ## Open -> ## Active) on whole-bullet boundaries so active tasks
-// and open items survive overflow instead of being blind-cut from the tail.
+// handoff sheets on whole-bullet boundaries, protecting irreplaceable vetoes
+// and guardrails (## Decided > ## Open) ahead of ## Active cues whose live
+// workers/cards are already auto-injected in Layer 2.
+//
+// Drop order:
+//  1. Unrecognized/preamble sections (priority 0) down to 0 units.
+//  2. Pass 1 (starvation guard): lowest-priority known section with >1 unit
+//     (## Active -> ## Open -> ## Decided) so a single oversized section cannot
+//     wipe another non-empty section to zero.
+//  3. Pass 2 (extreme fallback): lowest-priority remaining non-empty section.
 func clipHandoffBySectionPriority(s string, maxBytes int) (string, bool) {
 	lines := strings.Split(s, "\n")
 	var sections []handoffSection
@@ -1642,15 +1649,35 @@ func clipHandoffBySectionPriority(s string, maxBytes int) (string, bool) {
 		if len(rendered) <= limit {
 			return rendered + suffix, true
 		}
-		// Drop the last atomic unit from the lowest-priority non-empty section
-		// (tie-break: later section in document order).
+		// 1) Shed unknown/preamble sections first (down to 0 units).
 		victim := -1
 		for i := range sections {
-			if len(sections[i].units) == 0 {
-				continue
-			}
-			if victim < 0 || sections[i].priority <= sections[victim].priority {
+			if sections[i].priority == 0 && len(sections[i].units) > 0 {
 				victim = i
+			}
+		}
+		// 2) Pass 1: shed trailing units from the lowest-priority known section
+		//    that still holds >1 unit (tie-break: later section in doc order).
+		if victim < 0 {
+			for i := range sections {
+				if len(sections[i].units) <= 1 {
+					continue
+				}
+				if victim < 0 || sections[i].priority <= sections[victim].priority {
+					victim = i
+				}
+			}
+		}
+		// 3) Pass 2: if every known section is at <=1 unit and still oversized,
+		//    drop the lowest-priority remaining non-empty section.
+		if victim < 0 {
+			for i := range sections {
+				if len(sections[i].units) == 0 {
+					continue
+				}
+				if victim < 0 || sections[i].priority <= sections[victim].priority {
+					victim = i
+				}
 			}
 		}
 		if victim < 0 {
@@ -1663,7 +1690,8 @@ func clipHandoffBySectionPriority(s string, maxBytes int) (string, bool) {
 // clipHandoffLines bounds handoff.md body to <= maxBytes on whole-line / bullet
 // boundaries so sentences and file paths are never sliced mid-line. For
 // three-section handoff sheets (## Decided / ## Open / ## Active), it trims
-// lowest-priority sections first so Active and Open items survive overflow.
+// lowest-priority sections first (## Active -> ## Open -> ## Decided, with a
+// per-section starvation guard) so irreplaceable vetoes and gotchas survive.
 func clipHandoffLines(s string, maxBytes int) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
