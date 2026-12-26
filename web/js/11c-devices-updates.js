@@ -313,7 +313,7 @@
         b.removeAttribute("aria-disabled");
         b.classList.remove("busy", "failed");
       }
-      if (typeof chpOpen !== "undefined" && chpOpen) renderCollieHeadPop();
+      if (typeof chpAnyOpen === "function" ? chpAnyOpen() : (typeof chpOpen !== "undefined" && chpOpen)) renderCollieHeadPop();
       syncDeviceUpdateButtons();
       return;
     }
@@ -363,7 +363,7 @@
       b.setAttribute("aria-label", aria);
       if (b.innerHTML !== html) b.innerHTML = html;
     }
-    if (typeof chpOpen !== "undefined" && chpOpen) renderCollieHeadPop();
+    if (typeof chpAnyOpen === "function" ? chpAnyOpen() : (typeof chpOpen !== "undefined" && chpOpen)) renderCollieHeadPop();
     syncDeviceUpdateButtons();
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

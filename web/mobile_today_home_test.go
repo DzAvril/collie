@@ -89,13 +89,20 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			".mob-sheet-handle-pill",
 			".mob-sheet-master",
 			".mob-sheet-ctrl",
+			".mob-sheet-ctrl.is-open:not([hidden])",
+			".mob-sheet-ctrl.is-open:not([hidden]):has(#chp-engine-menu)",
 			".chp-pop.is-sheet-inline",
+			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side.is-ctrl-open .side-scroll {\n    display: none;",
+			"@supports (interpolate-size: allow-keywords)",
 			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet, #nav-quota)",
 			"@supports (-webkit-touch-callout: none)",
 		} {
 			if !strings.Contains(css, want) {
 				t.Fatalf("%s missing required Mobile Today Home CSS %q", label, want)
 			}
+		}
+		if strings.Contains(css, "transition: grid-template-rows 240ms") {
+			t.Fatalf("%s must not animate .mob-sheet-ctrl via grid-template-rows (causes WebKit collapse/scroll clip & sheet slam)", label)
 		}
 		if strings.Contains(css, ".mob-drawer-btn.has-ctx") {
 			t.Fatalf("%s must hide outer context ring below 70%% (must not keep .mob-drawer-btn.has-ctx)", label)
@@ -878,6 +885,131 @@ async function runAll() {
       // P2-5) syncVHConsumers writes live --vh directly onto .side (which does not inherit @property --vh).
       Eswr.T.syncVHConsumers("812px");
       assert.equal(Eswr.getEl(".side").style.getPropertyValue("--vh"), "812px", label + ": P2-5 syncVHConsumers pushes --vh onto .side");
+    }
+
+    // ─── Regression: Mobile sheet dropdown touch tap slop, Text-node targets, rapid toggle, and live SSE preservation ───
+    {
+      const E = bootEnv(label, srcPath, { width: 390 });
+      E.T.setState({
+        ok: true,
+        agents: [
+          { pane_id: "p1", name: "w-1", status: "working", kind: "codex", is_agent: true, cwd: "/tmp/p", updated: ago(1) },
+          { pane_id: "p2", name: "w-2", status: "working", kind: "codex", is_agent: true, cwd: "/tmp/p", updated: ago(1) },
+        ],
+        shells: [{ pane_id: "s1", name: "sh-1", cwd: "/tmp/p" }],
+        machines: oneMachine,
+      });
+      const regSup = {
+        router: {
+          kind: "custom-eng", alive: true, status: "working", model: "model-alpha-high",
+          effort: "high", context: 21, context_used: 210000, context_window: 1000000, rotate_at: 75,
+        },
+        entries: [{ id: "e101", role: "collie", text: "Running tasks", at: ago(1) }],
+        topics: [{ root_id: "e101", latest_id: "e101", latest_at: ago(1), topic: "Build check" }],
+        workers: [
+          { name: "w-1", pane_id: "p1", status: "working", kind: "codex" },
+          { name: "w-2", pane_id: "p2", status: "working", kind: "codex" },
+        ],
+        pending: [], todos: [], pinned: [], timers_count: 0,
+      };
+      E.T.setSup(regSup);
+      E.T.setBooted(false);
+      E.T.setView(undefined);
+      E.ctx.location.hash = "";
+      E.T.route();
+      E.T.setBooted(true);
+      E.T.renderCollieHead();
+
+      // Open mobile bottom sheet.
+      E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": sheet opened for touch-dropdown regression");
+
+      // 1) Touch tap jitter (9px downward roll) on interactive <summary> inside .side-scroll must NOT call preventDefault or start drag.
+      const sideScroll = E.getEl(".side .side-scroll");
+      sideScroll.scrollTop = 0;
+      const summaryNode = makeEl("live-summary", "SUMMARY");
+      summaryNode.nodeType = 1;
+      summaryNode.parentElement = sideScroll;
+      summaryNode.closest = (sel) => (sel.includes("summary") ? summaryNode : null);
+      const summaryText = { nodeType: 3, parentElement: summaryNode };
+      sideScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvTap9 = sideScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 269 }] });
+      assert.equal(mvTap9.defaultPrevented, false, label + ": 9px downward thumb jitter on #live-group > summary must NOT preventDefault");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": 9px thumb jitter on summary must NOT enter sheet drag");
+      sideScroll.dispatch("touchend", { target: summaryText, touches: [] });
+
+      // 2) Small 5px downward drift on plain scroll content must NOT preventDefault before 8px drag activation.
+      const plainRow = makeEl("plain-row", "DIV");
+      plainRow.nodeType = 1;
+      plainRow.parentElement = sideScroll;
+      sideScroll.dispatch("touchstart", { target: plainRow, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvPlain5 = sideScroll.dispatch("touchmove", { target: plainRow, cancelable: true, touches: [{ clientX: 160, clientY: 265 }] });
+      assert.equal(mvPlain5.defaultPrevented, false, label + ": 5px drift before 8px threshold must NOT preventDefault");
+      sideScroll.dispatch("touchend", { target: plainRow, touches: [] });
+
+      // 3) Text-node touchstart inside #mob-sheet-head-btn must NOT be hijacked by .side-head zone drag.
+      const sideHead = E.getEl(".side .side-head");
+      const headBtn = E.getEl("#mob-sheet-head-btn");
+      headBtn.nodeType = 1;
+      headBtn.closest = (sel) => (sel.includes("button:not(") ? headBtn : null);
+      const headBtnText = { nodeType: 3, parentElement: headBtn };
+      sideHead.dispatch("touchstart", { target: headBtnText, touches: [{ clientX: 120, clientY: 140 }] });
+      const mvHead = sideHead.dispatch("touchmove", { target: headBtnText, cancelable: true, touches: [{ clientX: 120, clientY: 165 }] });
+      assert.equal(mvHead.defaultPrevented, false, label + ": Text-node touch inside #mob-sheet-head-btn must bypass .side-head drag guard");
+      sideHead.dispatch("touchend", { target: headBtnText, touches: [] });
+
+      // 4) Open -> close -> rapid reopen must toggle synchronously with zero hidden/open mismatch.
+      headBtn.dispatch("click", { detail: 1 });
+      assert.equal(E.T.isMobSheetCtrlOpen(), true);
+      assert.equal(E.getEl("#mob-sheet-ctrl").hidden, false);
+      assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-open"), true);
+      assert.equal(E.getEl(".side").classList.contains("is-ctrl-open"), true);
+
+      headBtn.dispatch("click", { detail: 1 });
+      assert.equal(E.T.isMobSheetCtrlOpen(), false, label + ": 2nd click collapses inline accordion");
+      assert.equal(E.getEl("#mob-sheet-ctrl").hidden, true, label + ": close hides #mob-sheet-ctrl synchronously without timer race");
+      assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-open"), false);
+      assert.equal(E.getEl(".side").classList.contains("is-ctrl-open"), false);
+
+      headBtn.dispatch("click", { detail: 1 });
+      assert.equal(E.T.isMobSheetCtrlOpen(), true, label + ": rapid reopen keeps inline accordion cleanly open");
+      assert.equal(E.getEl("#mob-sheet-ctrl").hidden, false);
+      assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-open"), true);
+
+      // 5) Touch inside .chp-eng-menu listbox in #mob-sheet-ctrl-clip must never trigger sheet pull-to-dismiss.
+      const ctrlClip = E.getEl("#mob-sheet-ctrl-clip");
+      ctrlClip.scrollTop = 0;
+      const engMenuOpt = makeEl("eng-opt", "BUTTON");
+      engMenuOpt.nodeType = 1;
+      engMenuOpt.parentElement = ctrlClip;
+      engMenuOpt.closest = (sel) => (sel.includes(".chp-eng-menu") || sel.includes("button") ? engMenuOpt : null);
+      ctrlClip.dispatch("touchstart", { target: engMenuOpt, touches: [{ clientX: 280, clientY: 240 }] });
+      const mvEng = ctrlClip.dispatch("touchmove", { target: engMenuOpt, cancelable: true, touches: [{ clientX: 280, clientY: 360 }] });
+      assert.equal(mvEng.defaultPrevented, false, label + ": drag inside .chp-eng-menu must not hijack sheet pull");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false);
+      ctrlClip.dispatch("touchend", { target: engMenuOpt, touches: [] });
+
+      // 6) Live SSE router/worker updates while #mob-sheet-ctrl is open must preserve open state and update live pct without clearing.
+      for (const pct of [22, 24, 27]) {
+        regSup.router = { ...regSup.router, context: pct, context_used: pct * 10000 };
+        E.T.setSup(regSup);
+        E.T.renderCollieHead();
+        assert.equal(E.T.isMobSheetCtrlOpen(), true, label + ": SSE tick " + pct + "% keeps inline accordion open");
+        assert.equal(E.getEl("#mob-sheet-ctrl").hidden, false, label + ": SSE tick " + pct + "% keeps #mob-sheet-ctrl visible");
+        assert.equal(E.getEl("#mob-sheet-head-btn").getAttribute("aria-expanded"), "true", label + ": SSE tick keeps aria-expanded=true");
+        assert.ok(E.getEl("#mob-sheet-ctrl-inner").innerHTML.includes(pct + "%"), label + ": SSE tick updates inline pct to " + pct + "%");
+      }
+
+      // 7) Close accordion and confirm intentional downward pull on .side-scroll still dismisses cleanly.
+      headBtn.dispatch("click", { detail: 1 });
+      assert.equal(E.T.isMobSheetCtrlOpen(), false);
+      sideScroll.scrollTop = 0;
+      sideScroll.dispatch("touchstart", { target: plainRow, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvPull = sideScroll.dispatch("touchmove", { target: plainRow, cancelable: true, touches: [{ clientX: 160, clientY: 420 }] });
+      assert.equal(mvPull.defaultPrevented, true, label + ": deliberate 160px downward pull still claims sheet drag");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), true, label + ": deliberate downward pull activates .is-dragging");
+      sideScroll.dispatch("touchend", { target: plainRow, touches: [] });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": deliberate downward pull dismisses mobile bottom sheet");
     }
   }
   console.log("OK: Mobile Today Home adaptive landing & drawer tests passed");

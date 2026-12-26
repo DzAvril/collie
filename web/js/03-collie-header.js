@@ -166,7 +166,7 @@
   const chpCtrlInnerEl = () => $("#mob-sheet-ctrl-inner");
   const MOB_DOG_CTX_WARN_PCT = 70;
   const MOB_DOG_RING_C = 2 * Math.PI * 15;
-  let chpInlineOpen = false, chpInlineCloseTimer = 0;
+  let chpInlineOpen = false;
   function chpNudgePct() { return CHP_NUDGE_PCT; }
   function mobDogCtxWarnPct() { return MOB_DOG_CTX_WARN_PCT; }
   function isCollieHeadPopOpen() { return !!chpOpen; }
@@ -185,7 +185,6 @@
     chpSheetBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
   }
   function closeMobSheetCtrl(opts = {}) {
-    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
     const wasOpen = chpInlineOpen;
     chpInlineOpen = false;
     chpEngineMenuOpen = false;
@@ -198,22 +197,7 @@
     if (ctrl) {
       ctrl.classList?.remove?.("is-open");
       ctrl.setAttribute?.("aria-hidden", "true");
-      const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
-      if (opts.immediate || reduced || !wasOpen) {
-        ctrl.hidden = true;
-      } else {
-        const hideLater = (ev) => {
-          if (ev && ev.target !== ctrl) return;
-          if (ev && ev.propertyName && ev.propertyName !== "grid-template-rows") return;
-          ctrl.removeEventListener?.("transitionend", hideLater);
-          ctrl.removeEventListener?.("transitioncancel", hideLater);
-          if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
-          if (!chpInlineOpen) ctrl.hidden = true;
-        };
-        ctrl.addEventListener?.("transitionend", hideLater);
-        ctrl.addEventListener?.("transitioncancel", hideLater);
-        chpInlineCloseTimer = setTimeout(hideLater, 260);
-      }
+      ctrl.hidden = true;
     }
     if (wasOpen && opts.restoreFocus) chpFocusEl(chpSheetBtnEl());
   }
@@ -225,7 +209,6 @@
       closeMobSheetCtrl(opts);
       return;
     }
-    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
     if (chpOpen) closeCollieHeadPop();
     const desktopPop = chpPopEl();
     if (desktopPop && !chpOpen && desktopPop.innerHTML) {
@@ -245,7 +228,6 @@
     renderCollieHeadPop();
     ctrl.hidden = false;
     ctrl.setAttribute?.("aria-hidden", "false");
-    void ctrl.offsetHeight;
     ctrl.classList?.add?.("is-open");
     const clip = $("#mob-sheet-ctrl-clip");
     if (clip) clip.scrollTop = 0;
@@ -260,6 +242,9 @@
     ensureChpEngines().then(() => {
       if (chpInlineOpen) renderCollieHeadPop();
     }).catch(() => {});
+    if (typeof ensureQuotaLoaded === "function") {
+      ensureQuotaLoaded({ silent: true }).catch(() => {});
+    }
   }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
@@ -1386,9 +1371,7 @@
       const nextModelList = pop.querySelector?.(".model-list");
       if (nextModelList) nextModelList.scrollTop = modelListScrollTop;
     }
-    if (!inline) {
-      try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
-    }
+    try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
 

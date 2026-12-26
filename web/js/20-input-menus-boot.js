@@ -3613,7 +3613,7 @@
     }
   }, { passive: true });
   if (isIOSCriOS()) {
-    let criTouchX = 0, criTouchY = 0, criGuard = false, criScroller = null;
+    let criTouchX = 0, criTouchY = 0, criGuard = false, criTapControl = false, criScroller = null;
     const findVerticalScroller = (node) => {
       let cur = node;
       while (cur && cur !== document.body && cur !== document.documentElement) {
@@ -3627,11 +3627,13 @@
     };
     document.addEventListener("touchstart", (e) => {
       criGuard = false;
+      criTapControl = false;
       criScroller = null;
       if (!e.touches || e.touches.length !== 1) return;
-      const t = e.target;
+      const t = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
       criTouchX = e.touches[0].clientX;
       criTouchY = e.touches[0].clientY;
+      criTapControl = !!t?.closest?.("button, a, summary, [role='button']");
       if (t?.closest?.(".collie-top, .d-head, .composer, .side-head")) {
         criGuard = true;
         return;
@@ -3645,12 +3647,12 @@
       const dy = e.touches[0].clientY - criTouchY;
       const dx = e.touches[0].clientX - criTouchX;
       if (dy < -2) { criGuard = false; return; }
-      if (dy > 4 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+      if (dy > (criTapControl ? 10 : 4) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
         e.preventDefault();
       }
     }, { passive: false });
-    document.addEventListener("touchend", () => { criGuard = false; criScroller = null; }, { passive: true });
-    document.addEventListener("touchcancel", () => { criGuard = false; criScroller = null; }, { passive: true });
+    document.addEventListener("touchend", () => { criGuard = false; criTapControl = false; criScroller = null; }, { passive: true });
+    document.addEventListener("touchcancel", () => { criGuard = false; criTapControl = false; criScroller = null; }, { passive: true });
   }
   function scheduleOrientationReconcile() {
     orientSettleUntil = performance.now() + 600;

@@ -2792,7 +2792,8 @@
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -2801,8 +2802,8 @@
         if (!tTracking || dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
         const dy = e.touches[0].clientY - tStartY;
         const dx = e.touches[0].clientX - tStartX;
-        // Block CriOS / Safari native pull-to-refresh on the very first downward drag frame.
-        if (dy > 0 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+        // Block CriOS / Safari native pull-to-refresh once past tap slop (4px) without canceling light taps.
+        if (dy > 4 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
           e.preventDefault();
         }
       }, { passive: false });
@@ -2811,7 +2812,8 @@
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target.closest("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -2845,7 +2847,7 @@
       if (!area) continue;
       let state = "idle"; // "idle" | "armed" | "dragging" | "rejected"
       let startX = 0, startY = 0, startT = 0, dragOriginY = 0, lastY = 0;
-      let appliedDrag = false, pendingDy = 0, rafId = 0;
+      let appliedDrag = false, pendingDy = 0, rafId = 0, tapControl = false;
       let cachedH = 600, cachedFadeDist = 300, cachedThreshold = 96;
       let trackedScrollers = [];
       let winBound = false;
@@ -2934,14 +2936,16 @@
         if (state === "dragging" || appliedDrag) resetTouchDrag(false, false);
         state = "idle";
         trackedScrollers = [];
+        tapControl = false;
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (!e.touches || e.touches.length !== 1 || e._collieSheetPullClaimed) return;
-        const tgt = e.target;
-        if (isInsideDirectZone(tgt)) return;
-        if (typeof opt.canPullContent === "function" && !opt.canPullContent(tgt)) return;
+        const rawTgt = e.target;
+        const tgt = rawTgt?.nodeType === 1 ? rawTgt : rawTgt?.parentElement;
+        if (isInsideDirectZone(tgt || rawTgt)) return;
+        if (typeof opt.canPullContent === "function" && !opt.canPullContent(tgt || rawTgt)) return;
         if (tgt?.closest?.(ignoreContentSel)) return;
         if (hasActiveTextSelection()) return;
-        const scrollers = collectScrollAncestors(tgt);
+        const scrollers = collectScrollAncestors(tgt || rawTgt);
         if (!scrollers) return;
         const m = computeMetrics();
         cachedH = m.h;
@@ -2954,6 +2958,7 @@
         vel.reset(startY, startT);
         pendingDy = 0;
         appliedDrag = false;
+        tapControl = !!tgt?.closest?.('button, summary, a, label, [role="button"], [role="option"], [role="radio"]');
         trackedScrollers = scrollers;
         state = "armed";
         bindTouchWin();
@@ -2985,12 +2990,15 @@
             rejectTouch();
             return;
           }
+          // Never preventDefault before actually entering drag: on iOS Safari WebKit,
+          // calling preventDefault on a 4–11px touchmove jitter suppresses synthetic click.
+          const dragStartDist = tapControl ? 12 : 8;
+          if (dy < dragStartDist) return;
           if (e.cancelable) e.preventDefault();
           if (stopTouchProp) e.stopPropagation();
-          if (dy < 8) return;
           state = "dragging";
           trackedScrollers = [];
-          dragOriginY = startY + 8;
+          dragOriginY = startY + dragStartDist;
           lastY = cy;
           vel.reset(dragOriginY, startT);
           vel.sample(cy, now);

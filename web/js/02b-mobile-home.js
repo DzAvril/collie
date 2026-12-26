@@ -1092,6 +1092,7 @@
         {
           isSheetMode: () => narrow() && !!document.body?.classList?.contains?.("show-main"),
           scrollAreas: [$(".side .side-scroll"), $("#mob-sheet-ctrl-clip")],
+          canPullContent: (tgt) => !(tgt?.nodeType === 1 ? tgt : tgt?.parentElement)?.closest?.(".chp-eng-menu, [role='listbox']"),
           allowRightSwipe: false,
         },
       );

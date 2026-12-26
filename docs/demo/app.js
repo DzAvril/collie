@@ -12425,6 +12425,7 @@
         {
           isSheetMode: () => narrow() && !!document.body?.classList?.contains?.("show-main"),
           scrollAreas: [$(".side .side-scroll"), $("#mob-sheet-ctrl-clip")],
+          canPullContent: (tgt) => !(tgt?.nodeType === 1 ? tgt : tgt?.parentElement)?.closest?.(".chp-eng-menu, [role='listbox']"),
           allowRightSwipe: false,
         },
       );
@@ -12712,7 +12713,7 @@
   const chpCtrlInnerEl = () => $("#mob-sheet-ctrl-inner");
   const MOB_DOG_CTX_WARN_PCT = 70;
   const MOB_DOG_RING_C = 2 * Math.PI * 15;
-  let chpInlineOpen = false, chpInlineCloseTimer = 0;
+  let chpInlineOpen = false;
   function chpNudgePct() { return CHP_NUDGE_PCT; }
   function mobDogCtxWarnPct() { return MOB_DOG_CTX_WARN_PCT; }
   function isCollieHeadPopOpen() { return !!chpOpen; }
@@ -12731,7 +12732,6 @@
     chpSheetBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
   }
   function closeMobSheetCtrl(opts = {}) {
-    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
     const wasOpen = chpInlineOpen;
     chpInlineOpen = false;
     chpEngineMenuOpen = false;
@@ -12744,22 +12744,7 @@
     if (ctrl) {
       ctrl.classList?.remove?.("is-open");
       ctrl.setAttribute?.("aria-hidden", "true");
-      const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
-      if (opts.immediate || reduced || !wasOpen) {
-        ctrl.hidden = true;
-      } else {
-        const hideLater = (ev) => {
-          if (ev && ev.target !== ctrl) return;
-          if (ev && ev.propertyName && ev.propertyName !== "grid-template-rows") return;
-          ctrl.removeEventListener?.("transitionend", hideLater);
-          ctrl.removeEventListener?.("transitioncancel", hideLater);
-          if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
-          if (!chpInlineOpen) ctrl.hidden = true;
-        };
-        ctrl.addEventListener?.("transitionend", hideLater);
-        ctrl.addEventListener?.("transitioncancel", hideLater);
-        chpInlineCloseTimer = setTimeout(hideLater, 260);
-      }
+      ctrl.hidden = true;
     }
     if (wasOpen && opts.restoreFocus) chpFocusEl(chpSheetBtnEl());
   }
@@ -12771,7 +12756,6 @@
       closeMobSheetCtrl(opts);
       return;
     }
-    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
     if (chpOpen) closeCollieHeadPop();
     const desktopPop = chpPopEl();
     if (desktopPop && !chpOpen && desktopPop.innerHTML) {
@@ -12791,7 +12775,6 @@
     renderCollieHeadPop();
     ctrl.hidden = false;
     ctrl.setAttribute?.("aria-hidden", "false");
-    void ctrl.offsetHeight;
     ctrl.classList?.add?.("is-open");
     const clip = $("#mob-sheet-ctrl-clip");
     if (clip) clip.scrollTop = 0;
@@ -12806,6 +12789,9 @@
     ensureChpEngines().then(() => {
       if (chpInlineOpen) renderCollieHeadPop();
     }).catch(() => {});
+    if (typeof ensureQuotaLoaded === "function") {
+      ensureQuotaLoaded({ silent: true }).catch(() => {});
+    }
   }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
@@ -13932,9 +13918,7 @@
       const nextModelList = pop.querySelector?.(".model-list");
       if (nextModelList) nextModelList.scrollTop = modelListScrollTop;
     }
-    if (!inline) {
-      try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
-    }
+    try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
 
@@ -39177,7 +39161,7 @@
         b.removeAttribute("aria-disabled");
         b.classList.remove("busy", "failed");
       }
-      if (typeof chpOpen !== "undefined" && chpOpen) renderCollieHeadPop();
+      if (typeof chpAnyOpen === "function" ? chpAnyOpen() : (typeof chpOpen !== "undefined" && chpOpen)) renderCollieHeadPop();
       syncDeviceUpdateButtons();
       return;
     }
@@ -39227,7 +39211,7 @@
       b.setAttribute("aria-label", aria);
       if (b.innerHTML !== html) b.innerHTML = html;
     }
-    if (typeof chpOpen !== "undefined" && chpOpen) renderCollieHeadPop();
+    if (typeof chpAnyOpen === "function" ? chpAnyOpen() : (typeof chpOpen !== "undefined" && chpOpen)) renderCollieHeadPop();
     syncDeviceUpdateButtons();
   }
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55196,7 +55180,8 @@
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -55205,8 +55190,8 @@
         if (!tTracking || dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
         const dy = e.touches[0].clientY - tStartY;
         const dx = e.touches[0].clientX - tStartX;
-        // Block CriOS / Safari native pull-to-refresh on the very first downward drag frame.
-        if (dy > 0 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+        // Block CriOS / Safari native pull-to-refresh once past tap slop (4px) without canceling light taps.
+        if (dy > 4 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
           e.preventDefault();
         }
       }, { passive: false });
@@ -55215,7 +55200,8 @@
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target.closest("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -55249,7 +55235,7 @@
       if (!area) continue;
       let state = "idle"; // "idle" | "armed" | "dragging" | "rejected"
       let startX = 0, startY = 0, startT = 0, dragOriginY = 0, lastY = 0;
-      let appliedDrag = false, pendingDy = 0, rafId = 0;
+      let appliedDrag = false, pendingDy = 0, rafId = 0, tapControl = false;
       let cachedH = 600, cachedFadeDist = 300, cachedThreshold = 96;
       let trackedScrollers = [];
       let winBound = false;
@@ -55338,14 +55324,16 @@
         if (state === "dragging" || appliedDrag) resetTouchDrag(false, false);
         state = "idle";
         trackedScrollers = [];
+        tapControl = false;
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (!e.touches || e.touches.length !== 1 || e._collieSheetPullClaimed) return;
-        const tgt = e.target;
-        if (isInsideDirectZone(tgt)) return;
-        if (typeof opt.canPullContent === "function" && !opt.canPullContent(tgt)) return;
+        const rawTgt = e.target;
+        const tgt = rawTgt?.nodeType === 1 ? rawTgt : rawTgt?.parentElement;
+        if (isInsideDirectZone(tgt || rawTgt)) return;
+        if (typeof opt.canPullContent === "function" && !opt.canPullContent(tgt || rawTgt)) return;
         if (tgt?.closest?.(ignoreContentSel)) return;
         if (hasActiveTextSelection()) return;
-        const scrollers = collectScrollAncestors(tgt);
+        const scrollers = collectScrollAncestors(tgt || rawTgt);
         if (!scrollers) return;
         const m = computeMetrics();
         cachedH = m.h;
@@ -55358,6 +55346,7 @@
         vel.reset(startY, startT);
         pendingDy = 0;
         appliedDrag = false;
+        tapControl = !!tgt?.closest?.('button, summary, a, label, [role="button"], [role="option"], [role="radio"]');
         trackedScrollers = scrollers;
         state = "armed";
         bindTouchWin();
@@ -55389,12 +55378,15 @@
             rejectTouch();
             return;
           }
+          // Never preventDefault before actually entering drag: on iOS Safari WebKit,
+          // calling preventDefault on a 4–11px touchmove jitter suppresses synthetic click.
+          const dragStartDist = tapControl ? 12 : 8;
+          if (dy < dragStartDist) return;
           if (e.cancelable) e.preventDefault();
           if (stopTouchProp) e.stopPropagation();
-          if (dy < 8) return;
           state = "dragging";
           trackedScrollers = [];
-          dragOriginY = startY + 8;
+          dragOriginY = startY + dragStartDist;
           lastY = cy;
           vel.reset(dragOriginY, startT);
           vel.sample(cy, now);
@@ -73220,7 +73212,7 @@
     }
   }, { passive: true });
   if (isIOSCriOS()) {
-    let criTouchX = 0, criTouchY = 0, criGuard = false, criScroller = null;
+    let criTouchX = 0, criTouchY = 0, criGuard = false, criTapControl = false, criScroller = null;
     const findVerticalScroller = (node) => {
       let cur = node;
       while (cur && cur !== document.body && cur !== document.documentElement) {
@@ -73234,11 +73226,13 @@
     };
     document.addEventListener("touchstart", (e) => {
       criGuard = false;
+      criTapControl = false;
       criScroller = null;
       if (!e.touches || e.touches.length !== 1) return;
-      const t = e.target;
+      const t = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
       criTouchX = e.touches[0].clientX;
       criTouchY = e.touches[0].clientY;
+      criTapControl = !!t?.closest?.("button, a, summary, [role='button']");
       if (t?.closest?.(".collie-top, .d-head, .composer, .side-head")) {
         criGuard = true;
         return;
@@ -73252,12 +73246,12 @@
       const dy = e.touches[0].clientY - criTouchY;
       const dx = e.touches[0].clientX - criTouchX;
       if (dy < -2) { criGuard = false; return; }
-      if (dy > 4 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+      if (dy > (criTapControl ? 10 : 4) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
         e.preventDefault();
       }
     }, { passive: false });
-    document.addEventListener("touchend", () => { criGuard = false; criScroller = null; }, { passive: true });
-    document.addEventListener("touchcancel", () => { criGuard = false; criScroller = null; }, { passive: true });
+    document.addEventListener("touchend", () => { criGuard = false; criTapControl = false; criScroller = null; }, { passive: true });
+    document.addEventListener("touchcancel", () => { criGuard = false; criTapControl = false; criScroller = null; }, { passive: true });
   }
   function scheduleOrientationReconcile() {
     orientSettleUntil = performance.now() + 600;
