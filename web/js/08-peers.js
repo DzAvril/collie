@@ -336,7 +336,7 @@
     await ensureMainCollieView();
     const inp = $("#super-input");
     if (!inp) return false;
-    const prefill = tx("peer.circleComposePrefill", "给狗友圈「{name}」广播：", { name });
+    const prefill = tx("peer.circleComposePrefill", "给小队「{name}」广播：", { name });
     const cur = String(inp.value || "");
     if (!cur.trim()) {
       inp.value = prefill;
@@ -928,7 +928,7 @@
       confirmRevokeId: "",
       busyPeerId: "",
       autoApproveBusyId: "",
-      circleEditor: null, // null | { mode: "create"|"edit", id, name, topic, memberIds, err, busy }
+      circleEditor: null, // null | { mode: "create"|"edit", id, name, topic, memberIds, filterQuery, err, errField, busy }
       confirmDeleteCircleId: "",
       busyCircleId: "",
       activeModeTarget: null, // { kind: "default" | "add" | "approve" | "peer", peerId?, triggerEl }
@@ -2170,46 +2170,79 @@
     if (!showSec) return "";
 
     const ed = d.circleEditor;
-    const isEdit = ed && ed.mode === "edit";
-    const editorHTML = ed ? `
-      <form class="pm-circle-form" data-peer-circle-form novalidate aria-labelledby="pm-circle-form-title">
-        <div class="pm-circle-form-head">
-          <span class="pm-circle-form-title" id="pm-circle-form-title">${esc(isEdit ? tx("peer.circleFormEditTitle", "编辑广播圈") : tx("peer.circleFormNewTitle", "新建广播圈"))}</span>
-        </div>
+    const isEdit = !!(ed && ed.mode === "edit");
+    const filterThreshold = 12;
+    const pickedIds = ed && Array.isArray(ed.memberIds) ? ed.memberIds.filter(Boolean) : [];
+    const pickedSet = new Set(pickedIds);
+    const pickedCount = selectablePeers.reduce((acc, p) => acc + (pickedSet.has(p.id) ? 1 : 0), 0);
+    const showFilter = selectablePeers.length > filterThreshold;
+    const filterQuery = ed ? String(ed.filterQuery || "") : "";
+    const filterNorm = filterQuery.trim().toLowerCase();
+    const nameTrimmed = ed ? String(ed.name || "").trim() : "";
+    const saveDisabled = !!(ed && (ed.busy || !nameTrimmed || pickedCount === 0));
+
+    let editorHTML = "";
+    if (ed) {
+      let visiblePicks = 0;
+      const pickItemsHTML = selectablePeers.map((p) => {
+        const checked = pickedSet.has(p.id);
+        const cid = `pm-cm-${String(p.id || "").replace(/[^A-Za-z0-9_-]/g, "_")}`;
+        const searchKey = [p.name, p.note, p.bio, p.id].filter(Boolean).join(" ").toLowerCase();
+        const isHidden = !!(showFilter && filterNorm && !searchKey.includes(filterNorm));
+        if (!isHidden) visiblePicks++;
+        return `<label class="pm-circle-pick${checked ? " is-picked" : ""}" for="${esc(cid)}" data-pick-search="${esc(searchKey)}"${p.note ? ` title="${esc(p.note)}"` : ""}${isHidden ? " hidden" : ""}>
+                <input type="checkbox" id="${esc(cid)}" class="visually-hidden" name="members" value="${esc(p.id)}" ${checked ? "checked" : ""} ${ed.busy ? "disabled" : ""}>
+                <svg class="pm-circle-pick-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>
+                <span class="pm-circle-pick-name">${esc(p.name || p.id)}</span>
+              </label>`;
+      }).join("");
+      const filterHTML = showFilter ? `
+          <search class="pm-circle-filter-wrap">
+            <svg class="pm-circle-filter-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></svg>
+            <input type="search" id="pm-circle-filter" class="pm-circle-filter-input" value="${esc(filterQuery)}" placeholder="${esc(tx("peer.circleFilterPlaceholder", "筛选狗友（名字或备注）"))}" aria-label="${esc(tx("peer.circleFilterPlaceholder", "筛选狗友（名字或备注）"))}" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" ${ed.busy ? "disabled" : ""}>
+            <button type="button" class="pm-circle-filter-clear" data-circle-filter-clear aria-label="${esc(tx("common.clear", "清空"))}"${filterQuery ? "" : " hidden"} ${ed.busy ? "disabled" : ""}>×</button>
+          </search>` : "";
+      editorHTML = `
+      <form class="pm-circle-form" data-peer-circle-form novalidate aria-label="${esc(isEdit ? tx("peer.circleFormEditTitle", "编辑小队") : tx("peer.circleFormNewTitle", "新建小队"))}">
         <div class="pm-circle-fields">
-          <div class="pm-circle-field">
-            <label for="pm-circle-name">${esc(tx("peer.circleNameLabel", "圈子名称"))}</label>
-            <input type="text" id="pm-circle-name" name="name" maxlength="40" required value="${esc(ed.name || "")}" placeholder="${esc(tx("peer.circleNamePlaceholder", "例如：Pipeline Core"))}" ${ed.errField === "name" ? 'aria-invalid="true" aria-describedby="pm-circle-err"' : ""} ${ed.busy ? "disabled" : ""}>
+          <div class="pm-circle-field is-primary">
+            <label for="pm-circle-name">${esc(tx("peer.circleNameLabel", "小队名称"))}</label>
+            <input type="text" id="pm-circle-name" name="name" maxlength="40" required autocomplete="off" enterkeyhint="next" value="${esc(ed.name || "")}" placeholder="${esc(tx("peer.circleNamePlaceholder", "例如：核心发布小队"))}" ${ed.errField === "name" ? 'aria-invalid="true" aria-describedby="pm-circle-err"' : ""} ${ed.busy ? "disabled" : ""}>
           </div>
-          <div class="pm-circle-field">
-            <label for="pm-circle-topic">${esc(tx("peer.circleTopicLabel", "默认话题锚点（可选）"))}</label>
-            <input type="text" id="pm-circle-topic" name="topic" maxlength="63" autocorrect="off" autocapitalize="none" spellcheck="false" value="${esc(ed.topic || "")}" placeholder="${esc(tx("peer.circleTopicPlaceholder", "例如：pipeline-v2"))}" ${ed.errField === "topic" ? 'aria-invalid="true" aria-describedby="pm-circle-err"' : ""} ${ed.busy ? "disabled" : ""}>
+          <div class="pm-circle-field is-secondary">
+            <label for="pm-circle-topic"><span>${esc(tx("peer.circleTopicLabel", "默认话题"))}</span><span class="pm-circle-field-opt">${esc(tx("peer.circleTopicOptional", "（选填）"))}</span></label>
+            <input type="text" id="pm-circle-topic" name="topic" maxlength="63" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" value="${esc(ed.topic || "")}" placeholder="${esc(tx("peer.circleTopicPlaceholder", "例如：release-sync"))}" ${ed.errField === "topic" ? 'aria-invalid="true" aria-describedby="pm-circle-err"' : ""} ${ed.busy ? "disabled" : ""}>
           </div>
         </div>
         <fieldset class="pm-circle-members-fs" ${ed.errField === "members" ? 'aria-invalid="true" aria-describedby="pm-circle-err"' : ""}>
-          <legend>${esc(tx("peer.circleMembersLegend", "选择成员（至少 1 位）"))}</legend>
-          <div class="pm-circle-picks">
-            ${selectablePeers.map((p) => {
-              const checked = (ed.memberIds || []).includes(p.id);
-              const cid = `pm-cm-${String(p.id || "").replace(/[^A-Za-z0-9_-]/g, "_")}`;
-              return `<label class="pm-circle-pick${checked ? " is-picked" : ""}" for="${esc(cid)}">
-                <input type="checkbox" id="${esc(cid)}" class="visually-hidden" name="members" value="${esc(p.id)}" ${checked ? "checked" : ""} ${ed.busy ? "disabled" : ""}>
-                <span>${esc(p.name || p.id)}</span>
-              </label>`;
-            }).join("")}
+          <legend><span class="pm-circle-members-bar">
+            <span class="pm-circle-members-l">
+              <span>${esc(tx("peer.circleMembersLegend", "选择成员"))}</span>
+              <span class="pm-circle-sep" aria-hidden="true">·</span>
+              <span class="pm-circle-picked-cnt tnum${pickedCount === 0 ? " is-zero" : ""}" data-circle-picked-count>${esc(tx("peer.circleMembersPicked", "已选 {n}", { n: pickedCount }))}</span>
+            </span>
+            <span class="pm-circle-members-hint">${esc(tx("peer.circleMembersMinHint", "至少 1 位"))}</span>
+          </span></legend>
+          ${filterHTML}
+          <div class="pm-circle-picks${visiblePicks > 9 ? " is-scroll" : ""}">
+            ${pickItemsHTML}
           </div>
+          ${showFilter ? `<div class="pm-circle-filter-empty" data-circle-filter-empty${visiblePicks > 0 ? " hidden" : ""}>${esc(tx("peer.circleFilterEmpty", "没有匹配的狗友"))}</div>` : ""}
         </fieldset>
         ${ed.err ? `<div class="pm-circle-err" id="pm-circle-err" role="alert">${esc(ed.err)}</div>` : ""}
         <div class="pm-circle-form-acts">
-          <button type="submit" class="btn primary sm" ${ed.busy ? "disabled" : ""}>${esc(ed.busy ? tx("peer.circleSavingBtn", "保存中…") : tx("peer.circleSaveBtn", "保存圈子"))}</button>
           <button type="button" class="pm-text-act" data-circle-cancel ${ed.busy ? "disabled" : ""}>${esc(tx("common.cancel", "取消"))}</button>
+          <button type="submit" class="btn primary sm" data-circle-submit ${saveDisabled ? "disabled" : ""}>${esc(ed.busy ? tx("peer.circleSavingBtn", "保存中…") : tx("peer.circleSaveBtn", "保存小队"))}</button>
         </div>
-      </form>` : "";
+      </form>`;
+    }
 
     const circleRowsHTML = circles.map((c) => {
       const busy = d.busyCircleId === c.id;
       const confirming = d.confirmDeleteCircleId === c.id;
+      const editingThis = !!(isEdit && ed.id === c.id);
       const members = Array.isArray(c.members) ? c.members : [];
+      const memberCount = members.length || (Array.isArray(c.member_ids) ? c.member_ids.length : Number(c.member_count || 0));
       const memberHTML = members.slice(0, 4).map((m) => {
         const isQueued = m.link_mode === "pull_server" && m.status === "active" && !m.pull_online;
         const isPaused = m.status === "paused";
@@ -2220,18 +2253,21 @@
             ? `(${tx("peer.circleMemberPaused", "暂停")})`
             : "";
         return `<span class="pm-circle-mem"><span class="pm-sdot ${dotCls}" aria-hidden="true"></span><span>${esc((m.name || m.id) + suffix)}</span></span>`;
-      }).join(`<span class="pm-circle-sep" aria-hidden="true">·</span>`);
-      const extraCnt = members.length > 4 ? ` +${members.length - 4}` : "";
+      }).join("");
+      const extraCnt = members.length > 4 ? `+${members.length - 4}` : "";
       const compactSep = curLang() === "zh" ? "、" : ", ";
       const compactNames = members.slice(0, 2).map((m) => m.name || m.id).join(compactSep);
       const compactLine = members.length > 2
         ? tx("peer.circleMembersMore", "{head} 等 {n} 人", { head: compactNames, n: members.length })
         : compactNames;
-      return `<div class="pm-friend-row pm-circle-row" data-circle-id="${esc(c.id)}">
+      const editTitle = tx("peer.circleEditTitle", "编辑小队");
+      const delTitle = tx("peer.circleDeleteTitle", "删除小队");
+      return `<div class="pm-friend-row pm-circle-row${editingThis ? " is-editing" : ""}" data-circle-id="${esc(c.id)}">
         <div class="pm-friend-main">
           <div class="pm-peer-ident pm-circle-ident">
             <div class="pm-line1">
               <span class="pm-peer-name">${esc(c.name || c.id)}</span>
+              ${memberCount ? `<span class="pm-circle-mcount tnum">${esc(tx("peer.circleMemberCount", "{n} 位", { n: memberCount }))}</span>` : ""}
               ${c.topic ? `<span class="pm-circle-topic">#${esc(c.topic)}</span>` : ""}
             </div>
             <div class="pm-peer-meta">
@@ -2240,31 +2276,38 @@
             </div>
           </div>
           <div class="pm-friend-controls">
-            <button type="button" class="pm-row-act" data-circle-compose="${esc(c.id)}" data-circle-name="${esc(c.name || c.id)}" title="${esc(tx("peer.circleSendTitle", "在主对话给「{name}」发起单向广播", { name: c.name || c.id }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleSendBtn", "发广播"))}</button>
-            <button type="button" class="pm-row-act" data-circle-edit="${esc(c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleEditBtn", "编辑"))}</button>
-            <button type="button" class="pm-row-act" data-circle-ask-del="${esc(c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleDeleteBtn", "删除"))}</button>
+            <button type="button" class="pm-row-act is-use" data-circle-compose="${esc(c.id)}" data-circle-name="${esc(c.name || c.id)}" title="${esc(tx("peer.circleSendTitle", "在主对话给小队「{name}」发广播", { name: c.name || c.id }))}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleSendBtn", "发广播"))}</button>
+            <button type="button" class="pm-row-act" data-circle-edit="${esc(c.id)}" title="${esc(editTitle)}" aria-label="${esc(editTitle)} ${esc(c.name || c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleEditBtn", "编辑"))}</button>
+            <button type="button" class="pm-row-act is-del" data-circle-ask-del="${esc(c.id)}" title="${esc(delTitle)}" aria-label="${esc(delTitle)} ${esc(c.name || c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleDeleteBtn", "删除"))}</button>
           </div>
         </div>
         ${confirming ? `<div class="pm-inline-confirm" role="alert">
-          <span>${tx("peer.circleDeleteConfirm", "删除广播圈 <strong>{name}</strong>？（仅移除本地名单，不断开狗友连接）", { name: esc(c.name || c.id) })}</span>
+          <span>${tx("peer.circleDeleteConfirm", "删除小队 <strong>{name}</strong>？（仅移除本地名单，不断开狗友连接）", { name: esc(c.name || c.id) })}</span>
           <div class="pm-inline-confirm-btns">
             <button type="button" class="pm-text-act" data-circle-cancel-del>${esc(tx("common.cancel", "取消"))}</button>
-            <button type="button" class="pm-text-act is-danger" data-circle-do-del="${esc(c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleDeleteBtn", "删除"))}</button>
+            <button type="button" class="pm-text-act is-danger" data-circle-do-del="${esc(c.id)}" ${busy ? "disabled" : ""}>${esc(tx("peer.circleDeleteConfirmBtn", "删除小队"))}</button>
           </div>
         </div>` : ""}
       </div>`;
     }).join("");
 
     const titleText = circles.length
-      ? tx("peer.circleSectionCount", "广播圈 · {n}", { n: circles.length })
-      : tx("peer.circleSection", "广播圈");
-    const emptyHint = !circles.length && !ed
-      ? `<span class="pm-sec-eyebrow-note">${esc(tx("peer.circleEmptyHint", "一次同步多位狗友"))}</span>`
-      : "";
-    return `<section class="pm-circles-sec" aria-label="${esc(tx("peer.circleSection", "广播圈"))}">
+      ? tx("peer.circleSectionCount", "汪汪队 · {n}", { n: circles.length })
+      : tx("peer.circleSection", "汪汪队");
+    const headNote = ed && isEdit
+      ? `<span class="pm-sec-eyebrow-note">· ${esc(tx("peer.circleEditingTag", "编辑小队"))}</span>`
+      : (!circles.length && !ed
+        ? `<span class="pm-sec-eyebrow-note">${esc(tx("peer.circleEmptyHint", "一次同步多位狗友"))}</span>`
+        : "");
+    const headActionHTML = ed
+      ? `<button type="button" class="pm-text-act" data-circle-collapse aria-expanded="true" ${ed.busy ? "disabled" : ""}>${esc(tx("common.collapse", "收起"))}</button>`
+      : (selectablePeers.length
+        ? `<button type="button" class="pm-text-act" data-circle-new aria-expanded="false">${esc(tx("peer.circleNewBtn", "+ 新建小队"))}</button>`
+        : "");
+    return `<section class="pm-circles-sec" aria-label="${esc(tx("peer.circleSection", "汪汪队"))}">
       <div class="pm-sec-eyebrow pm-circles-head">
-        <span class="pm-circles-head-l"><span>${esc(titleText)}</span>${emptyHint}</span>
-        ${selectablePeers.length ? `<button type="button" class="pm-text-act" data-circle-new>${esc(tx("peer.circleNewBtn", "+ 新建圈子"))}</button>` : ""}
+        <span class="pm-circles-head-l"><span>${esc(titleText)}</span>${headNote}</span>
+        ${headActionHTML}
       </div>
       ${editorHTML}
       ${circleRowsHTML ? `<div class="pm-circle-list">${circleRowsHTML}</div>` : ""}
@@ -3773,7 +3816,7 @@
       });
     });
 
-    // ── Pal Circles inline management ──
+    // ── Squads (Pal Circles) inline management ──
     slot.querySelector("[data-circle-new]")?.addEventListener("click", () => {
       const pairedActive = (d.data?.peers || []).filter((p) => p && p.status === "active").map((p) => p.id);
       d.confirmDeleteCircleId = "";
@@ -3783,6 +3826,7 @@
         name: "",
         topic: "",
         memberIds: pairedActive.slice(0, 4),
+        filterQuery: "",
         err: "",
         errField: "",
         busy: false,
@@ -3813,6 +3857,7 @@
           name: hit.name || "",
           topic: hit.topic || "",
           memberIds: filteredMembers,
+          filterQuery: "",
           err: "",
           errField: "",
           busy: false,
@@ -3848,16 +3893,18 @@
           d.confirmDeleteCircleId = "";
           d.busyCircleId = "";
           patchPeerHeaderAndList();
-          toast(tx("peer.circleDeletedToast", "已删除广播圈「{name}」", { name: hit?.name || cid }));
+          toast(tx("peer.circleDeletedToast", "已删除小队「{name}」", { name: hit?.name || cid }));
         } catch (err) {
           if (__S.intModalDraft === d) { d.busyCircleId = ""; patchPeerHeaderAndList(); }
           toast(err.message, "attn");
         }
       });
     });
-    slot.querySelector("[data-circle-cancel]")?.addEventListener("click", () => {
-      d.circleEditor = null;
-      patchPeerHeaderAndList();
+    slot.querySelectorAll("[data-circle-cancel], [data-circle-collapse]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        d.circleEditor = null;
+        patchPeerHeaderAndList();
+      });
     });
 
     const circleForm = slot.querySelector("[data-peer-circle-form]");
@@ -3865,6 +3912,11 @@
       const ed = d.circleEditor;
       const nameInp = circleForm.querySelector("#pm-circle-name");
       const topicInp = circleForm.querySelector("#pm-circle-topic");
+      const filterInp = circleForm.querySelector("#pm-circle-filter");
+      const filterClearBtn = circleForm.querySelector("[data-circle-filter-clear]");
+      const filterEmptyEl = circleForm.querySelector("[data-circle-filter-empty]");
+      const countEl = circleForm.querySelector("[data-circle-picked-count]");
+      const submitBtn = circleForm.querySelector("[data-circle-submit]");
       const nameIme = trackIME(nameInp);
       const topicIme = trackIME(topicInp);
       const clearErr = () => {
@@ -3875,8 +3927,63 @@
         const errEl = circleForm.querySelector("#pm-circle-err");
         if (errEl) errEl.remove();
       };
-      nameInp?.addEventListener("input", (ev) => { ed.name = ev.target.value; clearErr(); });
+      const syncCircleFormState = () => {
+        const pickedCnt = (ed.memberIds || []).filter(Boolean).length;
+        const hasName = String(nameInp?.value ?? ed.name ?? "").trim().length > 0;
+        if (countEl) {
+          countEl.textContent = tx("peer.circleMembersPicked", "已选 {n}", { n: pickedCnt });
+          countEl.classList.toggle("is-zero", pickedCnt === 0);
+        }
+        if (submitBtn) {
+          submitBtn.disabled = !!(ed.busy || !hasName || pickedCnt === 0);
+        }
+      };
+      const applyMemberFilter = (rawVal) => {
+        ed.filterQuery = String(rawVal || "");
+        const q = ed.filterQuery.trim().toLowerCase();
+        let visible = 0;
+        circleForm.querySelectorAll(".pm-circle-pick").forEach((el) => {
+          const hay = String(el.dataset.pickSearch || el.textContent || "").toLowerCase();
+          const hide = !!q && !hay.includes(q);
+          el.hidden = hide;
+          if (!hide) visible++;
+        });
+        if (filterEmptyEl) filterEmptyEl.hidden = visible > 0;
+        if (filterClearBtn) filterClearBtn.hidden = !ed.filterQuery;
+        const picksEl = circleForm.querySelector(".pm-circle-picks");
+        if (picksEl) picksEl.classList.toggle("is-scroll", visible > 9 && picksEl.scrollHeight > picksEl.clientHeight + 2);
+      };
+      nameInp?.addEventListener("input", (ev) => {
+        ed.name = ev.target.value;
+        clearErr();
+        syncCircleFormState();
+      });
       topicInp?.addEventListener("input", (ev) => { ed.topic = ev.target.value; clearErr(); });
+      filterInp?.addEventListener("input", (ev) => { applyMemberFilter(ev.target.value); });
+      filterInp?.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          return;
+        }
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (filterInp.value) {
+            filterInp.value = "";
+            applyMemberFilter("");
+          } else {
+            d.circleEditor = null;
+            patchPeerHeaderAndList();
+          }
+        }
+      });
+      filterClearBtn?.addEventListener("click", () => {
+        if (filterInp) {
+          filterInp.value = "";
+          filterInp.focus();
+        }
+        applyMemberFilter("");
+      });
       for (const [inp, ime] of [[nameInp, nameIme], [topicInp, topicIme]]) {
         inp?.addEventListener("keydown", (ev) => {
           if (ev.key === "Escape") {
@@ -3900,6 +4007,7 @@
           ed.memberIds = [...set];
           cb.closest(".pm-circle-pick")?.classList.toggle("is-picked", cb.checked);
           clearErr();
+          syncCircleFormState();
         });
       });
       circleForm.addEventListener("submit", async (ev) => {
@@ -3911,14 +4019,14 @@
         ed.name = nameVal;
         ed.topic = topicVal;
         if (!nameVal) {
-          ed.err = tx("peer.circleNameRequired", "请填写圈子名称");
+          ed.err = tx("peer.circleNameRequired", "请填写小队名称");
           ed.errField = "name";
           patchPeerHeaderAndList();
           slot.querySelector("#pm-circle-name")?.focus?.();
           return;
         }
         if (!mids.length) {
-          ed.err = tx("peer.circleMembersRequired", "请至少选择 1 位已配对好狗友");
+          ed.err = tx("peer.circleMembersRequired", "请至少选择 1 位好狗友");
           ed.errField = "members";
           patchPeerHeaderAndList();
           slot.querySelector('.pm-circle-pick input[type="checkbox"]')?.focus?.();
@@ -3946,8 +4054,8 @@
           patchPeerHeaderAndList();
           const savedName = res?.circle?.name || nameVal;
           toast(isEdit
-            ? tx("peer.circleUpdatedToast", "已更新广播圈「{name}」", { name: savedName })
-            : tx("peer.circleCreatedToast", "已创建广播圈「{name}」", { name: savedName }));
+            ? tx("peer.circleUpdatedToast", "已更新小队「{name}」", { name: savedName })
+            : tx("peer.circleCreatedToast", "已创建小队「{name}」", { name: savedName }));
         } catch (err) {
           if (__S.intModalDraft !== d) return;
           const msg = String(err?.message || "保存失败");

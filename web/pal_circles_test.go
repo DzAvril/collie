@@ -56,7 +56,17 @@ const reqKeys = [
   "peer.circleNewBtn",
   "peer.circleSendBtn",
   "peer.circleEditBtn",
+  "peer.circleEditTitle",
   "peer.circleDeleteBtn",
+  "peer.circleDeleteTitle",
+  "peer.circleDeleteConfirmBtn",
+  "peer.circleEditingTag",
+  "peer.circleTopicOptional",
+  "peer.circleMembersPicked",
+  "peer.circleMembersMinHint",
+  "peer.circleFilterPlaceholder",
+  "peer.circleFilterEmpty",
+  "peer.circleMemberCount",
   "peer.circleSaveBtn",
   "peer.circleNameRequired",
   "peer.circleMembersRequired",
@@ -67,10 +77,16 @@ for (const k of reqKeys) {
   const hits = i18nSrc.split('"' + k + '"').length - 1;
   assert.equal(hits >= 2, true, "i18n.js must declare both zh and en for " + k);
 }
+for (const banned of ["广播圈", "新建圈子", "圈子名称", "保存圈子", "Pal circles", "New circle", "Save circle", "Circle name"]) {
+  assert.equal(i18nSrc.includes(banned), false, "i18n.js must not retain legacy or banned copy: " + banned);
+}
 for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCssSrc]]) {
-  for (const sel of [".pm-circles-sec", ".pm-circle-form", ".pm-circle-pick.is-picked", ".ev-peer-bc-foot", ".ev-peer-bc-rec", ".pm-circle-mems-compact"]) {
+  for (const sel of [".pm-circles-sec", ".pm-circle-form", ".pm-circle-pick.is-picked", ".pm-circle-pick-ico", ".pm-circle-filter-wrap", ".pm-circle-mcount", ".ev-peer-bc-foot", ".ev-peer-bc-rec", ".pm-circle-mems-compact"]) {
     assert.equal(src.includes(sel), true, name + " missing selector " + sel);
   }
+  assert.equal(src.includes("background: var(--pm-pick-picked-bg);"), true, name + " must use soft token surface for picked chips");
+  assert.equal(src.includes("grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);"), true, name + " must use ~65/35 desktop field split");
+  assert.equal(src.includes("justify-content: flex-end;"), true, name + " must right-align form actions");
 }
 assert.equal(demoPanelsSrc.includes("renderPeerCirclesSection"), true, "docs/demo/app-panels.js must include renderPeerCirclesSection");
 assert.equal(demoJsSrc.includes("retryPeerBroadcast"), true, "docs/demo/app.js must include retryPeerBroadcast");
@@ -217,6 +233,9 @@ const listHTML = PH.renderPeerCirclesSection(
   { circleEditor: null, confirmDeleteCircleId: "", busyCircleId: "" }
 );
 assert.equal(listHTML.includes("pm-circles-sec"), true);
+assert.equal(listHTML.includes("汪汪队 · 1"), true);
+assert.equal(listHTML.includes("+ 新建小队"), true);
+assert.equal(listHTML.includes("3 位"), true);
 assert.equal(listHTML.includes("Pipeline Core"), true);
 assert.equal(listHTML.includes("#pipeline-v2"), true);
 assert.equal(listHTML.includes("Bob(暂存)"), true);
@@ -225,7 +244,7 @@ assert.equal(listHTML.includes('data-circle-compose="pipeline-core"'), true);
 assert.equal(listHTML.includes('data-circle-edit="pipeline-core"'), true);
 assert.equal(listHTML.includes('data-circle-ask-del="pipeline-core"'), true);
 
-// 3d. Renders accessible inline form with <label>, <fieldset>/<legend>, .visually-hidden checkboxes, and aria-invalid on error
+// 3d. Renders accessible inline form with <label>, <fieldset>/<legend>, .visually-hidden checkboxes, live picked count, soft picked cue, disabled submit when invalid, and no duplicate heading
 const formHTML = PH.renderPeerCirclesSection(
   { circles: [] },
   [
@@ -237,23 +256,80 @@ const formHTML = PH.renderPeerCirclesSection(
       mode: "create",
       id: "",
       name: "",
-      topic: "pipeline-v2",
+      topic: "release-sync",
       memberIds: ["alice"],
-      err: "请填写圈子名称",
+      filterQuery: "",
+      err: "请填写小队名称",
       errField: "name",
       busy: false,
     },
   }
 );
 assert.equal(formHTML.includes('<form class="pm-circle-form"'), true);
+assert.equal(formHTML.includes("pm-circle-form-title"), false, "must remove duplicate bold secondary form heading");
+assert.equal(formHTML.includes("data-circle-new"), false, "must replace + 新建小队 with collapse while form is open");
+assert.equal(formHTML.includes("data-circle-collapse"), true, "must render lightweight collapse button when form is open");
 assert.equal(formHTML.includes('<label for="pm-circle-name">'), true);
+assert.equal(formHTML.includes("小队名称"), true);
+assert.equal(formHTML.includes("默认话题"), true);
+assert.equal(formHTML.includes("（选填）"), true);
 assert.equal(formHTML.includes('<fieldset class="pm-circle-members-fs"'), true);
 assert.equal(formHTML.includes('<legend>'), true);
+assert.equal(formHTML.includes("选择成员"), true);
+assert.equal(formHTML.includes("已选 1"), true);
+assert.equal(formHTML.includes("pm-circle-pick-ico"), true);
 assert.equal(formHTML.includes('class="visually-hidden" name="members"'), true);
 assert.equal(formHTML.includes('aria-invalid="true"'), true);
 assert.equal(formHTML.includes('role="alert"'), true);
-assert.equal(formHTML.includes('type="submit"'), true);
+assert.equal(formHTML.includes('type="submit" class="btn primary sm" data-circle-submit disabled'), true, "submit must be disabled when squad name is empty");
 assert.equal(formHTML.includes('type="button" class="pm-text-act" data-circle-cancel'), true);
+assert.equal(formHTML.indexOf("data-circle-cancel") < formHTML.indexOf("data-circle-submit"), true, "cancel must precede primary save button");
+assert.equal(formHTML.includes('id="pm-circle-filter"'), false, "inline member filter must stay hidden for <= 12 selectable peers");
+
+// 3e. Save button disables when 0 members selected, enables when name + >=1 member present; filter appears only when > 12 selectable peers and preserves selection
+const twelvePeers = Array.from({ length: 12 }, (_, i) => ({ id: "p" + (i + 1), name: "Pal " + (i + 1), note: "Note " + (i + 1), status: "active" }));
+const form12 = PH.renderPeerCirclesSection(
+  { circles: [] },
+  twelvePeers,
+  { circleEditor: { mode: "create", id: "", name: "核心发布小队", topic: "", memberIds: [], filterQuery: "", err: "", errField: "", busy: false } }
+);
+assert.equal(form12.includes('id="pm-circle-filter"'), false, "12 selectable peers must not show inline filter");
+assert.equal(form12.includes('data-circle-submit disabled'), true, "submit must be disabled when 0 members selected");
+
+const eighteenPeers = Array.from({ length: 18 }, (_, i) => ({
+  id: "p" + (i + 1),
+  name: i === 14 ? "小林的 Collie" : "Pal " + (i + 1),
+  note: i === 14 ? "后端发布值班" : "Team " + (i + 1),
+  status: "active",
+}));
+const form18 = PH.renderPeerCirclesSection(
+  { circles: [] },
+  eighteenPeers,
+  { circleEditor: { mode: "create", id: "", name: "核心发布小队", topic: "版本同步", memberIds: ["p1", "p2", "p3", "p4"], filterQuery: "发布值班", err: "", errField: "", busy: false } }
+);
+assert.equal(form18.includes('id="pm-circle-filter"'), true, ">12 selectable peers must render inline filter");
+assert.equal(form18.includes("已选 4"), true, "filtering must preserve live picked count");
+assert.equal(form18.includes('data-circle-submit '), true);
+assert.equal(form18.includes('data-circle-submit disabled'), false, "submit must enable when name and >=1 member are set");
+assert.equal(form18.includes('value="p1" checked'), true, "hidden picked members must keep checked state");
+assert.equal(form18.includes('data-pick-search="小林的 collie 后端发布值班 p15" title="后端发布值班">'), true, "matching note peer must stay visible");
+
+// 3f. English locale uses Squads / Squad consistently without cartoon trademark
+i18nCtx.CollieI18n.setLang("en", { persist: false });
+const enFormHTML = PH.renderPeerCirclesSection(
+  { circles: [{ id: "release-crew", name: "Release crew", topic: "release-sync", member_ids: ["alice", "bob"], members: [{ id: "alice", name: "Alice", status: "active" }, { id: "bob", name: "Bob", status: "active" }] }] },
+  [{ id: "alice", name: "Alice", status: "active" }, { id: "bob", name: "Bob", status: "active" }],
+  { circleEditor: { mode: "edit", id: "release-crew", name: "Release crew", topic: "release-sync", memberIds: ["alice", "bob"], filterQuery: "", err: "", errField: "", busy: false } }
+);
+assert.equal(enFormHTML.includes("Squads · 1"), true);
+assert.equal(enFormHTML.includes("Squad name"), true);
+assert.equal(enFormHTML.includes("Default topic"), true);
+assert.equal(enFormHTML.includes("(optional)"), true);
+assert.equal(enFormHTML.includes("2 selected"), true);
+assert.equal(enFormHTML.includes("Save squad"), true);
+assert.equal(enFormHTML.includes("2 pals"), true);
+assert.equal(enFormHTML.includes("is-editing"), true);
+i18nCtx.CollieI18n.setLang("zh", { persist: false });
 
 // 4. Verify retryPeerBroadcast flow & API contract
 const apiCalls = [];
