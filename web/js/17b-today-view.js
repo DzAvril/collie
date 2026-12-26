@@ -56,6 +56,7 @@
   var todayEyebrowEl = $("#td-eyebrow");
   var todayDateTitleEl = $("#td-date-title");
   var todayDateSubEl = $("#td-date-sub");
+  var todayTodayBtn = $("#td-today-btn");
   var todayPrevBtn = $("#td-prev-btn");
   var todayNextBtn = $("#td-next-btn");
   var todaySecNeeds = $("#td-sec-needs");
@@ -1436,33 +1437,47 @@
     if (todayEyebrowEl) todayEyebrowEl.textContent = eyebrow;
     if (todayDateTitleEl) todayDateTitleEl.textContent = main;
     const prev = String(prevDate || "");
-    const next = String(nextDate || "");
+    const next = isToday ? "" : String(nextDate || "");
+    if (todayTodayBtn) {
+      const showToday = !isToday;
+      todayTodayBtn.hidden = !showToday;
+      todayTodayBtn.dataset.tdDate = showToday ? (_todayServerTodayYMD || TODAY_LIVE_KEY) : "";
+      todayTodayBtn.textContent = tx("today.today");
+      const backLabel = showToday ? tx("today.backToday") : "";
+      if (backLabel) {
+        todayTodayBtn.setAttribute("aria-label", backLabel);
+        todayTodayBtn.title = backLabel;
+      } else {
+        todayTodayBtn.removeAttribute?.("aria-label");
+        todayTodayBtn.title = "";
+      }
+    }
     if (todayPrevBtn) {
-      todayPrevBtn.hidden = !prev;
+      todayPrevBtn.hidden = false;
       todayPrevBtn.dataset.tdDate = prev;
-      const prevLabel = prev
-        ? tx("today.prevDayAria", "", { date: isToday ? tx("today.yesterday") : formatTodayShortDate(prev) })
-        : "";
-      if (prevLabel) {
+      if (!prev) {
+        todayPrevBtn.setAttribute("aria-disabled", "true");
+        todayPrevBtn.setAttribute("aria-label", tx("today.prevDayFallbackAria"));
+        todayPrevBtn.title = "";
+      } else {
+        todayPrevBtn.removeAttribute?.("aria-disabled");
+        const prevLabel = tx("today.prevDayAria", "", { date: isToday ? tx("today.yesterday") : formatTodayShortDate(prev) });
         todayPrevBtn.setAttribute("aria-label", prevLabel);
         todayPrevBtn.title = prevLabel;
-      } else {
-        todayPrevBtn.removeAttribute?.("aria-label");
-        todayPrevBtn.title = "";
       }
     }
     if (todayNextBtn) {
-      todayNextBtn.hidden = !next;
+      todayNextBtn.hidden = false;
       todayNextBtn.dataset.tdDate = next;
-      const nextLabel = next
-        ? tx("today.nextDayAria", "", { date: next === todayYMD ? tx("today.today") : formatTodayShortDate(next) })
-        : "";
-      if (nextLabel) {
+      if (!next) {
+        todayNextBtn.setAttribute("aria-disabled", "true");
+        todayNextBtn.setAttribute("aria-label", tx("today.nextDayFallbackAria"));
+        todayNextBtn.title = "";
+      } else {
+        todayNextBtn.removeAttribute?.("aria-disabled");
+        const nextLabel = tx("today.nextDayAria", "", { date: next === todayYMD ? tx("today.today") : formatTodayShortDate(next) });
         todayNextBtn.setAttribute("aria-label", nextLabel);
         todayNextBtn.title = nextLabel;
-      } else {
-        todayNextBtn.removeAttribute?.("aria-label");
-        todayNextBtn.title = "";
       }
     }
   }
@@ -2260,9 +2275,8 @@
     stopEv(e);
     enterTodayView();
   });
-  todayPrevBtn?.addEventListener("click", (e) => {
-    stopEv(e);
-    const d = String(todayPrevBtn.dataset?.tdDate || "").trim();
+  function navigateTodayToDate(rawDate, animDir) {
+    const d = String(rawDate || "").trim();
     if (!d) return;
     _todayRecentAttnOnly = false;
     todayViewDate = isServerTodayYMD(d) ? "" : d;
@@ -2272,23 +2286,23 @@
     const sc = viewScroller("collie");
     if (sc) sc.scrollTop = 0;
     syncTodayHash(todayViewDate);
-    if (typeof playMobNavAnim === "function") playMobNavAnim(todayBodyEl, "day-prev");
+    if (animDir && typeof playMobNavAnim === "function") playMobNavAnim(todayBodyEl, animDir);
     loadTodayView(todayViewDate);
+  }
+  todayTodayBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    if (todayTodayBtn.hidden) return;
+    navigateTodayToDate(todayTodayBtn.dataset?.tdDate, "day-next");
+  });
+  todayPrevBtn?.addEventListener("click", (e) => {
+    stopEv(e);
+    if (todayPrevBtn.getAttribute("aria-disabled") === "true") return;
+    navigateTodayToDate(todayPrevBtn.dataset?.tdDate, "day-prev");
   });
   todayNextBtn?.addEventListener("click", (e) => {
     stopEv(e);
-    const d = String(todayNextBtn.dataset?.tdDate || "").trim();
-    if (!d) return;
-    _todayRecentAttnOnly = false;
-    todayViewDate = isServerTodayYMD(d) ? "" : d;
-    if (todayViewDate) clearTodayBoundaryTimer();
-    _todayPendingRestoreTop = null;
-    _todayNeedScrollTop = true;
-    const sc = viewScroller("collie");
-    if (sc) sc.scrollTop = 0;
-    syncTodayHash(todayViewDate);
-    if (typeof playMobNavAnim === "function") playMobNavAnim(todayBodyEl, "day-next");
-    loadTodayView(todayViewDate);
+    if (todayNextBtn.getAttribute("aria-disabled") === "true") return;
+    navigateTodayToDate(todayNextBtn.dataset?.tdDate, "day-next");
   });
   todayPaneEl?.addEventListener("click", (e) => {
     const filterAttnBtn = e.target?.closest?.("[data-td-filter-attn]");

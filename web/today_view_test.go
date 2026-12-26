@@ -62,6 +62,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`class="td-date-row"`,
 			`id="td-date-title"`,
 			`id="td-date-sub"`,
+			`id="td-today-btn"`,
 			`id="td-prev-btn"`,
 			`id="td-next-btn"`,
 			`class="td-nav-ico"`,
@@ -115,6 +116,10 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.prevDayAria": "Previous day · {date}"`,
 		`"today.nextDayAria": "后一天 · {date}"`,
 		`"today.nextDayAria": "Next day · {date}"`,
+		`"today.prevDayFallbackAria": "前一天"`,
+		`"today.prevDayFallbackAria": "Previous day"`,
+		`"today.nextDayFallbackAria": "后一天"`,
+		`"today.nextDayFallbackAria": "Next day"`,
 		`"today.filterNeedsYou": "只看等我 · {n}"`,
 		`"today.filterNeedsYou": "Needs you · {n}"`,
 		`"today.askSummary": "让 Collie 总结这一天"`,
@@ -172,7 +177,10 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".today-mob-bar {",
 			".td-date-row {",
 			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
+			".td-nav-today {",
+			".td-nav-btn[aria-disabled=\"true\"] {",
 			".td-nav-ico {",
+			"stroke-width: 1.5;",
 			".td-filter-pill {",
 			".td-filter-pill[aria-pressed=\"true\"] {",
 			".td-ask-foot {",
@@ -254,7 +262,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			t.Fatalf("%s must NOT define double-decoration .tc-today-item.is-selected::after underline", label)
 		}
 		narrowNavIdx := strings.Index(src, ".td-nav-btn {\n    min-inline-size: 36px;\n    min-block-size: 36px;")
-		coarseNavIdx := strings.Index(src, "@media (pointer: coarse) {\n  .td-nav { gap: 4px; }\n  .td-nav-btn { min-inline-size: 40px; min-block-size: 40px; }")
+		coarseNavIdx := strings.Index(src, "@media (pointer: coarse) {\n  .td-nav { gap: 4px; margin-right: -14px; }")
 		if narrowNavIdx < 0 || coarseNavIdx <= narrowNavIdx {
 			t.Fatalf("%s @media (pointer: coarse) 40px .td-nav-btn must cascade after @media (max-width: 760px) 36px rule (narrow=%d coarse=%d)", label, narrowNavIdx, coarseNavIdx)
 		}
@@ -491,9 +499,11 @@ todayPane.hidden = true;
 const tdEyebrow = getEl("td-eyebrow", "P");
 const tdDateTitle = getEl("td-date-title", "H2");
 const tdDateSub = getEl("td-date-sub", "P");
+const tdTodayBtn = getEl("td-today-btn", "BUTTON");
+tdTodayBtn.hidden = true;
 const tdPrevBtn = getEl("td-prev-btn", "BUTTON");
 const tdNextBtn = getEl("td-next-btn", "BUTTON");
-tdNextBtn.hidden = true;
+tdNextBtn.setAttribute("aria-disabled", "true");
 const tdSecRecent = getEl("td-sec-recent", "SECTION");
 const tdCntRecent = getEl("td-cnt-recent", "SPAN");
 const tdRecentAttnFilter = getEl("td-recent-attn-filter", "BUTTON");
@@ -551,7 +561,7 @@ tdAskSummaryBtn.setAttribute("data-td-ask-summary", "1");
 const tdAskSummaryLbl = getEl("td-ask-summary-lbl", "SPAN");
 tdAskSummaryBtn.append(tdAskSummaryLbl);
 tdAskFoot.append(tdAskSummaryBtn);
-todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNextBtn, tdSecRecent, tdCntRecent, tdRecentAttnFilter, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot, tdAskFoot);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdTodayBtn, tdPrevBtn, tdNextBtn, tdSecRecent, tdCntRecent, tdRecentAttnFilter, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot, tdAskFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -949,10 +959,21 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tcMainBtn.classList.contains("is-selected"), false);
   assert.equal(todayMobBar.hidden, true);
   assert.equal(openTodayBtnEl.hidden, true, "mobile header Today button hides inside Today view");
-  assert.equal(tdNextBtn.hidden, true, "today view must hide tomorrow/next button");
+  assert.equal(tdTodayBtn.hidden, true, "today view hides header Today return link");
+  assert.equal(tdNextBtn.hidden, false, "today view keeps paired next button visible in disabled state");
+  assert.equal(tdNextBtn.getAttribute("aria-disabled"), "true", "today view marks next button aria-disabled=true");
+  assert.equal(tdNextBtn.dataset.tdDate, "", "today view clears next button target date");
+  assert.equal(tdNextBtn.getAttribute("aria-label"), "后一天", "disabled next button retains concise accessible aria-label");
+  assert.equal(tdNextBtn.title, "", "disabled next button clears tooltip title");
   assert.equal(tdPrevBtn.hidden, false);
+  assert.equal(tdPrevBtn.getAttribute("aria-disabled"), null, "prev button stays enabled on today view");
   assert.ok(String(tdPrevBtn.getAttribute("aria-label") || "").includes("昨天"), "compact prev chevron button exposes accessible yesterday aria-label");
   assert.ok(String(tdPrevBtn.title || "").includes("昨天"), "compact prev chevron button exposes yesterday tooltip");
+  // Clicking disabled next button on today view must be a complete no-op
+  const apiCallsBeforeDisabledNext = apiCalls.length;
+  tdNextBtn.dispatchEvent({ type: "click" });
+  assert.equal(apiCalls.length, apiCallsBeforeDisabledNext, "clicking aria-disabled next button must not fetch");
+  assert.equal(T.getState().todayViewDate, "", "clicking aria-disabled next button keeps todayViewDate empty");
   assert.equal(tdSecRecent.hidden, false);
   assert.equal(tdSecDone.hidden, false);
   assert.equal(tdSecTimers.hidden, false);
@@ -992,16 +1013,35 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdAskFoot.hidden, true, "empty day must hide bottom summarize entry");
   assert.equal(tdEmpty.hidden, false, "all-empty day shows quiet empty state");
   assert.equal(tdPawFoot.hidden, true, "empty day hides wrapped-up paw footer");
+  assert.equal(tdTodayBtn.hidden, false, "historical date view shows subtle header Today return link");
+  assert.equal(tdTodayBtn.textContent, "今天");
+  assert.ok(String(tdTodayBtn.getAttribute("aria-label") || "").includes("今天"), "Today return link includes visible text in accessible name");
   assert.equal(tdNextBtn.hidden, false, "yesterday shows next/today nav button");
+  assert.equal(tdNextBtn.getAttribute("aria-disabled"), null, "yesterday re-enables next chevron button");
   assert.ok(String(tdNextBtn.getAttribute("aria-label") || "").includes("今天"), "compact next chevron button exposes accessible today aria-label");
 
-  // Return to today via › -> restores bottom summarize entry
+  // Return to today via › -> restores bottom summarize entry and returns › to disabled paired state
   tdNextBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.equal(tdNextBtn.hidden, true);
+  assert.equal(tdTodayBtn.hidden, true, "returning to today hides header Today return link");
+  assert.equal(tdNextBtn.hidden, false, "returning to today keeps paired next chevron visible");
+  assert.equal(tdNextBtn.getAttribute("aria-disabled"), "true", "returning to today re-disables next chevron");
   assert.equal(tdSecRecent.hidden, false);
   assert.equal(tdAskFoot.hidden, false, "non-empty today shows bottom summarize entry");
+
+  // Navigate ‹ yesterday then jump directly back via header 「今天」 return link
+  tdPrevBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewDate, ydayStr);
+  assert.equal(tdTodayBtn.hidden, false);
+  tdTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewDate, "", "clicking header Today link returns to live today");
+  assert.equal(tdTodayBtn.hidden, true, "header Today link hides after returning to today");
+  assert.equal(tdNextBtn.getAttribute("aria-disabled"), "true", "next chevron disables again after returning to today via Today link");
 
   // 4b. Failed uncached date switch must clear stale _todayData, hide summarize entry & filter pill, and update heading
   failNextTodayDate = failDateStr;
@@ -1284,7 +1324,10 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().todayData?.date, todayStr, "must render server yesterday payload without cache contamination from server today");
   assert.equal(T.getState().todayData?.is_today, false);
   assert.equal(tdEmpty.hidden, false, "empty server yesterday renders empty state (not contaminated server today items)");
+  assert.equal(tdTodayBtn.hidden, false, "server yesterday displays subtle Today return link");
+  assert.equal(tdTodayBtn.dataset.tdDate, tomorrowStr, "header Today return link targets server today date");
   assert.equal(tdNextBtn.hidden, false, "server yesterday displays next button back to server today");
+  assert.equal(tdNextBtn.getAttribute("aria-disabled"), null, "server yesterday clears aria-disabled on next button");
   assert.ok(String(tdNextBtn.getAttribute("aria-label") || "").includes("今天"), "next button matching server today exposes accessible label with 今天");
   assert.ok(tdEmpty.innerHTML.includes('data-td-go-date="' + tomorrowStr + '"'), "empty state back-to-today CTA targets server today date");
 
@@ -2208,7 +2251,7 @@ tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
-  getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
+  getEl("td-today-btn", "BUTTON"), getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
   getEl("td-recent-attn-filter", "BUTTON"),
   tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER"), getEl("td-ask-foot", "DIV")
 );
@@ -2860,7 +2903,7 @@ tdRecentAttnFilter.hidden = true;
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
-  getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
+  getEl("td-today-btn", "BUTTON"), getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
   tdRecentAttnFilter,
   tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot, tdAskFoot
 );

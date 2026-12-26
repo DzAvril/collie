@@ -447,8 +447,9 @@
             <div class="td-date-row">
               <h2 class="td-date" id="td-date-title"></h2>
               <nav class="td-nav" data-i18n-aria="today.dateNavAria" aria-label="切换日期">
-                <button type="button" class="td-nav-btn" id="td-prev-btn"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5"/></svg></button>
-                <button type="button" class="td-nav-btn" id="td-next-btn" hidden><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
+                <button type="button" class="td-nav-today" id="td-today-btn" data-i18n="today.today" hidden>今天</button>
+                <button type="button" class="td-nav-btn" id="td-prev-btn"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg></button>
+                <button type="button" class="td-nav-btn" id="td-next-btn" aria-disabled="true"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg></button>
               </nav>
             </div>
             <p class="td-sub" id="td-date-sub"></p>
