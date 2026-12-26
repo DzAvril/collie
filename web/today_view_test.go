@@ -158,6 +158,13 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-sched-ribbon {",
 			".td-sched-bar {",
 			".td-more-btn {",
+			".td-anim-host {",
+			"@supports (overflow-y: clip)",
+			".td-anim-host > .td-anim-in-start {",
+			".td-anim-host > .td-anim-in {",
+			".td-anim-host > .td-anim-out {",
+			".td-quiet-list.td-anim-zero {",
+			"@starting-style {",
 			".td-quiet {",
 			".td-quiet-btn {",
 			".td-quiet-list {",
@@ -1651,5 +1658,555 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
 `
 	if out, err := runNodeScript(t, ".", script, appJSPath); err != nil {
 		t.Fatalf("Today view runtime test failed: %v\n%s", err, string(out))
+	}
+}
+
+// TestTodayExpandCollapseAnimationRuntime verifies 60fps stepped expand/collapse
+// animation mechanics across all 4 Today sections: incremental batch append
+// without rebuilding existing nodes, chevron SVG node preservation, reverse
+// height collapse + fade-out before node removal, rapid click / mid-animation
+// interruption safety, scroll anchor stabilization when collapsing from below,
+// quiet patrol open/step/collapse, zero residual inline styles, and
+// prefers-reduced-motion: reduce synchronous fallback.
+func TestTodayExpandCollapseAnimationRuntime(t *testing.T) {
+	t.Parallel()
+
+	appJS := string(AppJS())
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const appSrc = fs.readFileSync(process.argv[1], "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
+
+function makeClassList(el) {
+  const set = new Set();
+  const sync = () => { el._className = [...set].join(" "); };
+  return {
+    _setFromString(s) { set.clear(); for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c); sync(); },
+    add: (...cs) => { for (const c of cs) if (c) set.add(c); sync(); },
+    remove: (...cs) => { for (const c of cs) if (c) set.delete(c); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); sync(); return on; },
+    contains: (c) => set.has(c),
+    toString: () => [...set].join(" "),
+  };
+}
+
+function makeStyle() {
+  const map = new Map();
+  const norm = (k) => String(k || "").replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+  const api = {
+    setProperty(k, v) {
+      const nk = norm(k);
+      if (v === "" || v === null || v === undefined) map.delete(nk);
+      else map.set(nk, String(v));
+    },
+    removeProperty(k) { const nk = norm(k); const prev = map.get(nk) || ""; map.delete(nk); return prev; },
+    getPropertyValue(k) { return map.get(norm(k)) || ""; },
+    _keys() { return [...map.keys()]; },
+  };
+  return new Proxy(api, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (typeof prop === "string") return map.get(norm(prop)) || "";
+      return undefined;
+    },
+    set(target, prop, val) {
+      if (prop in target) { target[prop] = val; return true; }
+      if (typeof prop === "string") {
+        api.setProperty(prop, val);
+        return true;
+      }
+      return true;
+    },
+  });
+}
+
+function parseTopNodes(html) {
+  const src = String(html || "").trim();
+  if (!src) return [];
+  const out = [];
+  // Match top-level <li>, <article>, <span>...</span>, <svg>...</svg>
+  const re = /<(li|article|span|svg)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    const tag = m[1].toUpperCase();
+    const attrs = m[2] || "";
+    const inner = m[3] || "";
+    const node = makeEl("", tag);
+    const clsM = attrs.match(/\bclass="([^"]*)"/);
+    if (clsM) node.classList._setFromString(clsM[1]);
+    node._html = inner;
+    node.textContent = inner.replace(/<[^>]+>/g, "");
+    out.push(node);
+  }
+  return out;
+}
+
+const ROW_H = 50;
+let fakeNowMs = 1000;
+let reducedMotionFlag = false;
+const rafQueue = [];
+
+function makeEl(id = "", tag = "DIV") {
+  const listeners = new Map();
+  const el = {
+    id, tagName: tag, hidden: false, _className: "", _html: "", textContent: "", value: "",
+    title: "", placeholder: "", disabled: false, inert: false, tabIndex: 0, isContentEditable: false,
+    scrollTop: 0, scrollLeft: 0, scrollHeight: 2400, scrollWidth: 320, clientHeight: 700, clientWidth: 760,
+    offsetWidth: 80, offsetHeight: 28, offsetLeft: 0, isConnected: true, dataset: {}, attrs: {}, children: [],
+    _forcedRectH: null, _rectTopOffset: 100,
+    style: makeStyle(),
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") this.classList._setFromString(v);
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[dk] = String(v);
+      }
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    removeEventListener(t, fn) { const l = listeners.get(t); if (!l) return; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    dispatchEvent(ev) {
+      const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: this, currentTarget: this, ...ev };
+      let cur = this;
+      while (cur) {
+        e.currentTarget = cur;
+        for (const fn of [...(cur._listeners?.get(e.type) || [])]) fn(e);
+        if (ev.bubbles === false) break;
+        cur = cur.parentNode || null;
+      }
+      return e;
+    },
+    _listeners: listeners,
+    matches(sel) {
+      for (const part of String(sel || "").split(",").map((s) => s.trim())) {
+        if (!part) continue;
+        if (part.startsWith("#") && this.id === part.slice(1)) return true;
+        if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
+        if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
+        if (part === "[data-td-collapse-sec]" && this.dataset.tdCollapseSec) return true;
+        if (part === "[data-td-toggle-quiet]" && this.dataset.tdToggleQuiet) return true;
+        if (part === "[data-td-quiet-more]" && this.dataset.tdQuietMore) return true;
+        if (part === "[data-td-quiet-collapse]" && this.dataset.tdQuietCollapse) return true;
+      }
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    },
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      for (const c of this.children) if (c.contains && c.contains(node)) return true;
+      return false;
+    },
+    append(...cs) { for (const c of cs) this.appendChild(c); },
+    appendChild(c) {
+      if (!c || typeof c !== "object") return c;
+      if (c.tagName === "#FRAGMENT") {
+        for (const sub of [...c.children]) this.appendChild(sub);
+        return c;
+      }
+      if (c.parentNode) c.parentNode.removeChild(c);
+      c.parentNode = this;
+      this.children.push(c);
+      return c;
+    },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); if (c) c.parentNode = null; return c; },
+    insertBefore(c, ref) {
+      if (!c || typeof c !== "object") return c;
+      if (c.tagName === "#FRAGMENT") {
+        for (const sub of [...c.children]) this.insertBefore(sub, ref);
+        return c;
+      }
+      if (c.parentNode) c.parentNode.removeChild(c);
+      c.parentNode = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, c);
+      else this.children.push(c);
+      return c;
+    },
+    remove() { this.parentNode?.removeChild?.(this); },
+    focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
+    getAnimations() { return []; },
+    querySelector(sel) {
+      const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+      if (m) return getEl(m[1]);
+      for (const c of this.children) {
+        if (c.matches?.(sel)) return c;
+        const hit = c.querySelector?.(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() {
+      const inlineH = this.style.getPropertyValue("height");
+      if (this._forcedRectH !== null && inlineH) {
+        return { top: this._rectTopOffset - viewerEl.scrollTop, left: 0, right: this.clientWidth, bottom: this._rectTopOffset - viewerEl.scrollTop + this._forcedRectH, width: this.clientWidth, height: this._forcedRectH };
+      }
+      let h = this.clientHeight;
+      if (inlineH && inlineH.endsWith("px")) {
+        h = parseFloat(inlineH);
+      } else if (this.tagName === "OL" || this.tagName === "UL" || this.id === "td-list-done") {
+        const visKids = this.children.filter((c) => !c.classList.contains("td-anim-measure-hide"));
+        h = this.hidden ? 0 : visKids.length * ROW_H;
+        // Simulate real browser scrollTop clamping when temporary measure-hide shrinks layout height
+        if (visKids.length < this.children.length && viewerEl.scrollTop > 224) {
+          viewerEl.scrollTop = 224;
+        }
+      } else if (this.id === "td-quiet-more-row") {
+        h = this.hidden ? 0 : 32;
+      }
+      const top = this === viewerEl ? 0 : (this._rectTopOffset - viewerEl.scrollTop);
+      return { top, left: 0, right: this.clientWidth, bottom: top + h, width: this.clientWidth, height: h };
+    },
+    get parentElement() { return this.parentNode || null; },
+    get firstElementChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
+  el.classList = makeClassList(el);
+  Object.defineProperty(el, "className", { get() { return this._className; }, set(v) { this.classList._setFromString(v); } });
+  Object.defineProperty(el, "innerHTML", {
+    configurable: true,
+    get() { return this._html; },
+    set(v) {
+      this._html = String(v || "");
+      this.children.length = 0;
+      for (const n of parseTopNodes(this._html)) this.appendChild(n);
+    },
+  });
+  return el;
+}
+
+const byId = new Map();
+const getEl = (id, tag = "DIV") => {
+  if (!byId.has(id)) byId.set(id, makeEl(id, tag));
+  return byId.get(id);
+};
+
+const appEl = getEl("app");
+const vCollie = getEl("v-collie", "SECTION");
+const viewerEl = makeEl("", "DIV");
+viewerEl.className = "viewer chatbg";
+const superThread = getEl("super-thread", "DIV");
+const todayPane = getEl("today-pane", "SECTION");
+todayPane.className = "today-pane";
+const tdSecRecent = getEl("td-sec-recent", "SECTION");
+tdSecRecent._rectTopOffset = 140;
+const tdCntRecent = getEl("td-cnt-recent", "SPAN");
+const tdListRecent = getEl("td-list-recent", "OL");
+const tdMoreRecent = getEl("td-more-recent", "BUTTON");
+tdMoreRecent.setAttribute("data-td-toggle-sec", "recent");
+const tdCollapseRecent = getEl("td-collapse-recent", "BUTTON");
+tdCollapseRecent.setAttribute("data-td-collapse-sec", "recent");
+tdSecRecent.append(tdCntRecent, tdListRecent, tdMoreRecent, tdCollapseRecent);
+
+const tdSecDone = getEl("td-sec-done", "SECTION");
+tdSecDone._rectTopOffset = 520;
+const tdCntDone = getEl("td-cnt-done", "SPAN");
+const tdListDone = getEl("td-list-done", "DIV");
+const tdMoreDone = getEl("td-more-done", "BUTTON");
+tdMoreDone.setAttribute("data-td-toggle-sec", "done");
+const tdCollapseDone = getEl("td-collapse-done", "BUTTON");
+tdCollapseDone.setAttribute("data-td-collapse-sec", "done");
+tdSecDone.append(tdCntDone, tdListDone, tdMoreDone, tdCollapseDone);
+
+const tdSecTimers = getEl("td-sec-timers", "SECTION");
+tdSecTimers._rectTopOffset = 820;
+const tdCntTimers = getEl("td-cnt-timers", "SPAN");
+const tdListTimers = getEl("td-list-timers", "OL");
+const tdMoreTimers = getEl("td-more-timers", "BUTTON");
+tdMoreTimers.setAttribute("data-td-toggle-sec", "timers");
+const tdCollapseTimers = getEl("td-collapse-timers", "BUTTON");
+tdCollapseTimers.setAttribute("data-td-collapse-sec", "timers");
+tdSecTimers.append(tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers);
+
+const tdQuiet = getEl("td-quiet", "DIV");
+tdQuiet._rectTopOffset = 1100;
+const tdQuietBtn = getEl("td-quiet-btn", "BUTTON");
+tdQuietBtn.setAttribute("data-td-toggle-quiet", "1");
+const tdQuietList = getEl("td-quiet-list", "UL");
+tdQuietList.hidden = true;
+const tdQuietMoreRow = getEl("td-quiet-more-row", "DIV");
+tdQuietMoreRow.hidden = true;
+const tdQuietMore = getEl("td-quiet-more", "BUTTON");
+tdQuietMore.setAttribute("data-td-quiet-more", "1");
+const tdQuietCollapse = getEl("td-quiet-collapse", "BUTTON");
+tdQuietCollapse.setAttribute("data-td-quiet-collapse", "1");
+tdQuietMoreRow.append(tdQuietMore, tdQuietCollapse);
+tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
+
+todayPane.append(
+  getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
+  getEl("td-prev-btn", "BUTTON"), getEl("td-nav-sep", "SPAN"), getEl("td-next-btn", "BUTTON"),
+  getEl("td-copy-btn", "BUTTON"), getEl("td-copy-lbl", "SPAN"), getEl("td-copy-tip", "SPAN"),
+  tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER")
+);
+viewerEl.append(superThread, getEl("super-working", "DIV"), todayPane);
+vCollie.append(viewerEl, getEl("super-composer", "FORM"));
+appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
+
+const docSubBySel = new Map();
+const doc = {
+  documentElement: makeEl("html", "HTML"),
+  body: makeEl("body", "BODY"),
+  hidden: false, visibilityState: "visible", activeElement: null,
+  createElement(tag) {
+    const t = String(tag || "DIV").toUpperCase();
+    if (t === "TEMPLATE") {
+      const content = makeEl("", "#FRAGMENT");
+      return {
+        tagName: "TEMPLATE",
+        content,
+        set innerHTML(s) { content.innerHTML = s; },
+        get innerHTML() { return content.innerHTML; },
+      };
+    }
+    return makeEl("", t);
+  },
+  createTextNode(t) { return { nodeType: 3, textContent: String(t || "") }; },
+  createDocumentFragment() { return makeEl("", "#FRAGMENT"); },
+  getElementById(id) { return getEl(id); },
+  querySelector(sel) {
+    if (sel === "#v-collie > .viewer.chatbg" || sel === "#v-collie .viewer.chatbg") return viewerEl;
+    if (sel === "dialog[open]" || sel.includes(":focus") || sel.includes(".flash") || sel.includes("[data-id=")) return null;
+    const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+    if (m) return getEl(m[1]);
+    if (!docSubBySel.has(sel)) docSubBySel.set(sel, makeEl("", "DIV"));
+    return docSubBySel.get(sel);
+  },
+  querySelectorAll() { return []; },
+  addEventListener() {}, removeEventListener() {},
+};
+
+const sandbox = {
+  console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
+  requestAnimationFrame: (fn) => { const id = rafQueue.length + 1; rafQueue.push({ id, fn, canceled: false }); return id; },
+  cancelAnimationFrame: (id) => { const it = rafQueue.find((x) => x.id === id); if (it) it.canceled = true; },
+  URL, URLSearchParams, Intl, Date, Math, JSON, Map, Set, Array, Object, Promise, Error, RegExp, Number, String, Boolean,
+  document: doc, location: { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" },
+  history: { state: {}, replaceState() {}, pushState() {} },
+  navigator: { userAgent: "Mozilla/5.0" },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  matchMedia: (q) => ({
+    matches: String(q || "").includes("prefers-reduced-motion: reduce") ? reducedMotionFlag : false,
+    addEventListener() {}, removeEventListener() {},
+  }),
+  getComputedStyle: () => ({ opacity: "1", transform: "none" }),
+  ResizeObserver: class { observe() {} disconnect() {} },
+  MutationObserver: class { observe() {} disconnect() {} },
+  IntersectionObserver: class { observe() {} disconnect() {} },
+  EventSource: class { close() {} },
+  HTMLElement: class {},
+  CSS: { supports: () => true, escape: (s) => String(s) },
+  innerWidth: 1440, innerHeight: 900,
+  performance: { now: () => fakeNowMs },
+  Event: class { constructor(t) { this.type = t; } },
+  CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+  addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+  fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => "{}", json: async () => ({}) }),
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+
+const marker = "boot();";
+const idx = appSrc.lastIndexOf(marker);
+assert.ok(idx > 0, "boot() marker not found");
+const hookSrc = "window.__ANIM_TEST = { renderTodayView, exitTodayView, getAnimState: () => _todayAnimState, refreshViewportSnap };";
+vm.runInNewContext(i18nSrc, sandbox, { filename: "i18n.js" });
+vm.runInNewContext(cacheSrc, sandbox, { filename: "cache.js" });
+vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.length), sandbox, { filename: "app.js" });
+
+(async () => {
+  sandbox.CollieI18n.setLang("zh");
+  const A = sandbox.__ANIM_TEST;
+  const payload = {
+    date: "2026-12-26",
+    is_today: true,
+    prev_date: "2026-12-25",
+    recent: Array.from({ length: 28 }, (_, i) => ({
+      topic: "R" + (i + 1), title: "R" + (i + 1), root_id: "r" + (i + 1), latest_id: "r" + (i + 1),
+      time: "12:00", summary: "item " + (i + 1), status: "active",
+    })),
+    done: Array.from({ length: 12 }, (_, i) => ({
+      topic: "D" + (i + 1), title: "D" + (i + 1), root_id: "d" + (i + 1), latest_id: "d" + (i + 1),
+      time: "11:00", summary: "done " + (i + 1), status: "done", artifacts: [],
+    })),
+    remaining_timers: Array.from({ length: 10 }, (_, i) => ({
+      id: "t" + (i + 1), time: "18:00", title: "Timer " + (i + 1), spec: "daily 18:00",
+    })),
+    quiet: Array.from({ length: 24 }, (_, i) => ({
+      id: "q" + (i + 1), title: "Quiet " + (i + 1), time: "08:00", reason_kind: "check_cmd", reason: "ok",
+    })),
+    stats: { recent_count: 28, done_count: 12, remaining_timer_count: 10, quiet_count: 24 },
+  };
+
+  A.renderTodayView(payload);
+  assert.equal(tdListRecent.children.length, 5, "starts at 5 recent items");
+  const initialNodes = [...tdListRecent.children];
+  const origMoreChev = tdMoreRecent.lastElementChild;
+  assert.ok(origMoreChev && origMoreChev.classList.contains("td-more-chev"), "chevron SVG mounted");
+
+  // 1. Incremental +10 expand preserves existing 5 nodes, animates height 250 -> 750, marks only new batch
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(tdListRecent.children.length, 15, "appends +10 items -> 15 total");
+  for (let i = 0; i < 5; i++) {
+    assert.strictEqual(tdListRecent.children[i], initialNodes[i], "existing node #" + i + " must stay untouched (no innerHTML rebuild)");
+    assert.equal(tdListRecent.children[i].classList.contains("td-anim-in"), false, "existing nodes must not replay enter anim");
+  }
+  for (let i = 5; i < 15; i++) {
+    assert.equal(tdListRecent.children[i].classList.contains("td-anim-in"), true, "new batch node #" + i + " gets td-anim-in");
+  }
+  assert.equal(tdListRecent.classList.contains("td-anim-host"), true, "anim host active during expand");
+  assert.equal(tdListRecent.style.getPropertyValue("height"), "750.00px", "height transitions to target 15*50=750px");
+  assert.strictEqual(tdMoreRecent.lastElementChild, origMoreChev, "chevron SVG node preserved for smooth CSS transform transition");
+
+  // 2. Rapid second +10 click mid-expand (simulate mid-flight visual height 460px) -> 25 items, zero race
+  tdListRecent._forcedRectH = 460;
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  tdListRecent._forcedRectH = null;
+  assert.equal(tdListRecent.children.length, 25, "rapid second +10 appends 10 more -> 25 total");
+  assert.strictEqual(tdListRecent.children[0], initialNodes[0], "original node still preserved");
+  assert.equal(tdListRecent.style.getPropertyValue("height"), "1250.00px", "transitions seamlessly to 25*50=1250px");
+
+  // Finish expand transitionend -> zero residual inline styles or anim classes
+  tdListRecent.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.equal(tdListRecent.classList.contains("td-anim-host"), false, "anim host removed on finish");
+  assert.deepEqual(tdListRecent.style._keys(), [], "zero residual inline styles on expand finish");
+  assert.ok(tdListRecent.children.every((c) => !c.classList.contains("td-anim-in") && !c.classList.contains("td-anim-in-start")), "zero residual child anim classes");
+
+  // 3. One-click side Collapse while user scrolled down -> smooth height shrink + scroll stabilization + delayed removal
+  viewerEl.scrollHeight = 2600;
+  viewerEl.clientHeight = 700;
+  viewerEl.scrollTop = 980; // tdSecRecent top is 140 - 980 = -840 (< 16) -> must stabilize!
+  tdCollapseRecent.dispatchEvent({ type: "click" });
+  assert.equal(viewerEl.scrollTop, 980, "temporary collapse measurement must NOT snap scrollTop before animation starts");
+  assert.equal(tdListRecent.children.length, 25, "leaving nodes remain in DOM while collapsing (no instant vanish)");
+  for (let i = 5; i < 25; i++) {
+    assert.equal(tdListRecent.children[i].classList.contains("td-anim-out"), true, "leaving node #" + i + " fades out");
+  }
+  assert.equal(tdListRecent.style.getPropertyValue("height"), "250.00px", "collapses smoothly toward 5*50=250px");
+  assert.strictEqual(tdMoreRecent.lastElementChild, origMoreChev, "chevron SVG node still preserved on collapse");
+
+  // Drive scroll stabilization rAF to midpoint and completion
+  const flushRaf = () => {
+    const batch = rafQueue.splice(0, rafQueue.length);
+    for (const job of batch) if (!job.canceled) job.fn(fakeNowMs);
+  };
+  fakeNowMs += 100;
+  flushRaf();
+  assert.ok(viewerEl.scrollTop < 980 && viewerEl.scrollTop > 124, "mid-collapse scroll glides smoothly toward anchor: " + viewerEl.scrollTop);
+  fakeNowMs += 140;
+  flushRaf();
+  assert.equal(viewerEl.scrollTop, 124, "collapse lands calmly at section anchor (140 - 16 = 124)");
+
+  // 4. Mid-collapse interrupt: click +10 BEFORE collapse transitionend fires -> revives 5..14, trims 15..24, zero ghost
+  tdListRecent._forcedRectH = 520;
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  tdListRecent._forcedRectH = null;
+  assert.equal(tdListRecent.children.length, 15, "mid-collapse expand trims excess leaving nodes beyond 15");
+  for (let i = 5; i < 15; i++) {
+    assert.equal(tdListRecent.children[i].classList.contains("td-anim-out"), false, "revived node clears td-anim-out");
+    assert.equal(tdListRecent.children[i].classList.contains("td-anim-in"), true, "revived node fades back in");
+  }
+  tdListRecent.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.deepEqual(tdListRecent.style._keys(), [], "zero residual inline styles after interrupt recovery");
+
+  // Complete a full collapse to 5 and confirm DOM removal on transitionend
+  viewerEl.scrollTop = 0;
+  tdCollapseRecent.dispatchEvent({ type: "click" });
+  assert.equal(tdListRecent.children.length, 15, "still 15 during collapse");
+  tdListRecent.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.equal(tdListRecent.children.length, 5, "leaving 10 nodes removed only after collapse transitionend");
+  assert.deepEqual(tdListRecent.style._keys(), [], "zero residual inline styles after collapse");
+
+  // 5. Quiet patrol open (0 -> 10) -> step (10 -> 20) -> collapse (20 -> 0)
+  const origQuietChev = tdQuietBtn.lastElementChild;
+  tdQuietBtn.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietList.hidden, false);
+  assert.equal(tdQuietList.children.length, 10);
+  assert.equal(tdQuietList.style.getPropertyValue("height"), "500.00px");
+  assert.strictEqual(tdQuietBtn.lastElementChild, origQuietChev, "quiet toggle chevron preserved for rotation");
+  tdQuietList.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.deepEqual(tdQuietList.style._keys(), [], "quiet open clears inline styles");
+
+  tdQuietMore.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietList.children.length, 20);
+  assert.equal(tdQuietList.style.getPropertyValue("height"), "1000.00px");
+  tdQuietList.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.deepEqual(tdQuietList.style._keys(), [], "quiet +10 clears inline styles");
+
+  tdQuietCollapse.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietList.hidden, false, "quiet list stays mounted during reverse collapse");
+  assert.equal(tdQuietList.style.getPropertyValue("height"), "0px");
+  assert.equal(tdQuietMoreRow.style.getPropertyValue("height"), "0px");
+  tdQuietList.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.equal(tdQuietList.hidden, true, "quiet list hides cleanly after collapse finishes");
+  assert.equal(tdQuietList.children.length, 0, "quiet items cleared after collapse finishes");
+  assert.equal(tdQuietMoreRow.hidden, true);
+  assert.deepEqual(tdQuietList.style._keys(), [], "zero residual inline styles on quiet list");
+  assert.deepEqual(tdQuietMoreRow.style._keys(), [], "zero residual inline styles on quiet more row");
+
+  // 5b. Done (2-col grid) & Timers (hairline ribbon) expand/collapse cleanly without rebuilding kept nodes
+  const origDoneCard0 = tdListDone.children[0];
+  tdMoreDone.dispatchEvent({ type: "click" });
+  assert.equal(tdListDone.children.length, 12, "done expands 4 -> 12");
+  assert.strictEqual(tdListDone.children[0], origDoneCard0, "done keeps existing cards untouched");
+  assert.equal(tdListDone.style.getPropertyValue("height"), "600.00px");
+  tdListDone.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.deepEqual(tdListDone.style._keys(), [], "done clears inline styles on finish");
+  tdMoreDone.dispatchEvent({ type: "click" }); // bottom collapse
+  assert.equal(tdListDone.children.length, 12, "done cards stay in DOM during collapse");
+  assert.equal(tdListDone.style.getPropertyValue("height"), "200.00px");
+  tdListDone.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.equal(tdListDone.children.length, 4, "done trims back to 4 after transitionend");
+  assert.deepEqual(tdListDone.style._keys(), [], "done clears inline styles after collapse");
+
+  const origTimer0 = tdListTimers.children[0];
+  tdMoreTimers.dispatchEvent({ type: "click" });
+  assert.equal(tdListTimers.children.length, 10, "timers expands 4 -> 10");
+  assert.strictEqual(tdListTimers.children[0], origTimer0, "timers keeps existing rows untouched");
+  tdListTimers.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  assert.deepEqual(tdListTimers.style._keys(), [], "timers clears inline styles on finish");
+
+  // 6. prefers-reduced-motion: reduce -> strictly synchronous, zero anim host / inline styles
+  reducedMotionFlag = true;
+  A.refreshViewportSnap();
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(tdListRecent.children.length, 15);
+  assert.equal(tdListRecent.classList.contains("td-anim-host"), false, "reduced motion must not animate height");
+  assert.deepEqual(tdListRecent.style._keys(), [], "reduced motion leaves zero inline styles");
+  tdCollapseRecent.dispatchEvent({ type: "click" });
+  assert.equal(tdListRecent.children.length, 5, "reduced motion collapses synchronously");
+  assert.deepEqual(tdListRecent.style._keys(), [], "reduced motion collapse leaves zero inline styles");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	if out, err := runNodeScript(t, ".", script, appJSPath); err != nil {
+		t.Fatalf("Today animation runtime test failed: %v\n%s", err, string(out))
 	}
 }
