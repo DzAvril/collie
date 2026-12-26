@@ -2078,7 +2078,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 		suggestWarn = "--suggest ignored when --opt or --check is set"
 	}
 	remindSpec = strings.TrimSpace(remindSpec)
-	fs := cleanFiles(files)
+	fs := sp.persistReplyImageFiles(cleanFiles(files))
 	sm := cleanSourceMeta(src)
 	tp := cleanTopic(topic)
 	sp.mu.Lock()
