@@ -7956,7 +7956,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   box-shadow: none;
   box-sizing: border-box;
   color: var(--fg-2);
-  font: 500 12.5px/1 var(--sans);
+  font: 500 12.5px/1.35 var(--sans);
   letter-spacing: -.01em;
   white-space: nowrap;
   cursor: pointer;
@@ -8263,6 +8263,10 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
     .topic-crumb[hidden] {
       opacity: 0; translate: 6px 0;
       transition: opacity 90ms ease-out 0ms, translate 90ms ease-out 0ms, display 90ms 0ms;
+    }
+    /* Skip staggered 90ms/65ms header handoff while entering or parked so direct topic/today routes settle on frame 1. */
+    #v-collie:is(.is-gm-in, .is-parked) :is(.d-head > .back, #collie-head-btn, .topic-crumb) {
+      transition: none;
     }
   }
 }
@@ -20403,6 +20407,22 @@ html.is-idle .np-skel-bar { animation: none; }
 /* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
+  /* When opened directly from Mobile Home, keep Home visible under the scrim and never expose main chat behind or before the sheet. */
+  body.show-main.is-mob-home-notes .side {
+    z-index: 1;
+    display: flex;
+    content-visibility: visible;
+    visibility: visible;
+    pointer-events: none;
+  }
+  body.show-main.is-mob-home-notes .main,
+  body.show-main.is-mob-home-notes #v-collie {
+    background: transparent;
+  }
+  body.show-main.is-mob-home-notes #v-collie > :not(.notes-scrim):not(.notepane) {
+    visibility: hidden;
+    pointer-events: none;
+  }
   .notes-scrim {
     background: rgba(10, 10, 12, .38);
     transition: opacity var(--sheet-dismiss-dur, 230ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1));
@@ -27994,9 +28014,25 @@ img.av-bitmap { object-fit: cover; }
     text-transform: none;
     color: var(--fg-3);
   }
+  #shell-group > summary.shell-head .count {
+    font-weight: 400;
+    font-size: 11.5px;
+    color: var(--fg-3);
+    opacity: .75;
+    margin-left: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  #shell-group > summary.shell-head .count::before { content: "· "; opacity: .7; }
   .side #shell-group > summary.shell-head .group-add-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    margin: -2px -4px -2px 0;
+    border-radius: 8px;
     opacity: .68;
     pointer-events: auto;
+    touch-action: manipulation;
   }
   #mob-pending:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group,
   #mob-topics:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group {

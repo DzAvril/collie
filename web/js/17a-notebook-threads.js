@@ -6,13 +6,14 @@
     if (!opts?.keepDomSig) thPopSig = "";
     _thPopInputSig = "";
   }
-  function openThreadFromAnywhere(rootId, focusId = "") {
+  function openThreadFromAnywhere(rootId, focusId = "", opts = null) {
     if (!rootId) return;
+    const fallbackTopic = opts?.fallbackTopic ? cleanTopicText(opts.fallbackTopic) : "";
     if (view === "collie") {
-      openThreadDrawer(rootId, focusId, focusId);
+      openThreadDrawer(rootId, focusId, focusId, fallbackTopic ? { fallbackTopic } : undefined);
       return;
     }
-    pendingOpenThread = { rootId, focusId };
+    pendingOpenThread = { rootId, focusId, ...(fallbackTopic ? { fallbackTopic } : {}) };
     if (location.hash === "#/collie") {
       route();
     } else {
@@ -612,7 +613,12 @@
   function handleNotebookThreadListClick(e) {
     if (e.target.closest(".th-inline-form")) return;
     const hit = (s) => e.target.closest(s);
-    if (hit("[data-th-search]")) { stopEv(e); if (typeof openSuperSearchForTopics === "function") openSuperSearchForTopics(); return; }
+    if (hit("[data-th-search]")) {
+      stopEv(e);
+      if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+      if (typeof openSuperSearchForTopics === "function") openSuperSearchForTopics();
+      return;
+    }
     const renameBtn = hit("[data-th-rename]");
     if (renameBtn) { stopEv(e); startNotesTopicRename(renameBtn); return; }
     const pinBtn = hit("[data-th-pin]");
@@ -656,12 +662,14 @@
     if (!item) return;
     e.stopPropagation();
     if (e.detail > 0) item.blur?.();
+    const fromMobHomeNotes = typeof consumeMobileHomeNotesOrigin === "function" && consumeMobileHomeNotesOrigin({ ensureMain: false });
+    if (fromMobHomeNotes && narrow()) _collieSubEntryOrigin = "mobile-home";
     const rootId = item.dataset.thPick, rowTopic = topicDisp(item.dataset.thTopic || "");
     if (activeThreadRoot && ((rootId && rootId === activeThreadRoot) || (rowTopic && normalizeTopicKey(getActiveTopicStageMeta()?.rawTopic) === normalizeTopicKey(rowTopic)))) { exitTopicFilter(); return; }
-    if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false }); return; }
+    if (!rootId) { openTopicByTitle(rowTopic, { fromSearch: false, ...(fromMobHomeNotes ? { immediate: true } : {}) }); return; }
     const latestId = item.dataset.thLatest || "", coexist = isWideNotesViewport();
-    if (!coexist) DrawerShell.clearNotesOverlay({ sync: true });
-    enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(coexist ? { focusInput: false } : {}) });
+    if (!coexist) DrawerShell.clearNotesOverlay({ sync: true, immediate: fromMobHomeNotes });
+    enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(fromMobHomeNotes ? { immediate: true } : {}), ...(coexist ? { focusInput: false } : {}) });
   }
   thPopList?.addEventListener("click", handleNotebookThreadListClick);
   if (typeof npOtherTopicsListEl !== "undefined") npOtherTopicsListEl?.addEventListener("click", handleNotebookThreadListClick);
@@ -1496,7 +1504,8 @@
     }
     if (tsbMobBackBtn) {
       tsbMobBackBtn.hidden = !(active || todayActive);
-      const backAria = tx(todayActive ? "today.backMainAria" : "topic.exitFilterAria");
+      const backToHome = narrow() && typeof _collieSubEntryOrigin !== "undefined" && _collieSubEntryOrigin === "mobile-home";
+      const backAria = backToHome ? tx("common.back") : tx(todayActive ? "today.backMainAria" : "topic.exitFilterAria");
       nbSetAttr(tsbMobBackBtn, "aria-label", backAria);
       nbSetProp(tsbMobBackBtn, "title", backAria);
     }
@@ -1957,7 +1966,11 @@
       try {
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
         const fetched = fetchKey ? await fetchThreadTopic("entry", fetchKey, cur, "", fo) : await fetchThreadTopic("topic", _topicFilterFallbackTopic, cur, "", fo);
-        if (cur() && fetched?.root_id && fetched.root_id !== activeThreadRoot) { activeThreadRoot = expectedRoot = fetched.root_id; syncTopicFilterHash(activeThreadRoot); }
+        if (cur() && fetched?.root_id && fetched.root_id !== activeThreadRoot) {
+          activeThreadRoot = expectedRoot = fetched.root_id;
+          if (!/^e\d+$/.test(activeThreadAnchor || "")) activeThreadAnchor = fetched.latest_id || fetched.root_id;
+          syncTopicFilterHash(activeThreadRoot);
+        }
         else if (cur() && !fetched) tdPageError = "before";
       } catch { if (cur()) tdPageError = "before"; }
       finally {
@@ -2248,6 +2261,7 @@
     _resetTopicScroll(true);
     flashEntry = { id: "", until: 0, soft: false, sourceId: "" };
     activeThreadRoot = null; activeThreadAnchor = _topicFilterFallbackTopic = "";
+    if (!opts.keepSubOrigin) _collieSubEntryOrigin = "";
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
@@ -2283,8 +2297,18 @@
     const lruRec = tsLRUGet("", topic, savedAnchorId);
     if (lruRec) {
       if (superSearchOpen) closeSuperSearchFn?.(false);
-      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
-      enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash });
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: !!opts.immediate });
+      enterTopicFilter(lruRec.rootId, "", lruRec.topic.latest_id || lruRec.rootId, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: !!opts.immediate });
+      return;
+    }
+    if (opts.immediate) {
+      const tk = normalizeTopicKey(topic);
+      const localMatch = tk ? ([...(sup?.topics || []), ...(sup?.threads || [])].find((t) => t?.root_id && normalizeTopicKey(t.topic || "") === tk) || null) : null;
+      const targetRoot = localMatch?.root_id || `topic:${topic}`;
+      const targetAnchor = localMatch?.latest_id || localMatch?.root_id || targetRoot;
+      if (superSearchOpen) closeSuperSearchFn?.(false);
+      if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true, immediate: true });
+      enterTopicFilter(targetRoot, "", targetAnchor, { defaultBottom: true, fallbackTopic: topic, skipHash: !!opts.skipHash, immediate: true });
       return;
     }
     const seq = ++tdOpenSeq, prev = activeThreadRoot;
@@ -2832,6 +2856,10 @@
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
   tsbMobBackBtn?.addEventListener("click", (e) => {
     e.preventDefault();
+    if (narrow() && typeof _collieSubEntryOrigin !== "undefined" && _collieSubEntryOrigin === "mobile-home") {
+      goBack();
+      return;
+    }
     if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
       exitTodayView();
       return;

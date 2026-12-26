@@ -2126,6 +2126,9 @@
   let lastSuperFastSig = "";
   let paneOpenSeq = 0;
   let lastRenderedPaneId = "";
+  var _collieSubEntryOrigin = "";
+  var _mobHomeNotesOrigin = false;
+  var _pendingMobHomeNotesTab = "";
   function setCollieParked(parked) {
     const col = $("#v-collie");
     if (!col) return;
@@ -2404,7 +2407,9 @@
           syncNotebookVisibility({ immediate: true, suppressForToday: true });
         } else {
           pendingOpenToday = null;
-          enterTodayView(collieHashDate, { skipHash: true });
+          const alreadySameToday = typeof todayViewActive !== "undefined" && todayViewActive
+            && (!collieHashDate ? !todayViewDate : todayViewDate === collieHashDate);
+          if (!alreadySameToday) enterTodayView(collieHashDate, { skipHash: true });
         }
       } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
         exitTodayView({ skipHash: true });
@@ -2442,6 +2447,7 @@
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
           scrollTop: colSc?.scrollTop || 0,
+          fromMobileHome: _collieSubEntryOrigin === "mobile-home",
           ...(snap ? { snap } : null),
         });
       } else {
@@ -2449,6 +2455,10 @@
       }
     }
     if (next !== "collie") {
+      _collieSubEntryOrigin = "";
+      _mobHomeNotesOrigin = false;
+      _pendingMobHomeNotesTab = "";
+      document.body?.classList?.remove?.("is-mob-home-notes");
       cancelCollieLayoutBatch();
       if (collieBgRAF && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(collieBgRAF);
@@ -2489,22 +2499,113 @@
       || (next === "collie" || next === "auto" || next === "devices" || next === "prefs" || next === "file" ? scrollByRoute.get(nextKey) : null);
 
     document.body.classList.toggle("reading-file", next === "file");
-    document.body.classList.toggle("show-main", !!next);
-    ensureDockedSidebarInteractive();
     const colEl = $("#v-collie");
     const wasCollieParked = !!colEl?.classList?.contains("is-parked");
-    const willOpenToday = next === "collie" && (
-      !!collieHashToday
-      || (!cachePreAuth && typeof pendingOpenToday !== "undefined" && !!pendingOpenToday)
-    );
-    // Sync notebook state before showing #v-collie to avoid layout flash.
+    const wantWorker = next === "collie" ? pendingOpenWorker : null;
+    const wantThread = next === "collie" ? pendingOpenThread : null;
+    const wantToday = (next === "collie" && !cachePreAuth && typeof pendingOpenToday !== "undefined") ? pendingOpenToday : null;
+    const wantEntry = next === "collie" ? pendingJumpEntry : null;
+    const wantEntryOpts = next === "collie" ? pendingJumpOpts : null;
+    const savedThread = (next === "collie" && !wantThread && !wantEntry && wasExistingIdx) ? threadByIdx.get(navCur) : null;
+    const wantMobHomeNotesTab = next === "collie" ? _pendingMobHomeNotesTab : "";
     if (next === "collie") {
+      pendingOpenWorker = null;
+      pendingOpenThread = null;
+      if (!cachePreAuth && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
+      pendingJumpEntry = null;
+      pendingJumpOpts = null;
+      _pendingMobHomeNotesTab = "";
+    }
+    const willOpenToday = next === "collie" && !wantWorker && !wantThread && !wantEntry && (
+      !!collieHashToday
+      || (!cachePreAuth && !!wantToday)
+    );
+    const willOpenTopic = next === "collie" && !wantWorker && !wantEntry && !willOpenToday && (
+      !!(wantThread?.rootId || wantThread?.topic)
+      || !!collieHashTopic
+      || !!savedThread?.rootId
+    );
+    const directToday = prevView !== "collie" && willOpenToday && !cachePreAuth && typeof enterTodayView === "function";
+    const directTopic = prevView !== "collie" && willOpenTopic && (
+      !!wantThread?.rootId || !!wantThread?.topic || (!cachePreAuth && !!collieHashTopic) || !!savedThread?.rootId
+    );
+    const directSubCollie = directToday || directTopic;
+    const directMobHomeNotes = prevView !== "collie" && !!wantMobHomeNotesTab && narrow() && !directSubCollie && !wantWorker && !wantEntry;
+    let directTopicPostScroll = null;
+    // Commit notebook visibility & direct topic/today target BEFORE showing #v-collie / .show-main
+    // so frame 1 never flashes main chat bubbles or the Collie header.
+    if (next === "collie") {
+      if (directSubCollie) {
+        if (savedThread?.rootId && !wantThread && !collieHashTopic && !directToday) {
+          _collieSubEntryOrigin = savedThread.fromMobileHome ? "mobile-home" : "";
+        } else {
+          _collieSubEntryOrigin = (narrow() && prevView === null) ? "mobile-home" : "";
+        }
+      } else {
+        _collieSubEntryOrigin = "";
+      }
+      if (!directMobHomeNotes) {
+        _mobHomeNotesOrigin = false;
+        document.body?.classList?.remove?.("is-mob-home-notes");
+      }
       if (collieHashToday && cachePreAuth && typeof pendingOpenToday !== "undefined") {
         pendingOpenToday = { date: collieHashDate };
       }
       if (!willOpenToday && typeof armNotebookColdLoad === "function") armNotebookColdLoad();
-      syncNotebookVisibility({ immediate: true, suppressForToday: willOpenToday });
+      if (!directMobHomeNotes) syncNotebookVisibility({ immediate: true, suppressForToday: willOpenToday });
+      if (!willOpenToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
+        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+      }
+      if (!willOpenTopic && activeThreadRoot && typeof exitTopicFilter === "function") {
+        exitTopicFilter({ rerender: false, skipHash: true, immediate: true });
+      }
+      if (directToday) {
+        enterTodayView(collieHashToday ? collieHashDate : (wantToday?.date || ""), { skipHash: true, immediate: true });
+      } else if (directTopic) {
+        if (wantThread?.rootId) {
+          const focusId = wantThread.focusId || "";
+          openThreadDrawer(wantThread.rootId, focusId, focusId || wantThread.rootId, {
+            ...(focusId ? {} : { defaultBottom: true }),
+            ...(wantThread.fallbackTopic ? { fallbackTopic: wantThread.fallbackTopic } : {}),
+            immediate: true,
+          });
+          directTopicPostScroll = focusId ? { focusId } : { atBottom: true };
+        } else if (wantThread?.topic) {
+          openTopicByTitle(wantThread.topic, { immediate: true });
+          directTopicPostScroll = { atBottom: true };
+        } else if (collieHashTopic) {
+          if (/^e\d+$/.test(collieHashTopic)) {
+            openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true, immediate: true });
+          } else {
+            openTopicByTitle(collieHashTopic, { skipHash: true, immediate: true });
+          }
+          directTopicPostScroll = { atBottom: true };
+        } else if (savedThread?.rootId) {
+          const restoreOpt = savedThread.snap && !savedThread.snap.atBottom
+            ? { restoreSnap: savedThread.snap }
+            : savedThread.snap?.atBottom
+              ? { defaultBottom: true, ignoreSavedPos: true }
+              : { restoreScrollTop: savedThread.scrollTop };
+          openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
+            ...restoreOpt,
+            immediate: true,
+            focusInput: false,
+          });
+          directTopicPostScroll = savedThread.snap && !savedThread.snap.atBottom
+            ? { restore: savedThread.snap }
+            : savedThread.snap?.atBottom
+              ? { atBottom: true }
+              : (typeof savedThread.scrollTop === "number" ? { restore: { atBottom: false, scrollTop: savedThread.scrollTop } } : { atBottom: true });
+        }
+      } else if (directMobHomeNotes) {
+        document.body?.classList?.add?.("is-mob-home-notes");
+        if (typeof openNotesSheetFromMobile === "function") {
+          openNotesSheetFromMobile(wantMobHomeNotesTab, { immediate: true });
+        }
+      }
     }
+    document.body.classList.toggle("show-main", !!next);
+    ensureDockedSidebarInteractive();
     setCollieParked(next !== "collie");
     if (typeof messageActions !== "undefined") messageActions.syncView();
     syncDrawerScrimsForViewport({ force: next === "collie" && !drawerShell().isAnyRightOpen() });
@@ -2520,61 +2621,65 @@
       renderSide();
     }
     if (next === "collie") {
-      if (!collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-        exitTodayView({ rerender: false, skipHash: true, immediate: true });
-      }
       if (_lastCollieTopH <= 0) scheduleCollieLayoutBatch({ topHeight: true });
-      const wantWorker = pendingOpenWorker;
-      pendingOpenWorker = null;
-      const wantThread = pendingOpenThread;
-      pendingOpenThread = null;
-      const wantToday = (!cachePreAuth && typeof pendingOpenToday !== "undefined") ? pendingOpenToday : null;
-      if (!cachePreAuth && typeof pendingOpenToday !== "undefined") pendingOpenToday = null;
-      const wantEntry = pendingJumpEntry;
-      const wantEntryOpts = pendingJumpOpts;
-      pendingJumpEntry = null;
-      pendingJumpOpts = null;
-      const savedThread = !wantThread && !wantEntry && wasExistingIdx ? threadByIdx.get(navCur) : null;
-      const superEl = $("#super-thread");
-      const sc = superEl?.parentElement || null;
-      const needRebuild = !superBodyKey || (canPatchSuperDom(superEl) && !superEl?.firstElementChild);
-      const allEntries = chatEntries();
-      const unreadNow = computeUnreadInfo(allEntries, readCursorId);
-      const curCursorN = entryIdNum(readCursorId);
-      const savedCursorN = entryIdNum(saved?.readCursorId);
-      const savedAnchorN = entryIdNum(saved?.anchorId);
-      const preferUnreadAnchor = !saved || saved.atBottom
-        || (!wasExistingIdx && shouldDockUnread(unreadNow))
-        || (saved.wasUnreadAnchor && curCursorN > 0 && savedAnchorN > 0 && savedAnchorN <= curCursorN)
-        || (savedCursorN > 0 && curCursorN > savedCursorN);
-      const fastSig = wasCollieParked && !needRebuild ? computeSuperFastSig(allEntries) : "";
-      const parkedUnchanged = wasCollieParked && !needRebuild && fastSig === lastSuperFastSig && !!sc && sc.clientHeight > 0;
-      const canSkipSuperRender = parkedUnchanged && (
-        !preferUnreadAnchor
-        || (unreadNow.count === 0 && (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX)
-      );
-      if (canSkipSuperRender) {
-        unreadAnchorApplied = true;
-        if (preferUnreadAnchor) {
-          ScrollController.setBottomStick(true);
+      if (directSubCollie || directMobHomeNotes) {
+        if (directToday) {
+          const sc = viewScroller("collie");
+          if (sc) sc.scrollTop = 0;
+        } else if (directTopic && directTopicPostScroll) {
+          const sc = viewScroller("collie");
+          if (directTopicPostScroll.focusId) {
+            if (!focusEntryInTopicStage(directTopicPostScroll.focusId) && sc) {
+              ScrollController.restoreGeometry(sc, { atBottom: true });
+            }
+          } else if (directTopicPostScroll.restore && sc) {
+            ScrollController.restoreGeometry(sc, directTopicPostScroll.restore);
+          } else if (directTopicPostScroll.atBottom && sc) {
+            ScrollController.restoreGeometry(sc, { atBottom: true });
+          }
+        }
+      } else {
+        const superEl = $("#super-thread");
+        const sc = superEl?.parentElement || null;
+        const needRebuild = !superBodyKey || (canPatchSuperDom(superEl) && !superEl?.firstElementChild);
+        const allEntries = chatEntries();
+        const unreadNow = computeUnreadInfo(allEntries, readCursorId);
+        const curCursorN = entryIdNum(readCursorId);
+        const savedCursorN = entryIdNum(saved?.readCursorId);
+        const savedAnchorN = entryIdNum(saved?.anchorId);
+        const preferUnreadAnchor = !saved || saved.atBottom
+          || (!wasExistingIdx && shouldDockUnread(unreadNow))
+          || (saved.wasUnreadAnchor && curCursorN > 0 && savedAnchorN > 0 && savedAnchorN <= curCursorN)
+          || (savedCursorN > 0 && curCursorN > savedCursorN);
+        const fastSig = wasCollieParked && !needRebuild ? computeSuperFastSig(allEntries) : "";
+        const parkedUnchanged = wasCollieParked && !needRebuild && fastSig === lastSuperFastSig && !!sc && sc.clientHeight > 0;
+        const canSkipSuperRender = parkedUnchanged && (
+          !preferUnreadAnchor
+          || (unreadNow.count === 0 && (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= AT_BOTTOM_PX)
+        );
+        if (canSkipSuperRender) {
+          unreadAnchorApplied = true;
+          if (preferUnreadAnchor) {
+            ScrollController.setBottomStick(true);
+            scrollByRoute.delete("collie");
+            if (typeof navCur === "number") scrollByIdx.delete(navCur);
+            ScrollController.clearRestore();
+          }
+          syncCollieResizeBaseline();
+          updateSuperJump();
+        } else if (!preferUnreadAnchor) {
+          unreadAnchorApplied = true;
+          renderSuper({ force: needRebuild, restore: saved });
+        } else {
           scrollByRoute.delete("collie");
           if (typeof navCur === "number") scrollByIdx.delete(navCur);
           ScrollController.clearRestore();
+          skippedUnreadReturn = null;
+          jumpReturnOrigin = null;
+          unreadAnchorApplied = false;
+          sessionUnreadMarkerId = preservedUpdateUnreadMarkerId || "";
+          renderSuper({ force: needRebuild, unreadAnchor: true });
         }
-        syncCollieResizeBaseline();
-        updateSuperJump();
-      } else if (!preferUnreadAnchor) {
-        unreadAnchorApplied = true;
-        renderSuper({ force: needRebuild, restore: saved });
-      } else {
-        scrollByRoute.delete("collie");
-        if (typeof navCur === "number") scrollByIdx.delete(navCur);
-        ScrollController.clearRestore();
-        skippedUnreadReturn = null;
-      jumpReturnOrigin = null;
-        unreadAnchorApplied = false;
-        sessionUnreadMarkerId = preservedUpdateUnreadMarkerId || "";
-        renderSuper({ force: needRebuild, unreadAnchor: true });
       }
       if (!cachePreAuth) {
         if (collieBgHydrated && typeof requestAnimationFrame === "function") {
@@ -2583,56 +2688,28 @@
             collieBgRAF = 0;
             if (view !== "collie" || cachePreAuth) return;
             renderTarget(true);
-            if (!(typeof todayViewActive !== "undefined" && todayViewActive) && !(typeof pendingOpenToday !== "undefined" && pendingOpenToday)) {
+            if (!(typeof todayViewActive !== "undefined" && todayViewActive) && !(typeof pendingOpenToday !== "undefined" && pendingOpenToday) && !directMobHomeNotes) {
               loadNotebook(false);
             }
           });
         } else {
           collieBgHydrated = true;
           renderTarget(true);
-          if (!willOpenToday) loadNotebook(false);
+          if (!willOpenToday && !directMobHomeNotes) loadNotebook(false);
         }
       }
       if (wantWorker) {
         openWorkerDrawer(wantWorker);
-      } else if (wantThread?.rootId) {
-        openThreadDrawer(wantThread.rootId, wantThread.focusId || "", wantThread.focusId || "", wantThread.focusId ? undefined : { defaultBottom: true });
-      } else if (wantThread?.topic) {
-        openTopicByTitle(wantThread.topic);
       } else if (wantEntry) {
         if (typeof requestAnimationFrame === "function") {
           ScrollController.scheduleFrame(() => jumpToEntry(wantEntry, wantEntryOpts || undefined));
         } else {
           jumpToEntry(wantEntry, wantEntryOpts || undefined);
         }
-      } else if (collieHashToday && typeof enterTodayView === "function") {
-        if (cachePreAuth) {
-          pendingOpenToday = { date: collieHashDate };
-        } else {
-          enterTodayView(collieHashDate, { skipHash: true, immediate: true });
-        }
-      } else if (wantToday && !cachePreAuth && typeof enterTodayView === "function") {
-        enterTodayView(wantToday.date || "", { skipHash: true, immediate: true });
-      } else if (collieHashTopic) {
-        if (cachePreAuth) {
-          pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };
-        } else if (/^e\d+$/.test(collieHashTopic)) {
-          openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
-        } else {
-          openTopicByTitle(collieHashTopic, { skipHash: true });
-        }
-      } else if (savedThread?.rootId) {
-        openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
-          ...(savedThread.snap && !savedThread.snap.atBottom
-            ? { restoreSnap: savedThread.snap }
-            : savedThread.snap?.atBottom
-              ? { defaultBottom: true, ignoreSavedPos: true }
-              : { restoreScrollTop: savedThread.scrollTop }),
-          immediate: true,
-          focusInput: false,
-        });
+      } else if (collieHashTopic && cachePreAuth && !directTopic) {
+        pendingOpenThread = /^e\d+$/.test(collieHashTopic) ? { rootId: collieHashTopic, focusId: "" } : { topic: collieHashTopic };
       }
-      if (shouldAutoFocusInput() && ($("#super-search")?.hidden ?? true) && !activeThreadRoot && !activeWorkerKey && !openInlineDecisionId && !wantEntry) {
+      if (shouldAutoFocusInput() && ($("#super-search")?.hidden ?? true) && !activeThreadRoot && !activeWorkerKey && !openInlineDecisionId && !wantEntry && !directMobHomeNotes) {
         scheduleCollieLayoutBatch({ focusInput: true });
       }
     }

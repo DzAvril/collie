@@ -1160,6 +1160,22 @@ html.is-idle .np-skel-bar { animation: none; }
 /* Mobile (<= 760px): unified rounded bottom sheet aligned with .filepane / .workerpane */
 @media (max-width: 760px) {
   :root { --head-h: 54px; --strip-h: 36px; }
+  /* When opened directly from Mobile Home, keep Home visible under the scrim and never expose main chat behind or before the sheet. */
+  body.show-main.is-mob-home-notes .side {
+    z-index: 1;
+    display: flex;
+    content-visibility: visible;
+    visibility: visible;
+    pointer-events: none;
+  }
+  body.show-main.is-mob-home-notes .main,
+  body.show-main.is-mob-home-notes #v-collie {
+    background: transparent;
+  }
+  body.show-main.is-mob-home-notes #v-collie > :not(.notes-scrim):not(.notepane) {
+    visibility: hidden;
+    pointer-events: none;
+  }
   .notes-scrim {
     background: rgba(10, 10, 12, .38);
     transition: opacity var(--sheet-dismiss-dur, 230ms) var(--sheet-dismiss-ease, cubic-bezier(.32, .72, 0, 1));

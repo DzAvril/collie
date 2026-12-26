@@ -5802,7 +5802,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   box-shadow: none;
   box-sizing: border-box;
   color: var(--fg-2);
-  font: 500 12.5px/1 var(--sans);
+  font: 500 12.5px/1.35 var(--sans);
   letter-spacing: -.01em;
   white-space: nowrap;
   cursor: pointer;
@@ -6109,6 +6109,10 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
     .topic-crumb[hidden] {
       opacity: 0; translate: 6px 0;
       transition: opacity 90ms ease-out 0ms, translate 90ms ease-out 0ms, display 90ms 0ms;
+    }
+    /* Skip staggered 90ms/65ms header handoff while entering or parked so direct topic/today routes settle on frame 1. */
+    #v-collie:is(.is-gm-in, .is-parked) :is(.d-head > .back, #collie-head-btn, .topic-crumb) {
+      transition: none;
     }
   }
 }

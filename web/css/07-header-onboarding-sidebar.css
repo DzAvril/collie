@@ -2726,9 +2726,25 @@ img.av-bitmap { object-fit: cover; }
     text-transform: none;
     color: var(--fg-3);
   }
+  #shell-group > summary.shell-head .count {
+    font-weight: 400;
+    font-size: 11.5px;
+    color: var(--fg-3);
+    opacity: .75;
+    margin-left: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  #shell-group > summary.shell-head .count::before { content: "· "; opacity: .7; }
   .side #shell-group > summary.shell-head .group-add-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+    margin: -2px -4px -2px 0;
+    border-radius: 8px;
     opacity: .68;
     pointer-events: auto;
+    touch-action: manipulation;
   }
   #mob-pending:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group,
   #mob-topics:not([hidden]) ~ #live-group.is-mob-empty + #recent-group.is-mob-empty + #shell-group {

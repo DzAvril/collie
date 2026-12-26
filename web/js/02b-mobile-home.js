@@ -193,6 +193,10 @@
       const r = activeRows[i];
       if (!r?.th) continue;
       const th = r.th;
+      const rawTopic = typeof cleanTopicText === "function" ? cleanTopicText(th.topic) : String(th.topic || "").trim();
+      // Exclude untagged single-turn main-chat unread stubs from Mobile Home Active Topics
+      // so they do not inflate the count or duplicate the #nav-collie-sub preview (Notebook stays untouched).
+      if (r.isStub && !rawTopic) continue;
       const rootId = String(th.rootId || "");
       const topicName = typeof cleanNotebookTitle === "function"
         ? (cleanNotebookTitle(th.topic || th.title) || cleanTopicText(th.title) || "")
@@ -455,13 +459,20 @@
   }
 
   function openMobileHomeNotebook(tab = "threads") {
+    const fromMobHome = narrow() && view !== "collie";
+    if (fromMobHome) {
+      _mobHomeNotesOrigin = true;
+      _pendingMobHomeNotesTab = tab || "threads";
+      document.body?.classList?.add?.("is-mob-home-notes");
+    }
     if (location.hash !== "#/collie") {
       location.hash = "#/collie";
       if (view !== "collie") route();
     } else if (view !== "collie") {
       route();
+    } else if (typeof openNotesSheetFromMobile === "function") {
+      openNotesSheetFromMobile(tab);
     }
-    if (typeof openNotesSheetFromMobile === "function") openNotesSheetFromMobile(tab);
   }
 
   function openMobileTodayEntry(ev) {
@@ -542,7 +553,7 @@
         const focusId = String(btn.dataset.mobTopicFocus || "").trim();
         const topic = String(btn.dataset.mobTopicName || "").trim();
         if (rootId && /^e\d+$/.test(rootId) && typeof openThreadFromAnywhere === "function") {
-          openThreadFromAnywhere(rootId, focusId);
+          openThreadFromAnywhere(rootId, focusId, topic ? { fallbackTopic: topic } : null);
           return;
         }
         if (topic) {
@@ -571,6 +582,9 @@
       try {
         const mq = matchMedia("(max-width: 760px)");
         const onChange = () => {
+          if (!narrow() && (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes"))) {
+            if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+          }
           if (typeof syncResponsiveSidebarGroupOpen === "function") syncResponsiveSidebarGroupOpen();
           _mobHomeSig = "";
           if (sideRenderedOnce) renderSide();

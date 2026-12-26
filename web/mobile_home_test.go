@@ -76,6 +76,11 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 			".mh-cue-spin {",
 			"flex: 1 1 auto;",
 			".side #shell-group > summary.shell-head .group-add-btn",
+			"#shell-group > summary.shell-head .count::before { content: \"· \"; opacity: .7; }",
+			"font: 500 12.5px/1.35 var(--sans);",
+			"#v-collie:is(.is-gm-in, .is-parked) :is(.d-head > .back, #collie-head-btn, .topic-crumb)",
+			"body.show-main.is-mob-home-notes .side",
+			"body.show-main.is-mob-home-notes #v-collie > :not(.notes-scrim):not(.notepane)",
 			"--sem-warn-dot",
 			"--sem-info-dot",
 			"--sem-ok-dot",
@@ -223,10 +228,54 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
   };
 
   let curW = width;
+  const histStack = [{ hash: "", idx: 0 }];
+  let histPos = 0;
+  let backCalls = 0;
   const ctx = {
     console, document: doc, window: null, globalThis: null,
-    location: { hash: "", search: "", pathname: "/", origin: "http://127.0.0.1:18080", href: "http://127.0.0.1:18080/" },
-    history: { state: {}, replaceState() {}, pushState() {}, back() {} },
+    location: {
+      _hash: "",
+      get hash() { return this._hash; },
+      set hash(v) {
+        const nextH = String(v || "");
+        if (nextH !== this._hash) {
+          this._hash = nextH;
+          histStack.splice(histPos + 1);
+          histStack.push({ hash: nextH, idx: histStack.length });
+          histPos = histStack.length - 1;
+          ctx.history.state = { collieIdx: histStack[histPos].idx };
+        }
+      },
+      search: "", pathname: "/", origin: "http://127.0.0.1:18080", href: "http://127.0.0.1:18080/",
+    },
+    history: {
+      state: { collieIdx: 0 },
+      replaceState(st, _t, url) {
+        if (st) this.state = st;
+        if (typeof url === "string") {
+          ctx.location._hash = url.startsWith("#") ? url : "";
+          if (histStack[histPos]) histStack[histPos].hash = ctx.location._hash;
+        }
+      },
+      pushState(st, _t, url) {
+        histStack.splice(histPos + 1);
+        const h = typeof url === "string" && url.startsWith("#") ? url : ctx.location._hash;
+        ctx.location._hash = h;
+        const idx = typeof st?.collieIdx === "number" ? st.collieIdx : histStack.length;
+        histStack.push({ hash: h, idx });
+        histPos = histStack.length - 1;
+        this.state = st || { collieIdx: idx };
+      },
+      back() {
+        backCalls++;
+        if (histPos > 0) {
+          histPos--;
+          ctx.location._hash = histStack[histPos].hash;
+          this.state = { collieIdx: histStack[histPos].idx };
+          ctx.__mh?.route?.();
+        }
+      },
+    },
     navigator: { userAgent: "NodeTest", platform: "Linux", language: "zh-CN", languages: ["zh-CN", "zh"] },
     localStorage: {
       getItem(k) { return storage.has(k) ? storage.get(k) : null; },
@@ -273,14 +322,15 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
   vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
   const todayCalls = [];
   const todayStub = withTodayView
-    ? "  function enterTodayView(dateStr) { globalThis.__todayCalls.push(String(dateStr || '')); }\n"
+    ? "  function enterTodayView(dateStr, opts) { globalThis.__todayCalls.push({ date: String(dateStr || ''), immediate: !!opts?.immediate, showMainAtEnter: document.body.classList.contains('show-main'), parkedAtEnter: $('#v-collie').classList.contains('is-parked') }); todayViewActive = true; $('#v-collie').classList.add('is-today-view'); }\n  function exitTodayView(opts) { if (!todayViewActive) return; todayViewActive = false; $('#v-collie').classList.remove('is-today-view'); if (!opts?.enteringTopic) _collieSubEntryOrigin = ''; }\n"
     : "";
   ctx.__todayCalls = todayCalls;
   ctx.__superRenderCalls = 0;
+  ctx.__superRenderLog = [];
   const expose = [
     todayStub,
     "  const _origRenderSuper = renderSuper;",
-    "  renderSuper = function(...args) { globalThis.__superRenderCalls++; return _origRenderSuper.apply(this, args); };",
+    "  renderSuper = function(...args) { globalThis.__superRenderCalls++; globalThis.__superRenderLog.push({ activeThreadRoot, todayViewActive: typeof todayViewActive !== 'undefined' ? todayViewActive : false, showMain: document.body.classList.contains('show-main'), parked: $('#v-collie').classList.contains('is-parked'), mobNotes: document.body.classList.contains('is-mob-home-notes') }); return _origRenderSuper.apply(this, args); };",
     "  globalThis.__mh = {",
     "    setState: (s) => { state = s; },",
     "    setSup: (s) => { sup = normSup(s); },",
@@ -288,10 +338,16 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     "    setHist: (h) => { hist = h || []; },",
     "    setView: (v) => { view = v; },",
     "    getView: () => view,",
+    "    getActiveThreadRoot: () => activeThreadRoot,",
+    "    getTodayActive: () => typeof todayViewActive !== 'undefined' ? todayViewActive : false,",
+    "    getSubOrigin: () => _collieSubEntryOrigin,",
+    "    getNotesOpen: () => notesOpen,",
+    "    getPendingTopicSwitch: () => pendingTopicSwitch,",
     "    getPendingOpen: () => pendingOpen,",
     "    getPendingJump: () => pendingJumpEntry,",
     "    getPendingThread: () => pendingOpenThread,",
     "    setReadCursor: (id) => { readCursorId = id; },",
+    "    collectNotebookTopicRows, enterTopicFilter, exitTopicFilter, openMobileHomeNotebook,",
     "    route, renderSide, syncResponsiveSidebarGroupOpen, openMobileTodayEntry,",
     "  };",
     "})();",
@@ -304,6 +360,7 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     getEl,
     storage,
     todayCalls,
+    getBackCalls: () => backCalls,
     setWidth(w) {
       curW = w;
       for (const fn of mqListeners) fn();
@@ -504,7 +561,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
         },
       },
     });
-    assert.equal(E.ctx.location.hash, "#/collie", label + ": clicking topic item routes to #/collie");
+    assert.equal(E.ctx.location.hash, "#/collie?topic=e200", label + ": clicking topic item routes directly to #/collie?topic=e200");
     assert.equal(E.T.getView(), "collie", label + ": clicking topic item switches view to collie");
 
     E.T.setView(null);
@@ -632,6 +689,138 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     E.T.renderSide();
     assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": event-only stream does not trigger preview");
     assert.equal(E.getEl("#nav-collie-sub").textContent, "在线", label + ": event-only stream falls back to Online");
+  }
+
+  // H) Mobile Home UX 6-item polish & zero-flash direct routing:
+  // 1) Direct Topic (hot & cold) / Today from Mobile Home commits before show-main/unpark with 0 main-chat flash.
+  // 2) #tsb-mob-back routes straight back to Mobile Home when entered from home, or to main chat when entered from main chat.
+  // 3) openMobileHomeNotebook hides main chat behind scrim and returns straight to Mobile Home on close (x / scrim).
+  // 5) Untagged single-turn main-chat unread stub is excluded from Mobile Home Active Topics while kept in Notebook.
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: true });
+    const entries = [
+      { id: "e600", role: "user", text: "Start hot topic", topic: "Hot Topic", at: ago(15) },
+      { id: "e601", role: "collie", text: "Hot reply 1", topic: "Hot Topic", re: { entry: "e600" }, at: ago(14) },
+      { id: "e602", role: "collie", text: "Hot reply 2", topic: "Hot Topic", re: { entry: "e601" }, at: ago(10) },
+      { id: "e610", role: "collie", text: "Latest cold msg", topic: "Cold Topic", at: ago(5) },
+      { id: "e620", role: "collie", text: "Single untagged unread main reply", topic: "", at: ago(2) },
+    ];
+    const topics = [
+      { root_id: "e600", latest_id: "e602", latest_at: ago(10), topic: "Hot Topic", title: "Hot Topic", total_count: 3, entry_ids: ["e600", "e601", "e602"] },
+      { root_id: "e590", latest_id: "e610", latest_at: ago(5), topic: "Cold Topic", title: "Cold Topic", total_count: 8, missing_root: true, entry_ids: ["e610"] },
+      { root_id: "e620", latest_id: "e620", latest_at: ago(2), latest_role: "collie", topic: "", title: "Single untagged unread main reply", total_count: 1, unread: true, entry_ids: ["e620"] },
+    ];
+    E.T.setState({ ok: true, agents: [], shells: [{ id: "sh1", name: "zsh" }], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers: [], topics, pending: [], todos: [], pinned: [] });
+    E.T.setReadCursor("e610");
+    E.T.setView(null);
+    E.T.renderSide();
+
+    // Item 5: untagged single-turn unread stub excluded from Mobile Home Active Topics, kept in Notebook.
+    const nbRows = E.T.collectNotebookTopicRows();
+    assert.ok(nbRows.activeRows.some((r) => r.th?.rootId === "e620"), label + ": Notebook still includes unread untagged stub e620");
+    assert.equal(E.getEl("#mob-topics-cnt").textContent, "2", label + ": Mobile Home Active Topics excludes untagged stub e620 (count=2)");
+    assert.ok(!E.getEl("#mob-topics-list").innerHTML.includes("e620"), label + ": Mobile Home Active Topics list omits untagged stub e620");
+
+    // Prime parked #v-collie with main chat first, then go back to Mobile Home.
+    E.ctx.location.hash = "#/collie";
+    E.T.route();
+    assert.equal(E.T.getView(), "collie", label + ": primed main chat");
+    E.ctx.history.back();
+    assert.equal(E.T.getView(), null, label + ": back to mobile home");
+    assert.equal(E.getEl("#v-collie").classList.contains("is-parked"), true, label + ": #v-collie parked on home");
+
+    // Item 1 (Hot topic from Mobile Home): 0 main-chat renderSuper, commits before show-main/unpark, no is-tf-enter.
+    E.ctx.__superRenderLog.length = 0;
+    E.getEl("#mob-topics").dispatch("click", {
+      target: {
+        closest(sel) {
+          return sel === "[data-mob-topic-name], [data-mob-topic-root]"
+            ? { dataset: { mobTopicRoot: "e600", mobTopicFocus: "e602", mobTopicName: "Hot Topic" } }
+            : null;
+        },
+      },
+    });
+    assert.equal(E.T.getView(), "collie", label + ": direct hot topic enters collie");
+    assert.equal(E.T.getActiveThreadRoot(), "e600", label + ": direct hot topic commits root e600");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": direct hot topic records mobile-home origin");
+    assert.ok(E.ctx.__superRenderLog.length >= 1, label + ": direct hot topic renders topic");
+    assert.ok(E.ctx.__superRenderLog.every((x) => x.activeThreadRoot === "e600"), label + ": direct hot topic has 0 main-chat renderSuper calls");
+    assert.equal(E.ctx.__superRenderLog[0].showMain, false, label + ": direct hot topic commits DOM before body.show-main");
+    assert.equal(E.ctx.__superRenderLog[0].parked, true, label + ": direct hot topic commits DOM before unparking #v-collie");
+    assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), false, label + ": direct hot topic skips is-tf-enter");
+
+    // Item 2: clicking #tsb-mob-back from home-entered topic goes straight back to Mobile Home.
+    const backBefore1 = E.getBackCalls();
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.getBackCalls(), backBefore1 + 1, label + ": #tsb-mob-back calls goBack() for home-entered topic");
+    assert.equal(E.T.getView(), null, label + ": #tsb-mob-back returns straight to Mobile Home");
+
+    // Item 1 (Cold topic from Mobile Home): commits immediately without pendingTopicSwitch/skeleton, 0 main-chat renders.
+    E.ctx.__superRenderLog.length = 0;
+    E.getEl("#mob-topics").dispatch("click", {
+      target: {
+        closest(sel) {
+          return sel === "[data-mob-topic-name], [data-mob-topic-root]"
+            ? { dataset: { mobTopicRoot: "e590", mobTopicFocus: "e610", mobTopicName: "Cold Topic" } }
+            : null;
+        },
+      },
+    });
+    assert.equal(E.T.getActiveThreadRoot(), "e590", label + ": direct cold topic commits immediately");
+    assert.equal(E.T.getPendingTopicSwitch(), null, label + ": direct cold topic skips pendingTopicSwitch skeleton path");
+    assert.ok(E.ctx.__superRenderLog.every((x) => x.activeThreadRoot === "e590"), label + ": direct cold topic has 0 main-chat renders");
+    assert.equal(E.ctx.__superRenderLog[0].showMain, false, label + ": direct cold topic commits before show-main");
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": #tsb-mob-back returns straight to home from cold topic");
+
+    // Item 1 + 2 (Today from Mobile Home): commits before show-main/unpark, 0 main-chat renders, #tsb-mob-back returns home.
+    E.ctx.__superRenderLog.length = 0;
+    E.todayCalls.length = 0;
+    E.T.openMobileTodayEntry({ preventDefault() {} });
+    assert.equal(E.T.getView(), "collie", label + ": direct Today enters collie");
+    assert.equal(E.T.getTodayActive(), true, label + ": direct Today activates todayViewActive");
+    assert.equal(E.ctx.__superRenderLog.length, 0, label + ": direct Today performs 0 main-chat renderSuper calls");
+    assert.equal(E.todayCalls.length, 1, label + ": direct Today calls enterTodayView once");
+    assert.equal(E.todayCalls[0].immediate, true, label + ": direct Today passes immediate:true");
+    assert.equal(E.todayCalls[0].showMainAtEnter, false, label + ": direct Today commits before show-main");
+    assert.equal(E.todayCalls[0].parkedAtEnter, true, label + ": direct Today commits before unparking #v-collie");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": direct Today records mobile-home origin");
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": #tsb-mob-back returns straight to home from Today");
+
+    // Item 2 (Regression: main chat -> topic / Today -> #tsb-mob-back exits to main chat, NOT home).
+    E.ctx.location.hash = "#/collie";
+    E.T.route();
+    assert.equal(E.T.getView(), "collie", label + ": tapping Chat with Collie enters main chat");
+    assert.equal(E.T.getActiveThreadRoot(), null, label + ": tapping Chat with Collie clears stale topic filter");
+    assert.equal(E.T.getTodayActive(), false, label + ": tapping Chat with Collie clears Today view");
+    assert.equal(E.T.getSubOrigin(), "", label + ": main chat clears sub-entry origin");
+    E.T.enterTopicFilter("e600", "", "e602", { defaultBottom: true });
+    assert.equal(E.T.getActiveThreadRoot(), "e600", label + ": main -> topic enters e600");
+    const backBeforeMain = E.getBackCalls();
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.getBackCalls(), backBeforeMain, label + ": main -> topic #tsb-mob-back does NOT call goBack()");
+    assert.equal(E.T.getView(), "collie", label + ": main -> topic #tsb-mob-back stays in collie main chat");
+    assert.equal(E.T.getActiveThreadRoot(), null, label + ": main -> topic #tsb-mob-back exits topic filter");
+    E.ctx.history.back();
+    assert.equal(E.T.getView(), null, label + ": back to mobile home before notebook test");
+
+    // Item 3 (openMobileHomeNotebook: 0 main-chat render, hides main chat behind scrim, close x / scrim returns home).
+    E.ctx.__superRenderLog.length = 0;
+    E.T.openMobileHomeNotebook("threads");
+    assert.equal(E.T.getView(), "collie", label + ": mobile home notebook opens collie shell");
+    assert.equal(E.T.getNotesOpen(), true, label + ": mobile home notebook opens notes sheet immediately");
+    assert.equal(E.ctx.document.body.classList.contains("is-mob-home-notes"), true, label + ": mobile home notebook marks body.is-mob-home-notes");
+    assert.equal(E.ctx.__superRenderLog.length, 0, label + ": mobile home notebook performs 0 main-chat renderSuper calls");
+    E.getEl("#np-close").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": closing mobile home notebook via x returns straight to Mobile Home");
+    assert.equal(E.ctx.document.body.classList.contains("is-mob-home-notes"), false, label + ": returning to home clears body.is-mob-home-notes");
+
+    E.T.openMobileHomeNotebook("threads");
+    assert.equal(E.T.getNotesOpen(), true, label + ": second mobile home notebook open succeeds");
+    E.getEl("#notes-scrim").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": closing mobile home notebook via scrim returns straight to Mobile Home");
   }
 }
 

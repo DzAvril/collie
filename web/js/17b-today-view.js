@@ -755,7 +755,7 @@
     const cleanDate = String(dateStr || "").trim();
     const wasActive = todayViewActive;
     if (activeThreadRoot) {
-      exitTopicFilter({ rerender: false, skipHash: true, immediate: true });
+      exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true });
     } else if (!wasActive && view === "collie") {
       const sc = viewScroller("collie");
       if (sc && sc.clientHeight > 0 && typeof captureColliePos === "function") {
@@ -815,6 +815,7 @@
       todayPaneEl.classList?.remove?.("is-today-in");
     }
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+    if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (!cachePreAuth && view === "collie" && typeof loadNotebook === "function"
       && typeof notesOpen !== "undefined" && notesOpen

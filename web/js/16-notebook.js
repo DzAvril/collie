@@ -1480,12 +1480,24 @@
       loadNotebook(false);
     }, 2500);
   }
-  function openNotesSheetFromMobile(tab = "threads") {
+  function consumeMobileHomeNotesOrigin(opts = null) {
+    const had = !!_mobHomeNotesOrigin;
+    _mobHomeNotesOrigin = false;
+    _pendingMobHomeNotesTab = "";
+    const hadCls = !!document.body?.classList?.contains?.("is-mob-home-notes");
+    if (hadCls) document.body.classList.remove("is-mob-home-notes");
+    if ((had || hadCls) && opts?.ensureMain && view === "collie" && !activeThreadRoot && !(typeof todayViewActive !== "undefined" && todayViewActive)) {
+      renderSuper({ noEnterAnim: true });
+    }
+    return had;
+  }
+  function openNotesSheetFromMobile(tab = "threads", opts = null) {
     sidePaneOverlay = normalizeNotesTab(tab);
-    syncNotebookVisibility();
+    syncNotebookVisibility(opts?.immediate ? { immediate: true } : undefined);
     loadNotebook(true);
   }
   function openFromNotebook(fn) {
+    if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
     const ret = captureNotesReturnTo();
     if (!isWideNotesViewport()) sidePaneOverlay = "";
     fn(ret);
@@ -1519,9 +1531,15 @@
   });
   const hideNotebookFromCard = (ev) => {
     ev?.stopPropagation?.();
+    const retMobHome = !isWideNotesViewport() && typeof _mobHomeNotesOrigin !== "undefined" && !!_mobHomeNotesOrigin
+      && view === "collie" && !activeThreadRoot && !(typeof todayViewActive !== "undefined" && todayViewActive);
     if (isWideNotesViewport()) persistSidePanePref("none");
     else sidePaneOverlay = "";
-    syncNotebookVisibility();
+    syncNotebookVisibility(retMobHome ? { immediate: true } : undefined);
+    if (retMobHome) {
+      _mobHomeNotesOrigin = false;
+      goBack();
+    }
   };
   $("#np-close")?.addEventListener("click", hideNotebookFromCard);
   npExpBtn?.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); setNotesExpanded(!notesExpanded); });
@@ -1558,6 +1576,7 @@
     const go = ev.target.closest("[data-goto-pending]");
     if (go && !isWideNotesViewport()) {
       ev.preventDefault(); ev.stopPropagation();
+      if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
       DrawerShell.clearNotesOverlay({ force: true, sync: true });
       const id = go.dataset.gotoPending;
       const delay = typeof prefersReducedMotion === "function" && prefersReducedMotion() ? 0 : 180;
@@ -1646,7 +1665,7 @@
     if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing || ev.keyCode === 229) return;
     if (!notesOpen || superSearchOpen || document.querySelector("dialog[open]")) return;
     if (typeof isTopicRenameOrMergeActive === "function" && isTopicRenameOrMergeActive()) return;
-    if (!isWideNotesViewport()) { ev.preventDefault(); sidePaneOverlay = ""; syncNotebookVisibility(); }
+    if (!isWideNotesViewport()) { ev.preventDefault(); hideNotebookFromCard(); }
     else if (notesExpanded && !activeThreadRoot) { ev.preventDefault(); setNotesExpanded(false); }
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
