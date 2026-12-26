@@ -6188,8 +6188,12 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .today-mob-bar { display: flex; }
   .topic-crumb.is-today-active .tc-today-item.is-selected { display: inline-flex; max-width: 100%; height: 28px; }
 }
+.today-head-btn { display: none; }
 @media (max-width: 760px) {
-  .today-mob-bar { display: flex; }
+  .today-mob-bar { display: none; }
+  .head-text-btn.today-head-btn:not([hidden]) { display: inline-flex; }
+  #v-collie.is-today-view #open-today-btn { display: none; }
+  #v-collie .d-head > .chp-title { min-width: 0; overflow: hidden; }
   #v-collie.is-today-view :is(.d-head > .back, #collie-head-btn) {
     opacity: 0; translate: -6px 0; pointer-events: none; visibility: hidden;
   }

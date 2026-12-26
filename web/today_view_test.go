@@ -53,6 +53,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		for _, want := range []string{
 			`id="tc-today-btn"`,
 			`data-tc-today="1"`,
+			`id="open-today-btn"`,
+			`id="open-today-dot"`,
 			`id="today-mob-bar"`,
 			`id="today-pane"`,
 			`id="td-eyebrow"`,
@@ -91,6 +93,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		if mainIdx < 0 || todayIdx <= mainIdx || sepIdx <= todayIdx {
 			t.Fatalf("%s must order #tc-main-btn -> #tc-today-btn -> #tc-main-sep", label)
 		}
+		openTodayIdx := strings.Index(src, `id="open-today-btn"`)
+		openNotesIdx := strings.Index(src, `id="open-notes-btn"`)
+		if openTodayIdx < 0 || openNotesIdx <= openTodayIdx {
+			t.Fatalf("%s must place #open-today-btn directly left of #open-notes-btn", label)
+		}
 	}
 	for _, want := range []string{
 		`"today.tab": "今日"`,
@@ -122,6 +129,9 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			"#v-collie.is-today-view #open-notes-btn { display: none; }",
+			".today-head-btn { display: none; }",
+			"#v-collie.is-today-view #open-today-btn { display: none; }",
+			".th-head-dot.today-head-dot {",
 			"--td-surface: var(--bg-2);",
 			".today-mob-bar {",
 			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
@@ -422,10 +432,15 @@ todayMobBar.className = "today-mob-bar";
 const todayMobDot = getEl("today-mob-dot", "SPAN");
 const todayMobTxt = getEl("today-mob-txt", "SPAN");
 todayMobBar.append(todayMobDot, todayMobTxt);
+const openTodayBtnEl = getEl("open-today-btn", "BUTTON");
+openTodayBtnEl.className = "head-text-btn today-head-btn";
+const openTodayDotEl = getEl("open-today-dot", "SPAN");
+openTodayDotEl.className = "th-head-dot today-head-dot";
+openTodayBtnEl.append(openTodayDotEl);
 const notesPaneEl = getEl("notes-pane", "ASIDE");
 notesPaneEl.className = "notepane is-hidden";
 const openNotesBtnEl = getEl("open-notes-btn", "BUTTON");
-collieTop.append(tsbMobBack, topicCrumb, openNotesBtnEl, todayMobBar);
+collieTop.append(tsbMobBack, topicCrumb, openTodayBtnEl, openNotesBtnEl, todayMobBar);
 vCollie.append(collieTop, viewerEl, getEl("super-composer", "FORM"));
 appEl.append(vCollie, notesPaneEl, getEl("file-view", "ASIDE"));
 getEl("file-view").hidden = true;
@@ -720,6 +735,11 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(todayPane.hidden, true);
   assert.equal(todayMobBar.hidden, false, "mobile bar is unhidden in main view");
   assert.equal(todayMobTxt.textContent, "今日已落袋 · 1 项");
+  assert.equal(openTodayBtnEl.hidden, false, "mobile header Today button is unhidden in main view");
+  assert.equal(openTodayBtnEl.getAttribute("aria-label"), "今日已落袋 · 1 项");
+  assert.equal(openTodayBtnEl.getAttribute("title"), "今日已落袋 · 1 项");
+  assert.equal(openTodayDotEl.hidden, false, "mobile header Today green dot shows when items exist");
+  assert.equal(openTodayDotEl.classList.contains("is-done"), true);
 
   // 2. Click 今日 -> enters Today view with pure opacity class, zero jump, hides mobile bar, no next button
   tcTodayBtn.dispatchEvent({ type: "click" });
@@ -732,6 +752,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tcTodayBtn.classList.contains("is-selected"), true);
   assert.equal(tcMainBtn.classList.contains("is-selected"), false);
   assert.equal(todayMobBar.hidden, true);
+  assert.equal(openTodayBtnEl.hidden, true, "mobile header Today button hides inside Today view");
   assert.equal(tdNextBtn.hidden, true, "today view must hide tomorrow/next button");
   assert.equal(tdPrevBtn.hidden, false);
   assert.ok(tdPrevBtn.textContent.includes("昨天"));
@@ -840,12 +861,22 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   T.setGates(true, false);
   assert.equal(topicCrumb.hidden, true, "onbGated=1 must hide #topic-crumb");
   assert.equal(todayMobBar.hidden, true, "onbGated=1 must hide #today-mob-bar");
+  assert.equal(openTodayBtnEl.hidden, true, "onbGated=1 must hide #open-today-btn");
   T.setGates(false, true);
   assert.equal(topicCrumb.hidden, true, "cachePreAuth=true must hide #topic-crumb");
   assert.equal(todayMobBar.hidden, true, "cachePreAuth=true must hide #today-mob-bar");
+  assert.equal(openTodayBtnEl.hidden, true, "cachePreAuth=true must hide #open-today-btn");
   T.setGates(false, false);
   assert.equal(topicCrumb.hidden, false);
   assert.equal(todayMobBar.hidden, false);
+  assert.equal(openTodayBtnEl.hidden, false);
+
+  openTodayBtnEl.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true, "clicking mobile header #open-today-btn opens Today view");
+  assert.equal(tsbMobBack.hidden, false, "mobile back button shown in Today view");
+  tsbMobBack.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
 
   todayMobBar.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));

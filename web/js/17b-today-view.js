@@ -49,6 +49,8 @@
   var todayMobBarEl = $("#today-mob-bar");
   var todayMobTxtEl = $("#today-mob-txt");
   var todayMobDotEl = $("#today-mob-dot");
+  var todayHeadBtnEl = $("#open-today-btn");
+  var todayHeadDotEl = $("#open-today-dot");
 
   var ICON_TD_CHECK = `<svg class="td-ico-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>`;
   var ICON_TD_LINK = `<svg class="td-art-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2l2.4-2.4M5.4 6.4L4 7.8a2.3 2.3 0 0 0 3.2 3.2l1.4-1.4M10.6 9.6L12 8.2A2.3 2.3 0 0 0 8.8 5L7.4 6.4"/></svg>`;
@@ -481,11 +483,12 @@
   }
 
   function syncTodayMobBar(todayPayload = null) {
-    if (!todayMobBarEl) return;
+    if (!todayMobBarEl && !todayHeadBtnEl) return;
     const superInp = $("#super-input");
     const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
     const hide = topbarGated || todayViewActive || !!activeThreadRoot;
-    todayMobBarEl.hidden = hide;
+    if (todayMobBarEl) todayMobBarEl.hidden = hide;
+    if (todayHeadBtnEl) todayHeadBtnEl.hidden = hide;
     if (hide) return;
     const cachedToday = todayPayload
       || _todayCache.get(TODAY_LIVE_KEY)
@@ -509,6 +512,15 @@
     else if (recentN + timerN > 0) label = tx("today.mobEntryActive", "", { n: recentN + timerN });
     if (todayMobTxtEl && todayMobTxtEl.textContent !== label) todayMobTxtEl.textContent = label;
     if (todayMobDotEl) todayMobDotEl.className = `today-mob-dot${doneN > 0 ? " is-done" : (recentN > 0 ? " is-active" : "")}`;
+    if (todayHeadBtnEl) {
+      todayHeadBtnEl.setAttribute("aria-label", label);
+      todayHeadBtnEl.setAttribute("title", label);
+    }
+    if (todayHeadDotEl) {
+      const hasDot = doneN > 0 || recentN > 0;
+      todayHeadDotEl.hidden = !hasDot;
+      todayHeadDotEl.className = `th-head-dot today-head-dot${doneN > 0 ? " is-done" : (recentN > 0 ? " is-active" : "")}`;
+    }
   }
 
   function syncTodayHeaderNav(dateStr, isToday, prevDate, nextDate) {
@@ -871,6 +883,10 @@
   }
 
   todayMobBarEl?.addEventListener("click", (e) => {
+    stopEv(e);
+    enterTodayView();
+  });
+  todayHeadBtnEl?.addEventListener("click", (e) => {
     stopEv(e);
     enterTodayView();
   });
