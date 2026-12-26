@@ -996,13 +996,13 @@
   const markProgrammaticScroll = (ms = 90) => {
     programmaticScrollUntil = Math.max(programmaticScrollUntil, performance.now() + ms);
   };
-  const noteCollieProgScrollPos = (sc, atBottom = false, knownTop = null) => {
+  const noteCollieProgScrollPos = (sc, atBottom = false, knownTop = null, skipUnpark = false) => {
     if (!sc) return;
     collieProgScrollExpect = {
       top: typeof knownTop === "number" ? knownTop : (typeof sc.scrollTop === "number" ? sc.scrollTop : 0),
       atBottom: !!atBottom,
     };
-    unparkNearViewportRows(sc);
+    if (!skipUnpark) unparkNearViewportRows(sc);
   };
   const isMatchingCollieProgScroll = (sc) => {
     if (!sc || !collieProgScrollExpect) return false;
@@ -1207,7 +1207,7 @@
       const top = motion.sc.scrollTop;
       this.writeTop(motion.sc, top, { behavior: "instant", markMs: 0, knownTop: top });
     },
-    writeTop(sc, top, { seq = this.progSeq, markMs = 90, behavior, atBottom = false, knownTop = null } = {}) {
+    writeTop(sc, top, { seq = this.progSeq, markMs = 90, behavior, atBottom = false, knownTop = null, skipUnpark = false } = {}) {
       if (seq !== null && seq !== this.progSeq) return;
       markProgrammaticScroll(markMs);
       const nativeScroll = behavior && typeof sc.scrollTo === "function";
@@ -1215,8 +1215,8 @@
       if (nativeScroll) result = sc.scrollTo({ top, behavior });
       else sc.scrollTop = top;
       if (seq !== null && (behavior !== "smooth" || !nativeScroll)) {
-        noteCollieProgScrollPos(sc, atBottom, knownTop);
-        if (view === "collie" && typeof unparkNearViewportRows === "function" && !isLayoutGliding()) {
+        noteCollieProgScrollPos(sc, atBottom, knownTop, skipUnpark);
+        if (!skipUnpark && view === "collie" && typeof unparkNearViewportRows === "function" && !isLayoutGliding()) {
           unparkNearViewportRows(sc);
         }
       }
@@ -2027,6 +2027,7 @@
   }
   function captureViewScroll(v = view, id = (v === "ext" ? extCur : current), idx = navCur) {
     if (!v) return null;
+    if (v === "collie" && typeof todayViewActive !== "undefined" && todayViewActive) return null;
     if (v === "pane" && ($("#viewer")?.dataset.mode || curMode()) === "screen" && term?.buffer?.active) {
       const routeKey = routeKeyFor(v, id);
       const buf = term.buffer.active;
@@ -2093,6 +2094,7 @@
   }
   function captureOnScrollSettle(ev) {
     if (!booted || !view || performance.now() < programmaticScrollUntil) return;
+    if (view === "collie" && typeof todayViewActive !== "undefined" && todayViewActive) return;
     const sc = viewScroller(view);
     if (!sc || ev.target !== sc || sc.clientHeight <= 0) return;
     scheduleScrollSettleCapture(120);
@@ -2362,8 +2364,11 @@
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCollieHeadPop();
-    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+    if (typeof setMobileDrawerOpen === "function"
+      && ((typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) || $("#app")?.classList?.contains?.("mob-drawer-closing"))) {
       setMobileDrawerOpen(false, { immediate: true });
+    } else if (typeof cancelMobileDrawerFocusRestore === "function") {
+      cancelMobileDrawerFocusRestore();
     }
     const prevView = view, prevId = view === "ext" ? extCur : current, prevIdx = navCur;
     const wasExistingIdx = typeof history.state?.collieIdx === "number";

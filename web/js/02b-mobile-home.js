@@ -579,6 +579,8 @@
   var mobDrawerOpen = false;
   var _mobDrawerCloseTimer = 0;
   var _mobDrawerCloseOnEnd = null;
+  var _mobDrawerCloseGen = 0;
+  var _mobDrawerFocusRAF = 0;
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
   var MOB_NAV_CLASSES = ["is-mn-tab-fwd", "is-mn-tab-back", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
@@ -866,8 +868,20 @@
     }
   }
 
+  function cancelMobileDrawerFocusRestore() {
+    _mobDrawerCloseGen++;
+    if (_mobDrawerFocusRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+      _mobDrawerFocusRAF = 0;
+    }
+  }
+
   function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side"), scrimEl = $("#mob-drawer-scrim")) {
     if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    if (_mobDrawerFocusRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+      _mobDrawerFocusRAF = 0;
+    }
     if (_mobDrawerCloseOnEnd && sideEl) {
       sideEl.removeEventListener?.("transitionend", _mobDrawerCloseOnEnd);
       sideEl.removeEventListener?.("transitioncancel", _mobDrawerCloseOnEnd);
@@ -901,6 +915,7 @@
     const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
     if (sideEl) sideEl._pendingDismissMotion = null;
     if (want || !dragMotion) sideEl?._cancelSheetDrag?.();
+    const closeGen = ++_mobDrawerCloseGen;
     clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
@@ -961,6 +976,42 @@
       if (sheetHeadBtn) sheetHeadBtn.hidden = true;
       if (closeBtn) closeBtn.hidden = true;
     };
+    const canRestoreBtnFocus = () => {
+      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen) return false;
+      if (!wasOpen || !opts.restoreFocus || !btn || btn.hidden || btn.isConnected === false) return false;
+      if (!narrow() || !document.body?.classList?.contains?.("show-main")) return false;
+      if (typeof view !== "undefined" && view !== "collie") return false;
+      const colEl = $("#v-collie");
+      if (!colEl || colEl.hidden || colEl.classList?.contains?.("is-parked") || colEl.getAttribute?.("aria-hidden") === "true") return false;
+      if (colEl.classList?.contains?.("is-topic-filtered")) return false;
+      if (mainEl && (("inert" in mainEl && mainEl.inert) || mainEl.getAttribute?.("aria-hidden") === "true")) return false;
+      if (typeof isMainOverlayBlocked === "function" && isMainOverlayBlocked()) return false;
+      if (typeof isSuperSearchOpen === "function" && isSuperSearchOpen()) return false;
+      const searchEl = $("#super-search");
+      if (searchEl && !searchEl.hidden) return false;
+      if (typeof isLoginVisible === "function" && isLoginVisible()) return false;
+      const openDlg = document.querySelector?.("dialog[open]");
+      if (openDlg && (openDlg.open || openDlg.hasAttribute?.("open"))) return false;
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae !== document.documentElement && ae !== btn && !sideEl?.contains?.(ae)) return false;
+      return true;
+    };
+    const restoreBtnFocus = () => {
+      if (!canRestoreBtnFocus()) return;
+      btn.focus?.({ preventScroll: true });
+    };
+    const scheduleRestoreFocus = () => {
+      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen || !wasOpen || !opts.restoreFocus) return;
+      if (typeof requestAnimationFrame === "function") {
+        if (_mobDrawerFocusRAF && typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+        _mobDrawerFocusRAF = requestAnimationFrame(() => {
+          _mobDrawerFocusRAF = 0;
+          restoreBtnFocus();
+        });
+      } else {
+        restoreBtnFocus();
+      }
+    };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
       appEl.classList.add("mob-drawer-closing");
       if (dragMotion && sideEl) {
@@ -969,11 +1020,15 @@
         if (typeof applySheetDismissMotion === "function") applySheetDismissMotion(sideEl, scrimEl, dragMotion);
       }
       const closeMs = dragMotion ? dragMotion.durationMs : 230;
+      let settled = false;
       const settleClose = (ev) => {
+        if (settled) return;
         if (ev && ev.target !== sideEl) return;
         if (ev && ev.propertyName && ev.propertyName !== "transform") return;
+        settled = true;
         clearMobileDrawerMotion(appEl, sideEl, scrimEl);
         hideChrome();
+        scheduleRestoreFocus();
       };
       _mobDrawerCloseOnEnd = settleClose;
       sideEl?.addEventListener?.("transitionend", settleClose);
@@ -982,9 +1037,7 @@
     } else {
       clearMobileDrawerMotion(appEl, sideEl, scrimEl);
       hideChrome();
-    }
-    if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
-      btn.focus?.({ preventScroll: true });
+      restoreBtnFocus();
     }
   }
 
@@ -1052,6 +1105,7 @@
       if (mobDrawerOpen && ev.cancelable) ev.preventDefault();
     }, { passive: false });
     const activateSeg = (which) => {
+      cancelMobileDrawerFocusRestore();
       if (which === "today") {
         if (typeof todayViewActive === "undefined" || !todayViewActive) {
           if (typeof enterTodayView === "function") enterTodayView("", { navKind: "tab-back" });
