@@ -3,7 +3,9 @@
 package nodetest
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -116,5 +118,38 @@ func TestKillProcGroupByPIDGuards(t *testing.T) {
 				t.Fatalf("killProcGroupByPID(%d) returned error %v, want nil", tc.pid, err)
 			}
 		})
+	}
+}
+
+func TestWaitAndKillFallbackKeepsCancelLive(t *testing.T) {
+	t.Parallel()
+	nodeBin := LookPath(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, nodeBin, "-e", "setTimeout(() => {}, 60000)")
+	pg := configureProcGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("cmd.Start failed: %v", err)
+	}
+
+	start := time.Now()
+	err := pg.waitAndKillWith(cmd, func(int) bool { return false })
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected timeout kill error when waitNoReap returns false, got nil")
+	}
+	if ctx.Err() != context.DeadlineExceeded {
+		t.Fatalf("expected context DeadlineExceeded, got %v (wait err=%v)", ctx.Err(), err)
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("fallback path blocked too long (%v); killIfLive was likely suppressed", elapsed)
+	}
+	pg.mu.Lock()
+	reaped := pg.reaped
+	pg.mu.Unlock()
+	if !reaped {
+		t.Fatalf("expected pg.reaped to be true after cmd.Wait returns")
 	}
 }

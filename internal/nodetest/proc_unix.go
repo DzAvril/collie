@@ -60,6 +60,10 @@ func (h *procGroupHandle) killIfLive(cmd *exec.Cmd) error {
 // Only when waitNoReap confirms exit (zombie PID slot still pinned) does it
 // kill remaining processes in the group before cmd.Wait reaps and drains.
 func (h *procGroupHandle) waitAndKill(cmd *exec.Cmd) error {
+	return h.waitAndKillWith(cmd, waitNoReap)
+}
+
+func (h *procGroupHandle) waitAndKillWith(cmd *exec.Cmd, waitFn func(int) bool) error {
 	if cmd == nil || cmd.Process == nil {
 		return cmd.Wait()
 	}
@@ -68,14 +72,19 @@ func (h *procGroupHandle) waitAndKill(cmd *exec.Cmd) error {
 	h.pid = pid
 	h.mu.Unlock()
 
-	exited := waitNoReap(pid)
-
-	h.mu.Lock()
-	if exited && !h.reaped {
-		_ = killProcGroupByPID(pid)
+	if waitFn(pid) {
+		h.mu.Lock()
+		if !h.reaped {
+			_ = killProcGroupByPID(pid)
+			h.reaped = true
+		}
+		h.mu.Unlock()
+		return cmd.Wait()
 	}
+
+	err := cmd.Wait()
+	h.mu.Lock()
 	h.reaped = true
 	h.mu.Unlock()
-
-	return cmd.Wait()
+	return err
 }

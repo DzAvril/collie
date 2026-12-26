@@ -17,9 +17,8 @@ func waitNoReap(pid int) bool {
 		Flags:  unix.EV_ADD | unix.EV_ONESHOT,
 		Fflags: unix.NOTE_EXIT,
 	}
-	events := make([]unix.Kevent_t, 1)
 	for {
-		n, err := unix.Kevent(kq, []unix.Kevent_t{ev}, events, nil)
+		_, err := unix.Kevent(kq, []unix.Kevent_t{ev}, nil, nil)
 		if err == unix.EINTR {
 			continue
 		}
@@ -28,6 +27,21 @@ func waitNoReap(pid int) bool {
 			return true
 		}
 		if err != nil {
+			return false
+		}
+		break
+	}
+
+	events := make([]unix.Kevent_t, 1)
+	for {
+		n, err := unix.Kevent(kq, nil, events, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			return false
+		}
+		if n > 0 && events[0].Flags&unix.EV_ERROR != 0 {
 			return false
 		}
 		return n > 0
