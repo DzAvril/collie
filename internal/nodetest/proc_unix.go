@@ -8,8 +8,6 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
 type procGroupHandle struct {
@@ -58,20 +56,9 @@ func (h *procGroupHandle) killIfLive(cmd *exec.Cmd) error {
 	return killProcGroupByPID(pid)
 }
 
-func waitNoReap(pid int) {
-	var info unix.Siginfo
-	for {
-		err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT, nil)
-		if err == unix.EINTR {
-			continue
-		}
-		return
-	}
-}
-
-// waitAndKill waits for the direct child to exit without reaping its PID
-// (WNOWAIT), kills any remaining processes in its process group while the
-// zombie PID slot prevents reuse, and then calls cmd.Wait to reap and drain.
+// waitAndKill waits for the direct child to exit without reaping its PID.
+// Only when waitNoReap confirms exit (zombie PID slot still pinned) does it
+// kill remaining processes in the group before cmd.Wait reaps and drains.
 func (h *procGroupHandle) waitAndKill(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
 		return cmd.Wait()
@@ -81,13 +68,13 @@ func (h *procGroupHandle) waitAndKill(cmd *exec.Cmd) error {
 	h.pid = pid
 	h.mu.Unlock()
 
-	waitNoReap(pid)
+	exited := waitNoReap(pid)
 
 	h.mu.Lock()
-	if !h.reaped {
+	if exited && !h.reaped {
 		_ = killProcGroupByPID(pid)
-		h.reaped = true
 	}
+	h.reaped = true
 	h.mu.Unlock()
 
 	return cmd.Wait()

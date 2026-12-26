@@ -83,6 +83,7 @@ setTimeout(() => {
         execArgv: [],
         workerData: { limitMs: guardTimeoutMs, delayMs: watchdogDelayMs },
       });
+      watchdog.on("error", () => {});
       if (typeof watchdog.unref === "function") {
         watchdog.unref();
       }
