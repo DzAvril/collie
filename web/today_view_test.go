@@ -82,7 +82,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`id="td-quiet-btn"`,
 			`id="td-quiet-list"`,
 			`id="td-paw-foot"`,
-			`id="td-ask-foot"`,
+			`class="td-head-actions"`,
 			`id="td-ask-summary-btn"`,
 			`data-td-ask-summary="1"`,
 		} {
@@ -90,10 +90,15 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 				t.Fatalf("%s missing Today view markup %q", label, want)
 			}
 		}
-		for _, removed := range []string{`id="td-atmo"`, `id="td-copy-btn"`, `id="td-copy-tip"`, `id="td-copy-lbl"`, `id="td-nav-sep"`, `class="td-head-r"`, `today.copyBrief`} {
+		for _, removed := range []string{`id="td-atmo"`, `id="td-copy-btn"`, `id="td-copy-tip"`, `id="td-copy-lbl"`, `id="td-nav-sep"`, `class="td-head-r"`, `id="td-ask-foot"`, `today.copyBrief`} {
 			if strings.Contains(src, removed) {
 				t.Fatalf("%s must NOT contain removed markup %q", label, removed)
 			}
+		}
+		askTopIdx := strings.Index(src, `id="td-ask-summary-btn"`)
+		tdNavIdx := strings.Index(src, `class="td-nav"`)
+		if askTopIdx < 0 || tdNavIdx <= askTopIdx {
+			t.Fatalf("%s must place #td-ask-summary-btn left of .td-nav inside the Today date header", label)
 		}
 		mainIdx := strings.Index(src, `id="tc-main-btn"`)
 		todayIdx := strings.Index(src, `id="tc-today-btn"`)
@@ -122,8 +127,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.nextDayFallbackAria": "Next day"`,
 		`"today.filterNeedsYou": "只看等我 · {n}"`,
 		`"today.filterNeedsYou": "Needs you · {n}"`,
-		`"today.askSummary": "让 Collie 总结这一天"`,
-		`"today.askSummary": "Ask Collie to summarize this day"`,
+		`"today.askSummary": "总结这一天"`,
+		`"today.askSummary": "Summarize day"`,
 		`"today.askSummaryPromptToday": "帮我总结今天（{date}）的核心进展、已收尾事项和待办。"`,
 		`"today.askSummaryPromptToday": "Summarize today ({date}): key progress, wrapped-up items, and open to-dos."`,
 		`"today.askSummaryPromptDay": "帮我总结 {date} 这一天的核心进展、已收尾事项和待办。"`,
@@ -183,8 +188,9 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"stroke-width: 1.5;",
 			".td-filter-pill {",
 			".td-filter-pill[aria-pressed=\"true\"] {",
-			".td-ask-foot {",
+			".td-head-actions {",
 			".td-ask-btn {",
+			".td-ask-btn:not([hidden]) + .td-nav::before {",
 			"min-inline-size: 36px;\n    min-block-size: 36px;",
 			".td-stream {",
 			".td-stream-node {",
@@ -244,6 +250,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-copy-tip",
 			".td-nav-sep",
 			".td-head-r",
+			".td-ask-foot",
 		} {
 			if strings.Contains(src, forbiddenRule) {
 				t.Fatalf("%s must NOT retain Plan A removed CSS rule %q", label, forbiddenRule)
@@ -554,14 +561,12 @@ tdQuietCollapse.hidden = true;
 tdQuietMoreRow.append(tdQuietMore, tdQuietCollapse);
 tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-const tdAskFoot = getEl("td-ask-foot", "DIV");
-tdAskFoot.hidden = true;
 const tdAskSummaryBtn = getEl("td-ask-summary-btn", "BUTTON");
+tdAskSummaryBtn.hidden = true;
 tdAskSummaryBtn.setAttribute("data-td-ask-summary", "1");
 const tdAskSummaryLbl = getEl("td-ask-summary-lbl", "SPAN");
 tdAskSummaryBtn.append(tdAskSummaryLbl);
-tdAskFoot.append(tdAskSummaryBtn);
-todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdTodayBtn, tdPrevBtn, tdNextBtn, tdSecRecent, tdCntRecent, tdRecentAttnFilter, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot, tdAskFoot);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdAskSummaryBtn, tdTodayBtn, tdPrevBtn, tdNextBtn, tdSecRecent, tdCntRecent, tdRecentAttnFilter, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -987,8 +992,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdEmpty.hidden, true);
   assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display borderless monochrome paw footer");
   assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico") && tdPawFoot.innerHTML.includes("今天收尾 <strong>1</strong> 项，可以安心收工了。"), "paw footer uses monochrome SVG icon and updated warm copy");
-  assert.equal(tdAskFoot.hidden, false, "non-empty day shows understated bottom summarize entry");
-  assert.equal(tdAskSummaryLbl.textContent, "让 Collie 总结这一天");
+  assert.equal(tdAskSummaryBtn.hidden, false, "non-empty day shows header summarize entry");
+  assert.equal(tdAskSummaryLbl.textContent, "总结这一天");
   assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
   assert.ok(tdListRecent.innerHTML.includes("td-stream-node"), "recent row uses borderless left-rail timeline node");
   assert.ok(tdListRecent.innerHTML.includes("td-inl-num") && tdListRecent.innerHTML.includes("24ms"), "summary emphasizes metric tokens cleanly");
@@ -1010,7 +1015,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecDone.hidden, true, "empty done section must auto-hide");
   assert.equal(tdSecTimers.hidden, true, "empty timers section must auto-hide");
   assert.equal(tdRecentAttnFilter.hidden, true, "empty day hides Needs-you filter pill");
-  assert.equal(tdAskFoot.hidden, true, "empty day must hide bottom summarize entry");
+  assert.equal(tdAskSummaryBtn.hidden, true, "empty day must hide bottom summarize entry");
   assert.equal(tdEmpty.hidden, false, "all-empty day shows quiet empty state");
   assert.equal(tdPawFoot.hidden, true, "empty day hides wrapped-up paw footer");
   assert.equal(tdTodayBtn.hidden, false, "historical date view shows subtle header Today return link");
@@ -1028,7 +1033,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdNextBtn.hidden, false, "returning to today keeps paired next chevron visible");
   assert.equal(tdNextBtn.getAttribute("aria-disabled"), "true", "returning to today re-disables next chevron");
   assert.equal(tdSecRecent.hidden, false);
-  assert.equal(tdAskFoot.hidden, false, "non-empty today shows bottom summarize entry");
+  assert.equal(tdAskSummaryBtn.hidden, false, "non-empty today shows bottom summarize entry");
 
   // Navigate ‹ yesterday then jump directly back via header 「今天」 return link
   tdPrevBtn.dispatchEvent({ type: "click" });
@@ -1047,12 +1052,12 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   failNextTodayDate = failDateStr;
   await T.loadTodayView(failDateStr);
   assert.equal(T.getState().todayData, null, "failed uncached date switch must clear stale _todayData");
-  assert.equal(tdAskFoot.hidden, true, "error state must hide bottom summarize entry");
+  assert.equal(tdAskSummaryBtn.hidden, true, "error state must hide bottom summarize entry");
   assert.equal(tdRecentAttnFilter.hidden, true, "error state must hide Needs-you filter pill");
   assert.equal(tdEmpty.hidden, false, "error state shows retry notice");
   failNextTodayDate = "";
   await T.loadTodayView("");
-  assert.equal(tdAskFoot.hidden, false);
+  assert.equal(tdAskSummaryBtn.hidden, false);
 
   // 4c. Today view scroll must mark main obscured & NEVER trigger /api/chat/read (P0-1)
   apiCalls.length = 0;
@@ -1410,7 +1415,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.ok(tdQuietList.innerHTML.includes("Stale item nudge") && tdQuietList.innerHTML.includes("Checked — no changes") && tdQuietList.innerHTML.includes("No signals to report"), "en quiet rows localize builtin title and reasons without raw check_cmd");
   assert.ok(tdListRecent.innerHTML.includes("Rate limited — retrying shortly"), "en friendly error localizes error_kind");
   assert.ok(tdRecentAttnFilter.innerHTML.includes("Needs you · 1"), "en filter pill renders Needs you · N");
-  assert.equal(tdAskSummaryLbl.textContent, "Ask Collie to summarize this day", "en bottom summarize button localizes cleanly");
+  assert.equal(tdAskSummaryLbl.textContent, "Summarize day", "en header summarize button localizes cleanly");
 
   // Switching date resets quiet expansion to collapsed
   sandbox.CollieI18n.setLang("zh");
@@ -1597,7 +1602,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   tcTodayBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
-  assert.equal(tdAskSummaryLbl.textContent, "Ask Collie to summarize this day");
+  assert.equal(tdAskSummaryLbl.textContent, "Summarize day");
   tdAskSummaryBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
   assert.ok(superInp.value.includes("Summarize today") && superInp.value.includes(todayStr), "prefills today summary prompt in en");
@@ -2251,9 +2256,10 @@ tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
+  getEl("td-ask-summary-btn", "BUTTON"),
   getEl("td-today-btn", "BUTTON"), getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
   getEl("td-recent-attn-filter", "BUTTON"),
-  tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER"), getEl("td-ask-foot", "DIV")
+  tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER")
 );
 viewerEl.append(superThread, getEl("super-working", "DIV"), todayPane);
 vCollie.append(viewerEl, getEl("super-composer", "FORM"));
@@ -2894,8 +2900,6 @@ tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
 tdPawFoot.hidden = true;
-const tdAskFoot = getEl("td-ask-foot", "DIV");
-tdAskFoot.hidden = true;
 const tdRecentAttnFilter = getEl("td-recent-attn-filter", "BUTTON");
 tdRecentAttnFilter.setAttribute("data-td-filter-attn", "1");
 tdRecentAttnFilter.setAttribute("aria-pressed", "false");
@@ -2903,9 +2907,10 @@ tdRecentAttnFilter.hidden = true;
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
+  getEl("td-ask-summary-btn", "BUTTON"),
   getEl("td-today-btn", "BUTTON"), getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
   tdRecentAttnFilter,
-  tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot, tdAskFoot
+  tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot
 );
 viewerEl.append(getEl("super-thread", "DIV"), getEl("super-working", "DIV"), todayPane);
 vCollie.append(viewerEl, getEl("super-composer", "FORM"));
@@ -2931,7 +2936,6 @@ function sectionMetrics() {
   addSec(tdSecTimers, timerRows * ROW_H);
   addSec(tdQuiet, tdQuietList.hidden ? 0 : visKids(tdQuietList) * 28);
   addSec(tdPawFoot, tdPawFoot.hidden ? 0 : 32);
-  addSec(tdAskFoot, tdAskFoot.hidden ? 0 : 32);
   return out;
 }
 

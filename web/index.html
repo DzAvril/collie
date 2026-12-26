@@ -446,11 +446,17 @@
             <p class="td-eyebrow" id="td-eyebrow"></p>
             <div class="td-date-row">
               <h2 class="td-date" id="td-date-title"></h2>
-              <nav class="td-nav" data-i18n-aria="today.dateNavAria" aria-label="切换日期">
-                <button type="button" class="td-nav-today" id="td-today-btn" data-i18n="today.today" hidden>今天</button>
-                <button type="button" class="td-nav-btn" id="td-prev-btn"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg></button>
-                <button type="button" class="td-nav-btn" id="td-next-btn" aria-disabled="true"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg></button>
-              </nav>
+              <div class="td-head-actions">
+                <button type="button" class="td-ask-btn" id="td-ask-summary-btn" data-td-ask-summary="1" hidden>
+                  <span class="td-ask-lbl" id="td-ask-summary-lbl" data-i18n="today.askSummary">总结这一天</span>
+                  <span class="td-ask-arrow" aria-hidden="true">→</span>
+                </button>
+                <nav class="td-nav" data-i18n-aria="today.dateNavAria" aria-label="切换日期">
+                  <button type="button" class="td-nav-today" id="td-today-btn" data-i18n="today.today" hidden>今天</button>
+                  <button type="button" class="td-nav-btn" id="td-prev-btn"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg></button>
+                  <button type="button" class="td-nav-btn" id="td-next-btn" aria-disabled="true"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg></button>
+                </nav>
+              </div>
             </div>
             <p class="td-sub" id="td-date-sub"></p>
           </header>
@@ -516,12 +522,6 @@
               </div>
             </div>
             <footer class="td-paw-foot" id="td-paw-foot" hidden></footer>
-            <div class="td-ask-foot" id="td-ask-foot" hidden>
-              <button type="button" class="td-ask-btn" id="td-ask-summary-btn" data-td-ask-summary="1">
-                <span class="td-ask-lbl" id="td-ask-summary-lbl" data-i18n="today.askSummary">让 Collie 总结这一天</span>
-                <span class="td-ask-arrow" aria-hidden="true">→</span>
-              </button>
-            </div>
           </div>
         </section>
       </div>

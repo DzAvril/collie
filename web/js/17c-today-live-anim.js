@@ -336,7 +336,7 @@
 
     // Phase 1 (Reads): capture live visual rects BEFORE cancelling previous FLIPs.
     const vp = getTodayLiveViewport();
-    const blocks = [todaySecNeeds, todaySecRecent, todaySecDone, todaySecTimers, todayQuietEl, todayPawFootEl, todayAskFootEl].filter(Boolean);
+    const blocks = [todaySecNeeds, todaySecRecent, todaySecDone, todaySecTimers, todayQuietEl, todayPawFootEl].filter(Boolean);
     const beforeSecRects = new Map(), beforeRowRects = new Map(), stableRows = [];
     for (const blk of blocks) if (!blk.hidden && blk.getBoundingClientRect) beforeSecRects.set(blk, blk.getBoundingClientRect());
     for (const sp of specs) {
