@@ -3096,6 +3096,13 @@
     _toastTopOffsetDeferred = false;
     const openDlg = document.querySelector?.("dialog[open]");
     if (openDlg && openDlg.open === true) {
+      host.classList?.remove?.("is-mob-sheet-top");
+      host.style.removeProperty?.("--toast-top");
+      return 0;
+    }
+    const mobSheetOpen = !!(narrow() && appEl?.classList?.contains?.("mob-drawer-open"));
+    host.classList?.toggle?.("is-mob-sheet-top", mobSheetOpen);
+    if (mobSheetOpen) {
       host.style.removeProperty?.("--toast-top");
       return 0;
     }

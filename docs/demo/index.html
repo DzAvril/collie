@@ -136,10 +136,15 @@
               <span class="msm-eng" id="mob-sheet-eng" aria-hidden="true" hidden></span>
               <span class="msm-model" id="mob-sheet-model"></span>
               <span class="msm-ctx" id="mob-sheet-ctx" hidden></span>
-              <svg class="msm-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
             </span>
           </span>
+          <svg class="msm-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>
         </button>
+        <button type="button" class="mob-sheet-back" id="mob-sheet-back" data-i18n-aria="common.back" aria-label="返回" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg>
+          <span class="mob-sheet-back-lbl" id="mob-sheet-back-lbl" data-i18n="common.back">返回</span>
+        </button>
+        <span class="mob-sheet-subtitle" id="mob-sheet-subtitle" hidden></span>
         <div class="side-head-acts">
           <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
             <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
@@ -157,13 +162,10 @@
         </div>
       </header>
 
-      <div class="mob-sheet-ctrl" id="mob-sheet-ctrl" aria-hidden="true" hidden>
-        <div class="mob-sheet-ctrl-clip" id="mob-sheet-ctrl-clip">
-          <div id="mob-sheet-ctrl-inner" class="chp-pop is-sheet-inline"></div>
-        </div>
-      </div>
-
-      <nav class="side-nav" data-i18n-aria="side.primaryNav" aria-label="主导航">
+      <div class="mob-sheet-stage" id="mob-sheet-stage">
+        <div class="mob-sheet-pane mob-sheet-pane-root is-active" id="mob-sheet-pane-root" data-sheet-pane="root">
+          <div class="mob-sheet-root-scroll" id="mob-sheet-root-scroll">
+            <nav class="side-nav" data-i18n-aria="side.primaryNav" aria-label="主导航">
         <a class="nav-item nav-collie" id="nav-collie" href="#/collie">
           <span class="nav-ico"><img src="icon.svg" alt=""></span>
           <span class="body"><div class="name" data-i18n="side.chatCollie">和 Collie 对话</div><div class="sub" id="nav-collie-sub" data-i18n="collie.st.asleep">休眠中</div></span>
@@ -242,6 +244,7 @@
         <button class="icon-btn" id="local-app-x" data-i18n-title="side.dismissLocalApp" title="不再提示"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div class="side-plugins" id="side-plugins" hidden></div>
+          </div>
       <footer class="side-foot">
         <button type="button" class="update-pill" id="update-all-btn" hidden></button>
         <div class="sf-row">
@@ -264,6 +267,16 @@
           </div>
         </div>
       </footer>
+        </div>
+        <div class="mob-sheet-pane mob-sheet-pane-sub mob-sheet-ctrl" id="mob-sheet-ctrl" data-sheet-pane="collie" aria-hidden="true" hidden>
+          <div class="mob-sheet-ctrl-clip" id="mob-sheet-ctrl-clip">
+            <div id="mob-sheet-ctrl-inner" class="chp-pop is-sheet-inline"></div>
+          </div>
+        </div>
+        <div class="mob-sheet-pane mob-sheet-pane-sub mob-sheet-sub2" id="mob-sheet-sub2" data-sheet-pane="sub" aria-hidden="true" hidden>
+          <div class="mob-sheet-sub2-scroll" id="mob-sheet-sub2-scroll"></div>
+        </div>
+      </div>
     </div>
     <nav class="side-rail" id="side-rail" data-i18n-aria="side.railNav" aria-label="快捷窄轨">
       <div class="sr-top">

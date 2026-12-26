@@ -2990,6 +2990,7 @@
         zone.addEventListener("pointerup", (e) => endDrag(e, false));
         zone.addEventListener("pointercancel", (e) => endDrag(e, true));
         zone.addEventListener("lostpointercapture", (e) => {
+          if (e.target !== zone) return;
           if (pid === null || (e && typeof e.pointerId === "number" && pid !== e.pointerId)) return;
           endDrag(e, false);
         });

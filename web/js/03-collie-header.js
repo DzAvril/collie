@@ -174,8 +174,14 @@
   function chpAnyOpen() { return !!(chpOpen || chpInlineOpen); }
   function chpHostEl() { return chpInlineOpen ? chpCtrlInnerEl() : chpPopEl(); }
   function chpInHost(el) {
+    if (!el) return false;
     const host = chpHostEl();
-    return !!(el && host && host.contains && host.contains(el));
+    if (host && host.contains && host.contains(el)) return true;
+    if (chpInlineOpen) {
+      const sub2 = $("#mob-sheet-sub2");
+      if (sub2 && sub2.contains && sub2.contains(el)) return true;
+    }
+    return false;
   }
   function chpAnchorBtnEl() { return chpBtnEl(); }
   function syncChpExpanded(open) {
@@ -184,20 +190,80 @@
   function syncSheetCtrlExpanded(open) {
     chpSheetBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
   }
-  function closeMobSheetCtrl(opts = {}) {
-    const wasOpen = chpInlineOpen;
+  function clearMobSheetCollieState() {
     chpInlineOpen = false;
     chpEngineMenuOpen = false;
-    const ctrl = chpCtrlEl();
     const inner = chpCtrlInnerEl();
-    const sideEl = $(".side");
     syncChpMaint(inner, false);
     syncSheetCtrlExpanded(false);
-    sideEl?.classList?.remove?.("is-ctrl-open");
-    if (ctrl) {
-      ctrl.classList?.remove?.("is-open");
-      ctrl.setAttribute?.("aria-hidden", "true");
-      ctrl.hidden = true;
+  }
+  function prepareMobSheetColliePage(opts = {}) {
+    const inner = chpCtrlInnerEl();
+    if (!inner) return;
+    if (chpOpen) closeCollieHeadPop();
+    const desktopPop = chpPopEl();
+    if (desktopPop && !chpOpen && desktopPop.innerHTML) {
+      desktopPop.innerHTML = "";
+      chpPopSig = "";
+      chpPopStructSig = "";
+    }
+    chpInlineOpen = true;
+    chpEngineMenuOpen = false;
+    chpMaintOpen = false;
+    chpPopSig = "";
+    chpPopStructSig = "";
+    syncSheetCtrlExpanded(true);
+    chpHydrateFromCache(chpCurrentKind());
+    const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
+    renderCollieHead();
+    renderCollieHeadPop();
+    const clip = $("#mob-sheet-ctrl-clip");
+    if (clip) clip.scrollTop = 0;
+    const openedChecked = chpResolvedCheckedModel(sup.router);
+    if (opts.focusInside) {
+      if (typeof scheduleMobSheetFocus === "function") {
+        scheduleMobSheetFocus("collie", () => {
+          const innerEl = chpCtrlInnerEl();
+          return innerEl?.querySelector?.('[role="radio"][aria-checked="true"], [data-sheet-push="engine"], button:not(:disabled)') || $("#mob-sheet-back");
+        });
+      } else {
+        requestAnimationFrame(() => { if (chpInlineOpen) chpFocusInsidePop(true); });
+      }
+    }
+    popDataTask.then(() => {
+      if (!chpInlineOpen) return;
+      const settledChecked = chpResolvedCheckedModel(sup.router);
+      renderCollieHeadPop();
+      if (opts.focusInside && (typeof mobSheetTopPage !== "function" || mobSheetTopPage() === "collie")) {
+        chpFocusInsidePop(openedChecked !== settledChecked);
+      }
+    }).catch(() => {});
+    ensureChpEngines().then(() => {
+      if (chpInlineOpen) renderCollieHeadPop();
+    }).catch(() => {});
+    if (typeof ensureQuotaLoaded === "function") {
+      ensureQuotaLoaded({ silent: true }).catch(() => {});
+    }
+  }
+  function closeMobSheetCtrl(opts = {}) {
+    const wasOpen = chpInlineOpen;
+    if (typeof resetMobSheetStack === "function" && typeof mobSheetDepth === "function" && mobSheetDepth() > 0) {
+      if (opts.immediate) {
+        resetMobSheetStack({ immediate: true });
+      } else {
+        _mobSheetStack = ["root"];
+        clearMobSheetCollieState();
+        if (typeof syncMobSheetStackDOM === "function") syncMobSheetStackDOM(opts);
+      }
+    } else {
+      clearMobSheetCollieState();
+      const ctrl = chpCtrlEl();
+      $(".side")?.classList?.remove?.("is-ctrl-open");
+      if (ctrl) {
+        ctrl.classList?.remove?.("is-open", "is-active", "is-under", "is-off-right");
+        ctrl.setAttribute?.("aria-hidden", "true");
+        ctrl.hidden = true;
+      }
     }
     if (wasOpen && opts.restoreFocus) chpFocusEl(chpSheetBtnEl());
   }
@@ -209,42 +275,15 @@
       closeMobSheetCtrl(opts);
       return;
     }
-    if (chpOpen) closeCollieHeadPop();
-    const desktopPop = chpPopEl();
-    if (desktopPop && !chpOpen && desktopPop.innerHTML) {
-      desktopPop.innerHTML = "";
-      chpPopSig = "";
-      chpPopStructSig = "";
+    if (typeof pushMobSheetPage === "function" && typeof isMobileBottomSheetActive === "function" && isMobileBottomSheetActive()) {
+      pushMobSheetPage("collie", opts);
+      return;
     }
-    chpInlineOpen = true;
-    chpEngineMenuOpen = false;
-    chpPopSig = "";
-    chpPopStructSig = "";
-    syncSheetCtrlExpanded(true);
+    prepareMobSheetColliePage(opts);
     $(".side")?.classList?.add?.("is-ctrl-open");
-    chpHydrateFromCache(chpCurrentKind());
-    const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
-    renderCollieHead();
-    renderCollieHeadPop();
     ctrl.hidden = false;
     ctrl.setAttribute?.("aria-hidden", "false");
-    ctrl.classList?.add?.("is-open");
-    const clip = $("#mob-sheet-ctrl-clip");
-    if (clip) clip.scrollTop = 0;
-    const openedChecked = chpResolvedCheckedModel(sup.router);
-    if (opts.focusInside) requestAnimationFrame(() => chpFocusInsidePop(true));
-    popDataTask.then(() => {
-      if (!chpInlineOpen) return;
-      const settledChecked = chpResolvedCheckedModel(sup.router);
-      renderCollieHeadPop();
-      if (opts.focusInside) chpFocusInsidePop(openedChecked !== settledChecked);
-    }).catch(() => {});
-    ensureChpEngines().then(() => {
-      if (chpInlineOpen) renderCollieHeadPop();
-    }).catch(() => {});
-    if (typeof ensureQuotaLoaded === "function") {
-      ensureQuotaLoaded({ silent: true }).catch(() => {});
-    }
+    ctrl.classList?.add?.("is-open", "is-active");
   }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
@@ -1205,7 +1244,8 @@
 
     const queuedSwitch = !preview && !handoverActive ? chpQueuedSwitch(r) : null;
     const engineList = Array.isArray(chpEngines) ? chpEngines : [];
-    const engineSlotHtml = chpEngineDropdownHtml({
+    const sheetRowChevSvg = `<svg class="chp-row-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>`;
+    const engineSlotHtml = inline ? "" : chpEngineDropdownHtml({
       engines: engineList,
       cur: curWeb,
       preview: chpEnginePreview || (queuedSwitch ? queuedSwitch.kind : ""),
@@ -1213,9 +1253,19 @@
       ariaLabel: tx("collie.head.engineSwitchAria", "切换 Collie 引擎"),
       triggerName: chpEngineLabel(curWeb),
       triggerAria: tx("collie.head.engineTriggerAria", "切换引擎（当前：{engine}）", { engine: chpEngineLabel(curWeb) }),
-      staticText: inline ? engine : tx("collie.head.engine", "引擎 · {engine}", { engine }),
+      staticText: tx("collie.head.engine", "引擎 · {engine}", { engine }),
       iconOf: engineGlyph,
     });
+    const inlineEngineHtml = (() => {
+      if (!inline) return "";
+      const shownKind = chpEnginePreview || curWeb;
+      const shownName = chpEngineLabel(shownKind);
+      const icoHtml = `<span class="chp-eng-ico" aria-hidden="true">${engineGlyph(shownKind)}</span>`;
+      if (engineList.length <= 1) {
+        return `<div class="pop-sec pop-sec-engine"><span class="pop-sec-engine-lbl">${esc(tx("collie.head.engineLabel", "引擎"))}</span><span class="chp-eng-sheet-val">${icoHtml}<span class="chp-eng-trigger-name">${esc(engine)}</span></span></div>`;
+      }
+      return `<button type="button" class="pop-sec pop-sec-engine chp-eng-sheet-row" data-sheet-push="engine" aria-label="${esc(tx("collie.head.engineTriggerAria", "切换引擎（当前：{engine}）", { engine: shownName }))}"><span class="pop-sec-engine-lbl">${esc(tx("collie.head.engineLabel", "引擎"))}</span><span class="chp-eng-sheet-val${chpEnginePreview ? " is-preview" : ""}">${icoHtml}<span class="chp-eng-trigger-name">${esc(shownName)}</span>${sheetRowChevSvg}</span></button>`;
+    })();
 
     const queuedSwitchBarHtml = queuedSwitch ? `<div class="chp-eng-queued" role="status" aria-live="polite"><div class="chp-eng-queued-head"><span class="dot sm working" aria-hidden="true"></span><span class="chp-eng-queued-title">${esc(tx("collie.head.engineQueuedTitle", "已排队 · 本轮结束后自动切换"))}</span></div><div class="chp-eng-queued-target">${esc(tx("collie.head.engineQueuedTarget", "目标：{target}", { target: chpQueuedSwitchTarget(queuedSwitch, r) }))}</div>${chpEngineErr ? `<div class="chp-eng-confirm-err" role="alert">${esc(chpEngineErr)}</div>` : ""}<div class="chp-eng-confirm-acts"><button type="button" class="pop-btn chp-eng-confirm-cancel" data-engine-queue-cancel${chpEngineSaving || chpEngineCanceling ? " disabled" : ""}>${esc(chpEngineCanceling ? tx("collie.head.engineQueueCanceling", "取消中…") : tx("collie.head.engineQueueCancel", "取消排队"))}</button><button type="button" class="pop-btn chp-eng-confirm-primary" data-engine-queue-force${chpEngineSaving || chpEngineCanceling ? " disabled" : ""}>${esc(chpEngineSaving ? tx("collie.head.engineSwitching", "正在切换…") : tx("collie.head.engineForceConfirm", "不等了，强制切换"))}</button></div></div>` : "";
 
@@ -1273,13 +1323,76 @@
     const maintUpdateBtnHtml = showMaintUpdate
       ? `<button type="button" class="chp-maint-btn is-update" data-chp-maint="update"${!applyAutoUpdate && updateFlow.busy ? " disabled" : ""}><span>${esc(maintUpdateLabel)}</span></button>`
       : "";
-    const maintFoldHtml = `<details class="pop-sec chp-maint-fold"${chpMaintOpen ? " open" : ""}><summary class="chp-maint-sum"><span class="chp-maint-lbl">${esc(tx("collie.head.maintFold", "排障与维护"))}</span><span class="chp-maint-back" aria-hidden="true">${esc(tx("common.back", "返回"))}</span></summary><div class="chp-maint-list">${maintUpdateBtnHtml}${maintUpdateBtnHtml ? '<hr class="chp-maint-div" aria-hidden="true">' : ""}<button type="button" class="chp-maint-btn" data-chp-maint="quota"><span>${esc(tx("collie.menuQuota", "订阅额度"))}</span><span class="chp-maint-sub" id="chp-quota-sub">${esc(tx("common.view", "查看"))}</span></button><button type="button" class="chp-maint-btn is-nav" data-chp-maint="router-open"><span>${esc(tx("collie.menuRouterTerm", "查看 Collie 的终端"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn" data-chp-maint="pause"><span>${esc(pausedNow ? tx("collie.menuResume", "恢复投递") : tx("collie.menuPause", "暂停投递"))}</span>${pausedNow ? `<span class="chp-maint-sub is-low">${esc(tx("collie.head.paused", "已暂停"))}</span>` : ""}</button><button type="button" class="chp-maint-btn" data-chp-maint="router-restart"><span>${esc(tx("collie.menuRestart", "重启 Collie"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn is-nav is-prefs" data-chp-maint="open-prefs"><span>${esc(tx("collie.head.openSettings", "打开全部设置"))}</span></button></div></details>`;
+    const maintFoldHtml = inline
+      ? `<button type="button" class="pop-sec chp-maint-sheet-row" data-sheet-push="maint"><span class="chp-maint-lbl">${esc(tx("collie.head.maintFold", "排障与维护"))}</span>${sheetRowChevSvg}</button>`
+      : `<details class="pop-sec chp-maint-fold"${chpMaintOpen ? " open" : ""}><summary class="chp-maint-sum"><span class="chp-maint-lbl">${esc(tx("collie.head.maintFold", "排障与维护"))}</span><span class="chp-maint-back" aria-hidden="true">${esc(tx("common.back", "返回"))}</span></summary><div class="chp-maint-list">${maintUpdateBtnHtml}${maintUpdateBtnHtml ? '<hr class="chp-maint-div" aria-hidden="true">' : ""}<button type="button" class="chp-maint-btn" data-chp-maint="quota"><span>${esc(tx("collie.menuQuota", "订阅额度"))}</span><span class="chp-maint-sub" id="chp-quota-sub">${esc(tx("common.view", "查看"))}</span></button><button type="button" class="chp-maint-btn is-nav" data-chp-maint="router-open"><span>${esc(tx("collie.menuRouterTerm", "查看 Collie 的终端"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn" data-chp-maint="pause"><span>${esc(pausedNow ? tx("collie.menuResume", "恢复投递") : tx("collie.menuPause", "暂停投递"))}</span>${pausedNow ? `<span class="chp-maint-sub is-low">${esc(tx("collie.head.paused", "已暂停"))}</span>` : ""}</button><button type="button" class="chp-maint-btn" data-chp-maint="router-restart"><span>${esc(tx("collie.menuRestart", "重启 Collie"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn is-nav is-prefs" data-chp-maint="open-prefs"><span>${esc(tx("collie.head.openSettings", "打开全部设置"))}</span></button></div></details>`;
 
     const topHtml = inline
-      ? `<div class="pop-sec pop-sec-engine"><span class="pop-sec-engine-lbl">${esc(tx("collie.head.engineLabel", "引擎"))}</span>${engineSlotHtml}</div>`
+      ? inlineEngineHtml
       : `<div class="pop-head${longBadge ? " is-long-badge" : ""}"><div class="pop-id"><img src="${esc(chpAvatarSrc)}" class="${chpAvatarCls}" alt=""><div class="pop-id-text"><div class="pop-id-name">${esc(identityDisplayName())}</div>${engineSlotHtml}</div></div><span class="pop-state-badge${warn ? " is-warn" : ""}"><span class="dot sm ${esc(badgeDot)}" aria-hidden="true"></span><span class="pop-state-badge-txt">${esc(badgeText)}</span></span></div>`;
 
     return `${topHtml}<div class="pop-sec pop-sec-models"><div class="pop-sec-label"><span>${preview ? esc(tx("collie.head.enginePreviewSection", "预览 {engine} 的模型", { engine: chpEngineLabel(chpEnginePreview) })) : esc(tx("collie.head.modelSection", "切换模型"))}</span><span class="pop-sec-hint">${preview ? "" : esc(modelHint)}</span></div>${fallbackBarHtml}${queuedSwitchBarHtml}${confirmBarHtml}<div class="model-list" role="radiogroup" aria-label="${esc(preview ? tx("collie.head.enginePreviewAria", "预览目标引擎的模型") : tx("collie.head.modelAria", "选择 Collie 模型"))}">${modelRowsHtml}</div>${modelStateHtml}</div>${effortHtml}<div class="pop-sec pop-sec-ctx"><div class="pop-sec-label"><span>${esc(tx("collie.head.ctxSection", "当前会话上下文"))}</span><span class="pop-sec-hint">${esc(rotateHint)}</span></div><div class="ctx-box"><div class="ctx-row"><span class="ctx-pct-big${warn ? " is-warn" : ""}">${pct}%</span>${tokensHtml}</div><div class="ctx-bar" aria-hidden="true"><div class="ctx-bar-fill${warn ? " is-warn" : ""}" style="width:${pct}%"></div></div><p class="ctx-desc">${esc(desc)}</p><div class="pop-actions"><button type="button" class="pop-btn${warn && !handoverActive ? " is-warn-cta" : ""}" data-handover-btn${handoverActive ? " disabled" : ""}>${esc(handoverLabel)}</button></div></div></div>${queuedBannerHtml}${maintFoldHtml}`;
+  }
+
+  function renderMobSheetEngineSubpage(container) {
+    if (!container) return;
+    const engines = Array.isArray(chpEngines) ? chpEngines : [];
+    const cur = chpCurrentWebKind();
+    const queued = !chpEnginePreview ? chpQueuedSwitch(sup.router) : null;
+    const preview = chpEnginePreview || (queued ? queued.kind : "");
+    const checkSvg = `<svg class="chp-eng-check" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><path d="M3.2 8.4l3.1 3.1 6.5-6.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const rows = engines.map((e) => {
+      if (!e || !e.kind) return "";
+      const k = e.kind;
+      const isCur = k === cur;
+      const isPrev = k === preview;
+      const name = e.label || k;
+      const cls = ["chp-eng-opt", "mob-sub-eng-opt"];
+      if (isCur) cls.push("is-current");
+      if (isPrev) cls.push("is-preview");
+      return `<button type="button" class="${cls.join(" ")}" role="option" aria-selected="${isCur ? "true" : "false"}" data-sheet-engine-opt="${esc(k)}"><span class="chp-eng-ico" aria-hidden="true">${engineGlyph(k)}</span><span class="chp-eng-opt-name">${esc(name)}</span>${checkSvg}</button>`;
+    }).join("");
+    container.innerHTML = `<div class="mob-sub-list mob-sub-engines" role="listbox" aria-label="${esc(tx("collie.head.engineSwitchAria", "切换 Collie 引擎"))}">${rows}</div>`;
+    if (!chpEnginesLoaded && typeof ensureChpEngines === "function") {
+      ensureChpEngines().then(() => {
+        if (typeof mobSheetTopPage === "function" && mobSheetTopPage() === "engine") {
+          renderMobSheetEngineSubpage($("#mob-sheet-sub2-scroll"));
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function renderMobSheetMaintSubpage(container) {
+    if (!container) return;
+    const pausedNow = !!sup.paused;
+    const outdatedList = typeof outdatedOnlineMachines === "function" ? outdatedOnlineMachines() : [];
+    const updQueued = typeof updateFlow !== "undefined" && updateFlow.phase === "queued";
+    const updPending = updQueued ? (updateFlow.pending || null) : null;
+    const queuedBannerHtml = updQueued ? (() => {
+      const qLabel = updateQueuedLabel();
+      const qSub = typeof updateQueuedSubLabel === "function" ? updateQueuedSubLabel(updPending) : "";
+      const qVer = (updPending && updPending.version) || updateFlow.targetVersion || (typeof versionInfo !== "undefined" && versionInfo.latest) || "";
+      const qMeta = [qVer, qSub].filter(Boolean).join(" · ");
+      const canceling = !!updateFlow.canceling;
+      return `<div class="chp-update-queued-sec" role="status"><div class="chp-maint-update-queued"><div class="chp-maint-update-txt"><span class="chp-maint-update-lbl">${esc(qLabel)}</span>${qMeta ? `<span class="chp-maint-sub">${esc(qMeta)}</span>` : ""}</div><button type="button" class="chp-maint-cancel" data-chp-maint="update-cancel"${canceling ? " disabled" : ""}>${esc(canceling ? tx("upd.canceling", "取消中…") : tx("common.cancel", "取消"))}</button></div></div>`;
+    })() : "";
+    const applyAutoUpdate = updQueued && canApplyQueuedAutoUpdate();
+    const showMaintUpdate = applyAutoUpdate || (!updQueued && !!(typeof updateFlow !== "undefined" && (updateFlow.busy || updateFlow.phase === "failed" || outdatedList.length > 0)));
+    const maintUpdateLabel = applyAutoUpdate ? tx("upd.applyNow", "立即更新")
+      : typeof updateFlow !== "undefined" && updateFlow.phase === "updating"
+      ? tx("upd.updatingStep", "更新中{step}…", { step: updateFlow.total > 1 ? ` ${updateFlow.index}/${updateFlow.total}` : "" })
+      : typeof updateFlow !== "undefined" && updateFlow.phase === "restarting"
+        ? tx("upd.restarting", "重启中…")
+        : typeof updateFlow !== "undefined" && updateFlow.phase === "reconnecting"
+          ? tx("upd.reconnecting", "重连中…")
+          : typeof updateFlow !== "undefined" && updateFlow.phase === "failed"
+            ? tx("upd.retry", "重试更新")
+            : tx("upd.toVer", "更新到 {ver}", { ver: (typeof updateFlow !== "undefined" && updateFlow.targetVersion) || (typeof versionInfo !== "undefined" && versionInfo.latest) || "" });
+    const maintUpdateBtnHtml = showMaintUpdate
+      ? `<button type="button" class="chp-maint-btn is-update" data-chp-maint="update"${!applyAutoUpdate && updateFlow.busy ? " disabled" : ""}><span>${esc(maintUpdateLabel)}</span></button>`
+      : "";
+    container.innerHTML = `<div class="mob-sub-list mob-sub-maint">${queuedBannerHtml}${maintUpdateBtnHtml}${maintUpdateBtnHtml ? '<hr class="chp-maint-div" aria-hidden="true">' : ""}<button type="button" class="chp-maint-btn" data-chp-maint="quota"><span>${esc(tx("collie.menuQuota", "订阅额度"))}</span><span class="chp-maint-sub" id="chp-quota-sub">${esc(tx("common.view", "查看"))}</span></button><button type="button" class="chp-maint-btn is-nav" data-chp-maint="router-open"><span>${esc(tx("collie.menuRouterTerm", "查看 Collie 的终端"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn" data-chp-maint="pause"><span>${esc(pausedNow ? tx("collie.menuResume", "恢复投递") : tx("collie.menuPause", "暂停投递"))}</span>${pausedNow ? `<span class="chp-maint-sub is-low">${esc(tx("collie.head.paused", "已暂停"))}</span>` : ""}</button><button type="button" class="chp-maint-btn" data-chp-maint="router-restart"><span>${esc(tx("collie.menuRestart", "重启 Collie"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn is-nav is-prefs" data-chp-maint="open-prefs"><span>${esc(tx("collie.head.openSettings", "打开全部设置"))}</span></button></div>`;
+    try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
   }
 
   function cleanModelOptionSubId(rawId) {
@@ -1372,6 +1485,11 @@
       if (nextModelList) nextModelList.scrollTop = modelListScrollTop;
     }
     try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
+    if (inline && typeof mobSheetTopPage === "function") {
+      const top = mobSheetTopPage();
+      if (top === "engine") renderMobSheetEngineSubpage($("#mob-sheet-sub2-scroll"));
+      else if (top === "maint") renderMobSheetMaintSubpage($("#mob-sheet-sub2-scroll"));
+    }
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
 
@@ -2284,7 +2402,11 @@
     sheetHeadBtn?.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      setMobSheetCtrlOpen(!chpInlineOpen, { focusInside: e.detail === 0 });
+      if (typeof pushMobSheetPage === "function" && typeof isMobileBottomSheetActive === "function" && isMobileBottomSheetActive()) {
+        pushMobSheetPage("collie", { focusInside: e.detail === 0 });
+      } else {
+        setMobSheetCtrlOpen(!chpInlineOpen, { focusInside: e.detail === 0 });
+      }
     });
     sheetCtrl?.addEventListener("keydown", (e) => {
       if (!chpInlineOpen) return;
@@ -2292,7 +2414,11 @@
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        closeMobSheetCtrl({ restoreFocus: true });
+        if (typeof popMobSheetPage === "function" && typeof mobSheetDepth === "function" && mobSheetDepth() > 0) {
+          popMobSheetPage({ restoreFocus: true });
+        } else {
+          closeMobSheetCtrl({ restoreFocus: true });
+        }
         return;
       }
       if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -2356,7 +2482,37 @@
       if (chpEngineMenuOpen && !e.target.closest("[data-engine-dd]")) {
         chpEngineMenuOpen = false;
         chpPopSig = "";
-        queueMicrotask(() => { if (chpAnyOpen()) renderCollieHeadPop(); });
+        if (chpInHost(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        if (chpAnyOpen()) renderCollieHeadPop();
+        return;
+      }
+      const sheetPush = e.target.closest("[data-sheet-push]");
+      if (sheetPush && chpInHost(sheetPush)) {
+        const targetPage = sheetPush.dataset.sheetPush || "";
+        if (typeof pushMobSheetPage === "function" && targetPage) {
+          e.preventDefault();
+          pushMobSheetPage(targetPage, { focusInside: e.detail === 0 });
+        }
+        return;
+      }
+      const sheetEngOpt = e.target.closest("[data-sheet-engine-opt]");
+      if (sheetEngOpt && chpInHost(sheetEngOpt)) {
+        const nextKind = sheetEngOpt.dataset.sheetEngineOpt || "";
+        const fromKeyboard = e.detail === 0;
+        e.preventDefault();
+        if (typeof popMobSheetPage === "function") popMobSheetPage({ restoreFocus: fromKeyboard });
+        const clip = $("#mob-sheet-ctrl-clip");
+        if (clip) clip.scrollTop = 0;
+        chpChooseEngine(nextKind);
+        if (fromKeyboard && chpInlineOpen && (typeof mobSheetTopPage !== "function" || mobSheetTopPage() === "collie")) {
+          const host = chpCtrlInnerEl();
+          const target = host?.querySelector?.('[data-engine-confirm], [data-sheet-push="engine"]') || $("#mob-sheet-back");
+          chpFocusEl(target);
+        }
+        return;
       }
       const engToggle = e.target.closest("[data-engine-menu-toggle]");
       if (engToggle && chpInHost(engToggle)) { chpToggleEngineMenu(); return; }
