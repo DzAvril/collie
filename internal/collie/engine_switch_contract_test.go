@@ -134,7 +134,24 @@ assert.ok(app.includes('e.target.closest("[data-engine-menu-toggle]")') && app.i
 assert.ok(app.includes('e.target.closest("[data-engine-opt]")') && app.includes("chpInHost(engOpt)"), "option clicks must be delegated and pop-scoped");
 assert.ok(app.includes("chpSetEngineMenuOpen(false);") && app.includes('chpChooseEngine(engOpt.dataset.engineOpt || "")'), "choosing a row must close the list then enter the preview/confirm flow");
 assert.ok(app.includes("if (chpEngineMenuKey(e)) return;"), "pop keydown must route dropdown keys first");
-assert.ok(app.includes("queueMicrotask(() => { if (chpAnyOpen()) renderCollieHeadPop(); })"), "outside-click menu close must defer its render so the same click can activate an underlying action");
+for (const [srcLabel, src] of [["web", app], ["demo", demoApp]]) {
+  assert.ok(
+    !src.includes("queueMicrotask(() => { if (chpAnyOpen()) renderCollieHeadPop(); })"),
+    srcLabel + ": outside-click engine menu close must not defer render with queueMicrotask",
+  );
+  const closeMatch = src.match(
+    /if \(chpEngineMenuOpen && !e\.target\.closest\("\[data-engine-dd\]"\)\) \{\s*chpEngineMenuOpen = false;\s*chpPopSig = "";\s*if \(chpInHost\(e\.target\)\) \{\s*e\.preventDefault\(\);\s*e\.stopPropagation\(\);\s*\}\s*if \(chpAnyOpen\(\)\) renderCollieHeadPop\(\);\s*return;\s*\}/,
+  );
+  assert.ok(
+    closeMatch,
+    srcLabel + ": outside-click engine menu close must synchronously re-render, suppress in-host propagation, and return early to prevent click-through",
+  );
+  const pickIdx = src.indexOf('const pick = e.target.closest("[data-pick-model]");', closeMatch.index);
+  assert.ok(
+    pickIdx > closeMatch.index,
+    srcLabel + ": outside-click engine menu dismissal must short-circuit before [data-pick-model] / chpPickModel",
+  );
+}
 assert.ok(app.includes('e.target.closest("[data-engine-confirm]")') && app.includes("!engConfirm.disabled"), "confirm delegation must respect disabled state");
 assert.ok(app.includes('e.target.closest("[data-engine-cancel]")') && app.includes("!engCancel.disabled"), "cancel delegation must respect disabled state");
 // Focus/scroll preservation across wholesale re-renders covers every new control.
@@ -1042,6 +1059,287 @@ async function runSuite(label, appSrc) {
 	out, err := runNodeTest(t, filepath.Join("..", ".."), script)
 	if err != nil {
 		t.Fatalf("engine switch busy-queue VM test failed: %v\n%s", err, string(out))
+	}
+	t.Logf("%s", strings.TrimSpace(string(out)))
+}
+
+// TestWebEngineMenuOutsideClickNoPenetrationVM exercises the live click
+// delegation handler in both web/app.js and docs/demo/app.js inside a Node VM
+// to verify the synchronous anti-click-through contract:
+//   - clicking an underlying [data-pick-model] row inside the active host while
+//     #chp-engine-menu is open synchronously closes & re-renders the menu,
+//     calls preventDefault()/stopPropagation(), and never falls through to
+//     chpPickModel;
+//   - a subsequent click on the same [data-pick-model] row once the menu is
+//     closed does reach chpPickModel and persists the selected model;
+//   - clicking outside the active host closes the menu synchronously without
+//     swallowing the outside click's default/propagation.
+func TestWebEngineMenuOutsideClickNoPenetrationVM(t *testing.T) {
+	t.Parallel()
+	requireNode(t)
+	script := `
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert/strict");
+
+const webAppSrc = require("./scripts/web-bundle.cjs").readWebAppJS();
+const demoAppSrc = fs.readFileSync("docs/demo/app.js", "utf8");
+const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
+
+async function runSuite(label, appSrc) {
+  function makeClassList() {
+    const set = new Set();
+    return {
+      add: (...cs) => cs.forEach((c) => c && set.add(c)),
+      remove: (...cs) => cs.forEach((c) => set.delete(c)),
+      toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); return on; },
+      contains: (c) => set.has(c),
+      toString: () => [...set].join(" "),
+    };
+  }
+  function makeEl(id = "") {
+    const listeners = new Map(), attrs = new Map(), styles = new Map();
+    const el = {
+      id, tagName: "DIV", value: "", textContent: "", innerHTML: "",
+      hidden: false, disabled: false, checked: false, open: false,
+      className: "", title: "",
+      style: {
+        setProperty(k, v) { styles.set(k, String(v)); },
+        getPropertyValue(k) { return styles.get(k) || ""; },
+        removeProperty(k) { styles.delete(k); },
+      },
+      dataset: {}, classList: makeClassList(), children: [], selectedOptions: [], options: [],
+      scrollTop: 0, scrollHeight: 200, clientHeight: 200, scrollWidth: 400, clientWidth: 400,
+      offsetWidth: 400, offsetHeight: 60, offsetParent: {}, isConnected: true,
+      _rect: { top: 0, bottom: 40, left: 0, right: 300, width: 300, height: 40 },
+      _qs: {}, _qsa: {}, _popoverOpen: false,
+      showPopover() { el._popoverOpen = true; },
+      hidePopover() { el._popoverOpen = false; },
+      matches(sel) { return sel === ":popover-open" ? el._popoverOpen : false; },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); },
+      removeEventListener() {},
+      querySelector(sel) { if (el._qs[sel]) return el._qs[sel]; const c = makeEl(id + ":" + sel); el._qs[sel] = c; return c; },
+      querySelectorAll(sel) { return el._qsa[sel] || []; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? ""; },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      closest() { return null; }, contains(node) { return node === el || Object.values(el._qs).includes(node); },
+      append(...nodes) {
+        for (const n of nodes) { if (!n) continue; n.parentNode = el; el.children.push(n); }
+        el.firstElementChild = el.children[0] || null;
+      },
+      appendChild(n) { if (n) { n.parentNode = el; el.children.push(n); el.firstElementChild = el.children[0] || null; } return n; },
+      remove() {
+        if (el.parentNode && Array.isArray(el.parentNode.children)) {
+          const i = el.parentNode.children.indexOf(el);
+          if (i >= 0) el.parentNode.children.splice(i, 1);
+          el.parentNode.firstElementChild = el.parentNode.children[0] || null;
+        }
+      },
+      after() {}, focus() {}, click() {}, scrollIntoView() {},
+      showModal() { el.open = true; }, close() { el.open = false; },
+      getBoundingClientRect() { return el._rect; },
+    };
+    return el;
+  }
+
+  const bySel = new Map();
+  function getEl(sel) {
+    if (!bySel.has(sel)) {
+      const el = makeEl(sel);
+      el.parentElement = makeEl(sel + ":parent");
+      bySel.set(sel, el);
+    }
+    return bySel.get(sel);
+  }
+  for (const [formSel, inputSel] of [["#super-composer", "#super-input"], ["#composer", "#input"], ["#x-composer", "#x-input"], ["#td-composer", "#td-input"]]) {
+    const f = getEl(formSel);
+    f._qs["textarea"] = getEl(inputSel);
+    f._qs[".send"] = formSel === "#td-composer" ? getEl("#td-send") : makeEl(formSel + " .send");
+    f._qs[".files"] = makeEl(formSel + " .files");
+    f._qs[".attach"] = makeEl(formSel + " .attach");
+    f._qs['input[type="file"]'] = makeEl(formSel + " input[type=file]");
+  }
+  getEl("#re-draft")._qs[".re-t"] = makeEl("#re-draft .re-t");
+  getEl("#re-draft")._qs["button"] = makeEl("#re-draft button");
+
+  const docListeners = new Map();
+  const storage = new Map();
+  const doc = {
+    documentElement: makeEl("html"),
+    body: makeEl("body"),
+    hidden: false, activeElement: null, hasFocus: () => true, ariaNotify() {},
+    createElement: (tag) => makeEl(tag),
+    getElementById: (id) => getEl("#" + id),
+    querySelector: (sel) => (sel === "dialog[open]" ? null : getEl(sel)),
+    querySelectorAll: () => [],
+    addEventListener(type, fn) { if (!docListeners.has(type)) docListeners.set(type, []); docListeners.get(type).push(fn); },
+    removeEventListener() {},
+    dispatch(type, ev = {}) {
+      const e = {
+        type,
+        target: makeEl("doc-target"),
+        defaultPrevented: false,
+        _stopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this._stopped = true; },
+        composedPath: () => [],
+        ...ev,
+      };
+      for (const fn of [...(docListeners.get(type) || [])]) fn(e);
+      return e;
+    },
+  };
+
+  const settingsPosts = [];
+  let curSettings = { router_kind: "claude", router_model: "claude-sonnet-4-5" };
+  let superResp = {
+    router: { alive: true, status: "idle", kind: "claude", model: "claude-sonnet-4-5", pending: false, handover: false, context: 10 },
+    entries: [], pending: [], pinned: [], workers: [],
+  };
+
+  const ctx = {
+    console, Math, Date, JSON, Set, Map, RegExp, Error, Promise, URL, URLSearchParams, Object, Array, Number, String, Boolean,
+    Intl: { DateTimeFormat: function () { return { resolvedOptions: () => ({ locale: "zh-CN" }) }; } },
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {}, queueMicrotask,
+    requestAnimationFrame: (fn) => { fn(Date.now()); return 1; }, cancelAnimationFrame() {},
+    document: doc,
+    location: { hash: "#/collie", origin: "http://127.0.0.1:7788", href: "http://127.0.0.1:7788/#/collie", pathname: "/", search: "" },
+    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    navigator: { language: "zh-CN", languages: ["zh-CN"], platform: "MacIntel", clipboard: { writeText: async () => {} } },
+    isSecureContext: true, innerWidth: 1200, innerHeight: 900,
+    visualViewport: { height: 900, offsetTop: 0, addEventListener() {} },
+    CSS: { escape: (s) => String(s), supports: () => true },
+    HTMLDialogElement: { prototype: {} },
+    HTMLElement: { prototype: { popover: "", showPopover() {}, hidePopover() {} } },
+    Blob, Uint8Array, TextEncoder, atob, AbortController,
+    crypto: { randomUUID: () => "outside-click-uuid" }, performance: { now: () => 0 },
+    Event: class Event { constructor(t) { this.type = t; } },
+    CustomEvent: class CustomEvent { constructor(t, d) { this.type = t; this.detail = d?.detail; } },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+    EventSource: class { addEventListener() {} close() {} },
+    Notification: class { static permission = "default"; static async requestPermission() { return "default"; } },
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => "" }),
+    getSelection: () => ({ isCollapsed: true, toString: () => "" }),
+    confirm: () => true,
+    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
+    fetch: async (url, init = {}) => {
+      const u = String(url);
+      const body = init.body ? JSON.parse(init.body) : null;
+      if (u === "/api/super/engines") {
+        return { ok: true, status: 200, json: async () => ({ engines: [{ kind: "claude", label: "Claude", installed: true }, { kind: "codex", label: "Codex", installed: true }], current: "claude" }) };
+      }
+      if (u.startsWith("/api/models")) {
+        return { ok: true, status: 200, json: async () => ({ default: "claude-sonnet-4-5", models: [{ id: "claude-sonnet-4-5", label: "Sonnet 4.5" }, { id: "claude-opus-4-6", label: "Opus 4.6" }] }) };
+      }
+      if (u === "/api/super/settings") {
+        if (body && body.settings) {
+          settingsPosts.push(body.settings);
+          curSettings = { ...curSettings, ...body.settings };
+        }
+        return { ok: true, status: 200, json: async () => ({ settings: curSettings }) };
+      }
+      if (u === "/api/super") return { ok: true, status: 200, json: async () => superResp };
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+
+  vm.runInNewContext(i18nSrc, ctx, { filename: "web/i18n.js" });
+  const marker = "  boot();\n})();";
+  const instrumented = appSrc.replace(
+    marker,
+    "  globalThis.__test = { setSup: (s) => { sup = normSup(s); }, setSettings: (s) => { chpSyncSettingsBase(s, sup.router); }, setChpOpen: (v) => { chpOpen = !!v; }, setChpInlineOpen: (v) => { chpInlineOpen = !!v; }, ensureChpEngines, chpSetEngineMenuOpen, renderCollieHeadPop, getChpOpen: () => chpOpen, getMenuOpen: () => chpEngineMenuOpen, getModelSaving: () => chpModelSaving };\n})();"
+  );
+  vm.runInNewContext(instrumented, ctx, { filename: label });
+  const T = ctx.__test;
+  const pop = getEl("#collie-head-pop");
+
+  T.setSup(superResp);
+  T.setSettings(curSettings);
+  T.setChpOpen(true);
+  await T.ensureChpEngines(true);
+
+  // 1) Open the engine menu, then click an underlying [data-pick-model] row inside #collie-head-pop.
+  T.chpSetEngineMenuOpen(true);
+  assert.equal(T.getMenuOpen(), true, label + ": engine menu opens");
+  assert.ok(pop.innerHTML.includes('id="chp-engine-menu"'), label + ": open menu renders #chp-engine-menu");
+
+  const modelRow = makeEl("model-row-opus");
+  modelRow.dataset = { pickModel: "claude-opus-4-6" };
+  modelRow.closest = (sel) => (sel === "[data-pick-model]" ? modelRow : sel === "#collie-head-pop" ? pop : null);
+  pop._qs["__modelRow"] = modelRow;
+
+  const ev1 = doc.dispatch("click", { target: modelRow });
+  // Must dismiss and re-render synchronously (before any microtask/timer) without invoking chpPickModel.
+  assert.equal(T.getChpOpen(), true, label + ": dismissing engine menu keeps host popover open");
+  assert.equal(T.getMenuOpen(), false, label + ": clicking underlying model row synchronously closes engine menu");
+  assert.ok(!pop.innerHTML.includes('id="chp-engine-menu"'), label + ": popover synchronously re-renders without #chp-engine-menu");
+  assert.equal(ev1.defaultPrevented, true, label + ": in-host dismiss calls preventDefault()");
+  assert.equal(ev1._stopped, true, label + ": in-host dismiss calls stopPropagation()");
+  assert.equal(T.getModelSaving(), null, label + ": dismiss click must not start chpPickModel synchronously");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settingsPosts.length, 0, label + ": dismiss click must NOT penetrate into chpPickModel");
+
+  // 2) Clicking the same [data-pick-model] row once the menu is closed DOES activate chpPickModel.
+  const ev2 = doc.dispatch("click", { target: modelRow });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ev2.defaultPrevented, false, label + ": normal model pick is not blocked once menu is closed");
+  assert.equal(settingsPosts.length, 1, label + ": follow-up click on [data-pick-model] invokes chpPickModel");
+  assert.equal(settingsPosts[0].router_model, "claude-opus-4-6", label + ": chpPickModel persists chosen model");
+
+  // 3) Clicking completely outside the host closes the menu synchronously without swallowing the outside click.
+  T.chpSetEngineMenuOpen(true);
+  assert.equal(T.getMenuOpen(), true);
+  assert.ok(pop.innerHTML.includes('id="chp-engine-menu"'));
+  const outsideEl = makeEl("outside-surface");
+  outsideEl.closest = () => null;
+  const evOut = doc.dispatch("click", { target: outsideEl });
+  assert.equal(T.getMenuOpen(), false, label + ": outside-host click closes engine menu synchronously");
+  assert.ok(!pop.innerHTML.includes('id="chp-engine-menu"'), label + ": outside-host click re-renders popover synchronously");
+  assert.equal(evOut.defaultPrevented, false, label + ": outside-host click must not call preventDefault()");
+  assert.equal(evOut._stopped, false, label + ": outside-host click must not call stopPropagation()");
+
+  // 4) Mobile inline sheet host (#mob-sheet-ctrl-inner) also blocks penetration into chpPickModel.
+  settingsPosts.length = 0;
+  T.setChpOpen(false);
+  T.setChpInlineOpen(true);
+  const inlineHost = getEl("#mob-sheet-ctrl-inner");
+  const mobModelRow = makeEl("mob-model-row-sonnet");
+  mobModelRow.dataset = { pickModel: "claude-sonnet-4-5" };
+  mobModelRow.closest = (sel) => (sel === "[data-pick-model]" ? mobModelRow : null);
+  inlineHost._qs["__mobModelRow"] = mobModelRow;
+  T.chpSetEngineMenuOpen(true);
+  assert.equal(T.getMenuOpen(), true, label + ": engine menu opens in mobile inline host");
+  const evMob = doc.dispatch("click", { target: mobModelRow });
+  assert.equal(T.getMenuOpen(), false, label + ": mobile inline dismiss closes engine menu synchronously");
+  assert.equal(evMob.defaultPrevented, true, label + ": mobile inline dismiss calls preventDefault()");
+  assert.equal(evMob._stopped, true, label + ": mobile inline dismiss calls stopPropagation()");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(settingsPosts.length, 0, label + ": mobile inline dismiss must NOT penetrate into chpPickModel");
+}
+
+(async () => {
+  await runSuite("web/app.js", webAppSrc);
+  await runSuite("docs/demo/app.js", demoAppSrc);
+  console.log("engine menu outside-click anti-penetration VM ok (web/app.js + docs/demo/app.js)");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	out, err := runNodeTest(t, filepath.Join("..", ".."), script)
+	if err != nil {
+		t.Fatalf("engine menu anti-penetration VM test failed: %v\n%s", err, string(out))
 	}
 	t.Logf("%s", strings.TrimSpace(string(out)))
 }
