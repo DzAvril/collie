@@ -797,6 +797,9 @@
       sf.removeAttribute?.("aria-label");
     }
     btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeMobSheetCtrl === "function" && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen()) {
+      closeMobSheetCtrl({ immediate: true });
+    }
     if (typeof closeCollieHeadPop === "function" && typeof isCollieHeadPopOpen === "function" && isCollieHeadPopOpen()) closeCollieHeadPop();
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
@@ -840,20 +843,18 @@
     const r = routerOverride || sup?.router || {};
     const rSt = String(r.status || "");
     const rPct = Math.max(0, Math.min(100, Math.round(Number(r.context) || 0)));
-    const nudgePct = typeof chpNudgePct === "function" ? chpNudgePct() : 70;
+    const nudgePct = typeof mobDogCtxWarnPct === "function" ? mobDogCtxWarnPct() : 70;
     const rWarn = !!(r.alive && rPct >= nudgePct)
       || rSt === "blocked" || rSt === "failed"
       || ((rSt === "working" || rSt === "waiting") && (r.health === "stuck" || r.health === "slow"));
     const rThinking = !!r.handover || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
     let hasAlert = intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0 || rWarn;
-    let runningCount = 0;
     const agents = Array.isArray(state?.agents) ? state.agents : [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a || a.ended || a.name === ROUTER) continue;
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
       if (st === "blocked" || st === "error") hasAlert = true;
-      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") runningCount++;
     }
     const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
     const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
@@ -862,8 +863,8 @@
       if (!e || !e.live) continue;
       if (filter && filter.isCollieExternal(e)) continue;
       if (e.status === "blocked") hasAlert = true;
-      if (e.status !== "idle" && e.status !== "unknown") runningCount++;
     }
+    const runningCount = typeof countLiveBusyTasks === "function" ? countLiveBusyTasks() : 0;
     let dotKind = "idle";
     if (hasAlert) dotKind = "warn";
     else if (runningCount > 0) dotKind = "ok";
@@ -939,7 +940,7 @@
         () => setMobileDrawerOpen(false, { restoreFocus: true }),
         {
           isSheetMode: () => narrow() && !!document.body?.classList?.contains?.("show-main"),
-          scrollAreas: [$(".side .side-scroll")],
+          scrollAreas: [$(".side .side-scroll"), $("#mob-sheet-ctrl-clip")],
           allowRightSwipe: false,
         },
       );

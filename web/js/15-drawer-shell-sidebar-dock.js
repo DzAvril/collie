@@ -3929,6 +3929,10 @@
       const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen() && typeof closeMobSheetCtrl === "function") {
+        closeMobSheetCtrl({ restoreFocus: true });
+        return;
+      }
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
         setMobileDrawerOpen(false, { restoreFocus: true });
       }

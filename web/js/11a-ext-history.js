@@ -1436,6 +1436,10 @@
     if (narrow() && typeof renderMobileHomeOverview === "function") {
       renderMobileHomeOverview({ allEntries: entries, shellCount: (state.shells || []).length });
     }
+    if (narrow()) {
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      if (typeof renderCollieHead === "function") renderCollieHead();
+    }
     // Active pane settles straight into read-done on completion.
     if (view === "pane" && current) markPaneSeen(current);
 

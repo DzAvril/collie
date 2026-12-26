@@ -162,20 +162,104 @@
   const chpPopEl = () => $("#collie-head-pop");
   const chpBtnEl = () => $("#collie-head-btn");
   const chpSheetBtnEl = () => $("#mob-sheet-head-btn");
-  const MOB_DOG_RING_C = 2 * Math.PI * 15.25;
+  const chpCtrlEl = () => $("#mob-sheet-ctrl");
+  const chpCtrlInnerEl = () => $("#mob-sheet-ctrl-inner");
+  const MOB_DOG_CTX_WARN_PCT = 70;
+  const MOB_DOG_RING_C = 2 * Math.PI * 15;
+  let chpInlineOpen = false, chpInlineCloseTimer = 0;
   function chpNudgePct() { return CHP_NUDGE_PCT; }
+  function mobDogCtxWarnPct() { return MOB_DOG_CTX_WARN_PCT; }
   function isCollieHeadPopOpen() { return !!chpOpen; }
-  function chpAnchorBtnEl() {
-    const sheetBtn = chpSheetBtnEl();
-    if (sheetBtn && !sheetBtn.hidden && narrow() && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
-      return sheetBtn;
-    }
-    return chpBtnEl();
+  function isMobSheetCtrlOpen() { return !!chpInlineOpen; }
+  function chpAnyOpen() { return !!(chpOpen || chpInlineOpen); }
+  function chpHostEl() { return chpInlineOpen ? chpCtrlInnerEl() : chpPopEl(); }
+  function chpInHost(el) {
+    const host = chpHostEl();
+    return !!(el && host && host.contains && host.contains(el));
   }
+  function chpAnchorBtnEl() { return chpBtnEl(); }
   function syncChpExpanded(open) {
-    const val = open ? "true" : "false";
-    chpBtnEl()?.setAttribute?.("aria-expanded", val);
-    chpSheetBtnEl()?.setAttribute?.("aria-expanded", val);
+    chpBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
+  }
+  function syncSheetCtrlExpanded(open) {
+    chpSheetBtnEl()?.setAttribute?.("aria-expanded", open ? "true" : "false");
+  }
+  function closeMobSheetCtrl(opts = {}) {
+    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
+    const wasOpen = chpInlineOpen;
+    chpInlineOpen = false;
+    chpEngineMenuOpen = false;
+    const ctrl = chpCtrlEl();
+    const inner = chpCtrlInnerEl();
+    const sideEl = $(".side");
+    syncChpMaint(inner, false);
+    syncSheetCtrlExpanded(false);
+    sideEl?.classList?.remove?.("is-ctrl-open");
+    if (ctrl) {
+      ctrl.classList?.remove?.("is-open");
+      ctrl.setAttribute?.("aria-hidden", "true");
+      const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
+      if (opts.immediate || reduced || !wasOpen) {
+        ctrl.hidden = true;
+      } else {
+        const hideLater = (ev) => {
+          if (ev && ev.target !== ctrl) return;
+          if (ev && ev.propertyName && ev.propertyName !== "grid-template-rows") return;
+          ctrl.removeEventListener?.("transitionend", hideLater);
+          ctrl.removeEventListener?.("transitioncancel", hideLater);
+          if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
+          if (!chpInlineOpen) ctrl.hidden = true;
+        };
+        ctrl.addEventListener?.("transitionend", hideLater);
+        ctrl.addEventListener?.("transitioncancel", hideLater);
+        chpInlineCloseTimer = setTimeout(hideLater, 260);
+      }
+    }
+    if (wasOpen && opts.restoreFocus) chpFocusEl(chpSheetBtnEl());
+  }
+  function setMobSheetCtrlOpen(next, opts = {}) {
+    const ctrl = chpCtrlEl();
+    const inner = chpCtrlInnerEl();
+    if (!ctrl || !inner) return;
+    if (!next) {
+      closeMobSheetCtrl(opts);
+      return;
+    }
+    if (chpInlineCloseTimer) { clearTimeout(chpInlineCloseTimer); chpInlineCloseTimer = 0; }
+    if (chpOpen) closeCollieHeadPop();
+    const desktopPop = chpPopEl();
+    if (desktopPop && !chpOpen && desktopPop.innerHTML) {
+      desktopPop.innerHTML = "";
+      chpPopSig = "";
+      chpPopStructSig = "";
+    }
+    chpInlineOpen = true;
+    chpEngineMenuOpen = false;
+    chpPopSig = "";
+    chpPopStructSig = "";
+    syncSheetCtrlExpanded(true);
+    $(".side")?.classList?.add?.("is-ctrl-open");
+    chpHydrateFromCache(chpCurrentKind());
+    const popDataTask = ensureChpPopData(chpCurrentKind(), { deferRender: true });
+    renderCollieHead();
+    renderCollieHeadPop();
+    ctrl.hidden = false;
+    ctrl.setAttribute?.("aria-hidden", "false");
+    void ctrl.offsetHeight;
+    ctrl.classList?.add?.("is-open");
+    const clip = $("#mob-sheet-ctrl-clip");
+    if (clip) clip.scrollTop = 0;
+    const openedChecked = chpResolvedCheckedModel(sup.router);
+    if (opts.focusInside) requestAnimationFrame(() => chpFocusInsidePop(true));
+    popDataTask.then(() => {
+      if (!chpInlineOpen) return;
+      const settledChecked = chpResolvedCheckedModel(sup.router);
+      renderCollieHeadPop();
+      if (opts.focusInside) chpFocusInsidePop(openedChecked !== settledChecked);
+    }).catch(() => {});
+    ensureChpEngines().then(() => {
+      if (chpInlineOpen) renderCollieHeadPop();
+    }).catch(() => {});
   }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
@@ -426,7 +510,7 @@
     } catch {
       if (!Array.isArray(chpEngines)) chpEngines = [];
     }
-    if (chpOpen) renderCollieHeadPop();
+    if (chpAnyOpen()) renderCollieHeadPop();
     return chpEngines;
   }
 
@@ -667,9 +751,16 @@
     );
     const effortText = effortLabel && !effortInLabel ? `· ${effortLabel}` : "";
     const dotCls = st.warn ? "warn" : st.dot;
+    const mobCtxWarn = !!(r.alive && !r.handover && !chpOptimisticHandover && st.pct >= MOB_DOG_CTX_WARN_PCT);
+    const liveBusy = typeof countLiveBusyTasks === "function" ? countLiveBusyTasks() : 0;
+    const mobSheetBusyOverride = liveBusy > 0 && (st.dot === "online" || st.dot === "running" || st.dot === "asleep");
+    const sheetDotCls = mobCtxWarn ? "warn" : (mobSheetBusyOverride ? "running" : dotCls);
+    const sheetStateText = mobSheetBusyOverride
+      ? tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: liveBusy })
+      : (st.human || "");
     const queuedSw = !(r.handover || chpOptimisticHandover) ? chpQueuedSwitch(r) : null;
     const idName = identityDisplayName();
-    const sig = [curLang(), idName, dotCls, barText, engHtml, engName, modelText, rawModelId, effortText, chpQueuedSwitchSig(queuedSw), st.active ? 1 : 0, st.warn ? 1 : 0, st.pct, chpOpen ? 1 : 0].join("|");
+    const sig = [curLang(), idName, dotCls, barText, sheetDotCls, sheetStateText, liveBusy, mobCtxWarn ? 1 : 0, engHtml, engName, modelText, rawModelId, effortText, chpQueuedSwitchSig(queuedSw), st.active ? 1 : 0, st.warn ? 1 : 0, st.pct, chpOpen ? 1 : 0, chpInlineOpen ? 1 : 0].join("|");
     if (sig !== chpSig) {
       chpSig = sig;
       dot.className = "dot sm " + dotCls;
@@ -703,14 +794,13 @@
       if (ringSvg) ringSvg.classList.toggle("is-warn", !!st.warn);
       const mobDrawerBtn = $("#mob-drawer-btn");
       const mobRingFill = $("#mob-dog-ring-fill");
-      const hasCtxRing = !!(r.alive && st.pct > 0);
+      const hasSheetCtx = !!(r.alive && st.pct > 0);
       if (mobDrawerBtn) {
-        mobDrawerBtn.classList.toggle("has-ctx", hasCtxRing);
-        mobDrawerBtn.classList.toggle("is-ctx-warn", !!st.warn);
+        mobDrawerBtn.classList.toggle("is-ctx-warn", mobCtxWarn);
       }
       if (mobRingFill?.style?.setProperty) {
         mobRingFill.style.setProperty("stroke-dasharray", MOB_DOG_RING_C.toFixed(2));
-        mobRingFill.style.setProperty("stroke-dashoffset", (MOB_DOG_RING_C * (1 - (hasCtxRing ? st.pct : 0) / 100)).toFixed(2));
+        mobRingFill.style.setProperty("stroke-dashoffset", (MOB_DOG_RING_C * (1 - (mobCtxWarn ? st.pct : 0) / 100)).toFixed(2));
       }
       const sheetBtn = chpSheetBtnEl();
       const sheetName = $("#mob-sheet-name");
@@ -720,8 +810,8 @@
       const sheetModel = $("#mob-sheet-model");
       const sheetCtx = $("#mob-sheet-ctx");
       if (sheetName && sheetName.textContent !== idName) sheetName.textContent = idName;
-      if (sheetDot) sheetDot.className = "dot sm msm-dot " + dotCls;
-      if (sheetState) sheetState.textContent = st.human || "";
+      if (sheetDot) sheetDot.className = "dot sm msm-dot " + sheetDotCls;
+      if (sheetState) sheetState.textContent = sheetStateText;
       if (sheetEng) {
         if (engHtml) {
           if (sheetEng.innerHTML !== engHtml) sheetEng.innerHTML = engHtml;
@@ -733,15 +823,15 @@
       const subModel = modelText ? (effortText ? `${modelText} ${effortText}` : modelText) : tx("collie.head.popTitle", "切换模型、引擎与查看上下文");
       if (sheetModel) sheetModel.textContent = subModel;
       if (sheetCtx) {
-        sheetCtx.hidden = !hasCtxRing;
-        sheetCtx.textContent = hasCtxRing ? `· ${st.pct}%` : "";
-        sheetCtx.classList.toggle("is-warn", !!st.warn);
+        sheetCtx.hidden = !hasSheetCtx;
+        sheetCtx.textContent = hasSheetCtx ? `· ${st.pct}%` : "";
+        sheetCtx.classList.toggle("is-warn", !!(mobCtxWarn || st.warn));
       }
       if (sheetBtn) {
         const parts = [idName];
-        if (st.human) parts.push(st.human);
+        if (sheetStateText) parts.push(sheetStateText);
         if (modelText) parts.push(modelText);
-        if (hasCtxRing) parts.push(`${st.pct}%`);
+        if (hasSheetCtx) parts.push(`${st.pct}%`);
         const tip = parts.join(" · ");
         if (tip) {
           sheetBtn.title = tip;
@@ -752,7 +842,8 @@
     }
     syncCollieHeadTasksTrigger();
     syncChpExpanded(chpOpen);
-    if (chpOpen) renderCollieHeadPop();
+    syncSheetCtrlExpanded(chpInlineOpen);
+    if (chpAnyOpen()) renderCollieHeadPop();
   }
 
   function refreshChpSettings(opts = {}) {
@@ -840,15 +931,15 @@
     chpInvalidateSettingsCache({ stale: drifted, engines: kindChanged && !kindMatches });
     if (drifted && !wasStale) chpPopSig = "";
 
-    if (chpOpen && chpModelSaving === null && !chpEngineSaving) {
+    if (chpAnyOpen() && chpModelSaving === null && !chpEngineSaving) {
       if (kindChanged && !kindMatches) {
         ensureChpPopData(runningKind, { refreshSettings: true }).then(() => {
-          if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); }
+          if (chpAnyOpen()) { chpPopSig = ""; renderCollieHeadPop(); }
         }).catch(() => {});
         ensureChpEngines(true).catch(() => {});
       } else {
         refreshChpSettings({ force: true }).then(() => {
-          if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); }
+          if (chpAnyOpen()) { chpPopSig = ""; renderCollieHeadPop(); }
         }).catch(() => {});
       }
     }
@@ -887,7 +978,7 @@
       if (!silent) {
         chpModelsLoading = true;
         chpModelsErr = false;
-        if (chpOpen && !deferRender) renderCollieHeadPop();
+        if (chpAnyOpen() && !deferRender) renderCollieHeadPop();
       }
       try {
         const info = await modelsFor(key, "", { refresh: force });
@@ -1003,27 +1094,32 @@
         : tx("collie.head.handoverBtn", "立即手动交接记忆");
     return { handoverActive, badgeDot, badgeText, longBadge, rotate, desc, hasTokens, tokensText, handoverLabel };
   }
-  function chpPatchPopLive(pop, live, { pct, warn }) {
-    const head = pop.querySelector?.(".pop-head");
-    const badge = pop.querySelector?.(".pop-state-badge");
-    const badgeDotEl = badge?.querySelector?.(".dot.sm");
-    const badgeTxtEl = badge?.querySelector?.(".pop-state-badge-txt");
+  function chpPatchPopLive(pop, live, { pct, warn, inline }) {
     const pctEl = pop.querySelector?.(".ctx-pct-big");
     const fillEl = pop.querySelector?.(".ctx-bar-fill");
     const descEl = pop.querySelector?.(".ctx-desc");
     const hoBtn = pop.querySelector?.("[data-handover-btn]");
     // Guard against stub DOM objects in string-only VM tests (real nodes have parentNode).
-    if (!head?.parentNode || !badge?.parentNode || !badgeDotEl?.parentNode || !badgeTxtEl?.parentNode || !pctEl?.parentNode || !fillEl?.parentNode || !descEl?.parentNode || !hoBtn?.parentNode) {
+    if (!pctEl?.parentNode || !fillEl?.parentNode || !descEl?.parentNode || !hoBtn?.parentNode) {
       return false;
+    }
+    if (!inline) {
+      const head = pop.querySelector?.(".pop-head");
+      const badge = pop.querySelector?.(".pop-state-badge");
+      const badgeDotEl = badge?.querySelector?.(".dot.sm");
+      const badgeTxtEl = badge?.querySelector?.(".pop-state-badge-txt");
+      if (!head?.parentNode || !badge?.parentNode || !badgeDotEl?.parentNode || !badgeTxtEl?.parentNode) {
+        return false;
+      }
+      head.classList.toggle("is-long-badge", !!live.longBadge);
+      badge.classList.toggle("is-warn", !!warn);
+      const nextDotCls = "dot sm " + live.badgeDot;
+      if (badgeDotEl.className !== nextDotCls) badgeDotEl.className = nextDotCls;
+      if (badgeTxtEl.textContent !== live.badgeText) badgeTxtEl.textContent = live.badgeText;
     }
     const tokEl = pop.querySelector?.(".ctx-tokens");
     if (live.hasTokens && !tokEl?.parentNode) return false;
     if (!live.hasTokens && tokEl?.parentNode) return false;
-    head.classList.toggle("is-long-badge", !!live.longBadge);
-    badge.classList.toggle("is-warn", !!warn);
-    const nextDotCls = "dot sm " + live.badgeDot;
-    if (badgeDotEl.className !== nextDotCls) badgeDotEl.className = nextDotCls;
-    if (badgeTxtEl.textContent !== live.badgeText) badgeTxtEl.textContent = live.badgeText;
     pctEl.classList.toggle("is-warn", !!warn);
     const pctStr = pct + "%";
     if (pctEl.textContent !== pctStr) pctEl.textContent = pctStr;
@@ -1039,6 +1135,7 @@
 
   function chpPopHtml(r, ctx) {
     const { pct, warn, doneNow, kindKey } = ctx;
+    const inline = !!ctx.inline;
     const live = ctx.live || chpPopLiveState(r, { pct, warn, doneNow });
     const { handoverActive, badgeDot, badgeText, longBadge, rotate, desc, hasTokens, tokensText, handoverLabel } = live;
     const engine = AGENT_LABEL[kindKey] || AGENT_LABEL[r.kind] || pluginById.get(r.kind)?.label || KIND_LABEL[r.kind] || r.kind || "claude";
@@ -1131,7 +1228,7 @@
       ariaLabel: tx("collie.head.engineSwitchAria", "切换 Collie 引擎"),
       triggerName: chpEngineLabel(curWeb),
       triggerAria: tx("collie.head.engineTriggerAria", "切换引擎（当前：{engine}）", { engine: chpEngineLabel(curWeb) }),
-      staticText: tx("collie.head.engine", "引擎 · {engine}", { engine }),
+      staticText: inline ? engine : tx("collie.head.engine", "引擎 · {engine}", { engine }),
       iconOf: engineGlyph,
     });
 
@@ -1193,7 +1290,11 @@
       : "";
     const maintFoldHtml = `<details class="pop-sec chp-maint-fold"${chpMaintOpen ? " open" : ""}><summary class="chp-maint-sum"><span class="chp-maint-lbl">${esc(tx("collie.head.maintFold", "排障与维护"))}</span><span class="chp-maint-back" aria-hidden="true">${esc(tx("common.back", "返回"))}</span></summary><div class="chp-maint-list">${maintUpdateBtnHtml}${maintUpdateBtnHtml ? '<hr class="chp-maint-div" aria-hidden="true">' : ""}<button type="button" class="chp-maint-btn" data-chp-maint="quota"><span>${esc(tx("collie.menuQuota", "订阅额度"))}</span><span class="chp-maint-sub" id="chp-quota-sub">${esc(tx("common.view", "查看"))}</span></button><button type="button" class="chp-maint-btn is-nav" data-chp-maint="router-open"><span>${esc(tx("collie.menuRouterTerm", "查看 Collie 的终端"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn" data-chp-maint="pause"><span>${esc(pausedNow ? tx("collie.menuResume", "恢复投递") : tx("collie.menuPause", "暂停投递"))}</span>${pausedNow ? `<span class="chp-maint-sub is-low">${esc(tx("collie.head.paused", "已暂停"))}</span>` : ""}</button><button type="button" class="chp-maint-btn" data-chp-maint="router-restart"><span>${esc(tx("collie.menuRestart", "重启 Collie"))}</span></button><hr class="chp-maint-div" aria-hidden="true"><button type="button" class="chp-maint-btn is-nav is-prefs" data-chp-maint="open-prefs"><span>${esc(tx("collie.head.openSettings", "打开全部设置"))}</span></button></div></details>`;
 
-    return `<div class="pop-head${longBadge ? " is-long-badge" : ""}"><div class="pop-id"><img src="${esc(chpAvatarSrc)}" class="${chpAvatarCls}" alt=""><div class="pop-id-text"><div class="pop-id-name">${esc(identityDisplayName())}</div>${engineSlotHtml}</div></div><span class="pop-state-badge${warn ? " is-warn" : ""}"><span class="dot sm ${esc(badgeDot)}" aria-hidden="true"></span><span class="pop-state-badge-txt">${esc(badgeText)}</span></span></div><div class="pop-sec pop-sec-models"><div class="pop-sec-label"><span>${preview ? esc(tx("collie.head.enginePreviewSection", "预览 {engine} 的模型", { engine: chpEngineLabel(chpEnginePreview) })) : esc(tx("collie.head.modelSection", "切换模型"))}</span><span class="pop-sec-hint">${preview ? "" : esc(modelHint)}</span></div>${fallbackBarHtml}${queuedSwitchBarHtml}${confirmBarHtml}<div class="model-list" role="radiogroup" aria-label="${esc(preview ? tx("collie.head.enginePreviewAria", "预览目标引擎的模型") : tx("collie.head.modelAria", "选择 Collie 模型"))}">${modelRowsHtml}</div>${modelStateHtml}</div>${effortHtml}<div class="pop-sec pop-sec-ctx"><div class="pop-sec-label"><span>${esc(tx("collie.head.ctxSection", "当前会话上下文"))}</span><span class="pop-sec-hint">${esc(rotateHint)}</span></div><div class="ctx-box"><div class="ctx-row"><span class="ctx-pct-big${warn ? " is-warn" : ""}">${pct}%</span>${tokensHtml}</div><div class="ctx-bar" aria-hidden="true"><div class="ctx-bar-fill${warn ? " is-warn" : ""}" style="width:${pct}%"></div></div><p class="ctx-desc">${esc(desc)}</p><div class="pop-actions"><button type="button" class="pop-btn${warn && !handoverActive ? " is-warn-cta" : ""}" data-handover-btn${handoverActive ? " disabled" : ""}>${esc(handoverLabel)}</button></div></div></div>${queuedBannerHtml}${maintFoldHtml}`;
+    const topHtml = inline
+      ? `<div class="pop-sec pop-sec-engine"><span class="pop-sec-engine-lbl">${esc(tx("collie.head.engineLabel", "引擎"))}</span>${engineSlotHtml}</div>`
+      : `<div class="pop-head${longBadge ? " is-long-badge" : ""}"><div class="pop-id"><img src="${esc(chpAvatarSrc)}" class="${chpAvatarCls}" alt=""><div class="pop-id-text"><div class="pop-id-name">${esc(identityDisplayName())}</div>${engineSlotHtml}</div></div><span class="pop-state-badge${warn ? " is-warn" : ""}"><span class="dot sm ${esc(badgeDot)}" aria-hidden="true"></span><span class="pop-state-badge-txt">${esc(badgeText)}</span></span></div>`;
+
+    return `${topHtml}<div class="pop-sec pop-sec-models"><div class="pop-sec-label"><span>${preview ? esc(tx("collie.head.enginePreviewSection", "预览 {engine} 的模型", { engine: chpEngineLabel(chpEnginePreview) })) : esc(tx("collie.head.modelSection", "切换模型"))}</span><span class="pop-sec-hint">${preview ? "" : esc(modelHint)}</span></div>${fallbackBarHtml}${queuedSwitchBarHtml}${confirmBarHtml}<div class="model-list" role="radiogroup" aria-label="${esc(preview ? tx("collie.head.enginePreviewAria", "预览目标引擎的模型") : tx("collie.head.modelAria", "选择 Collie 模型"))}">${modelRowsHtml}</div>${modelStateHtml}</div>${effortHtml}<div class="pop-sec pop-sec-ctx"><div class="pop-sec-label"><span>${esc(tx("collie.head.ctxSection", "当前会话上下文"))}</span><span class="pop-sec-hint">${esc(rotateHint)}</span></div><div class="ctx-box"><div class="ctx-row"><span class="ctx-pct-big${warn ? " is-warn" : ""}">${pct}%</span>${tokensHtml}</div><div class="ctx-bar" aria-hidden="true"><div class="ctx-bar-fill${warn ? " is-warn" : ""}" style="width:${pct}%"></div></div><p class="ctx-desc">${esc(desc)}</p><div class="pop-actions"><button type="button" class="pop-btn${warn && !handoverActive ? " is-warn-cta" : ""}" data-handover-btn${handoverActive ? " disabled" : ""}>${esc(handoverLabel)}</button></div></div></div>${queuedBannerHtml}${maintFoldHtml}`;
   }
 
   function cleanModelOptionSubId(rawId) {
@@ -1210,7 +1311,8 @@
   }
 
   function renderCollieHeadPop() {
-    const pop = chpPopEl();
+    const inline = !!chpInlineOpen;
+    const pop = inline ? chpCtrlInnerEl() : chpPopEl();
     if (!pop) return;
     const r = sup.router || {};
     const pct = chpClampPct(r.context);
@@ -1219,7 +1321,7 @@
     const kindKey = chpCurrentKind();
     const live = chpPopLiveState(r, { pct, warn, doneNow });
     const structSig = [
-      curLang(), kindKey,
+      inline ? 1 : 0, curLang(), kindKey,
       r.model || "", r.pending ? 1 : 0, live.hasTokens ? 1 : 0,
       r.rotate_at || 0, r.alive ? 1 : 0,
       r.fallback_active ? 1 : 0, r.primary_kind || "", r.primary_model || "", chpRestoringPrimary ? 1 : 0,
@@ -1250,7 +1352,7 @@
     const sig = structSig + "||" + liveSig;
     if (sig === chpPopSig && pop.innerHTML) return;
     if (chpPopSig && structSig === chpPopStructSig && pop.innerHTML) {
-      if (chpPatchPopLive(pop, live, { pct, warn })) {
+      if (chpPatchPopLive(pop, live, { pct, warn, inline })) {
         chpPopSig = sig;
         return;
       }
@@ -1274,16 +1376,19 @@
       }
       if (!activeSel && activeEl.classList?.contains("chp-maint-sum")) activeSel = ".chp-maint-sum";
     }
-    const scrollTop = pop.scrollTop || 0;
+    const scrollBox = inline ? $("#mob-sheet-ctrl-clip") : pop;
+    const scrollTop = scrollBox?.scrollTop || 0;
     const modelListScrollTop = pop.querySelector?.(".model-list")?.scrollTop || 0;
     pop.classList?.toggle?.("is-maint-open", !!chpMaintOpen);
-    pop.innerHTML = chpPopHtml(r, { pct, warn, doneNow, kindKey, live });
-    pop.scrollTop = scrollTop;
+    pop.innerHTML = chpPopHtml(r, { pct, warn, doneNow, kindKey, live, inline });
+    if (scrollBox) scrollBox.scrollTop = scrollTop;
     if (modelListScrollTop) {
       const nextModelList = pop.querySelector?.(".model-list");
       if (nextModelList) nextModelList.scrollTop = modelListScrollTop;
     }
-    try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
+    if (!inline) {
+      try { window.__collieQuota?.syncTriggers ? window.__collieQuota.syncTriggers() : renderQuotaTriggersLite(); } catch {}
+    }
     if (activeSel) chpFocusEl(pop.querySelector(activeSel));
   }
 
@@ -1295,7 +1400,8 @@
     if (chpMaintT) { clearTimeout(chpMaintT); chpMaintT = 0; }
     cl?.remove?.("is-maint-anim");
     if (!anim) return;
-    pop.scrollTop = 0;
+    const scrollBox = pop === chpCtrlInnerEl() ? $("#mob-sheet-ctrl-clip") : pop;
+    if (scrollBox) scrollBox.scrollTop = 0;
     if (open) {
       cl?.add?.("is-maint-anim");
       chpMaintT = setTimeout(() => { chpMaintT = 0; cl?.remove?.("is-maint-anim"); }, 180);
@@ -1327,25 +1433,10 @@
     }
   }
   function positionChpPopJS() {
-    const pop = chpPopEl(), btn = chpAnchorBtnEl();
+    const pop = chpPopEl(), btn = chpBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
-    const isSheetAnchor = btn === chpSheetBtnEl();
     pop.classList.add("is-js-pos");
-    if (isSheetAnchor) {
-      anchorPopover(pop, btn, {
-        fixed: true,
-        align: "start",
-        gap: 8,
-        margin: 12,
-        fallbackVW: 390,
-        fallbackVH: 844,
-        width: Math.min(366, Math.max(260, vw - 24)),
-        maxHeight: { preferBelow: 340, min: 220, max: 520 },
-        aboveMode: "bottom",
-      });
-      return;
-    }
     const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
     const estH = vw <= 430 ? 520 : 540;
     anchorPopover(pop, btn, {
@@ -1369,8 +1460,7 @@
     if (!chpOpen || !pop) return;
     const vw = window.innerWidth || 0;
     const vh = window.innerHeight || 0;
-    const isSheetAnchor = chpAnchorBtnEl() === chpSheetBtnEl();
-    if (isSheetAnchor || pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+    if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
       positionChpPopJS();
       return;
     }
@@ -1425,8 +1515,8 @@
   }
 
   function chpFocusInsidePop(force) {
-    const pop = chpPopEl();
-    if (!chpOpen || !pop || !pop.querySelector) return;
+    const pop = chpHostEl();
+    if (!chpAnyOpen() || !pop || !pop.querySelector) return;
     if (!force && document.activeElement && pop.contains && pop.contains(document.activeElement)) return;
     if (chpMaintOpen) { chpFocusEl(pop.querySelector(".chp-maint-sum")); return; }
     chpFocusEl(pop.querySelector('.model-opt[aria-checked="true"]') || pop.querySelector("[data-handover-btn]:not([disabled])"));
@@ -1637,12 +1727,12 @@
     if (chpEngineMenuOpen === next) return;
     chpEngineMenuOpen = next;
     chpPopSig = "";
-    if (chpOpen) renderCollieHeadPop();
+    if (chpAnyOpen()) renderCollieHeadPop();
   }
   function chpToggleEngineMenu() { chpSetEngineMenuOpen(!chpEngineMenuOpen); }
 
   function chpEngineMenuKey(e) {
-    const pop = chpPopEl();
+    const pop = chpHostEl();
     const dd = e.target && e.target.closest ? e.target.closest("[data-engine-dd]") : null;
     if (!dd || !pop || !pop.contains(dd)) return false;
     const trigger = dd.querySelector("[data-engine-menu-toggle]");
@@ -1660,7 +1750,8 @@
       if (!chpEngineMenuOpen) {
         chpSetEngineMenuOpen(true);
         requestAnimationFrame(() => {
-          const menu = chpPopEl() && chpPopEl().querySelector("[data-engine-dd]");
+          const host = chpHostEl();
+          const menu = host && host.querySelector("[data-engine-dd]");
           const rows = menu ? Array.from(menu.querySelectorAll("[data-engine-opt]")) : [];
           chpFocusEl(rows.find((r) => r.getAttribute("aria-selected") === "true") || rows[0]);
         });
@@ -1692,7 +1783,7 @@
     if (chpMaintOpen) {
       chpMaintOpen = false;
       chpPopSig = "";
-      syncChpMaint(chpPopEl(), false, true);
+      syncChpMaint(chpHostEl(), false, true);
       if (kind === cur && !chpEnginePreview && !chpQueuedSwitch(sup.router)) { renderCollieHeadPop(); return; }
     }
     if (kind === cur) {
@@ -1801,7 +1892,7 @@
     chpEngineBusyForce = false;
     chpPopSig = "";
     renderCollieHeadPop();
-    const pop = chpPopEl();
+    const pop = chpHostEl();
     chpFocusEl(pop?.querySelector?.("[data-engine-menu-toggle]"));
   }
 
@@ -1852,7 +1943,7 @@
     renderRouterPendingBars();
     syncQuotaContext();
     ensureChpPopData(chpKindKey(switchedKind), { refreshSettings: false }).then(() => {
-      if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); }
+      if (chpAnyOpen()) { chpPopSig = ""; renderCollieHeadPop(); }
     }).catch(() => {});
     toast(force && res && res.mode === "restart"
       ? tx("collie.head.engineForceSwitched", "已强制切换到 {engine}，正在直接重启新会话", { engine: chpEngineLabel(switchedKind) })
@@ -1945,8 +2036,8 @@
       chpEngineErr = chpEngineErrText(err && err.code, err);
       chpPopSig = "";
       renderCollieHeadPop();
-      if (chpEngineBusyForce && chpOpen) {
-        chpFocusEl(chpPopEl()?.querySelector?.("[data-engine-confirm]"));
+      if (chpEngineBusyForce && chpAnyOpen()) {
+        chpFocusEl(chpHostEl()?.querySelector?.("[data-engine-confirm]"));
       }
       toast(chpEngineErr, "attn");
       api("/api/super").then((d) => applyLiveSuper(d)).catch(() => {});
@@ -2131,6 +2222,13 @@
     }
 
     const openPop = () => {
+      if (chpInlineOpen) closeMobSheetCtrl({ immediate: true });
+      const inlineInner = chpCtrlInnerEl();
+      if (inlineInner && inlineInner.innerHTML) {
+        inlineInner.innerHTML = "";
+        chpPopSig = "";
+        chpPopStructSig = "";
+      }
       chpOpen = true;
       chpLastReposW = window.innerWidth || 0;
       resetChpPopPos(pop);
@@ -2142,8 +2240,7 @@
       renderCollieHead();
       renderCollieHeadPop();
       const vw = window.innerWidth || 0;
-      const isSheetAnchor = chpAnchorBtnEl() === chpSheetBtnEl();
-      if (isSheetAnchor || pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
         positionChpPopJS();
       }
       const openedChecked = chpResolvedCheckedModel(sup.router);
@@ -2186,7 +2283,7 @@
       if (e.key === "Escape") {
         e.stopPropagation();
         closeCollieHeadPop();
-        chpFocusEl(chpAnchorBtnEl());
+        chpFocusEl(chpBtnEl());
         return;
       }
       if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
@@ -2199,11 +2296,44 @@
       rows[next].click();
     });
 
+    const sheetHeadBtn = chpSheetBtnEl();
+    const sheetCtrl = chpCtrlEl();
+    sheetHeadBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMobSheetCtrlOpen(!chpInlineOpen, { focusInside: e.detail === 0 });
+    });
+    sheetCtrl?.addEventListener("keydown", (e) => {
+      if (!chpInlineOpen) return;
+      if (chpEngineMenuKey(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMobSheetCtrl({ restoreFocus: true });
+        return;
+      }
+      if (chpMaintOpen || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+      const inner = chpCtrlInnerEl();
+      const rows = inner ? $$('[role="radio"]', inner) : [];
+      if (!rows.length) return;
+      const idx = rows.indexOf(document.activeElement);
+      const next = idx < 0 ? 0 : (idx + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length;
+      e.preventDefault();
+      chpFocusEl(rows[next]);
+      rows[next].click();
+    });
+    sheetCtrl?.addEventListener("toggle", (e) => {
+      if (e.target && e.target.classList?.contains?.("chp-maint-fold")) {
+        chpMaintOpen = !!e.target.open;
+        syncChpMaint(chpCtrlInnerEl(), chpMaintOpen, true);
+      }
+    }, true);
+
     window.addEventListener("resize", queueChpReposition, { passive: true });
     window.addEventListener("scroll", (e) => {
       if (!chpOpen) return;
       const t = e.target;
-      const anchor = chpAnchorBtnEl();
+      const anchor = chpBtnEl();
       if (t && pop.contains && pop.contains(t)) return;
       if (t && t !== document && t !== window && t !== document.documentElement && (!t.contains || !anchor || !t.contains(anchor))) return;
       queueChpReposition();
@@ -2212,30 +2342,28 @@
       chpSig = "";
       chpPopSig = "";
       renderCollieHead();
-      if (chpOpen) renderCollieHeadPop();
+      if (chpAnyOpen()) renderCollieHeadPop();
     });
 
     if (!hasNativePopover) {
       // Progressive-enhancement path for engines without the Popover API.
-      const toggleFallbackPop = (e) => {
+      btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
         if (chpPopShown(pop)) { closeCollieHeadPop(); return; }
         pop.hidden = false;
         pop.classList.add("chp-fallback-open");
         openPop();
-      };
-      btn.addEventListener("click", toggleFallbackPop);
-      chpSheetBtnEl()?.addEventListener("click", toggleFallbackPop);
+      });
       document.addEventListener("click", (e) => {
         if (!chpOpen || !e.target || !e.target.closest) return;
-        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn") || e.target.closest("#mob-sheet-head-btn")) return;
+        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn")) return;
         closeCollieHeadPop();
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && chpOpen) {
           closeCollieHeadPop();
-          try { chpAnchorBtnEl()?.focus(); } catch {}
+          try { chpBtnEl()?.focus(); } catch {}
         }
       });
     }
@@ -2245,74 +2373,78 @@
       if (chpEngineMenuOpen && !e.target.closest("[data-engine-dd]")) {
         chpEngineMenuOpen = false;
         chpPopSig = "";
-        queueMicrotask(() => { if (chpOpen) renderCollieHeadPop(); });
+        queueMicrotask(() => { if (chpAnyOpen()) renderCollieHeadPop(); });
       }
       const engToggle = e.target.closest("[data-engine-menu-toggle]");
-      if (engToggle && pop.contains(engToggle)) { chpToggleEngineMenu(); return; }
+      if (engToggle && chpInHost(engToggle)) { chpToggleEngineMenu(); return; }
       const engOpt = e.target.closest("[data-engine-opt]");
-      if (engOpt && pop.contains(engOpt)) {
+      if (engOpt && chpInHost(engOpt)) {
         chpSetEngineMenuOpen(false);
         chpChooseEngine(engOpt.dataset.engineOpt || "");
         return;
       }
       const previewModel = e.target.closest("[data-preview-model]");
-      if (previewModel && pop.contains(previewModel)) { chpPickPreviewModel(previewModel.dataset.previewModel || ""); return; }
+      if (previewModel && chpInHost(previewModel)) { chpPickPreviewModel(previewModel.dataset.previewModel || ""); return; }
       const previewEff = e.target.closest("[data-preview-effort]");
-      if (previewEff && pop.contains(previewEff) && !previewEff.disabled) { chpPickPreviewEffort(previewEff.dataset.previewEffort || ""); return; }
+      if (previewEff && chpInHost(previewEff) && !previewEff.disabled) { chpPickPreviewEffort(previewEff.dataset.previewEffort || ""); return; }
       const engCancel = e.target.closest("[data-engine-cancel]");
-      if (engCancel && pop.contains(engCancel) && !engCancel.disabled) { chpCancelEnginePreview(); return; }
+      if (engCancel && chpInHost(engCancel) && !engCancel.disabled) { chpCancelEnginePreview(); return; }
       const engConfirm = e.target.closest("[data-engine-confirm]");
-      if (engConfirm && pop.contains(engConfirm) && !engConfirm.disabled) {
+      if (engConfirm && chpInHost(engConfirm) && !engConfirm.disabled) {
         chpConfirmEngineSwitch({ force: engConfirm.dataset?.engineForce === "1" || chpEngineBusyForce });
         return;
       }
       const engQueueCancel = e.target.closest("[data-engine-queue-cancel]");
-      if (engQueueCancel && pop.contains(engQueueCancel) && !engQueueCancel.disabled) {
+      if (engQueueCancel && chpInHost(engQueueCancel) && !engQueueCancel.disabled) {
         chpCancelQueuedEngineSwitch();
         return;
       }
       const engQueueForce = e.target.closest("[data-engine-queue-force]");
-      if (engQueueForce && pop.contains(engQueueForce) && !engQueueForce.disabled) {
+      if (engQueueForce && chpInHost(engQueueForce) && !engQueueForce.disabled) {
         chpForceQueuedEngineSwitch();
         return;
       }
       const retryModels = e.target.closest("[data-models-retry]");
-      if (retryModels && pop.contains(retryModels)) {
+      if (retryModels && chpInHost(retryModels)) {
         if (chpEnginePreview) {
           chpChooseEngine(chpEnginePreview, { refresh: true });
         } else {
           ensureChpPopData(chpCurrentKind(), { refresh: true }).then(() => {
-            if (chpOpen) { chpPopSig = ""; renderCollieHeadPop(); chpFocusInsidePop(true); }
+            if (chpAnyOpen()) { chpPopSig = ""; renderCollieHeadPop(); chpFocusInsidePop(true); }
           }).catch(() => {});
         }
         return;
       }
       const restoreBtn = e.target.closest("[data-restore-primary]");
-      if (restoreBtn && pop.contains(restoreBtn) && !restoreBtn.disabled) { chpRestorePrimary(); return; }
+      if (restoreBtn && chpInHost(restoreBtn) && !restoreBtn.disabled) { chpRestorePrimary(); return; }
       const pickEff = e.target.closest("[data-pick-effort]");
-      if (pickEff && pop.contains(pickEff)) { chpPickEffort(pickEff.dataset.pickEffort || ""); return; }
+      if (pickEff && chpInHost(pickEff)) { chpPickEffort(pickEff.dataset.pickEffort || ""); return; }
       const pick = e.target.closest("[data-pick-model]");
-      if (pick && pop.contains(pick)) { chpPickModel(pick.dataset.pickModel || ""); return; }
+      if (pick && chpInHost(pick)) { chpPickModel(pick.dataset.pickModel || ""); return; }
       const ho = e.target.closest("[data-handover-btn]");
-      if (ho && pop.contains(ho) && !ho.disabled) { chpManualHandover(); return; }
+      if (ho && chpInHost(ho) && !ho.disabled) { chpManualHandover(); return; }
       const maintBtn = e.target.closest("[data-chp-maint]");
-      if (maintBtn && pop.contains(maintBtn) && !maintBtn.disabled) {
+      if (maintBtn && chpInHost(maintBtn) && !maintBtn.disabled) {
         const mAct = maintBtn.dataset.chpMaint;
         if (mAct === "update-cancel") {
           if (typeof cancelQueuedUpdate === "function") cancelQueuedUpdate();
           return;
         }
-        closeCollieHeadPop();
+        const fromInline = chpInlineOpen;
+        if (fromInline) closeMobSheetCtrl({ immediate: true });
+        else closeCollieHeadPop();
         if (mAct === "update") {
           if (typeof runUpdateAll === "function") runUpdateAll();
           return;
         }
         if (mAct === "quota") {
+          if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
           if (typeof openQuotaPopover === "function") openQuotaPopover();
           else window.__collieQuota?.open?.();
           return;
         }
         if (mAct === "router-open") {
+          if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
           openRouterSession();
           return;
         }
@@ -2334,6 +2466,7 @@
           return;
         }
         if (mAct === "open-prefs") {
+          if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
           location.hash = "#/prefs";
           return;
         }
