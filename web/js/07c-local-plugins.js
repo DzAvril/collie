@@ -214,6 +214,15 @@
     }).join("");
     pop.innerHTML = `<ul class="spp-list" role="list">${rows}</ul><div class="spp-foot"><a class="spp-manage" id="spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div>`;
   }
+  function renderMobSheetPluginsSubpage(container, items = sidebarWebPlugins()) {
+    if (!container) return;
+    const extSvg = sidePluginExtSVG();
+    const rows = items.map((it) => {
+      const tip = tx("side.pluginOpenTip", "新标签打开 {name}", { name: it.name });
+      return `<li><a class="spp-item" href="${esc(it.href)}" target="_blank" rel="noopener noreferrer" data-side-plugin-id="${esc(it.id)}" title="${esc(tip)}" aria-label="${esc(tip)}"><span class="spp-ico" aria-hidden="true">${pluginIconSVG(it.p, it.icon)}</span><span class="spp-name">${esc(it.name)}</span><span class="spp-ext" aria-hidden="true">${extSvg}</span></a></li>`;
+    }).join("");
+    container.innerHTML = `<div class="mob-sub-plugins"><ul class="spp-list mob-sub-list" role="list">${rows}</ul><div class="spp-foot mob-sub-foot"><a class="spp-manage" id="mob-spp-manage-link" href="#/auto?tab=integrations"><span>${esc(tx("common.manage", "管理 ›"))}</span></a></div></div>`;
+  }
   function positionSidePluginsPop(pop, triggerEl) {
     if (!pop?.style) return;
     pop.style.top = "";
@@ -417,6 +426,15 @@
     if (!boxes.length) return;
     _sidePluginsWired = true;
     window.addEventListener("collie:lang", () => { renderSidePluginPages(); });
+    $("#mob-sheet-sub2")?.addEventListener("click", (ev) => {
+      const manage = ev.target?.closest?.("#mob-spp-manage-link");
+      if (manage) {
+        if (typeof setMobileDrawerOpen === "function" && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+          setMobileDrawerOpen(false);
+        }
+        navigateToPluginIntegrations(ev);
+      }
+    });
     for (const box of boxes) {
       box.addEventListener("pointerdown", (ev) => {
         if (ev.isPrimary === false) return;
@@ -433,6 +451,12 @@
         const btn = ev.target?.closest?.(".nav-plugin-trigger, .sr-plugin-trigger");
         if (btn) {
           ev.stopPropagation();
+          if (btn.id === "nav-plugins-btn" && typeof isMobileBottomSheetActive === "function" && isMobileBottomSheetActive() && typeof pushMobSheetPage === "function") {
+            ev.preventDefault();
+            _sidePluginsPendingClose = null;
+            pushMobSheetPage("plugins", { focusInside: ev.detail === 0 });
+            return;
+          }
           if (_sidePluginsPendingClose === btn) {
             _sidePluginsPendingClose = null;
             closeSidePluginsPop();
@@ -477,10 +501,16 @@
         if (railBox.dataset?.mode) delete railBox.dataset.mode;
       }
       closeSidePluginsPop();
+      if (typeof mobSheetTopPage === "function" && mobSheetTopPage() === "plugins" && typeof popMobSheetPage === "function") {
+        popMobSheetPage({ immediate: true });
+      }
       return;
     }
     if (mode === "inline") {
       closeSidePluginsPop();
+      if (typeof mobSheetTopPage === "function" && mobSheetTopPage() === "plugins" && typeof popMobSheetPage === "function") {
+        popMobSheetPage({ immediate: true });
+      }
       const extSvg = sidePluginExtSVG();
       if (sideBox) {
         sideBox.hidden = false;
@@ -520,5 +550,8 @@
       _sidePluginsPopTrigger = prevTriggerId ? $("#" + prevTriggerId) : null;
       renderSidePluginsPopBody(items);
       syncSidePluginsTriggerAria(true);
+    }
+    if (typeof mobSheetTopPage === "function" && mobSheetTopPage() === "plugins") {
+      renderMobSheetPluginsSubpage($("#mob-sheet-sub2-scroll"), items);
     }
   }

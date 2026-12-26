@@ -2719,7 +2719,7 @@
         lastY = e.clientY;
         if (!dragging) {
           if (Math.abs(dx) > 10 && Math.abs(dy) <= Math.abs(dx) * AXIS_RATIO) { resetDrag(false, false); return; }
-          if (dy <= 8) return;
+          if (dy < 9) return;
           dragging = true;
           vel.reset(startY, startT);
           try { zone.setPointerCapture(e.pointerId); } catch {}
@@ -2771,7 +2771,7 @@
         const now = performance.now();
         const vy = wasDragging ? vel.release(dy, startT, now) : 0;
         const shouldClose = wasDragging && !cancelled && (dy >= cachedThreshold || (dy > 40 && vy > 0.45));
-        if (wasDragging) skipClickUntil = now + 80;
+        if (wasDragging) skipClickUntil = now + 180;
         if (shouldClose) {
           unbindWin();
           cancelFrame();
@@ -2789,12 +2789,20 @@
           resetDrag(false, false);
         }
       });
-      let tStartX = 0, tStartY = 0, tTracking = false;
+      const isBlockedDirectZoneTarget = (tgt) => {
+        const hit = tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]");
+        if (!hit) return false;
+        if (typeof opt.allowDragControl === "function" && opt.allowDragControl(hit)) return false;
+        return true;
+      };
+      let tStartX = 0, tStartY = 0, tTracking = false, tIsControl = false;
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
+        tIsControl = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
-        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = typeof e.target?.closest === "function" ? e.target : e.target?.parentElement;
+        if (isBlockedDirectZoneTarget(tgt)) return;
+        tIsControl = !!(typeof opt.allowDragControl === "function" && opt.allowDragControl(tgt?.closest?.("button, a, [role='button']")));
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -2803,18 +2811,19 @@
         if (!tTracking || dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
         const dy = e.touches[0].clientY - tStartY;
         const dx = e.touches[0].clientX - tStartX;
-        // Block CriOS / Safari native pull-to-refresh once past tap slop (4px) without canceling light taps.
-        if (dy > 4 && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+        // Block CriOS / Safari native pull-to-refresh once past tap slop (9px on draggable control buttons, 4px elsewhere).
+        const minPreventDy = tIsControl ? 9 : 4;
+        if (dy >= minPreventDy && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
           e.preventDefault();
         }
       }, { passive: false });
-      zone.addEventListener("touchend", () => { tTracking = false; }, { passive: true });
-      zone.addEventListener("touchcancel", () => { tTracking = false; }, { passive: true });
+      zone.addEventListener("touchend", () => { tTracking = false; tIsControl = false; }, { passive: true });
+      zone.addEventListener("touchcancel", () => { tTracking = false; tIsControl = false; }, { passive: true });
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        const tgt = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
-        if (tgt?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
+        const tgt = typeof e.target?.closest === "function" ? e.target : e.target?.parentElement;
+        if (isBlockedDirectZoneTarget(tgt)) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -2837,6 +2846,7 @@
       zone.addEventListener("pointerup", (e) => finish(e, false));
       zone.addEventListener("pointercancel", (e) => finish(e, true));
       zone.addEventListener("lostpointercapture", (e) => {
+        if (e.target !== zone) return;
         if (pid === null || (e && typeof e.pointerId === "number" && pid !== e.pointerId)) return;
         // Capture dropped mid-drag (e.g. iOS Safari edge/home-bar gesture hijack without pointerup):
         // never leave .is-dragging or an invisible opacity:0 scrim blocking #v-collie.
@@ -2941,7 +2951,7 @@
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (!e.touches || e.touches.length !== 1 || e._collieSheetPullClaimed) return;
         const rawTgt = e.target;
-        const tgt = rawTgt?.nodeType === 1 ? rawTgt : rawTgt?.parentElement;
+        const tgt = typeof rawTgt?.closest === "function" ? rawTgt : rawTgt?.parentElement;
         if (isInsideDirectZone(tgt || rawTgt)) return;
         if (typeof opt.canPullContent === "function" && !opt.canPullContent(tgt || rawTgt)) return;
         if (tgt?.closest?.(ignoreContentSel)) return;
@@ -3445,7 +3455,7 @@
       }
       syncSideToggleAria(sideCollapsed);
     }
-    if (!narrow() && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+    if (!narrow() && ((typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) || appEl.classList.contains("mob-drawer-closing")) && typeof setMobileDrawerOpen === "function") {
       setMobileDrawerOpen(false, { immediate: true });
     }
     syncDrawerScrimsForViewport();
@@ -3941,6 +3951,10 @@
       const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof mobSheetDepth === "function" && mobSheetDepth() > 0 && typeof popMobSheetPage === "function") {
+        popMobSheetPage({ restoreFocus: true });
+        return;
+      }
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen() && typeof closeMobSheetCtrl === "function") {
         closeMobSheetCtrl({ restoreFocus: true });
         return;

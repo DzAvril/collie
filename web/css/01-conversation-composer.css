@@ -7738,7 +7738,10 @@ html.is-idle .td-live-upd::after {
   .mob-seg-tabs,
   .mob-sheet-handle,
   .mob-sheet-master,
+  .mob-sheet-back,
+  .mob-sheet-subtitle,
   .mob-sheet-ctrl,
+  .mob-sheet-sub2,
   .mob-drawer-close,
   .mob-drawer-scrim,
   .td-zone-needs { display: none !important; }
