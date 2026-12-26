@@ -336,7 +336,7 @@
 
     // Phase 1 (Reads): capture live visual rects BEFORE cancelling previous FLIPs.
     const vp = getTodayLiveViewport();
-    const blocks = [todaySecNeeds, todaySecRecent, todaySecDone, todaySecTimers, todayQuietEl, todayPawFootEl].filter(Boolean);
+    const blocks = [todaySecNeeds, todaySecRecent, todaySecDone, todaySecTimers, todayQuietEl, todayPawFootEl, todayAskFootEl].filter(Boolean);
     const beforeSecRects = new Map(), beforeRowRects = new Map(), stableRows = [];
     for (const blk of blocks) if (!blk.hidden && blk.getBoundingClientRect) beforeSecRects.set(blk, blk.getBoundingClientRect());
     for (const sp of specs) {
@@ -398,7 +398,19 @@
         sp.listEl.innerHTML = sp.visItems.map(sp.renderRow).join("");
         stampTodayListFps(sp.sec, sp.listEl, sp.visItems);
       }
-      if (sp.moreBtn) syncTodayMoreBtn(sp.moreBtn, sp.sec, sp.allItems.length, sp.collapseBtn);
+      if (sp.moreBtn) {
+        if (sp.hideMore) {
+          sp.moreBtn.hidden = true;
+          sp.moreBtn.setAttribute("aria-expanded", "false");
+          sp.moreBtn.innerHTML = "";
+          if (sp.collapseBtn) {
+            sp.collapseBtn.hidden = true;
+            sp.collapseBtn.textContent = "";
+          }
+        } else {
+          syncTodayMoreBtn(sp.moreBtn, sp.sec, sp.allItems.length, sp.collapseBtn);
+        }
+      }
     }
     opts.afterWrites?.();
 
@@ -477,8 +489,11 @@
     if (needsState?.changed && todaySecNeeds && todayListNeeds) {
       specs.push({ sec: "needs", secEl: todaySecNeeds, listEl: todayListNeeds, cntEl: todayCntNeeds, allItems: needsState.items, visItems: needsState.items, renderRow: renderTodayNeedCard });
     }
+    const rv = resolveTodayRecentView(data.recent);
+    if (todaySecRecent && todayListRecent) {
+      specs.push({ sec: "recent", secEl: todaySecRecent, listEl: todayListRecent, cntEl: todayCntRecent, moreBtn: todayMoreRecent, collapseBtn: todayCollapseRecent, allItems: rv.all, visItems: rv.vis, hideMore: rv.filtered, renderRow: renderTodayRecentRow });
+    }
     for (const [sec, secEl, listEl, cntEl, moreBtn, collapseBtn, raw, renderRow] of [
-      ["recent", todaySecRecent, todayListRecent, todayCntRecent, todayMoreRecent, todayCollapseRecent, data.recent, renderTodayRecentRow],
       ["done", todaySecDone, todayListDone, todayCntDone, todayMoreDone, todayCollapseDone, data.done, renderTodayDoneCard],
       ["timers", todaySecTimers, todayListTimers, todayCntTimers, todayMoreTimers, todayCollapseTimers, data.remaining_timers, renderTodayTimerRow],
     ]) {
@@ -494,6 +509,7 @@
       syncChrome: () => {
         if (needsState?.changed) { _todayNeedsSig = needsState.sig; _todayNeedsLiveArmed = true; }
         syncTodayHeaderNav(data.date, !!data.is_today, data.prev_date, data.next_date);
+        syncTodayRecentAttnFilter(rv.attn.length, rv.filtered);
         syncTodaySummaryChrome(data, needsState ? needsState.count : 0);
       },
       afterWrites: () => { if (!quietExpanded) syncTodayQuiet(quiet); },

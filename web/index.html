@@ -430,26 +430,15 @@
         <div class="working-row" id="super-working" hidden></div>
         <section class="today-pane" id="today-pane" aria-labelledby="td-date-title" hidden>
           <header class="td-head">
-            <div class="td-head-l">
-              <p class="td-eyebrow" id="td-eyebrow"></p>
+            <p class="td-eyebrow" id="td-eyebrow"></p>
+            <div class="td-date-row">
               <h2 class="td-date" id="td-date-title"></h2>
-              <p class="td-sub" id="td-date-sub"></p>
-            </div>
-            <div class="td-head-r">
               <nav class="td-nav" data-i18n-aria="today.dateNavAria" aria-label="切换日期">
-                <button type="button" class="td-nav-btn" id="td-prev-btn"></button>
-                <span class="td-nav-sep" id="td-nav-sep" aria-hidden="true" hidden></span>
-                <button type="button" class="td-nav-btn" id="td-next-btn" hidden></button>
+                <button type="button" class="td-nav-btn" id="td-prev-btn"><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5L5.5 8 10 12.5"/></svg></button>
+                <button type="button" class="td-nav-btn" id="td-next-btn" hidden><svg class="td-nav-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></button>
               </nav>
-              <span class="td-copy-wrap">
-                <button type="button" class="td-copy-btn" id="td-copy-btn">
-                  <svg class="td-copy-ico td-ico-copy" viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 3 2h6A1.5 1.5 0 0 1 10.5 3.5v.5"/></svg>
-                  <svg class="td-copy-ico td-ico-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.1 3.1 6.5-6.8"/></svg>
-                  <span class="td-copy-lbl" id="td-copy-lbl" data-i18n="today.copyBrief">复制今日简报</span>
-                </button>
-                <span class="td-copy-tip" id="td-copy-tip" role="status" aria-live="polite"></span>
-              </span>
             </div>
+            <p class="td-sub" id="td-date-sub"></p>
           </header>
           <div class="td-body" id="td-body">
             <section class="td-sec td-zone-needs" id="td-sec-needs" aria-labelledby="td-h-needs" hidden>
@@ -468,6 +457,7 @@
                   <span data-i18n="today.secRecent">刚发生</span>
                   <span class="td-sec-cnt" id="td-cnt-recent"></span>
                 </h3>
+                <button type="button" class="td-filter-pill" id="td-recent-attn-filter" data-td-filter-attn="1" aria-pressed="false" aria-controls="td-list-recent" hidden></button>
               </div>
               <ol class="td-stream" id="td-list-recent"></ol>
               <div class="td-more-row">
@@ -512,6 +502,12 @@
               </div>
             </div>
             <footer class="td-paw-foot" id="td-paw-foot" hidden></footer>
+            <div class="td-ask-foot" id="td-ask-foot" hidden>
+              <button type="button" class="td-ask-btn" id="td-ask-summary-btn" data-td-ask-summary="1">
+                <span class="td-ask-lbl" id="td-ask-summary-lbl" data-i18n="today.askSummary">让 Collie 总结这一天</span>
+                <span class="td-ask-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
           </div>
         </section>
       </div>

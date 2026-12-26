@@ -10,9 +10,10 @@ import (
 // TestTodayViewContractsAndRuntime verifies the KISS Today view across
 // web/ and docs/demo/: light text topbar toggle (no heavy dark capsule, zero
 // vertical/horizontal jump), mobile collapsed entry, empty-section auto-hide,
-// zero message count, row click to topic, quote-into-composer, Copy Brief,
-// yesterday navigation with no "tomorrow" button on today, and monochrome paw
-// footer when wrapped up.
+// zero message count, row click to topic, quote-into-composer, compact date-row
+// prev/next nav with no "tomorrow" button on today (zero Copy Brief clutter),
+// on-demand Just-happened Needs-you filter pill, understated bottom summary
+// prefill entry, and monochrome paw footer when wrapped up.
 func TestTodayViewContractsAndRuntime(t *testing.T) {
 	t.Parallel()
 
@@ -58,15 +59,16 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`id="today-mob-bar"`,
 			`id="today-pane"`,
 			`id="td-eyebrow"`,
+			`class="td-date-row"`,
 			`id="td-date-title"`,
 			`id="td-date-sub"`,
 			`id="td-prev-btn"`,
-			`id="td-nav-sep"`,
 			`id="td-next-btn"`,
-			`id="td-copy-btn"`,
-			`id="td-copy-tip"`,
+			`class="td-nav-ico"`,
 			`id="td-sec-recent"`,
 			`id="td-cnt-recent"`,
+			`id="td-recent-attn-filter"`,
+			`data-td-filter-attn="1"`,
 			`id="td-more-recent"`,
 			`id="td-sec-done"`,
 			`id="td-cnt-done"`,
@@ -79,13 +81,18 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`id="td-quiet-btn"`,
 			`id="td-quiet-list"`,
 			`id="td-paw-foot"`,
+			`id="td-ask-foot"`,
+			`id="td-ask-summary-btn"`,
+			`data-td-ask-summary="1"`,
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today view markup %q", label, want)
 			}
 		}
-		if strings.Contains(src, `id="td-atmo"`) {
-			t.Fatalf("%s must NOT contain removed #td-atmo square box", label)
+		for _, removed := range []string{`id="td-atmo"`, `id="td-copy-btn"`, `id="td-copy-tip"`, `id="td-copy-lbl"`, `id="td-nav-sep"`, `class="td-head-r"`, `today.copyBrief`} {
+			if strings.Contains(src, removed) {
+				t.Fatalf("%s must NOT contain removed markup %q", label, removed)
+			}
 		}
 		mainIdx := strings.Index(src, `id="tc-main-btn"`)
 		todayIdx := strings.Index(src, `id="tc-today-btn"`)
@@ -104,7 +111,18 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.tab": "Today"`,
 		`"today.backMainAria": "返回主对话"`,
 		`"today.backMainAria": "Back to Main"`,
-		`"today.copyBrief": "复制今日简报"`,
+		`"today.prevDayAria": "前一天 · {date}"`,
+		`"today.prevDayAria": "Previous day · {date}"`,
+		`"today.nextDayAria": "后一天 · {date}"`,
+		`"today.nextDayAria": "Next day · {date}"`,
+		`"today.filterNeedsYou": "只看等我 · {n}"`,
+		`"today.filterNeedsYou": "Needs you · {n}"`,
+		`"today.askSummary": "让 Collie 总结这一天"`,
+		`"today.askSummary": "Ask Collie to summarize this day"`,
+		`"today.askSummaryPromptToday": "帮我总结今天（{date}）的核心进展、已收尾事项和待办。"`,
+		`"today.askSummaryPromptToday": "Summarize today ({date}): key progress, wrapped-up items, and open to-dos."`,
+		`"today.askSummaryPromptDay": "帮我总结 {date} 这一天的核心进展、已收尾事项和待办。"`,
+		`"today.askSummaryPromptDay": "Summarize {date}: key progress, wrapped-up items, and open to-dos."`,
 		`"today.secRecent": "刚发生"`,
 		`"today.secDone": "已收尾"`,
 		`"today.secDone": "Wrapped up"`,
@@ -133,6 +151,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			t.Fatalf("web/i18n.js missing %q", want)
 		}
 	}
+	for _, removedI18n := range []string{`"today.copyBrief"`, `"today.copyDayBrief"`, `"today.copied"`, `"today.copyFailed"`} {
+		if strings.Contains(i18nSrc, removedI18n) {
+			t.Fatalf("web/i18n.js must NOT retain removed Copy Brief key %s", removedI18n)
+		}
+	}
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
@@ -147,7 +170,14 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".th-head-dot, .th-head-dot.today-head-dot, .np-tab-dot {",
 			"--td-surface: var(--bg-2);",
 			".today-mob-bar {",
+			".td-date-row {",
 			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
+			".td-nav-ico {",
+			".td-filter-pill {",
+			".td-filter-pill[aria-pressed=\"true\"] {",
+			".td-ask-foot {",
+			".td-ask-btn {",
+			"min-inline-size: 36px;\n    min-block-size: 36px;",
 			".td-stream {",
 			".td-stream-node {",
 			".td-done-grid {",
@@ -201,6 +231,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"#v-collie.no-notes-anim .today-pane",
 			"#v-collie.no-notes-anim .topic-crumb",
 			"#v-collie.is-notes-shifting:not(.no-notes-anim) .topic-crumb",
+			".td-copy-btn",
+			".td-copy-wrap",
+			".td-copy-tip",
+			".td-nav-sep",
+			".td-head-r",
 		} {
 			if strings.Contains(src, forbiddenRule) {
 				t.Fatalf("%s must NOT retain Plan A removed CSS rule %q", label, forbiddenRule)
@@ -258,6 +293,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		}
 		if !strings.Contains(src, "function isTodaySuppressingNotebook(opts = null) {\n    return !!opts?.suppressForToday;\n  }") {
 			t.Fatalf("%s must not suppress notebook visibility when entering Today view", label)
+		}
+		for _, deadFn := range []string{"copyTodayBrief", "formatTodayPlainBrief", "reportTodayCopy", "legacyCopyText", "formatTodayDateHeading", "td-copy-btn", "td-nav-sep"} {
+			if strings.Contains(src, deadFn) {
+				t.Fatalf("%s must NOT retain removed Copy Brief / nav-sep symbol %q", label, deadFn)
+			}
 		}
 	}
 
@@ -339,6 +379,8 @@ function makeEl(id = "", tag = "DIV") {
         if (part === "[data-td-toggle-quiet]" && this.dataset.tdToggleQuiet) return true;
         if (part === "[data-td-quiet-more]" && this.dataset.tdQuietMore) return true;
         if (part === "[data-td-quiet-collapse]" && this.dataset.tdQuietCollapse) return true;
+        if (part === "[data-td-filter-attn]" && this.dataset.tdFilterAttn) return true;
+        if (part === "[data-td-ask-summary]" && this.dataset.tdAskSummary) return true;
         if (part === "[data-td-quote]" && this.dataset.tdQuote) return true;
         if (part === "[data-td-file]" && this.dataset.tdFile) return true;
         if (part === "[data-td-go-date]" && this.dataset.tdGoDate) return true;
@@ -445,15 +487,14 @@ const tdEyebrow = getEl("td-eyebrow", "P");
 const tdDateTitle = getEl("td-date-title", "H2");
 const tdDateSub = getEl("td-date-sub", "P");
 const tdPrevBtn = getEl("td-prev-btn", "BUTTON");
-const tdNavSep = getEl("td-nav-sep", "SPAN");
-tdNavSep.hidden = true;
 const tdNextBtn = getEl("td-next-btn", "BUTTON");
 tdNextBtn.hidden = true;
-const tdCopyBtn = getEl("td-copy-btn", "BUTTON");
-const tdCopyLbl = getEl("td-copy-lbl", "SPAN");
-const tdCopyTip = getEl("td-copy-tip", "SPAN");
 const tdSecRecent = getEl("td-sec-recent", "SECTION");
 const tdCntRecent = getEl("td-cnt-recent", "SPAN");
+const tdRecentAttnFilter = getEl("td-recent-attn-filter", "BUTTON");
+tdRecentAttnFilter.setAttribute("data-td-filter-attn", "1");
+tdRecentAttnFilter.setAttribute("aria-pressed", "false");
+tdRecentAttnFilter.hidden = true;
 const tdListRecent = getEl("td-list-recent", "OL");
 const tdMoreRecent = getEl("td-more-recent", "BUTTON");
 tdMoreRecent.setAttribute("data-td-toggle-sec", "recent");
@@ -498,7 +539,14 @@ tdQuietCollapse.hidden = true;
 tdQuietMoreRow.append(tdQuietMore, tdQuietCollapse);
 tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot);
+const tdAskFoot = getEl("td-ask-foot", "DIV");
+tdAskFoot.hidden = true;
+const tdAskSummaryBtn = getEl("td-ask-summary-btn", "BUTTON");
+tdAskSummaryBtn.setAttribute("data-td-ask-summary", "1");
+const tdAskSummaryLbl = getEl("td-ask-summary-lbl", "SPAN");
+tdAskSummaryBtn.append(tdAskSummaryLbl);
+tdAskFoot.append(tdAskSummaryBtn);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNextBtn, tdSecRecent, tdCntRecent, tdRecentAttnFilter, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot, tdAskFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -774,7 +822,7 @@ const hookSrc = [
   "    ];",
   "    syncTopicStageUI();",
   "  },",
-  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true), notesOpen, sidePanePref, drawerLeftSlot, serverTodayYMD: _todayServerTodayYMD }),",
+  "  getState: () => ({ todayViewActive, todayViewDate, pendingOpenToday, activeThreadRoot, hash: location.hash, replyTo, todayData: _todayData, view, obscured: isMainChatObscuredForRead(true), notesOpen, sidePanePref, drawerLeftSlot, serverTodayYMD: _todayServerTodayYMD, recentAttnOnly: _todayRecentAttnOnly }),",
   "  setNotesPref(pref) {",
   "    persistSidePanePref(pref);",
   "    syncNotebookVisibility({ immediate: true });",
@@ -832,8 +880,7 @@ const hookSrc = [
   "  exitTodayView,",
   "  loadTodayView,",
   "  renderTodayView,",
-  "  copyTodayBrief,",
-  "  formatTodayPlainBrief,",
+  "  prefillTodaySummaryToMain,",
   "  openRow(item) {",
   "    const row = document.createElement('div');",
   "    row.className = 'td-row';",
@@ -896,19 +943,23 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(openTodayBtnEl.hidden, true, "mobile header Today button hides inside Today view");
   assert.equal(tdNextBtn.hidden, true, "today view must hide tomorrow/next button");
   assert.equal(tdPrevBtn.hidden, false);
-  assert.ok(tdPrevBtn.textContent.includes("昨天"));
+  assert.ok(String(tdPrevBtn.getAttribute("aria-label") || "").includes("昨天"), "compact prev chevron button exposes accessible yesterday aria-label");
+  assert.ok(String(tdPrevBtn.title || "").includes("昨天"), "compact prev chevron button exposes yesterday tooltip");
   assert.equal(tdSecRecent.hidden, false);
   assert.equal(tdSecDone.hidden, false);
   assert.equal(tdSecTimers.hidden, false);
   assert.equal(tdCntRecent.textContent, "01");
   assert.equal(tdCntDone.textContent, "01");
   assert.equal(tdCntTimers.textContent, "02");
+  assert.equal(tdRecentAttnFilter.hidden, true, "Needs-you filter pill must stay hidden when attn count is 0");
+  assert.equal(tdRecentAttnFilter.innerHTML, "", "Needs-you filter pill must leave zero content when attn count is 0");
   assert.ok(tdEyebrow.textContent.includes("年") && tdEyebrow.textContent.includes("周"), "masthead eyebrow displays year-month and weekday");
   assert.ok(tdDateSub.innerHTML.includes("收尾了 <strong>1</strong> 项") && tdDateSub.innerHTML.includes("还有 <strong>2</strong> 条定时"), "masthead subtitle emphasizes real section counts with updated copy");
-  assert.equal(tdNavSep.hidden, true, "single-button nav on today hides separator");
   assert.equal(tdEmpty.hidden, true);
   assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display borderless monochrome paw footer");
   assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico") && tdPawFoot.innerHTML.includes("今天收尾 <strong>1</strong> 项，可以安心收工了。"), "paw footer uses monochrome SVG icon and updated warm copy");
+  assert.equal(tdAskFoot.hidden, false, "non-empty day shows understated bottom summarize entry");
+  assert.equal(tdAskSummaryLbl.textContent, "让 Collie 总结这一天");
   assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
   assert.ok(tdListRecent.innerHTML.includes("td-stream-node"), "recent row uses borderless left-rail timeline node");
   assert.ok(tdListRecent.innerHTML.includes("td-inl-num") && tdListRecent.innerHTML.includes("24ms"), "summary emphasizes metric tokens cleanly");
@@ -921,17 +972,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdMoreDone.hidden, true, "single item must hide expand toggle");
   assert.equal(tdMoreTimers.hidden, true, "single item must hide expand toggle");
 
-  // 3. Copy Today Brief -> formats plain text cleanly, never disables button, updates role=status tip
-  tdCopyBtn.dispatchEvent({ type: "click" });
-  await new Promise((r) => setImmediate(r));
-  assert.ok(copiedText.includes("刚发生") && copiedText.includes("Query Planner"));
-  assert.ok(copiedText.includes("已收尾") && copiedText.includes("audit.md"));
-  assert.ok(copiedText.includes("今天还剩") && copiedText.includes("18:00"));
-  assert.equal(tdCopyBtn.disabled, false, "copy button must never be disabled during feedback");
-  assert.equal(tdCopyBtn.hasAttribute("data-copied"), true);
-  assert.equal(tdCopyTip.textContent.trim(), "已复制");
-
-  // 4. Navigate ‹ 昨天 -> empty day hides all 3 sections, hides Copy Brief button (V2), shows empty state + 今天 › button
+  // 3. Navigate ‹ yesterday -> empty day hides all 3 sections, hides bottom summarize entry, shows empty state + › next button
   tdPrevBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
@@ -939,31 +980,31 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdSecRecent.hidden, true, "empty recent section must auto-hide");
   assert.equal(tdSecDone.hidden, true, "empty done section must auto-hide");
   assert.equal(tdSecTimers.hidden, true, "empty timers section must auto-hide");
-  assert.equal(tdCopyBtn.hidden, true, "empty day must hide Copy Brief button (V2)");
+  assert.equal(tdRecentAttnFilter.hidden, true, "empty day hides Needs-you filter pill");
+  assert.equal(tdAskFoot.hidden, true, "empty day must hide bottom summarize entry");
   assert.equal(tdEmpty.hidden, false, "all-empty day shows quiet empty state");
   assert.equal(tdPawFoot.hidden, true, "empty day hides wrapped-up paw footer");
   assert.equal(tdNextBtn.hidden, false, "yesterday shows next/today nav button");
-  assert.ok(tdNextBtn.textContent.includes("今天"));
+  assert.ok(String(tdNextBtn.getAttribute("aria-label") || "").includes("今天"), "compact next chevron button exposes accessible today aria-label");
 
-  // Return to today via 今天 › -> restores Copy Brief button
+  // Return to today via › -> restores bottom summarize entry
   tdNextBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.equal(tdNextBtn.hidden, true);
   assert.equal(tdSecRecent.hidden, false);
-  assert.equal(tdCopyBtn.hidden, false, "non-empty today shows Copy Brief button");
+  assert.equal(tdAskFoot.hidden, false, "non-empty today shows bottom summarize entry");
 
-  // 4b. Failed uncached date switch must clear stale _todayData, hide Copy Brief, and update heading to target date
+  // 4b. Failed uncached date switch must clear stale _todayData, hide summarize entry & filter pill, and update heading
   failNextTodayDate = failDateStr;
-  copiedText = "";
   await T.loadTodayView(failDateStr);
   assert.equal(T.getState().todayData, null, "failed uncached date switch must clear stale _todayData");
-  assert.equal(tdCopyBtn.hidden, true, "error state must hide Copy Brief button");
+  assert.equal(tdAskFoot.hidden, true, "error state must hide bottom summarize entry");
+  assert.equal(tdRecentAttnFilter.hidden, true, "error state must hide Needs-you filter pill");
   assert.equal(tdEmpty.hidden, false, "error state shows retry notice");
-  assert.equal(await T.copyTodayBrief(), false, "copying on failed date must not emit stale previous-day brief");
   failNextTodayDate = "";
   await T.loadTodayView("");
-  assert.equal(tdCopyBtn.hidden, false);
+  assert.equal(tdAskFoot.hidden, false);
 
   // 4c. Today view scroll must mark main obscured & NEVER trigger /api/chat/read (P0-1)
   apiCalls.length = 0;
@@ -1114,13 +1155,6 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.ok(tdMoreDone.innerHTML.includes("展开其余 4 项"));
   assert.ok(tdMoreTimers.innerHTML.includes("展开其余 1 项"));
 
-  // Copy Brief while collapsed MUST include all overflow items
-  copiedText = "";
-  await T.copyTodayBrief();
-  assert.ok(copiedText.includes("Topic R6"), "Copy Brief includes collapsed recent item #6");
-  assert.ok(copiedText.includes("Done D6"), "Copy Brief includes collapsed done item #6");
-  assert.ok(copiedText.includes("Scheduled check 5"), "Copy Brief includes collapsed timer #5");
-
   // Expand done section -> 6 cards, aria-expanded="true", label "收起"; recent/timers stay at 3/4
   tdMoreDone.dispatchEvent({ type: "click" });
   assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 6, "clicking expand reveals all 6 done cards");
@@ -1243,7 +1277,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().todayData?.is_today, false);
   assert.equal(tdEmpty.hidden, false, "empty server yesterday renders empty state (not contaminated server today items)");
   assert.equal(tdNextBtn.hidden, false, "server yesterday displays next button back to server today");
-  assert.ok(tdNextBtn.textContent.includes("今天"), "next button matching server today is labeled 今天");
+  assert.ok(String(tdNextBtn.getAttribute("aria-label") || "").includes("今天"), "next button matching server today exposes accessible label with 今天");
   assert.ok(tdEmpty.innerHTML.includes('data-td-go-date="' + tomorrowStr + '"'), "empty state back-to-today CTA targets server today date");
 
   // Clicking 今天 › returns to server live today (todayViewDate === "")
@@ -1298,11 +1332,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdQuiet.hidden, true, "N===0 must hide #td-quiet completely");
   assert.equal(tdQuietBtn.innerHTML, "", "N===0 must leave #td-quiet-btn empty");
   assert.equal(tdQuietList.hidden, true, "N===0 must keep #td-quiet-list hidden");
-  copiedText = "";
-  await T.copyTodayBrief();
-  assert.ok(!copiedText.includes("静默巡检"), "Copy Brief omits quiet note when N===0");
 
-  // Load quietPayload (2 quiet runs + 1 error_kind=rate_limit item) in zh mode
+  // Load quietPayload (2 quiet runs + 1 error_kind=rate_limit attn item) in zh mode
   await T.loadTodayView(quietDateStr);
   assert.equal(tdQuiet.hidden, false, "N>0 shows single-line #td-quiet toggle");
   assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false", "quiet fold defaults to collapsed");
@@ -1310,6 +1341,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdQuietList.hidden, true, "collapsed quiet list is hidden");
   assert.equal(tdQuietList.innerHTML, "", "collapsed quiet list renders zero items");
   assert.ok(tdListRecent.innerHTML.includes("td-summary is-err") && tdListRecent.innerHTML.includes("请求过于频繁，稍后会自动重试"), "zh localized friendly error renders with is-err class");
+  assert.equal(tdRecentAttnFilter.hidden, false, "attn item reveals Needs-you filter pill");
+  assert.ok(tdRecentAttnFilter.innerHTML.includes("只看等我 · 1"), "zh filter pill renders 只看等我 · N");
 
   // Click to expand in-place -> 2 rows with time + name + localized reason
   tdQuietBtn.dispatchEvent({ type: "click" });
@@ -1319,21 +1352,14 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.ok(tdQuietList.innerHTML.includes("13:00") && tdQuietList.innerHTML.includes("Dependency drift check") && tdQuietList.innerHTML.includes("检查脚本无新增输出"), "custom check_cmd quiet row renders time, name, reason");
   assert.ok(tdQuietList.innerHTML.includes("09:30") && tdQuietList.innerHTML.includes("滞留事项轻提醒") && tdQuietList.innerHTML.includes("未检测到需汇报事项"), "builtin quiet row renders localized name and reason");
 
-  // Copy Brief includes light quiet footer note & friendly error
-  copiedText = "";
-  await T.copyTodayBrief();
-  assert.ok(copiedText.includes("请求过于频繁，稍后会自动重试"), "Copy Brief uses localized friendly error");
-  assert.ok(copiedText.includes("另有 2 项静默巡检无事发生"), "Copy Brief includes subtle quiet footer note");
-
-  // Switch to English -> friendly error, quiet toggle, builtin title, and reasons all localize
+  // Switch to English -> friendly error, quiet toggle, builtin title, filter pill, and bottom summary label all localize
   sandbox.CollieI18n.setLang("en");
   sandbox.dispatchEvent({ type: "collie:lang" });
   assert.ok(tdQuietBtn.innerHTML.includes("2 more with nothing to report"), "en quiet toggle copy matches spec");
   assert.ok(tdQuietList.innerHTML.includes("Stale item nudge") && tdQuietList.innerHTML.includes("Checked — no changes") && tdQuietList.innerHTML.includes("No signals to report"), "en quiet rows localize builtin title and reasons without raw check_cmd");
   assert.ok(tdListRecent.innerHTML.includes("Rate limited — retrying shortly"), "en friendly error localizes error_kind");
-  copiedText = "";
-  await T.copyTodayBrief();
-  assert.ok(copiedText.includes("Rate limited — retrying shortly") && copiedText.includes("2 more with nothing to report"), "en Copy Brief localizes error and quiet note");
+  assert.ok(tdRecentAttnFilter.innerHTML.includes("Needs you · 1"), "en filter pill renders Needs you · N");
+  assert.equal(tdAskSummaryLbl.textContent, "Ask Collie to summarize this day", "en bottom summarize button localizes cleanly");
 
   // Switching date resets quiet expansion to collapsed
   sandbox.CollieI18n.setLang("zh");
@@ -1343,6 +1369,110 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false", "switching dates resets quiet fold to collapsed");
   assert.equal(tdQuietList.hidden, true);
   T.exitTodayView({ immediate: true });
+
+  // 16b. On-demand Just-happened Needs-you filter pill (bypasses default 5-item cap, auto-resets on date/exit/0-attn)
+  //      and understated bottom "Ask Collie to summarize this day" prefill (focuses input, NEVER auto-sends)
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 900; // desktop recent cap = 5
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  const mixedDate = "2026-12-23";
+  const mixedPayload = {
+    date: mixedDate,
+    is_today: false,
+    prev_date: "2026-12-22",
+    next_date: todayStr,
+    recent: Array.from({ length: 10 }, (_, i) => ({
+      topic: (i < 6 ? "Decision " : "Update ") + (i + 1),
+      title: (i < 6 ? "Decision " : "Update ") + (i + 1),
+      root_id: "em" + i,
+      latest_id: "em" + i,
+      latest_at: nowD.toISOString(),
+      time: "14:" + pad2(50 - i),
+      summary: "Item summary " + (i + 1),
+      status: i < 6 ? "attn" : (i === 6 ? "running" : "active"),
+    })),
+    done: [],
+    remaining_timers: [],
+    quiet: [],
+    stats: { recent_count: 10, done_count: 0, artifact_count: 0, remaining_timer_count: 0, quiet_count: 0, open_pending_count: 6, active_worker_count: 1, wrapped_up: false },
+  };
+  T.renderTodayView(mixedPayload);
+  assert.equal(tdRecentAttnFilter.hidden, false, "6 attn items reveal Needs-you filter pill");
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "false");
+  assert.ok(tdRecentAttnFilter.innerHTML.includes("只看等我 · 6"));
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "default unfiltered view obeys 5-item cap");
+  assert.equal(tdMoreRecent.hidden, false, "default unfiltered view shows expand button");
+
+  // Toggle ON -> shows all 6 attn items bypassing 5-item cap, hides expand button
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "true");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 6, "Needs-you filter shows all 6 attn items without 5-item cap");
+  assert.ok(!tdListRecent.innerHTML.includes("Update 7"), "non-attn items are hidden while Needs-you filter is active");
+  assert.equal(tdMoreRecent.hidden, true, "expand button hides while Needs-you filter is active");
+  assert.equal(tdCollapseRecent.hidden, true, "collapse button hides while Needs-you filter is active");
+
+  // Toggle OFF -> restores full list (capped at 5) and expand button
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, false);
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "false");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "toggling filter off restores capped full list");
+  assert.equal(tdMoreRecent.hidden, false, "toggling filter off restores expand button");
+
+  // Toggle ON again, then attn drops to 0 on refresh -> auto-resets filter off and hides pill
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  const resolvedMixed = {
+    ...mixedPayload,
+    recent: mixedPayload.recent.map((it) => ({ ...it, status: "active" })),
+  };
+  T.renderTodayView(resolvedMixed);
+  assert.equal(T.getState().recentAttnOnly, false, "when attn count drops to 0, filter auto-resets off");
+  assert.equal(tdRecentAttnFilter.hidden, true, "when attn count drops to 0, filter pill hides");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "auto-reset restores regular recent items");
+
+  // Toggle ON again, then switch date -> filter resets cleanly
+  T.renderTodayView(mixedPayload);
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  await T.loadTodayView(ydayStr);
+  assert.equal(T.getState().recentAttnOnly, false, "date switch resets Needs-you filter");
+  assert.equal(tdRecentAttnFilter.hidden, true);
+
+  // Toggle ON again, then click bottom "让 Collie 总结这一天" -> exits Today, resets filter, prefills & focuses #super-input, NEVER sends
+  T.renderTodayView(mixedPayload);
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  const superInp = getEl("super-input", "TEXTAREA");
+  superInp.value = "";
+  let superFocused = false;
+  let selRange = null;
+  superInp.focus = () => { superFocused = true; doc.activeElement = superInp; };
+  superInp.setSelectionRange = (a, b) => { selRange = [a, b]; };
+  apiCalls.length = 0;
+  tdAskSummaryBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false, "clicking bottom summarize entry exits Today view back to Main");
+  assert.equal(T.getState().recentAttnOnly, false, "exiting Today via summarize entry resets Needs-you filter");
+  assert.equal(todayPane.hidden, true);
+  assert.ok(superInp.value.includes(mixedDate) && superInp.value.includes("核心进展"), "prefills selected historical date summary prompt in zh");
+  assert.equal(superFocused, true, "focuses #super-input after prefilling");
+  assert.deepEqual(selRange, [superInp.value.length, superInp.value.length], "places caret at end of prefilled prompt");
+  assert.ok(!apiCalls.some((u) => u.includes("/api/super/send") || u.includes("/api/super/chat")), "must NEVER auto-send message on summarize click");
+
+  // Test English today summary prefill as well
+  sandbox.CollieI18n.setLang("en");
+  superInp.value = "";
+  superFocused = false;
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tdAskSummaryLbl.textContent, "Ask Collie to summarize this day");
+  tdAskSummaryBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
+  assert.ok(superInp.value.includes("Summarize today") && superInp.value.includes(todayStr), "prefills today summary prompt in en");
+  assert.equal(superFocused, true);
+  superInp.value = "";
+  sandbox.CollieI18n.setLang("zh");
 
   // 17. Plan A perf & UX contracts: ETag 304, hot-switch 0/1 DOM rebuild, desktop idle pre-warm,
   //     cold 3-row skeleton, symmetric 180ms transition (no no-notes-anim), exitTodayView non-force deferMenu,
@@ -1821,6 +1951,8 @@ function makeEl(id = "", tag = "DIV") {
         if (part === "[data-td-toggle-quiet]" && this.dataset.tdToggleQuiet) return true;
         if (part === "[data-td-quiet-more]" && this.dataset.tdQuietMore) return true;
         if (part === "[data-td-quiet-collapse]" && this.dataset.tdQuietCollapse) return true;
+        if (part === "[data-td-filter-attn]" && this.dataset.tdFilterAttn) return true;
+        if (part === "[data-td-ask-summary]" && this.dataset.tdAskSummary) return true;
       }
       return false;
     },
@@ -1988,9 +2120,9 @@ tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
-  getEl("td-prev-btn", "BUTTON"), getEl("td-nav-sep", "SPAN"), getEl("td-next-btn", "BUTTON"),
-  getEl("td-copy-btn", "BUTTON"), getEl("td-copy-lbl", "SPAN"), getEl("td-copy-tip", "SPAN"),
-  tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER")
+  getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
+  getEl("td-recent-attn-filter", "BUTTON"),
+  tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER"), getEl("td-ask-foot", "DIV")
 );
 viewerEl.append(superThread, getEl("super-working", "DIV"), todayPane);
 vCollie.append(viewerEl, getEl("super-composer", "FORM"));
@@ -2466,6 +2598,8 @@ function makeEl(id = "", tag = "DIV") {
         if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
         if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
         if (part === "[data-td-collapse-sec]" && this.dataset.tdCollapseSec) return true;
+        if (part === "[data-td-filter-attn]" && this.dataset.tdFilterAttn) return true;
+        if (part === "[data-td-ask-summary]" && this.dataset.tdAskSummary) return true;
       }
       return false;
     },
@@ -2629,12 +2763,18 @@ tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
 tdPawFoot.hidden = true;
+const tdAskFoot = getEl("td-ask-foot", "DIV");
+tdAskFoot.hidden = true;
+const tdRecentAttnFilter = getEl("td-recent-attn-filter", "BUTTON");
+tdRecentAttnFilter.setAttribute("data-td-filter-attn", "1");
+tdRecentAttnFilter.setAttribute("aria-pressed", "false");
+tdRecentAttnFilter.hidden = true;
 
 todayPane.append(
   getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
-  getEl("td-prev-btn", "BUTTON"), getEl("td-nav-sep", "SPAN"), getEl("td-next-btn", "BUTTON"),
-  getEl("td-copy-btn", "BUTTON"), getEl("td-copy-lbl", "SPAN"), getEl("td-copy-tip", "SPAN"),
-  tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot
+  getEl("td-prev-btn", "BUTTON"), getEl("td-next-btn", "BUTTON"),
+  tdRecentAttnFilter,
+  tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot, tdAskFoot
 );
 viewerEl.append(getEl("super-thread", "DIV"), getEl("super-working", "DIV"), todayPane);
 vCollie.append(viewerEl, getEl("super-composer", "FORM"));
@@ -2660,6 +2800,7 @@ function sectionMetrics() {
   addSec(tdSecTimers, timerRows * ROW_H);
   addSec(tdQuiet, tdQuietList.hidden ? 0 : visKids(tdQuietList) * 28);
   addSec(tdPawFoot, tdPawFoot.hidden ? 0 : 32);
+  addSec(tdAskFoot, tdAskFoot.hidden ? 0 : 32);
   return out;
 }
 
@@ -3308,6 +3449,48 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   advanceTimers(400);
   assert.equal(L.getLiveMaps().motion, 0);
   assert.deepEqual(tdSecRecent.style._keys(), []);
+
+  // 14. Live silent refresh while Needs-you filter is active keeps filter ON and hides #td-more-recent,
+  //     and auto-clears filter when the last attn item resolves.
+  sandbox.innerWidth = 1440;
+  sandbox.innerHeight = 900;
+  L.refreshViewportSnap();
+  const pAttnLive1 = mkPayload("2026-12-26", [
+    mkItem("la1", "Attn 1", "needs review 1", "attn", "15:30"),
+    mkItem("la2", "Active 2", "running fine", "active", "15:25"),
+    mkItem("la3", "Attn 3", "needs review 3", "attn", "15:20"),
+    mkItem("la4", "Active 4", "ok", "active", "15:15"),
+    mkItem("la5", "Active 5", "ok", "active", "15:10"),
+    mkItem("la6", "Attn 6", "needs review 6", "attn", "15:05"),
+  ], p4.done);
+  L.renderTodayView(pAttnLive1);
+  assert.equal(tdRecentAttnFilter.hidden, false);
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "true");
+  assert.equal(tdListRecent.children.length, 3, "filter ON shows all 3 attn items including item #6");
+  assert.equal(tdMoreRecent.hidden, true);
+
+  // Silent live update adds one more attn item -> stays filtered (4 attn items, #td-more-recent stays hidden)
+  const pAttnLive2 = mkPayload("2026-12-26", [
+    mkItem("la0", "Attn 0", "new blocker", "attn", "15:32"),
+    ...pAttnLive1.recent,
+  ], p4.done);
+  nextServerPayload = pAttnLive2;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "true", "live refresh preserves active Needs-you filter");
+  assert.equal(tdListRecent.children.length, 4, "live refresh renders 4 attn items while filtered");
+  assert.equal(tdMoreRecent.hidden, true, "live refresh keeps #td-more-recent hidden while filtered");
+  advanceTimers(1000);
+
+  // Silent live update clears all attn items -> auto-resets filter OFF and hides pill
+  const pAttnLive3 = mkPayload("2026-12-26", pAttnLive1.recent.map((x) => ({ ...x, status: "active" })), p4.done);
+  nextServerPayload = pAttnLive3;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(tdRecentAttnFilter.hidden, true, "live refresh hides pill once attn drops to 0");
+  assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "false");
+  assert.equal(tdListRecent.children.length, 5, "live refresh auto-resets to regular 5-item cap when attn hits 0");
+  assert.equal(tdMoreRecent.hidden, false, "live refresh restores #td-more-recent once filter auto-resets");
+  advanceTimers(1000);
 
   L.exitTodayView({ immediate: true });
 })().catch((err) => {
