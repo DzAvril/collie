@@ -146,7 +146,7 @@ const (
 	// handover to supplement long-term memory with short-term tradeoffs & next
 	// steps; short TTL + deleted/invalidated immediately after Turn-1 pickup.
 	handoffRelPath        = "handoff.md"
-	handoffMaxBytes       = 3 << 10       // <= 3 KiB hard cap
+	handoffMaxBytes       = 4 << 10       // <= 4 KiB hard cap (headroom above <=3 KB prompt target for metadata + CJK)
 	handoffMaxAge         = 2 * time.Hour // short TTL before silent discard
 	handoffMetaLinePrefix = "<!-- collie-handoff:"
 	handoffMetaLineSuffix = "-->"
@@ -1527,12 +1527,153 @@ func isHandoffHeadingLine(line string) bool {
 	return strings.HasPrefix(t, "#")
 }
 
+type handoffSection struct {
+	heading       string
+	priority      int // 3=Active, 2=Open, 1=Decided, 0=other/preamble
+	trailingBlank bool
+	units         [][]string // atomic whole-line / multi-line bullet units
+}
+
+func handoffSectionPriority(line string) (int, bool) {
+	t := strings.TrimSpace(line)
+	if !strings.HasPrefix(t, "## ") {
+		return 0, false
+	}
+	name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(t, "## ")))
+	switch {
+	case name == "active" || strings.HasPrefix(name, "active ") || strings.HasPrefix(name, "active(") || strings.HasPrefix(name, "active:") || strings.HasPrefix(name, "active："):
+		return 3, true
+	case name == "open" || strings.HasPrefix(name, "open ") || strings.HasPrefix(name, "open(") || strings.HasPrefix(name, "open:") || strings.HasPrefix(name, "open："):
+		return 2, true
+	case name == "decided" || strings.HasPrefix(name, "decided ") || strings.HasPrefix(name, "decided(") || strings.HasPrefix(name, "decided:") || strings.HasPrefix(name, "decided："):
+		return 1, true
+	default:
+		return 0, true
+	}
+}
+
+func renderHandoffSections(sections []handoffSection) string {
+	var parts []string
+	var seps []bool
+	for _, sec := range sections {
+		if len(sec.units) == 0 {
+			continue
+		}
+		var lines []string
+		if sec.heading != "" {
+			lines = append(lines, sec.heading)
+		}
+		for _, u := range sec.units {
+			lines = append(lines, u...)
+		}
+		parts = append(parts, strings.Join(lines, "\n"))
+		seps = append(seps, sec.trailingBlank)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			if seps[i-1] {
+				b.WriteString("\n\n")
+			} else {
+				b.WriteByte('\n')
+			}
+		}
+		b.WriteString(p)
+	}
+	return b.String()
+}
+
+// clipHandoffBySectionPriority trims oversized ## Decided / ## Open / ## Active
+// handoff sheets by shrinking lowest-priority sections first (other/preamble ->
+// ## Decided -> ## Open -> ## Active) on whole-bullet boundaries so active tasks
+// and open items survive overflow instead of being blind-cut from the tail.
+func clipHandoffBySectionPriority(s string, maxBytes int) (string, bool) {
+	lines := strings.Split(s, "\n")
+	var sections []handoffSection
+	cur := handoffSection{priority: 0}
+	sawKnown := false
+	flushCur := func() {
+		if cur.heading != "" || len(cur.units) > 0 {
+			sections = append(sections, cur)
+		}
+	}
+	for _, ln := range lines {
+		if prio, isH2 := handoffSectionPriority(ln); isH2 {
+			flushCur()
+			if prio > 0 {
+				sawKnown = true
+			}
+			cur = handoffSection{heading: ln, priority: prio}
+			continue
+		}
+		if strings.TrimSpace(ln) == "" {
+			if len(cur.units) > 0 {
+				cur.trailingBlank = true
+			}
+			continue
+		}
+		cur.trailingBlank = false
+		if (strings.HasPrefix(ln, "  ") || strings.HasPrefix(ln, "\t")) && !isHandoffBulletStart(ln) && len(cur.units) > 0 {
+			last := len(cur.units) - 1
+			cur.units[last] = append(cur.units[last], ln)
+			continue
+		}
+		cur.units = append(cur.units, []string{ln})
+	}
+	flushCur()
+	if !sawKnown {
+		return "", false
+	}
+
+	const suffix = "\n… (trimmed)"
+	limit := maxBytes - len(suffix)
+	if limit <= 0 {
+		return clipUTF8Bytes(s, maxBytes), true
+	}
+	for {
+		rendered := renderHandoffSections(sections)
+		if rendered == "" {
+			return "", false
+		}
+		if len(rendered) <= limit {
+			return rendered + suffix, true
+		}
+		// Drop the last atomic unit from the lowest-priority non-empty section
+		// (tie-break: later section in document order).
+		victim := -1
+		for i := range sections {
+			if len(sections[i].units) == 0 {
+				continue
+			}
+			if victim < 0 || sections[i].priority <= sections[victim].priority {
+				victim = i
+			}
+		}
+		if victim < 0 {
+			return "", false
+		}
+		sections[victim].units = sections[victim].units[:len(sections[victim].units)-1]
+	}
+}
+
 // clipHandoffLines bounds handoff.md body to <= maxBytes on whole-line / bullet
-// boundaries so sentences and file paths are never sliced mid-line.
+// boundaries so sentences and file paths are never sliced mid-line. For
+// three-section handoff sheets (## Decided / ## Open / ## Active), it trims
+// lowest-priority sections first so Active and Open items survive overflow.
 func clipHandoffLines(s string, maxBytes int) string {
 	if maxBytes <= 0 || len(s) <= maxBytes {
 		return s
 	}
+	if out, ok := clipHandoffBySectionPriority(s, maxBytes); ok {
+		return out
+	}
+	return clipHandoffLinesPlain(s, maxBytes)
+}
+
+func clipHandoffLinesPlain(s string, maxBytes int) string {
 	const suffix = "\n… (trimmed)"
 	limit := maxBytes - len(suffix)
 	if limit <= 0 {
@@ -1711,7 +1852,7 @@ func (sp *Super) consumeHandoffFile() {
 	sp.flush()
 }
 
-// finalizeHandoffFile validates, redacts, bounds (<= 3 KiB), and stamps
+// finalizeHandoffFile validates, redacts, bounds (<= 4 KiB), and stamps
 // metadata onto memory/handoff.md after a handover completes. If handoff.md
 // remained untouched from an earlier session, it is removed so stale notes do
 // not leak into the fresh session. Returns final file byte size (0 if absent).
@@ -2723,7 +2864,7 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 //  2. Live Hub authoritative anchors (<= 3.5 KiB: workers, open cards/approvals/todos, open topics)
 //  3. Deterministic topic-aware sliding window (<= 12 KiB, closed topics filtered, deduped)
 //  4. Optional one-shot cold-switch / unflushed pickup block (deduped against layer 3)
-//  5. Advisory temporary memory/handoff.md (<= 3 KiB, TTL + session validated)
+//  5. Advisory temporary memory/handoff.md (<= 4 KiB, TTL + session validated)
 func (sp *Super) sessionStart() string {
 	sp.refreshTasksIndex()
 	rep := sp.auditMemoryBudget()
