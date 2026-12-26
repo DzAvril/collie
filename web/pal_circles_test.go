@@ -211,7 +211,7 @@ assert.equal(
   ""
 );
 
-assert.equal(panelsSrc.includes("const friendsEyebrowHTML = circles.length > 0 && rowsHTML"), true, "friends eyebrow must only render when at least 1 squad exists");
+assert.equal(panelsSrc.includes("const friendsEyebrowHTML = !circleFormOpen && circles.length > 0 && rowsHTML"), true, "friends eyebrow must hide when squad form is open and only render when at least 1 squad exists");
 assert.equal(cssSrc.includes(".pm-circles-sec.is-empty"), true, "CSS must style empty squad guide strip");
 assert.equal(demoCssSrc.includes(".pm-circles-sec.is-empty"), true, "demo CSS must stay in sync with empty squad guide strip");
 const emptyStripHTML = PH.renderPeerCirclesSection(
@@ -285,8 +285,9 @@ const formHTML = PH.renderPeerCirclesSection(
 );
 assert.equal(formHTML.includes('<form class="pm-circle-form"'), true);
 assert.equal(formHTML.includes("pm-circle-form-title"), false, "must remove duplicate bold secondary form heading");
-assert.equal(formHTML.includes("data-circle-new"), false, "must replace + 新建小队 with collapse while form is open");
-assert.equal(formHTML.includes("data-circle-collapse"), true, "must render lightweight collapse button when form is open");
+assert.equal(formHTML.includes("data-circle-new"), false, "must hide + 新建小队 while form is open");
+assert.equal(formHTML.includes("data-circle-collapse"), false, "must not render redundant collapse button in squad header while form is open");
+assert.equal(formHTML.includes("收起"), false, "must not render redundant 收起 label while form is open");
 assert.equal(formHTML.includes('<label for="pm-circle-name">'), true);
 assert.equal(formHTML.includes("小队名称"), true);
 assert.equal(formHTML.includes("默认话题"), true);
@@ -486,6 +487,85 @@ const testPrunePromise = (async () => {
   assert.equal(submitCalls[0].url, "/api/super/peers/circles");
   assert.deepEqual(Array.from(submitCalls[0].opts.body.member_ids), ["bob"], "submit payload must contain only selectable peer IDs");
 })();
+
+// 3h. patchPeerHeaderAndList hides friend list & eyebrow while squad form is open and restores immediately when closed (empty and non-empty circles)
+const listSlot = { innerHTML: "" };
+const patchDraft = {
+  data: {
+    hub_id: "h1",
+    hub_name: "Me",
+    enabled: true,
+    addrs: [],
+    peers: [
+      { id: "alice", name: "Alice", status: "active", mode: "advise" },
+      { id: "bob", name: "Bob", status: "active", mode: "advise" },
+    ],
+    circles: [],
+    blocklist: [{ hub_id: "blk1", name: "Blocked" }],
+  },
+  circleEditor: { mode: "create", id: "", name: "", topic: "", memberIds: [], filterQuery: "", err: "", errField: "", busy: false },
+  approveModes: {},
+  pingState: {},
+  showAddrIds: {},
+  addrEditingId: "",
+  addrDraft: "",
+  addrBusyId: "",
+  confirmRevokeId: "",
+  confirmDeleteCircleId: "",
+  busyPeerId: "",
+  busyCircleId: "",
+};
+const patchSandbox = {
+  tx,
+  curLang: () => i18nCtx.CollieI18n.getLang(),
+  __S: { intModalKind: "peers", intModalDraft: patchDraft },
+  intModal: {},
+  $: (sel) => (sel === "#peer-list-slot" ? listSlot : null),
+  syncPeerTabBadges: () => {},
+  bindPeerListEvents: () => {},
+  reanchorOpenPeerPopovers: () => {},
+  peerNameCellHTML: (p) => '<span class="pm-peer-name">' + p.name + "</span>",
+  peerNoteCellHTML: () => "",
+  pendingNameCellHTML: (p) => p.name,
+  pendingNoteCellHTML: () => "",
+  peerModeInfo: (m) => ({ label: m, short: m }),
+  peerReasonLabel: () => "",
+  peerErrorTriggerAddr: () => "",
+  peerShortAddrHost: (a) => a,
+  findSameNameActivePeerForRevoked: () => null,
+  ago: () => "1m",
+  esc: (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+};
+vm.createContext(patchSandbox);
+const patchFn = vm.runInContext(
+  extractFn(panelsSrc, "renderPeerCirclesSection") + "\n" + extractFn(panelsSrc, "patchPeerHeaderAndList") + "\npatchPeerHeaderAndList;",
+  patchSandbox
+);
+// Empty circles + form open -> friend list and blocklist hidden, no collapse button
+patchFn();
+assert.equal(listSlot.innerHTML.includes("pm-circle-form"), true, "form must render when circleEditor is open");
+assert.equal(listSlot.innerHTML.includes("pm-friend-list"), false, "friend list must hide while squad form is open (0 squads)");
+assert.equal(listSlot.innerHTML.includes("pm-fold"), false, "blocklist must hide while squad form is open");
+assert.equal(listSlot.innerHTML.includes("data-circle-collapse"), false, "redundant collapse button must stay absent");
+assert.equal(listSlot.innerHTML.includes("data-circle-cancel"), true, "form footer cancel button must remain");
+// Empty circles + form closed -> friend list & blocklist immediately restored
+patchDraft.circleEditor = null;
+patchFn();
+assert.equal(listSlot.innerHTML.includes("pm-friend-list"), true, "friend list must restore after cancel/save (0 squads)");
+assert.equal(listSlot.innerHTML.includes("pm-fold"), true, "blocklist must restore after cancel/save");
+assert.equal(listSlot.innerHTML.includes("pm-friends-eyebrow"), false, "empty squads state omits friends eyebrow");
+// Existing circles + form open -> friend list & eyebrow hidden
+patchDraft.data.circles = [{ id: "c1", name: "Core", member_ids: ["alice", "bob"], members: [{ id: "alice", name: "Alice", status: "active" }, { id: "bob", name: "Bob", status: "active" }] }];
+patchDraft.circleEditor = { mode: "edit", id: "c1", name: "Core", topic: "", memberIds: ["alice", "bob"], filterQuery: "", err: "", errField: "", busy: false };
+patchFn();
+assert.equal(listSlot.innerHTML.includes("pm-friend-list"), false, "friend list must hide while squad edit form is open");
+assert.equal(listSlot.innerHTML.includes("pm-friends-eyebrow"), false, "friends eyebrow must hide while squad edit form is open");
+assert.equal(listSlot.innerHTML.includes("data-circle-collapse"), false, "redundant collapse button must stay absent in edit mode");
+// Existing circles + form closed -> friend list & eyebrow restored
+patchDraft.circleEditor = null;
+patchFn();
+assert.equal(listSlot.innerHTML.includes("pm-friend-list"), true, "friend list must restore after cancel/save (with squads)");
+assert.equal(listSlot.innerHTML.includes("pm-friends-eyebrow"), true, "friends eyebrow must restore after cancel/save (with squads)");
 
 // 4. Verify retryPeerBroadcast flow & API contract
 const apiCalls = [];

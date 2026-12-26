@@ -1108,7 +1108,7 @@ dialog.int-sheet[data-modal-kind="peers"] {
   --pm-focus-ring: color-mix(in srgb, var(--pm-fg) 48%, transparent);
   --pm-chat-out-bg: #f4f4f2;
   --pm-pick-bg: var(--pm-surface);
-  --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 9%, var(--pm-surface));
+  --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 4%, var(--pm-surface));
   --pm-pick-picked-line: color-mix(in oklab, var(--pm-accent) 26%, var(--pm-line-2));
 
   width: min(504px, calc(100vw - 28px));
@@ -1151,7 +1151,7 @@ dialog.int-sheet[data-modal-kind="peers"]::backdrop {
     --pm-shadow-modal: inset 0 1px 0 color-mix(in srgb, var(--fg) 5.5%, transparent), 0 8px 24px rgba(0, 0, 0, .44), 0 26px 64px rgba(0, 0, 0, .58);
     --pm-chat-out-bg: #1f1f23;
     --pm-pick-bg: var(--pm-surface);
-    --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 15%, var(--pm-surface));
+    --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 8%, var(--pm-surface));
     --pm-pick-picked-line: color-mix(in oklab, var(--pm-accent) 30%, var(--pm-line-2));
   }
   :root:not([data-theme="light"]) :is(.pm-hist-av img:not(.av-bitmap), .pm-chat-av img:not(.av-bitmap)) { filter: invert(1); }
@@ -1182,7 +1182,7 @@ dialog.int-sheet[data-modal-kind="peers"]::backdrop {
   --pm-shadow-modal: inset 0 1px 0 color-mix(in srgb, var(--fg) 5.5%, transparent), 0 8px 24px rgba(0, 0, 0, .44), 0 26px 64px rgba(0, 0, 0, .58);
   --pm-chat-out-bg: #1f1f23;
   --pm-pick-bg: var(--pm-surface);
-  --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 15%, var(--pm-surface));
+  --pm-pick-picked-bg: color-mix(in oklab, var(--pm-accent) 8%, var(--pm-surface));
   --pm-pick-picked-line: color-mix(in oklab, var(--pm-accent) 30%, var(--pm-line-2));
 }
 :root[data-theme="dark"] :is(.pm-hist-av img:not(.av-bitmap), .pm-chat-av img:not(.av-bitmap)) { filter: invert(1); }
@@ -2695,7 +2695,7 @@ dialog.int-sheet[data-modal-kind="peers"][data-peer-view="history"] .int-sheet-f
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 2px;
-  max-height: 168px;
+  max-height: 204px;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -3152,7 +3152,7 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input { height: 20p
   .pm-circle-field input { font-size: 16px; height: 36px; }
   .pm-circle-filter-wrap { height: 34px; }
   .pm-circle-filter-input { font-size: 16px; }
-  .pm-circle-picks { max-height: 168px; }
+  .pm-circle-picks { max-height: 128px; }
   .pm-circle-ident .pm-line1 { flex-wrap: wrap; gap: 4px 6px; }
   .pm-circle-mems-full { display: none; }
   .pm-circle-mems-compact { display: inline; }

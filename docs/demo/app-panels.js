@@ -6589,7 +6589,7 @@ window.__collieRegisterPanels = function(__H) {
         ? `<span class="pm-sec-eyebrow-note">${esc(tx("peer.circleEmptyHint", "一次同步多位狗友"))}</span>`
         : "");
     const headActionHTML = ed
-      ? `<button type="button" class="pm-text-act" data-circle-collapse aria-expanded="true" ${ed.busy ? "disabled" : ""}>${esc(tx("common.collapse", "收起"))}</button>`
+      ? ""
       : (selectablePeers.length
         ? `<button type="button" class="pm-text-act" data-circle-new aria-expanded="false">${esc(tx("peer.circleNewBtn", "+ 新建小队"))}</button>`
         : "");
@@ -6814,7 +6814,8 @@ window.__collieRegisterPanels = function(__H) {
 
     const circles = Array.isArray(data.circles) ? data.circles : [];
     const circlesHTML = renderPeerCirclesSection(data, paired, d);
-    const friendsEyebrowHTML = circles.length > 0 && rowsHTML
+    const circleFormOpen = !!d.circleEditor;
+    const friendsEyebrowHTML = !circleFormOpen && circles.length > 0 && rowsHTML
       ? `<div class="pm-sec-eyebrow pm-friends-eyebrow"><span>${esc(tx("peer.friendsSectionCount", "狗友 · {n}", { n: paired.length + outgoing.length }))}</span></div>`
       : "";
 
@@ -6822,8 +6823,8 @@ window.__collieRegisterPanels = function(__H) {
       ${incomingHTML}
       ${circlesHTML}
       ${friendsEyebrowHTML}
-      ${rowsHTML ? `<div class="pm-friend-list">${rowsHTML}</div>` : ""}
-      ${blocklistHTML}
+      ${!circleFormOpen && rowsHTML ? `<div class="pm-friend-list">${rowsHTML}</div>` : ""}
+      ${!circleFormOpen ? blocklistHTML : ""}
       <div class="pm-privacy-foot">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3Z"/><path d="M9.5 12.2l1.8 1.8 3.6-3.8"/></svg>
         <span>${esc(tx("peer.footerPrivacy", "狗友仅能向收件箱发消息，无法访问本机终端、文件与记忆"))}</span>
@@ -8286,7 +8287,7 @@ window.__collieRegisterPanels = function(__H) {
         }
       });
     });
-    slot.querySelectorAll("[data-circle-cancel], [data-circle-collapse]").forEach((btn) => {
+    slot.querySelectorAll("[data-circle-cancel]").forEach((btn) => {
       btn.addEventListener("click", () => {
         d.circleEditor = null;
         patchPeerHeaderAndList();
