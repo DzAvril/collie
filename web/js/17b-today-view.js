@@ -129,10 +129,17 @@
     return String(item?.status || "") === "attn";
   }
 
+  function normalizeTodayRecentAttnFilter(recent) {
+    if (_todayRecentAttnOnly && !(Array.isArray(recent) && recent.some(isTodayRecentNeedsYou))) {
+      _todayRecentAttnOnly = false;
+    }
+    return _todayRecentAttnOnly;
+  }
+
   function resolveTodayRecentView(recent) {
     const all = Array.isArray(recent) ? recent : [];
     const attn = all.filter(isTodayRecentNeedsYou);
-    if (_todayRecentAttnOnly && attn.length === 0) _todayRecentAttnOnly = false;
+    normalizeTodayRecentAttnFilter(all);
     const filtered = _todayRecentAttnOnly && attn.length > 0;
     const vis = filtered ? attn : all.slice(0, todayVisibleCount("recent", all.length));
     return { all, attn, filtered, vis };
@@ -752,13 +759,12 @@
 
   function splitTodayDateParts(ymd) {
     const dt = parseYMDLocal(ymd);
-    if (!dt) return { eyebrow: "", main: String(ymd || ""), weekday: "" };
+    if (!dt) return { eyebrow: "", main: String(ymd || "") };
     if (curLang() === "zh") {
       const wd = ["日", "一", "二", "三", "四", "五", "六"][dt.getDay()];
       return {
         eyebrow: `${dt.getFullYear()}年${dt.getMonth() + 1}月 · 周${wd}`,
         main: `${String(dt.getMonth() + 1).padStart(2, "0")}月${String(dt.getDate()).padStart(2, "0")}日`,
-        weekday: `周${wd}`,
       };
     }
     try {
@@ -767,10 +773,9 @@
       return {
         eyebrow: `${mo} ${dt.getFullYear()} · ${wd}`,
         main: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(dt),
-        weekday: wd,
       };
     } catch {
-      return { eyebrow: "", main: String(ymd || ""), weekday: "" };
+      return { eyebrow: "", main: String(ymd || "") };
     }
   }
 
@@ -1344,14 +1349,24 @@
   }
 
   function prefillTodaySummaryToMain() {
+    const inp = $("#super-input");
+    if (cachePreAuth || inp?.disabled || inp?.dataset?.onbGated === "1") return false;
     const data = _todayData;
     const dateYMD = String(data?.date || todayViewDate || todayDisplayAnchorYMD()).trim();
     if (!dateYMD) return false;
     const isToday = data ? !!data.is_today : isServerTodayYMD(dateYMD);
     const prompt = tx(isToday ? "today.askSummaryPromptToday" : "today.askSummaryPromptDay", "", { date: dateYMD });
     if (!prompt) return false;
+    if (typeof replyTo !== "undefined" && replyTo) {
+      if (replyTo.mode === "supplement") {
+        if (inp && replyTo.entry && typeof setInlineDraft === "function") {
+          setInlineDraft(replyTo.entry, inp.value);
+        }
+        if (inp) inp.value = "";
+      }
+      if (typeof setReply === "function") setReply(null);
+    }
     exitTodayView();
-    const inp = $("#super-input");
     if (!inp) return true;
     const cur = String(inp.value || "");
     if (!cur.trim()) {
@@ -1547,7 +1562,8 @@
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|f:${_todayRecentAttnOnly ? 1 : 0}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
+    const effFilter = _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
+    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {
@@ -1560,6 +1576,7 @@
       setTodayLoadingSkeleton(false);
       _todayData = null;
       _todayRenderedSig = "";
+      _todayRecentAttnOnly = false;
       if (todayDateSubEl) todayDateSubEl.innerHTML = "";
       syncTodayRecentAttnFilter(0, false);
       if (todaySecNeeds) todaySecNeeds.hidden = true;
@@ -1584,6 +1601,7 @@
     if (!data) return false;
     const dateKey = String(data.date || "");
     if (dateKey && dateKey !== _todayExpandedDate) resetTodayExpanded(dateKey);
+    normalizeTodayRecentAttnFilter(data.recent);
     const isToday = !!data.is_today;
     if (isToday && dateKey) _todayServerTodayYMD = dateKey;
     const liveNeedsCount = currentTodayNeedsCountForData(data);
@@ -1740,6 +1758,7 @@
         cancelAllTodayListAnims(false);
         _todayData = null;
         _todayRenderedSig = "";
+        _todayRecentAttnOnly = false;
         const anchorYMD = todayDisplayAnchorYMD();
         const dispDate = reqDate || anchorYMD;
         const prevFallback = shiftYMDLocal(dispDate, -1);
@@ -1950,6 +1969,7 @@
       _todayMainCleanSig = "";
       _todayMainEnterH = 0;
     }
+    if (!wasActive || nextTodayDate !== todayViewDate) _todayRecentAttnOnly = false;
     todayViewActive = true;
     todayViewDate = nextTodayDate;
     if (!opts.skipHash) syncTodayHash(todayViewDate);

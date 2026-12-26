@@ -8533,11 +8533,6 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-@media (pointer: coarse) {
-  .td-nav { gap: 4px; }
-  .td-nav-btn { min-inline-size: 40px; min-block-size: 40px; }
-  .td-nav-btn::after { content: ""; position: absolute; inset: -2px; }
-}
 
 /* Three Distinct Editorial Zones (Borderless Stream · Tactile Hero Cards · Hairline Schedule Ribbon) */
 .td-body {
@@ -9916,6 +9911,11 @@ html.is-idle .td-live-upd::after {
   }
   .td-need-orig:active { color: var(--fg); }
   .td-need-go-pill { color: var(--sem-warn-fg, var(--fg-2)); font-weight: 550; }
+}
+@media (pointer: coarse) {
+  .td-nav { gap: 4px; }
+  .td-nav-btn { min-inline-size: 40px; min-block-size: 40px; }
+  .td-nav-btn::after { content: ""; position: absolute; inset: -2px; }
 }
 @keyframes mn-tab-fwd {
   from { opacity: .38; transform: translate3d(14px, 0, 0); }

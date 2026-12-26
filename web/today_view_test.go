@@ -253,6 +253,11 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		if strings.Contains(src, ".tc-today-item.is-selected::after") {
 			t.Fatalf("%s must NOT define double-decoration .tc-today-item.is-selected::after underline", label)
 		}
+		narrowNavIdx := strings.Index(src, ".td-nav-btn {\n    min-inline-size: 36px;\n    min-block-size: 36px;")
+		coarseNavIdx := strings.Index(src, "@media (pointer: coarse) {\n  .td-nav { gap: 4px; }\n  .td-nav-btn { min-inline-size: 40px; min-block-size: 40px; }")
+		if narrowNavIdx < 0 || coarseNavIdx <= narrowNavIdx {
+			t.Fatalf("%s @media (pointer: coarse) 40px .td-nav-btn must cascade after @media (max-width: 760px) 36px rule (narrow=%d coarse=%d)", label, narrowNavIdx, coarseNavIdx)
+		}
 		todayBlockIdx := strings.Index(src, "/* ─── Today view")
 		if todayBlockIdx >= 0 {
 			todayCSS := src[todayBlockIdx:]
@@ -729,7 +734,6 @@ const ydayPayload = {
 const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 3));
 const apiCalls = [];
 const apiCallHeaders = [];
-let copiedText = "";
 let failNextTodayDate = "";
 let serverTzAheadMode = false;
 let todayEtagMode = false;
@@ -746,7 +750,7 @@ const sandbox = {
   URL, URLSearchParams, Intl, Date, Math, JSON, Map, Set, Array, Object, Promise, Error, RegExp, Number, String, Boolean,
   document: doc, location: loc,
   history: { state: {}, replaceState(_s, _t, u) { const i = String(u).indexOf("#"); if (i >= 0) loc.hash = String(u).slice(i); }, pushState() {} },
-  navigator: { clipboard: { writeText: async (t) => { copiedText = t; } }, userAgent: "Mozilla/5.0" },
+  navigator: { userAgent: "Mozilla/5.0" },
   localStorage: {
     getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
     setItem: (k, v) => { lsMap.set(String(k), String(v)); },
@@ -881,6 +885,10 @@ const hookSrc = [
   "  loadTodayView,",
   "  renderTodayView,",
   "  prefillTodaySummaryToMain,",
+  "  setReply,",
+  "  getInlineDraft,",
+  "  setInlineDraft,",
+  "  getTodayRenderedSig: () => _todayRenderedSig,",
   "  openRow(item) {",
   "    const row = document.createElement('div');",
   "    row.className = 'td-row';",
@@ -1419,7 +1427,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "toggling filter off restores capped full list");
   assert.equal(tdMoreRecent.hidden, false, "toggling filter off restores expand button");
 
-  // Toggle ON again, then attn drops to 0 on refresh -> auto-resets filter off and hides pill
+  // Toggle ON again, then attn drops to 0 on refresh -> auto-resets filter off, hides pill,
+  // and caches normalized f:0 sig so immediate 304/same-payload re-render does ZERO DOM rebuilds (P1-2)
   tdRecentAttnFilter.dispatchEvent({ type: "click" });
   assert.equal(T.getState().recentAttnOnly, true);
   const resolvedMixed = {
@@ -1430,8 +1439,31 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().recentAttnOnly, false, "when attn count drops to 0, filter auto-resets off");
   assert.equal(tdRecentAttnFilter.hidden, true, "when attn count drops to 0, filter pill hides");
   assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "auto-reset restores regular recent items");
+  assert.ok(T.getTodayRenderedSig().includes("|f:0|"), "P1-2: cached _todayRenderedSig must record normalized f:0, never stale f:1");
+  const rebuiltOnSamePayload = T.renderTodayView(resolvedMixed);
+  assert.equal(rebuiltOnSamePayload, false, "P1-2: subsequent 304/same-payload render after 0-attn reset must skip DOM rebuild");
 
-  // Toggle ON again, then switch date -> filter resets cleanly
+  // P1-2: error render resets _todayRecentAttnOnly cleanly
+  T.renderTodayView(mixedPayload);
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  T.renderTodayView(null, "Load error");
+  assert.equal(T.getState().recentAttnOnly, false, "P1-2: error render resets _todayRecentAttnOnly to false");
+  assert.equal(tdRecentAttnFilter.hidden, true);
+
+  // P1-2: hash-driven date switch via route() resets _todayRecentAttnOnly synchronously
+  T.renderTodayView(mixedPayload);
+  tdRecentAttnFilter.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().recentAttnOnly, true);
+  loc.hash = "#/collie?view=today&date=" + ydayStr;
+  T.route();
+  assert.equal(T.getState().recentAttnOnly, false, "P1-2: hash-driven date switch resets _todayRecentAttnOnly synchronously");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().recentAttnOnly, false);
+  assert.equal(tdRecentAttnFilter.hidden, true);
+
+  // Toggle ON again, then switch date via loadTodayView -> filter resets cleanly
   T.renderTodayView(mixedPayload);
   tdRecentAttnFilter.dispatchEvent({ type: "click" });
   assert.equal(T.getState().recentAttnOnly, true);
@@ -1458,6 +1490,62 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(superFocused, true, "focuses #super-input after prefilling");
   assert.deepEqual(selRange, [superInp.value.length, superInp.value.length], "places caret at end of prefilled prompt");
   assert.ok(!apiCalls.some((u) => u.includes("/api/super/send") || u.includes("/api/super/chat")), "must NEVER auto-send message on summarize click");
+
+  // P1-1a: Active quote replyTo (e.g. from Today row [data-td-quote]) is cleared BEFORE exitTodayView so summary routes to Main
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  superInp.value = "顺便检查下延迟";
+  T.quoteRow(todayPayload.recent[0]);
+  assert.equal(T.getState().replyTo?.entry, "e11");
+  assert.equal(T.getState().replyTo?.mode, "quote");
+  tdAskSummaryBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().replyTo, null, "P1-1: active quote replyTo must be cleared so day summary does not misroute into quoted topic");
+  assert.ok(superInp.value.includes(todayStr) && superInp.value.includes("顺便检查下延迟"), "P1-1: quote mode preserves existing main-chat draft below summary prompt");
+
+  // P1-1b: Active supplement replyTo stashes inline decision draft cleanly & clears replyTo BEFORE exitTodayView (aligned with repSig)
+  superInp.value = "保留旧分页实现";
+  T.setReply({ id: "e20", role: "collie", text: "Audit release", topic: "Release Audit" }, { mode: "supplement", focus: false });
+  assert.equal(T.getState().replyTo?.mode, "supplement");
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  let renderSuperCallsOnSupExit = 0;
+  const unhookSupExit = T.hookSuperRender(() => { renderSuperCallsOnSupExit++; });
+  tdAskSummaryBtn.dispatchEvent({ type: "click" });
+  unhookSupExit();
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().replyTo, null, "P1-1: active supplement replyTo must be cleared before exitTodayView");
+  assert.equal(T.getInlineDraft("e20"), "保留旧分页实现", "P1-1: supplement draft must be preserved via setInlineDraft");
+  assert.ok(superInp.value.includes(todayStr) && !superInp.value.includes("保留旧分页实现"), "P1-1: supplement draft must NOT contaminate day summary prompt");
+  assert.ok(renderSuperCallsOnSupExit >= 1, "P1-1: clearing supplement replyTo before exitTodayView invalidates repSig and re-renders Main cleanly");
+
+  // P1-1c: disabled / onbGated / cachePreAuth guards prevent exiting Today or mutating input/replyTo
+  superInp.value = "kept-draft";
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  T.quoteRow(todayPayload.recent[0]);
+  superInp.disabled = true;
+  superFocused = false;
+  assert.equal(T.prefillTodaySummaryToMain(), false, "P1-1: disabled #super-input must block prefillTodaySummaryToMain");
+  assert.equal(T.getState().todayViewActive, true, "P1-1: disabled #super-input stays in Today view");
+  assert.equal(superInp.value, "kept-draft", "P1-1: disabled #super-input leaves draft untouched");
+  assert.equal(T.getState().replyTo?.entry, "e11", "P1-1: disabled #super-input leaves replyTo untouched");
+  assert.equal(superFocused, false);
+  superInp.disabled = false;
+
+  T.setGates(true, false);
+  assert.equal(T.prefillTodaySummaryToMain(), false, "P1-1: onbGated=1 must block prefillTodaySummaryToMain");
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(superInp.value, "kept-draft");
+  T.setGates(false, true);
+  assert.equal(T.prefillTodaySummaryToMain(), false, "P1-1: cachePreAuth=true must block prefillTodaySummaryToMain");
+  assert.equal(T.getState().todayViewActive, true);
+  T.setGates(false, false);
+  T.setReply(null);
+  T.exitTodayView({ immediate: true });
 
   // Test English today summary prefill as well
   sandbox.CollieI18n.setLang("en");
@@ -2948,6 +3036,7 @@ const hookSrc = [
   "  setEnv({ active, v = 'collie' }) { view = v; cachePreAuth = false; todayViewActive = !!active; },",
   "  setStateAgents(agents) { state.agents = agents || []; },",
   "  enterTodayView, exitTodayView, loadTodayView, renderTodayView, renderTodayNeeds, refreshViewportSnap,",
+  "  getTodayRenderedSig: () => _todayRenderedSig,",
   "  getLiveMaps: () => ({ motion: _todayLiveMotion.size, pulse: _todayLivePulse.size, armed: _todayLiveArmedDate, stepAnim: _todayAnimState }),",
   "  isBulkChurn: isTodaySectionBulkChurn,",
   "  itemFp: todayItemFp,",
@@ -3482,7 +3571,7 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   assert.equal(tdMoreRecent.hidden, true, "live refresh keeps #td-more-recent hidden while filtered");
   advanceTimers(1000);
 
-  // Silent live update clears all attn items -> auto-resets filter OFF and hides pill
+  // Silent live update clears all attn items -> auto-resets filter OFF, hides pill, and caches normalized f:0 sig (P1-2)
   const pAttnLive3 = mkPayload("2026-12-26", pAttnLive1.recent.map((x) => ({ ...x, status: "active" })), p4.done);
   nextServerPayload = pAttnLive3;
   await L.loadTodayView("", { silent: true });
@@ -3490,6 +3579,8 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   assert.equal(tdRecentAttnFilter.getAttribute("aria-pressed"), "false");
   assert.equal(tdListRecent.children.length, 5, "live refresh auto-resets to regular 5-item cap when attn hits 0");
   assert.equal(tdMoreRecent.hidden, false, "live refresh restores #td-more-recent once filter auto-resets");
+  assert.ok(L.getTodayRenderedSig().includes("|f:0|"), "P1-2: live 0-attn reset caches normalized f:0 sig");
+  assert.equal(L.renderTodayView(pAttnLive3), false, "P1-2: subsequent 304/same-payload render after live 0-attn reset skips DOM rebuild");
   advanceTimers(1000);
 
   L.exitTodayView({ immediate: true });
