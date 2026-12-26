@@ -6903,6 +6903,15 @@ html.is-idle .td-skel-bar { animation: none; }
 }
 
 /* Lightweight Multi-Item Expand/Collapse Disclosure Toggle */
+.td-more-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+.td-more-row:not(:has(> :not([hidden]))) { display: none; }
+.td-zone-recent .td-more-row { margin-left: 15px; }
+.td-quiet-more-row { margin-left: 10px; }
 .td-more-btn {
   position: relative;
   display: inline-flex;
@@ -6920,7 +6929,8 @@ html.is-idle .td-skel-bar { animation: none; }
   touch-action: manipulation;
   transition: color 120ms ease, background-color 120ms ease;
 }
-.td-zone-recent .td-more-btn { margin-left: 15px; }
+.td-more-row .td-more-btn { margin-top: 6px; margin-left: 0; }
+.td-collapse-btn { color: var(--fg-3); font-weight: 450; }
 .td-more-btn[hidden] { display: none; }
 .td-more-btn:is(:hover, :focus-visible) {
   color: var(--fg);

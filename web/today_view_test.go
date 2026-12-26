@@ -117,6 +117,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.pawWrapped": "今天收尾 {n} 项，可以安心收工了。"`,
 		`"today.pawWrappedPast": "这一天共收尾 {n} 项。"`,
 		`"today.showMore": "展开其余 {n} 项"`,
+		`"today.showMoreStep": "再看 10 项（还有 {n} 项）"`,
+		`"today.showMoreStep": "Show 10 more ({n} left)"`,
 		`"today.showLess": "收起"`,
 		`"today.cadenceOnce": "单次"`,
 		`"today.cadenceRepeat": "例行"`,
@@ -317,7 +319,10 @@ function makeEl(id = "", tag = "DIV") {
         if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
         if (part === ".td-row[data-td-open]" && this.classList.contains("td-row") && this.dataset.tdOpen) return true;
         if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
+        if (part === "[data-td-collapse-sec]" && this.dataset.tdCollapseSec) return true;
         if (part === "[data-td-toggle-quiet]" && this.dataset.tdToggleQuiet) return true;
+        if (part === "[data-td-quiet-more]" && this.dataset.tdQuietMore) return true;
+        if (part === "[data-td-quiet-collapse]" && this.dataset.tdQuietCollapse) return true;
         if (part === "[data-td-quote]" && this.dataset.tdQuote) return true;
         if (part === "[data-td-file]" && this.dataset.tdFile) return true;
         if (part === "[data-td-go-date]" && this.dataset.tdGoDate) return true;
@@ -427,18 +432,27 @@ const tdListRecent = getEl("td-list-recent", "OL");
 const tdMoreRecent = getEl("td-more-recent", "BUTTON");
 tdMoreRecent.setAttribute("data-td-toggle-sec", "recent");
 tdMoreRecent.hidden = true;
+const tdCollapseRecent = getEl("td-collapse-recent", "BUTTON");
+tdCollapseRecent.setAttribute("data-td-collapse-sec", "recent");
+tdCollapseRecent.hidden = true;
 const tdSecDone = getEl("td-sec-done", "SECTION");
 const tdCntDone = getEl("td-cnt-done", "SPAN");
 const tdListDone = getEl("td-list-done", "DIV");
 const tdMoreDone = getEl("td-more-done", "BUTTON");
 tdMoreDone.setAttribute("data-td-toggle-sec", "done");
 tdMoreDone.hidden = true;
+const tdCollapseDone = getEl("td-collapse-done", "BUTTON");
+tdCollapseDone.setAttribute("data-td-collapse-sec", "done");
+tdCollapseDone.hidden = true;
 const tdSecTimers = getEl("td-sec-timers", "SECTION");
 const tdCntTimers = getEl("td-cnt-timers", "SPAN");
 const tdListTimers = getEl("td-list-timers", "OL");
 const tdMoreTimers = getEl("td-more-timers", "BUTTON");
 tdMoreTimers.setAttribute("data-td-toggle-sec", "timers");
 tdMoreTimers.hidden = true;
+const tdCollapseTimers = getEl("td-collapse-timers", "BUTTON");
+tdCollapseTimers.setAttribute("data-td-collapse-sec", "timers");
+tdCollapseTimers.hidden = true;
 const tdEmpty = getEl("td-empty", "DIV");
 const tdQuiet = getEl("td-quiet", "DIV");
 tdQuiet.hidden = true;
@@ -447,9 +461,18 @@ tdQuietBtn.setAttribute("data-td-toggle-quiet", "1");
 tdQuietBtn.setAttribute("aria-expanded", "false");
 const tdQuietList = getEl("td-quiet-list", "UL");
 tdQuietList.hidden = true;
-tdQuiet.append(tdQuietBtn, tdQuietList);
+const tdQuietMoreRow = getEl("td-quiet-more-row", "DIV");
+tdQuietMoreRow.hidden = true;
+const tdQuietMore = getEl("td-quiet-more", "BUTTON");
+tdQuietMore.setAttribute("data-td-quiet-more", "1");
+tdQuietMore.hidden = true;
+const tdQuietCollapse = getEl("td-quiet-collapse", "BUTTON");
+tdQuietCollapse.setAttribute("data-td-quiet-collapse", "1");
+tdQuietCollapse.hidden = true;
+tdQuietMoreRow.append(tdQuietMore, tdQuietCollapse);
+tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
 const tdPawFoot = getEl("td-paw-foot", "FOOTER");
-todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdEmpty, tdQuiet, tdPawFoot);
+todayPane.append(tdEyebrow, tdDateTitle, tdDateSub, tdPrevBtn, tdNavSep, tdNextBtn, tdCopyBtn, tdCopyLbl, tdCopyTip, tdSecRecent, tdCntRecent, tdListRecent, tdMoreRecent, tdCollapseRecent, tdSecDone, tdCntDone, tdListDone, tdMoreDone, tdCollapseDone, tdSecTimers, tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers, tdEmpty, tdQuiet, tdPawFoot);
 viewerEl.append(superThread, superWorking, todayPane);
 
 const collieTop = makeEl("", "DIV");
@@ -781,6 +804,7 @@ const hookSrc = [
   "  enterTodayView,",
   "  exitTodayView,",
   "  loadTodayView,",
+  "  renderTodayView,",
   "  copyTodayBrief,",
   "  formatTodayPlainBrief,",
   "  openRow(item) {",
@@ -1484,6 +1508,135 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   sendEsc();
   assert.equal(T.getState().todayViewActive, false, "Esc inside a topic opened from Main returns to Main");
   assert.equal(T.getState().activeThreadRoot, null);
+
+  // 19. Stepped +10 expand + side Collapse + refresh preservation + Quiet patrol stepped expand
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  sandbox.CollieI18n.setLang("zh");
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 900;
+  const makeStepPayload = (date, recentN, quietN) => ({
+    date,
+    is_today: false,
+    prev_date: ydayStr,
+    next_date: "",
+    recent: Array.from({ length: recentN }, (_, i) => ({
+      topic: "StepTopic " + (i + 1),
+      title: "StepTopic " + (i + 1),
+      root_id: "es" + (i + 1),
+      latest_id: "es" + (i + 1),
+      time: "12:00",
+      summary: "step item " + (i + 1),
+      status: "active",
+    })),
+    done: Array.from({ length: 12 }, (_, i) => ({
+      topic: "StepDone " + (i + 1),
+      title: "StepDone " + (i + 1),
+      root_id: "ed" + (i + 1),
+      latest_id: "ed" + (i + 1),
+      time: "11:00",
+      summary: "done item " + (i + 1),
+      status: "done",
+      artifacts: [],
+    })),
+    remaining_timers: [],
+    quiet: Array.from({ length: quietN }, (_, i) => ({
+      id: "q" + (i + 1),
+      title: "Quiet Check " + (i + 1),
+      time: "08:00",
+      reason_kind: "check_cmd",
+      reason: "no change",
+    })),
+    stats: { recent_count: recentN, done_count: 12, remaining_timer_count: 0, quiet_count: quietN },
+  });
+
+  // 19a. <= 10 remaining (done: 12 total, 4 initial -> 8 remaining) expands all in one click
+  const stepDate = "2026-12-21";
+  const stepPayload = makeStepPayload(stepDate, 28, 25);
+  T.renderTodayView(stepPayload);
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "done starts at 4");
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 8 项"), "<=10 remaining uses showMore");
+  assert.equal(tdCollapseDone.hidden, true, "side collapse hidden before first expand");
+  tdMoreDone.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 12, "<=10 remaining expands all in one click");
+  assert.equal(tdMoreDone.getAttribute("aria-expanded"), "true");
+  assert.ok(tdMoreDone.innerHTML.includes("收起"));
+  assert.equal(tdCollapseDone.hidden, true, "no duplicate side collapse when all items shown");
+
+  // 19b. > 10 remaining (recent: 28 total, 5 initial -> 23 remaining) steps +10, +10, +3
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "recent starts at 5");
+  assert.ok(tdMoreRecent.innerHTML.includes("再看 10 项（还有 23 项）"), ">10 remaining shows +10 step label");
+  assert.equal(tdCollapseRecent.hidden, true, "side collapse hidden at initial cap");
+
+  // Check English stepped copy before expanding
+  sandbox.CollieI18n.setLang("en");
+  sandbox.dispatchEvent({ type: "collie:lang" });
+  assert.ok(tdMoreRecent.innerHTML.includes("Show 10 more (23 left)"), "en stepped label matches");
+  sandbox.CollieI18n.setLang("zh");
+  sandbox.dispatchEvent({ type: "collie:lang" });
+
+  // Step 1: 5 -> 15 (13 left)
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 15, "first +10 click shows 15");
+  assert.equal(tdMoreRecent.getAttribute("aria-expanded"), "false");
+  assert.ok(tdMoreRecent.innerHTML.includes("再看 10 项（还有 13 项）"));
+  assert.equal(tdCollapseRecent.hidden, false, "side collapse appears once expanded past default");
+  assert.equal(tdCollapseRecent.textContent, "收起");
+
+  // Same-day refresh preserves current expanded step (15 stays 15)
+  const stepPayloadRefreshed = makeStepPayload(stepDate, 29, 26);
+  T.renderTodayView(stepPayloadRefreshed);
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 15, "same-day refresh preserves +10 step count");
+  assert.ok(tdMoreRecent.innerHTML.includes("再看 10 项（还有 14 项）"), "remaining updates cleanly on refresh");
+
+  // Step 2: 15 -> 25 (4 left -> <=10 switches to 展开其余 4 项)
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 25, "second +10 click shows 25");
+  assert.ok(tdMoreRecent.innerHTML.includes("展开其余 4 项"), "when remaining drops <=10 switches to showMore");
+  assert.equal(tdCollapseRecent.hidden, false, "side collapse stays visible until all shown");
+
+  // Click side Collapse -> jumps straight back to initial 5
+  tdCollapseRecent.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "side collapse returns immediately to initial 5");
+  assert.equal(tdCollapseRecent.hidden, true, "side collapse hides again after collapsing");
+  assert.ok(tdMoreRecent.innerHTML.includes("再看 10 项（还有 24 项）"));
+
+  // Expand all steps to completion: 5 -> 15 -> 25 -> 29
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 29, "final step shows all 29 items");
+  assert.equal(tdMoreRecent.getAttribute("aria-expanded"), "true");
+  assert.ok(tdMoreRecent.innerHTML.includes("收起"));
+  assert.equal(tdCollapseRecent.hidden, true, "side collapse hidden when all 29 items shown");
+
+  // 19c. Quiet patrol section stepped +10 expand (26 items)
+  assert.equal(tdQuiet.hidden, false);
+  assert.equal(tdQuietList.hidden, true);
+  assert.equal(tdQuietMoreRow.hidden, true);
+  tdQuietBtn.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietList.hidden, false);
+  assert.equal(countMatches(tdQuietList.innerHTML, "td-quiet-item"), 10, "quiet first expand shows 10");
+  assert.equal(tdQuietMoreRow.hidden, false);
+  assert.equal(tdQuietMore.hidden, false);
+  assert.ok(tdQuietMore.innerHTML.includes("再看 10 项（还有 16 项）"));
+  assert.equal(tdQuietCollapse.hidden, false);
+  // Step 2: 10 -> 20 (6 left)
+  tdQuietMore.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdQuietList.innerHTML, "td-quiet-item"), 20, "quiet second expand shows 20");
+  assert.ok(tdQuietMore.innerHTML.includes("展开其余 6 项"));
+  // Same-day refresh keeps 20 quiet rows visible
+  T.renderTodayView(makeStepPayload(stepDate, 29, 26));
+  assert.equal(countMatches(tdQuietList.innerHTML, "td-quiet-item"), 20, "same-day refresh preserves quiet step count");
+  // Final step: 20 -> 26
+  tdQuietMore.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdQuietList.innerHTML, "td-quiet-item"), 26, "quiet final step shows all 26");
+  assert.equal(tdQuietMore.hidden, true, "quiet more hides once all shown");
+  assert.equal(tdQuietCollapse.hidden, false, "quiet collapse stays visible");
+  // Collapse quiet back to hidden
+  tdQuietCollapse.dispatchEvent({ type: "click" });
+  assert.equal(tdQuietList.hidden, true, "quiet collapse hides quiet list");
+  assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(tdQuietMoreRow.hidden, true);
 
   vCollie.classList.add = origColAdd;
   Object.defineProperty(tdListRecent, "innerHTML", origDesc);

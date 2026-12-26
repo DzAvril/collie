@@ -409,7 +409,10 @@
                 </h3>
               </div>
               <ol class="td-stream" id="td-list-recent"></ol>
-              <button type="button" class="td-more-btn" id="td-more-recent" data-td-toggle-sec="recent" aria-expanded="false" aria-controls="td-list-recent" hidden></button>
+              <div class="td-more-row">
+                <button type="button" class="td-more-btn" id="td-more-recent" data-td-toggle-sec="recent" aria-expanded="false" aria-controls="td-list-recent" hidden></button>
+                <button type="button" class="td-more-btn td-collapse-btn" id="td-collapse-recent" data-td-collapse-sec="recent" hidden></button>
+              </div>
             </section>
             <section class="td-sec td-zone-done" id="td-sec-done" aria-labelledby="td-h-done" hidden>
               <div class="td-sec-head">
@@ -420,7 +423,10 @@
                 </h3>
               </div>
               <div class="td-done-grid" id="td-list-done"></div>
-              <button type="button" class="td-more-btn" id="td-more-done" data-td-toggle-sec="done" aria-expanded="false" aria-controls="td-list-done" hidden></button>
+              <div class="td-more-row">
+                <button type="button" class="td-more-btn" id="td-more-done" data-td-toggle-sec="done" aria-expanded="false" aria-controls="td-list-done" hidden></button>
+                <button type="button" class="td-more-btn td-collapse-btn" id="td-collapse-done" data-td-collapse-sec="done" hidden></button>
+              </div>
             </section>
             <section class="td-sec td-zone-timers" id="td-sec-timers" aria-labelledby="td-h-timers" hidden>
               <div class="td-sec-head">
@@ -430,12 +436,19 @@
                 </h3>
               </div>
               <ol class="td-sched-ribbon" id="td-list-timers"></ol>
-              <button type="button" class="td-more-btn" id="td-more-timers" data-td-toggle-sec="timers" aria-expanded="false" aria-controls="td-list-timers" hidden></button>
+              <div class="td-more-row">
+                <button type="button" class="td-more-btn" id="td-more-timers" data-td-toggle-sec="timers" aria-expanded="false" aria-controls="td-list-timers" hidden></button>
+                <button type="button" class="td-more-btn td-collapse-btn" id="td-collapse-timers" data-td-collapse-sec="timers" hidden></button>
+              </div>
             </section>
             <div class="td-empty" id="td-empty" hidden></div>
             <div class="td-quiet" id="td-quiet" hidden>
               <button type="button" class="td-quiet-btn" id="td-quiet-btn" data-td-toggle-quiet="1" aria-expanded="false" aria-controls="td-quiet-list"></button>
               <ul class="td-quiet-list" id="td-quiet-list" hidden></ul>
+              <div class="td-more-row td-quiet-more-row" id="td-quiet-more-row" hidden>
+                <button type="button" class="td-more-btn td-quiet-more-btn" id="td-quiet-more" data-td-quiet-more="1" hidden></button>
+                <button type="button" class="td-more-btn td-collapse-btn" id="td-quiet-collapse" data-td-quiet-collapse="1" hidden></button>
+              </div>
             </div>
             <footer class="td-paw-foot" id="td-paw-foot" hidden></footer>
           </div>

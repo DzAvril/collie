@@ -22,7 +22,10 @@
   var _todayCopyTimer = 0;
   var _todayLastCopyMsg = "";
   var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
+  var TODAY_STEP_SIZE = 10;
   var _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+  var _todayExtraShown = { recent: 0, done: 0, timers: 0 };
+  var _todayQuietShown = 0;
   var _todayManualLock = { recent: false, done: false, timers: false };
   var _todayManualCap = { recent: 0, done: 0, timers: 0 };
   var _todayExpandedDate = "";
@@ -57,18 +60,24 @@
   var todayCntRecent = $("#td-cnt-recent");
   var todayListRecent = $("#td-list-recent");
   var todayMoreRecent = $("#td-more-recent");
+  var todayCollapseRecent = $("#td-collapse-recent");
   var todaySecDone = $("#td-sec-done");
   var todayCntDone = $("#td-cnt-done");
   var todayListDone = $("#td-list-done");
   var todayMoreDone = $("#td-more-done");
+  var todayCollapseDone = $("#td-collapse-done");
   var todaySecTimers = $("#td-sec-timers");
   var todayCntTimers = $("#td-cnt-timers");
   var todayListTimers = $("#td-list-timers");
   var todayMoreTimers = $("#td-more-timers");
+  var todayCollapseTimers = $("#td-collapse-timers");
   var todayEmptyEl = $("#td-empty");
   var todayQuietEl = $("#td-quiet");
   var todayQuietBtn = $("#td-quiet-btn");
   var todayQuietList = $("#td-quiet-list");
+  var todayQuietMoreRow = $("#td-quiet-more-row");
+  var todayQuietMoreBtn = $("#td-quiet-more");
+  var todayQuietCollapseBtn = $("#td-quiet-collapse");
   var todayPawFootEl = $("#td-paw-foot");
   var todayMobBarEl = $("#today-mob-bar");
   var todayMobTxtEl = $("#today-mob-txt");
@@ -89,8 +98,16 @@
     }
     return curCap;
   }
+  function todayVisibleCount(secKey, total) {
+    if (_todayExpanded[secKey]) return total;
+    const baseCap = effectiveTodayCap(secKey);
+    const extra = Math.max(0, Number(_todayExtraShown[secKey]) || 0);
+    return Math.min(total, baseCap + extra);
+  }
   function resetTodayExpanded(dateKey = "") {
     _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+    _todayExtraShown = { recent: 0, done: 0, timers: 0 };
+    _todayQuietShown = 0;
     _todayManualLock = { recent: false, done: false, timers: false };
     _todayManualCap = { recent: 0, done: 0, timers: 0 };
     _todayExpandedDate = String(dateKey || "");
@@ -154,6 +171,9 @@
       todayQuietBtn.innerHTML = "";
       todayQuietList.hidden = true;
       todayQuietList.innerHTML = "";
+      if (todayQuietMoreRow) todayQuietMoreRow.hidden = true;
+      if (todayQuietMoreBtn) { todayQuietMoreBtn.hidden = true; todayQuietMoreBtn.innerHTML = ""; }
+      if (todayQuietCollapseBtn) { todayQuietCollapseBtn.hidden = true; todayQuietCollapseBtn.textContent = ""; }
       return;
     }
     const expanded = !!_todayExpanded.quiet;
@@ -162,7 +182,42 @@
     const lbl = tx("today.quietToggle", "", { n: items.length });
     todayQuietBtn.innerHTML = `<span>${esc(lbl)}</span>${ICON_TD_CHEV}`;
     todayQuietList.hidden = !expanded;
-    todayQuietList.innerHTML = expanded ? items.map(renderTodayQuietRow).join("") : "";
+    if (!expanded) {
+      todayQuietList.innerHTML = "";
+      if (todayQuietMoreRow) todayQuietMoreRow.hidden = true;
+      if (todayQuietMoreBtn) { todayQuietMoreBtn.hidden = true; todayQuietMoreBtn.innerHTML = ""; }
+      if (todayQuietCollapseBtn) { todayQuietCollapseBtn.hidden = true; todayQuietCollapseBtn.textContent = ""; }
+      return;
+    }
+    const shown = _todayQuietShown > 0
+      ? Math.min(items.length, _todayQuietShown)
+      : Math.min(items.length, TODAY_STEP_SIZE);
+    const visItems = items.slice(0, shown);
+    todayQuietList.innerHTML = visItems.map(renderTodayQuietRow).join("");
+    const needMoreRow = items.length > TODAY_STEP_SIZE;
+    if (todayQuietMoreRow) todayQuietMoreRow.hidden = !needMoreRow;
+    if (!needMoreRow) {
+      if (todayQuietMoreBtn) { todayQuietMoreBtn.hidden = true; todayQuietMoreBtn.innerHTML = ""; }
+      if (todayQuietCollapseBtn) { todayQuietCollapseBtn.hidden = true; todayQuietCollapseBtn.textContent = ""; }
+      return;
+    }
+    const remaining = Math.max(0, items.length - shown);
+    if (todayQuietMoreBtn) {
+      if (remaining > 0) {
+        todayQuietMoreBtn.hidden = false;
+        const mLbl = remaining <= TODAY_STEP_SIZE
+          ? tx("today.showMore", "", { n: remaining })
+          : tx("today.showMoreStep", "", { n: remaining });
+        todayQuietMoreBtn.innerHTML = `<span>${esc(mLbl)}</span>${ICON_TD_CHEV}`;
+      } else {
+        todayQuietMoreBtn.hidden = true;
+        todayQuietMoreBtn.innerHTML = "";
+      }
+    }
+    if (todayQuietCollapseBtn) {
+      todayQuietCollapseBtn.hidden = false;
+      todayQuietCollapseBtn.textContent = tx("today.showLess");
+    }
   }
 
   function formatTodayCount2(n) {
@@ -391,21 +446,38 @@
     return esc(tx(data.is_today ? "today.subQuietToday" : "today.subQuietPast"));
   }
 
-  function syncTodayMoreBtn(btn, secKey, total) {
+  function syncTodayMoreBtn(btn, secKey, total, collapseBtn = null) {
     if (!btn) return;
-    const cap = effectiveTodayCap(secKey);
-    const overflow = total - cap;
-    if (overflow <= 0) {
+    const baseCap = effectiveTodayCap(secKey);
+    if (total <= baseCap) {
       btn.hidden = true;
       btn.setAttribute("aria-expanded", "false");
       btn.innerHTML = "";
+      if (collapseBtn) {
+        collapseBtn.hidden = true;
+        collapseBtn.textContent = "";
+      }
       return;
     }
-    const expanded = !!_todayExpanded[secKey];
+    const visCount = todayVisibleCount(secKey, total);
+    const remaining = Math.max(0, total - visCount);
+    const allShown = remaining === 0;
     btn.hidden = false;
-    btn.setAttribute("aria-expanded", expanded ? "true" : "false");
-    const lbl = expanded ? tx("today.showLess") : tx("today.showMore", "", { n: overflow });
+    btn.setAttribute("aria-expanded", allShown ? "true" : "false");
+    let lbl;
+    if (allShown) {
+      lbl = tx("today.showLess");
+    } else if (remaining <= TODAY_STEP_SIZE) {
+      lbl = tx("today.showMore", "", { n: remaining });
+    } else {
+      lbl = tx("today.showMoreStep", "", { n: remaining });
+    }
     btn.innerHTML = `<span>${esc(lbl)}</span>${ICON_TD_CHEV}`;
+    if (collapseBtn) {
+      const showSideCollapse = !allShown && visCount > baseCap;
+      collapseBtn.hidden = !showSideCollapse;
+      collapseBtn.textContent = showSideCollapse ? tx("today.showLess") : "";
+    }
   }
 
   function formatTodayPlainBrief(data) {
@@ -662,10 +734,11 @@
     const caps = syncTodaySectionCaps();
     const eff = `${effectiveTodayCap("recent")}:${effectiveTodayCap("done")}:${effectiveTodayCap("timers")}`;
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
+    const extra = `${_todayExtraShown.recent}:${_todayExtraShown.done}:${_todayExtraShown.timers}:${_todayQuietShown}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${lock}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -680,10 +753,13 @@
       if (todayCopyTip) todayCopyTip.textContent = "";
       if (todaySecRecent) todaySecRecent.hidden = true;
       if (todayMoreRecent) todayMoreRecent.hidden = true;
+      if (todayCollapseRecent) todayCollapseRecent.hidden = true;
       if (todaySecDone) todaySecDone.hidden = true;
       if (todayMoreDone) todayMoreDone.hidden = true;
+      if (todayCollapseDone) todayCollapseDone.hidden = true;
       if (todaySecTimers) todaySecTimers.hidden = true;
       if (todayMoreTimers) todayMoreTimers.hidden = true;
+      if (todayCollapseTimers) todayCollapseTimers.hidden = true;
       syncTodayQuiet([]);
       if (todayPawFootEl) todayPawFootEl.hidden = true;
       if (todayEmptyEl) {
@@ -724,25 +800,25 @@
     if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
 
     if (todaySecRecent && todayListRecent) {
-      const visRecent = _todayExpanded.recent ? recent : recent.slice(0, effectiveTodayCap("recent"));
+      const visRecent = recent.slice(0, todayVisibleCount("recent", recent.length));
       todaySecRecent.hidden = recent.length === 0;
       if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(recent.length);
       todayListRecent.innerHTML = visRecent.length ? visRecent.map(renderTodayRecentRow).join("") : "";
-      syncTodayMoreBtn(todayMoreRecent, "recent", recent.length);
+      syncTodayMoreBtn(todayMoreRecent, "recent", recent.length, todayCollapseRecent);
     }
     if (todaySecDone && todayListDone) {
-      const visDone = _todayExpanded.done ? done : done.slice(0, effectiveTodayCap("done"));
+      const visDone = done.slice(0, todayVisibleCount("done", done.length));
       todaySecDone.hidden = done.length === 0;
       if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
       todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
-      syncTodayMoreBtn(todayMoreDone, "done", done.length);
+      syncTodayMoreBtn(todayMoreDone, "done", done.length, todayCollapseDone);
     }
     if (todaySecTimers && todayListTimers) {
-      const visTimers = _todayExpanded.timers ? timers : timers.slice(0, effectiveTodayCap("timers"));
+      const visTimers = timers.slice(0, todayVisibleCount("timers", timers.length));
       todaySecTimers.hidden = timers.length === 0;
       if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
       todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
-      syncTodayMoreBtn(todayMoreTimers, "timers", timers.length);
+      syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
     }
 
     const allEmpty = recent.length === 0 && done.length === 0 && timers.length === 0;
@@ -829,10 +905,13 @@
         if (todayCopyTip) todayCopyTip.textContent = "";
         if (todaySecRecent) todaySecRecent.hidden = true;
         if (todayMoreRecent) todayMoreRecent.hidden = true;
+        if (todayCollapseRecent) todayCollapseRecent.hidden = true;
         if (todaySecDone) todaySecDone.hidden = true;
         if (todayMoreDone) todayMoreDone.hidden = true;
+        if (todayCollapseDone) todayCollapseDone.hidden = true;
         if (todaySecTimers) todaySecTimers.hidden = true;
         if (todayMoreTimers) todayMoreTimers.hidden = true;
+        if (todayCollapseTimers) todayCollapseTimers.hidden = true;
         syncTodayQuiet([]);
         if (todayPawFootEl) todayPawFootEl.hidden = true;
         if (todayEmptyEl) todayEmptyEl.hidden = true;
@@ -1129,9 +1208,59 @@
     if (toggleQuietBtn) {
       stopEv(e);
       if (_todayData) {
-        _todayExpanded.quiet = !_todayExpanded.quiet;
+        const quietArr = Array.isArray(_todayData.quiet) ? _todayData.quiet : [];
+        if (_todayExpanded.quiet) {
+          _todayExpanded.quiet = false;
+          _todayQuietShown = 0;
+        } else {
+          _todayExpanded.quiet = true;
+          _todayQuietShown = Math.min(quietArr.length, TODAY_STEP_SIZE);
+        }
+        syncTodayQuiet(quietArr);
+        _todayRenderedSig = todayRenderSig(_todayData);
+      }
+      return;
+    }
+    const quietMoreBtn = e.target?.closest?.("[data-td-quiet-more]");
+    if (quietMoreBtn) {
+      stopEv(e);
+      if (_todayData) {
+        const quietArr = Array.isArray(_todayData.quiet) ? _todayData.quiet : [];
+        const curShown = _todayQuietShown > 0
+          ? Math.min(quietArr.length, _todayQuietShown)
+          : Math.min(quietArr.length, TODAY_STEP_SIZE);
+        const remaining = Math.max(0, quietArr.length - curShown);
+        _todayExpanded.quiet = true;
+        _todayQuietShown = remaining <= TODAY_STEP_SIZE ? quietArr.length : curShown + TODAY_STEP_SIZE;
+        syncTodayQuiet(quietArr);
+        _todayRenderedSig = todayRenderSig(_todayData);
+      }
+      return;
+    }
+    const quietCollapseBtn = e.target?.closest?.("[data-td-quiet-collapse]");
+    if (quietCollapseBtn) {
+      stopEv(e);
+      if (_todayData) {
+        _todayExpanded.quiet = false;
+        _todayQuietShown = 0;
         syncTodayQuiet(_todayData.quiet);
         _todayRenderedSig = todayRenderSig(_todayData);
+      }
+      return;
+    }
+    const collapseBtn = e.target?.closest?.("[data-td-collapse-sec]");
+    if (collapseBtn) {
+      stopEv(e);
+      const sec = String(collapseBtn.dataset?.tdCollapseSec || "").trim();
+      if (sec && Object.prototype.hasOwnProperty.call(_todayExpanded, sec) && _todayData) {
+        _todayExpanded[sec] = false;
+        if (Object.prototype.hasOwnProperty.call(_todayExtraShown, sec)) _todayExtraShown[sec] = 0;
+        if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
+          syncTodaySectionCaps();
+          _todayManualLock[sec] = true;
+          _todayManualCap[sec] = TODAY_SECTION_CAP[sec] || 4;
+        }
+        renderTodayView(_todayData);
       }
       return;
     }
@@ -1140,14 +1269,42 @@
       stopEv(e);
       const sec = String(toggleBtn.dataset?.tdToggleSec || "").trim();
       if (sec && Object.prototype.hasOwnProperty.call(_todayExpanded, sec) && _todayData) {
-        _todayExpanded[sec] = !_todayExpanded[sec];
-        if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
-          _todayManualLock[sec] = true;
-          if (_todayExpanded[sec]) {
-            _todayManualCap[sec] = 0;
-          } else {
+        const list = sec === "recent"
+          ? (Array.isArray(_todayData.recent) ? _todayData.recent : [])
+          : (sec === "done"
+            ? (Array.isArray(_todayData.done) ? _todayData.done : [])
+            : (Array.isArray(_todayData.remaining_timers) ? _todayData.remaining_timers : []));
+        const total = list.length;
+        const baseCap = effectiveTodayCap(sec);
+        const visCount = todayVisibleCount(sec, total);
+        const remaining = Math.max(0, total - visCount);
+        if (remaining <= 0) {
+          _todayExpanded[sec] = false;
+          if (Object.prototype.hasOwnProperty.call(_todayExtraShown, sec)) _todayExtraShown[sec] = 0;
+          if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
             syncTodaySectionCaps();
+            _todayManualLock[sec] = true;
             _todayManualCap[sec] = TODAY_SECTION_CAP[sec] || 4;
+          }
+        } else if (remaining <= TODAY_STEP_SIZE) {
+          _todayExpanded[sec] = true;
+          if (Object.prototype.hasOwnProperty.call(_todayExtraShown, sec)) _todayExtraShown[sec] = 0;
+          if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
+            _todayManualLock[sec] = true;
+            _todayManualCap[sec] = 0;
+          }
+        } else {
+          _todayExpanded[sec] = false;
+          const nextExtra = Math.max(0, visCount - baseCap) + TODAY_STEP_SIZE;
+          if (baseCap + nextExtra >= total) {
+            _todayExpanded[sec] = true;
+            if (Object.prototype.hasOwnProperty.call(_todayExtraShown, sec)) _todayExtraShown[sec] = 0;
+          } else if (Object.prototype.hasOwnProperty.call(_todayExtraShown, sec)) {
+            _todayExtraShown[sec] = nextExtra;
+          }
+          if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
+            _todayManualLock[sec] = true;
+            _todayManualCap[sec] = 0;
           }
         }
         renderTodayView(_todayData);
