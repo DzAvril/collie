@@ -4,6 +4,70 @@ All notable changes to Collie are documented in this file. Each release includes
 
 ---
 
+## v0.5.1 (2026-12-27)
+
+### Highlights
+
+- **Telegram Bot & Personal WeChat ClawBot Channels with Outbound Affinity Routing (PR `#55`, `#56`, `#57` — thanks `@DzAvril`!) (`internal/collie/{telegram*.go,wechat*.go,super_outbox.go,integration.go,superapi_integrations.go}`, `web/{js/07b-integrations.js,i18n.js}`, `docs/demo/`)**:
+  - Added channel-agnostic outbound affinity routing with cross-channel guards and shared instant-notice reservation/dedup across all messaging integrations.
+  - Added a lean bidirectional **Telegram Bot** channel supporting DM, group, topic threads, HTTP/SOCKS5 proxy, strict sender `From.ID` allowlist, formatted Markdown replies, and inline callback picks.
+  - Added a personal **WeChat ClawBot** channel with QR-code onboarding (`POST/GET/DELETE /api/super/integrations/wechat/onboard`), official domain allowlist with redirect/path hardening, 24 h session window status, and number-reply decision picks.
+- **Today Daily Digest View, Adaptive Mobile Home & Push-Slide Bottom Sheet (`internal/collie/super_today.go`, `web/{index.html,css/*,js/{02b-mobile-home.js,17b-today-view.js,17c-today-live-anim.js}}`, `docs/demo/`)**:
+  - Introduced the borderless **Today** daily overview (`GET /api/super/today`) featuring an atmospheric masthead, paired hairline `‹ ›` date stepper with Today return link, a **Needs you** filter, top-bar **Summarize day** action, quiet patrol folding, stepped `+10` expand/collapse, localized friendly error gists, and 60 fps compositor live-update transitions.
+  - Rebuilt mobile navigation with an adaptive **Mobile Home** landing, directional view transitions, and a fixed-height GPU **Push-Slide Bottom Sheet** stack (workspace root, Collie model/effort/context, and engine/maintenance/plugin sub-views) with physical touch-drag handoff, left-edge swipe back, and click-through guards.
+- **Pal Circles (Peer Squads), Self-Healing Peer Re-Pairing & Workspace Polish (`internal/collie/{peer.go,peer_circles.go,super_topics.go,topic_ops.go,local_plugins.go}`, `web/js/*`, `docs/demo/`)**:
+  - Added **Pal Circles** Phase 1 (local peer squads, batch approval, anti-storm guards, silent notes, broadcast status & retry) and non-destructive peer re-pairing (`pending_repair`) with `auth_failed` self-healing and explicit revocation reasons.
+  - Unified `#`/`@` composer references (including `@` pal mentions in inline comments), added topbar inline topic rename capsules, desktop topic close/reopen menus, 72 h silent topic cooldown, unified zero-jump Notebook behavior, multi-node worker machine subtitles, built-in brand icon resolution for plugin agent kinds, and 5 Quint-verified topic-switch concurrency fixes.
+- **Session Handover v2 Speedup, Harness Security Guardrails & `pi` Model Parsing (`internal/collie/{handover.go,memory.go,super_router.go,approval.go,cli*.go,models.go,super_human_stats.go}`)**:
+  - Sped up Router session handover with a Layer-3 verbatim floor, direct plain-text 3-section delta capture (`Decided > Open > Active`) with 4 KiB priority-trimmed injection (`Decided > Open > Active` without starving leading items), two-tier soft idle window, and ACP `turn_end` detection.
+  - Hardened approval safety (closed dual-track approval tokens, fail-closed wildcard/partial approval scopes), added `collie spawn --resume --or-send`, `collie show --context`/`--fold`/`apv_<token>`, `collie list --active`/`--all`/`--limit`, `collie timer show <id>`, read-only daily human-input stats (`GET /api/stats/human-inputs`), fast quota-dialog classification, and merged PR `#46` (thanks `Naiqi Huang`!) fixing `pi --list-models` stdout/stderr separation and prefixed default model matching.
+
+### Features
+
+- **Channel-Agnostic Affinity Routing, Telegram Bot & WeChat ClawBot (PR `#55`, `#56`, `#57` by `@DzAvril`)**: add outbound channel affinity routing and cross-channel instant-notice dedup (`4d19ae10`, `a85d9d14`), bidirectional Telegram Bot channel with strict sender allowlist (`7be53e60`), and personal WeChat ClawBot channel with QR onboarding and strict URL/redirect hardening (`84f6e8fc`, `d0366ba8`).
+- **Editorial Today Daily View**: add thin daily aggregation API (`GET /api/super/today`) and borderless Today UI (`a84d1927`, `f2e0f528`, `872c9166`), purify gists and fold quiet patrols (`fa5bd9b6`, `8f9862fd`), add stepped `+10` expand/collapse (`a813fe10`), streamline masthead with Needs-you filter (`777990de`), polish paired hairline `‹ ›` date stepper (`0fb6fd5f`), move **Summarize day** action into the date header (`e9459376`), and add 60 fps compositor live-update transitions (`d9e80f06`, `e97f773b`, `e38b71f0`).
+- **Adaptive Mobile Home & Fixed-Height Push-Slide Bottom Sheet**: add adaptive Mobile Home landing and directional view transitions (`b70579ce`, `a3f0841c`, `cc2d18ea`, `d7f26873`), unify dog-head sheet trigger (`4d48575c`, `9457ef3b`, `1e00f0ff`), and rebuild mobile bottom sheet with fixed height and GPU Push-Slide view stack (`24105a0d`).
+- **Pal Circles (Peer Squads) & Peer Management**: implement Pal Circles Phase 1 with local squads, batch approval, anti-storm controls, broadcast tracking/retry, and redesigned squad UI (`64d5359c`, `5ddb45ec`, `3713529b`, `107177ec`, `21ec46ae`).
+- **Composer `#/@` Refs, Topic Management & Plugin Brand Icons**: unify `#/@` composer references and inline comment `@` pal mentions (`a54a5ba9`, `ed9fb8d9`, `df386a70`), add topbar inline topic rename capsule and close/reopen context menu (`691f4cf7`, `e4bfa04b`, `4adb0abf`), cool down silent topics after 72 h (`99f0f93e`), keep Notebook expanded on topic pick with folded artifacts (`ebb410dd`, `28cbb2cf`), show worker machine in multi-node drawer subtitles (`12007805`), and resolve built-in brand icons for plugin agent kinds (`346eb276`).
+- **Session Handover v2, Read-Only CLI & Stats**: implement session handoff speedup MVP with Layer-3 verbatim floor, 3-section plain-text delta capture, 4 KiB priority trimming, two-tier soft idle window, and ACP `turn_end` (`36e70533`, `a58deb81`, `efa94d29`, `62309fe2`, `8e43f710`); add `collie spawn --resume --or-send` and `show` follow-up hints (`d8525770`), `collie show --context`/`--fold`/`apv_<token>`, `collie list --active`/`--all`/`--limit`, `collie timer show <id>` (`81ce0cc9`, `7dca7f4a`), and read-only daily human-input counts (`GET /api/stats/human-inputs`, `1e881001`).
+
+### Bug Fixes
+
+- **`pi` Model Discovery & Prefixed Defaults (PR `#46` by `Naiqi Huang`)**: separate stdout/stderr in `pi --list-models --offline`, enforce strict 6-column model table parsing, and resolve `<defaultProvider>/<defaultModel>` before raw `<defaultModel>` (`f7440bff`).
+- **Approval Safety, Caller-Pane Guard & Attachment Persistence**: close approval token dual-track and enforce fail-closed approval scope validation (`7dca7f4a`, `7b1de795`), make `--copy-open` opt-in on `collie reply` (`78d1eac3`), persist local image attachments into Collie uploads (`12ad1dd2`), guard `collie reply` by caller pane (`7e064e81`), harden `--or-send` hibernation races (`5781610b`), disable Claude auto-memory by default (`81ce0cc9`), and fast-classify quota limit dialogs (`ccd07c5a`).
+- **Peer Self-Healing & Backpressure Resilience**: prevent false peer revocation, auto-heal `auth_failed` peers on valid polls, stage non-destructive re-pair renewals (`pending_repair`), surface revocation reasons/cleanup UI, relax inbound rate limits, and separate pull backpressure UX (`7744c062`, `0d1534cf`, `df5facdf`, `36b547f4`).
+- **Topic Concurrency, Handover & `nodetest` Reliability**: resolve 5 Quint-verified topic-switch concurrency bugs and `tdRootFetchTried` poisoning (`bc40ce10`, `9a8f2176`, `ed12c964`, `d4a535f5`, `38b63957`), return empty `200` for worker-only topics and honor explicit `--topic` with `--origin`/`--re` (`a5791d16`, `841a0615`, `3401d02d`, `c1427b50`), harden handover plain-text capture, restart fail-closed, and router rename bindings (`b3e07ef5`, `53449cf8`, `2cfe305e`), fix midnight DST handling in human-input stats (`848cf2e1`), and harden OS-specific `nodetest` process-group reaping (`53eb6d61`, `5aa7061b`, `633aa106`, `378db5e0`).
+- **UI, Layout & Accessibility Polish**: eliminate `#chp-engine-menu` outside-click fall-through (`24105a0d`, `3ffedbd5`), clamp desktop topbar with Notebook open and remove Today/sheet forced reflows (`0c62ea8d`), harden Today fast-exit geometry and mobile drawer focus guards (`ff73b817`, `79f69e31`, `c99eae89`, `248a5284`), eliminate Collie head popover open jitter (`8c60ca8a`), strictly hide closed `details.md-fold` content (`e1b546eb`), fix light-theme suggest contrast (`519b0ded`), compact deferred HTML cards (`fb8791ba`), and keep terminals group visible on mobile home (`10cb2b20`).
+
+### Performance & Refactors
+
+- **Zero-Reflow Transitions, Topic Render Cuts & First-Screen Budget**: eliminate Today and bottom-sheet forced reflows, skip redundant topic-switch clears, pace theme unpark batches, eliminate `#super-working` vertical bounce, tighten handover delta prompt and 4 KiB priority trimming, and hold first-screen 5-file gzip at `931.34 KiB` within the unified `960 KiB` budget gate (`206f4dbc`, `ac0cda06`, `0c62ea8d`, `8e43f710`).
+
+### Client / API Changes
+
+- **Today Daily View (`GET /api/super/today`) — additive, backward compatible**:
+  - New owner-only daily digest endpoint supporting optional `?date=YYYY-MM-DD`, conditional `ETag` / `304 Not Modified`, grouped `needs_you` / `recent` / `quiet` sections, and localized friendly error summaries.
+- **Daily Human-Input Stats (`GET /api/stats/human-inputs`) — additive, backward compatible**:
+  - New read-only daily human-input count endpoint with DST-safe local midnight boundaries.
+- **Telegram Bot & WeChat ClawBot Integrations (`POST/GET/DELETE /api/super/integrations/wechat/onboard`, `/api/super/integrations`) — additive, backward compatible**:
+  - Adds `telegram` and `wechat` integration kinds, QR onboarding endpoints for personal WeChat ClawBot, and channel-agnostic outbound affinity routing.
+- **Pal Circles & Peer Re-Pairing (`/api/super/peers/circles*`, `/api/super/peer-broadcasts/*`, `/api/peer/*`, `/api/super/peers*`) — additive, backward compatible**:
+  - Adds Pal Circles CRUD, circle broadcast send, broadcast detail, and retry endpoints (`GET/POST /api/super/peers/circles`, `PATCH/DELETE /api/super/peers/circles/{id}`, `POST /api/super/peers/circles/{id}/send`, `GET /api/super/peer-broadcasts/{broadcast_id}`, `POST /api/super/peer-broadcasts/{broadcast_id}/retry`).
+  - `/api/peer/*` auth/state rejections now include `X-Collie-Auth` and `X-Collie-Hub-ID` headers, and transient DB/context auth failures return HTTP `503` instead of `401`.
+  - `PeerView` adds optional `last_error`, `last_error_at`, `revoked_reason`, `pending_repair`, `pending_repair_at`, and `status: "auth_failed"`; `PeersSummary` adds `auth_failed`; re-pairing an existing `hub_id` stages a non-destructive renewal instead of `409 Conflict`.
+- **Topics, Replies, Spawns & Read-Only Inspection (`POST /api/super/topics/update`, `POST /api/super/reply`, `POST /api/super/spawn`, `GET /api/super/show/{id}`, `GET /api/super/list`) — additive & safety hardening**:
+  - Adds `POST /api/super/topics/update` for topic updates; explicit `topic` on `POST /api/super/spawn` and `POST /api/super/reply` is now honored alongside `origin` / `re`.
+  - `POST /api/super/reply` adds opt-in `copy_open: bool` (defaults to `false`; legacy `no_copy_open: bool` still takes precedence; `Entry` persists `copy_open,omitempty`), no longer mints approval tokens for ordinary `--opt` cards without explicit `approval_action`, and now rejects wildcard (`any`/`external`) or partial approval scope parameters with HTTP `400`.
+  - `POST /api/super/spawn` adds optional `or_send: bool` (with `resume`), returning `action: "send"` / `sent: true` when routing an online resume to send, `action: "resume"` when resuming, and `409` on Phase-2 hibernating workers.
+  - `GET /api/super/show/{id}` adds `?context=N`, `?same_topic=1`, `?fold=1`, `?full=1`, `?source=full`, owner-only `apv_<token>` lookup (owner check precedes query validation, returning `403 owner_required` for non-owners), `role=event` context anchors, and missing `e<N>` fallback to `t<N>`.
+  - `GET /api/super/list` adds optional `?active=1`, `?all=1`, and `?limit=N` (`collie list --active|--all|--limit N`); CLI also adds `collie timer show <id>`.
+- **Plugins & Quota Dialog Metadata (`LocalPluginView`, `Worker`, `agentView`, `Approval`) — additive, backward compatible**:
+  - `LocalPluginView` adds optional `detect_as` for bridge plugins; plugin manifest `icon` enum expands to accept built-in agent/brand tokens.
+  - Adds optional ephemeral `blocked_kind` (`"" | "router" | "quota"`) and `error_kind` (`"" | "quota"`) on `Worker` (`GET /api/super`), `agentView` (`GET /api/state`), `GET /api/panes/{id}/ask`, and `kind` (`"" | "quota"`) on `Approval`.
+- **Breaking changes**: None for read paths or standard clients; `POST /api/super/reply` now fails closed (`400`) on wildcard/partial approval scopes without an explicit `approval_action`, and `copy_open` defaults to `false` (opt-in via `--copy-open`).
+
+---
+
 ## v0.5.0 (2026-12-25)
 
 ### Highlights
