@@ -131,8 +131,14 @@ const demoAppSrc = fs.readFileSync(process.argv[4], "utf8");
 
 function bootEnv(label, appSrc, opts = {}) {
   let vpW = opts.width || 1440;
-  const vpH = opts.height || 900;
+  let vpH = opts.height || 900;
   let fakeNow = 10000;
+  let fakeEpoch = Date.UTC(2026, 11, 26, 23, 55, 0);
+  const RealDate = Date;
+  class MockDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [fakeEpoch])); }
+    static now() { return fakeEpoch; }
+  }
   let timerSeq = 1;
   let rafSeq = 1;
   const timers = new Map();
@@ -171,9 +177,14 @@ function bootEnv(label, appSrc, opts = {}) {
       children: [],
       parentElement: null,
       parentNode: null,
-      scrollTop: 0,
+      _scrollTop: 0,
       scrollHeight: 2400,
       clientHeight: vpH,
+      get scrollTop() { return this._scrollTop; },
+      set scrollTop(v) {
+        const maxTop = Math.max(0, (Number(this.scrollHeight) || 0) - (Number(this.clientHeight) || 0));
+        this._scrollTop = Math.max(0, Math.min(maxTop, Number(v) || 0));
+      },
       clientWidth: vpW,
       offsetWidth: 100,
       offsetHeight: 40,
@@ -301,15 +312,19 @@ function bootEnv(label, appSrc, opts = {}) {
   const superInput = makeEl("super-input", "TEXTAREA");
   const mobDrawerBtn = makeEl("mob-drawer-btn", "BUTTON");
   const fileView = makeEl("file-view", "ASIDE"); fileView.hidden = true;
+  const pendingWrap = makeEl("pending-wrap", "DIV"); pendingWrap.hidden = true;
+  const superSearch = makeEl("super-search", "DIV"); superSearch.hidden = true;
   const notesPane = makeEl("notes-pane", "ASIDE"); notesPane.className = "notepane is-hidden";
+  let openDialogEl = null;
   viewerEl.append(superThread, superWorking, todayPane);
-  vCollie.append(viewerEl, superJump, superInput, mobDrawerBtn);
+  vCollie.append(viewerEl, superJump, superInput, mobDrawerBtn, pendingWrap);
   mainEl.append(vCollie);
-  appEl.append(sideEl, scrimEl, mainEl, fileView, notesPane);
+  appEl.append(sideEl, scrimEl, mainEl, fileView, notesPane, superSearch);
   body.append(appEl);
 
   const selStubs = new Map();
   const getOrCreate = (sel) => {
+    if (sel === "dialog[open]") return openDialogEl;
     if (sel === ".side") return sideEl;
     if (sel === ".main") return mainEl;
     if (sel === ".side .side-full") return sideFull;
@@ -372,7 +387,7 @@ function bootEnv(label, appSrc, opts = {}) {
 
   const ls = new Map([["collie.lang", JSON.stringify("zh")]]);
   const sandbox = {
-    console, Math, Date, JSON, Map, Set, Array, Object, String, Number, Boolean, RegExp, Error, Promise, URL, URLSearchParams,
+    console, Math, Date: MockDate, JSON, Map, Set, Array, Object, String, Number, Boolean, RegExp, Error, Promise, URL, URLSearchParams,
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
     Event: class { constructor(t) { this.type = t; } },
     CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
@@ -427,14 +442,23 @@ function bootEnv(label, appSrc, opts = {}) {
   const marker = "  boot();\n})();";
   const hook = [
     "  globalThis.__T = {",
-    "    hasActiveFeedSelection, getCollieScrollLock, enterTodayView, exitTodayView, setMobileDrawerOpen, ScrollController,",
+    "    hasActiveFeedSelection, getCollieScrollLock, enterTodayView, exitTodayView, setMobileDrawerOpen, cancelMobileDrawerFocusRestore, ScrollController, route, captureViewScroll,",
     "    setReadyMain: (entries) => {",
     "      view = 'collie'; booted = true; cachePreAuth = false; unreadAnchorApplied = true; unreadSepDirty = false;",
+    "      liveUpdateMask = 0; deferredScrollMask = 0; deferredViewportMask = 0; deferredSheetMask = 0;",
     "      sup.entries = entries; superBodyKey = 'ready-main-key'; lastSuperFastSig = 'fast-sig-1';",
     "      if (!superThread.firstElementChild) { const row = document.createElement('div'); row.className = 'msg say'; row.dataset.id = entries[0]?.id || 'e1'; superThread.appendChild(row); }",
     "    },",
     "    hookRenderSuper: (fn) => { const orig = renderSuper; renderSuper = (...a) => { fn(...a); return orig(...a); }; return () => { renderSuper = orig; }; },",
+    "    hookUnparkNear: (fn) => { const orig = unparkNearViewportRows; unparkNearViewportRows = (...a) => { fn(...a); return orig(...a); }; return () => { unparkNearViewportRows = orig; }; },",
     "    mutateEntries: (entries) => { sup.entries = entries; },",
+    "    setView: (v) => { view = v; },",
+    "    setNotesOpen: (v) => { notesOpen = !!v; },",
+    "    setSuperSearchOpen: (v) => { superSearchOpen = !!v; },",
+    "    setReplyTo: (r) => { replyTo = r; },",
+    "    bumpLiveSuperGen: () => { liveSuperGen++; },",
+    "    queueLiveSuperMask: (which) => { if (which === 'scroll') deferredScrollMask |= LIVE_SUPER; else liveUpdateMask |= LIVE_SUPER; },",
+    "    clearLiveSuperMasks: () => { liveUpdateMask = 0; deferredScrollMask = 0; deferredViewportMask = 0; deferredSheetMask = 0; },",
     "    getMobDrawerOpen: () => mobDrawerOpen,",
     "  };",
     "})();",
@@ -457,13 +481,25 @@ function bootEnv(label, appSrc, opts = {}) {
 
   return {
     T: ctx.__T,
-    doc, body, appEl, sideEl, mainEl, vCollie, viewerEl, superThread, todayPane, superInput, mobDrawerBtn, mobClose,
+    doc, body, appEl, sideEl, mainEl, vCollie, viewerEl, superThread, todayPane, superInput, mobDrawerBtn, mobClose, pendingWrap, fileView, sandbox,
     setSel,
     flushRAF,
     advanceTimers,
+    advanceEpoch: (ms) => { fakeEpoch += ms; },
+    setOpenDialog: (open) => {
+      if (open) {
+        const d = makeEl("test-dlg", "DIALOG");
+        d.open = true;
+        d.setAttribute("open", "");
+        openDialogEl = d;
+      } else {
+        openDialogEl = null;
+      }
+    },
     resetSelCounters: () => { getSelectionCalls = 0; toStringCalls = 0; },
     selCounters: () => ({ getSelectionCalls, toStringCalls }),
     setViewportWidth: (w) => { vpW = w; viewerEl.clientWidth = w; },
+    setViewportHeight: (h) => { vpH = h; viewerEl.clientHeight = h; },
   };
 }
 
@@ -541,6 +577,7 @@ function runSuite(label, appSrc) {
     E.T.enterTodayView("");
     assert.equal(E.vCollie.classList.contains("is-today-view"), true);
     assert.equal(E.viewerEl.scrollTop, 0, label + ": enterTodayView resets scrollTop to 0 for Today");
+    assert.equal(E.T.captureViewScroll("collie"), null, label + ": captureViewScroll skips hidden #super-thread while todayViewActive is true");
     E.T.exitTodayView();
     assert.equal(calls.length, 0, label + ": unchanged exitTodayView must skip synchronous renderSuper()");
     assert.equal(E.vCollie.classList.contains("is-today-view"), false);
@@ -561,7 +598,121 @@ function runSuite(label, appSrc) {
     E.setViewportWidth(1280);
     E.T.exitTodayView();
     assert.equal(calls.length, 1, label + ": width change during Today must trigger renderSuper() fallback");
+
+    // P1-1a: Height changed during Today (e.g. composer/viewport resize) invalidates fast-path
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.viewerEl.scrollTop = 1500;
+    E.T.enterTodayView("");
+    E.setViewportHeight(760);
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": clientHeight change during Today must trigger renderSuper() fallback");
+    E.setViewportHeight(900);
+
+    // P1-1b: atBottom near-bottom (dist <= AT_BOTTOM_PX) computes true bottom rather than stale scrollTop,
+    //        and next-rAF check snaps to true bottom if scrollHeight grew asynchronously
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.viewerEl.scrollHeight = 2400;
+    E.viewerEl.clientHeight = 900;
+    E.viewerEl.scrollTop = 1480; // dist = 20 <= AT_BOTTOM_PX -> saved.atBottom = true, true bottom = 1500
+    E.T.enterTodayView("");
+    E.T.exitTodayView();
+    assert.equal(calls.length, 0, label + ": unchanged atBottom exit uses fast-path");
+    assert.equal(E.viewerEl.scrollTop, 1500, label + ": atBottom fast-path snaps to exact bottom (1500), not stale 1480");
+    // Simulate async height growth before next rAF
+    E.viewerEl.scrollHeight = 2520;
+    E.flushRAF();
+    assert.equal(E.viewerEl.scrollTop, 1620, label + ": next-rAF verification snaps to new bottom (1620) without clipping latest msg");
+    E.viewerEl.scrollHeight = 2400;
+
+    // P1-2: readingPosition MUST be restored BEFORE ScrollController.writeTop runs, and writeTop MUST pass skipUnpark: true
+    //       so synchronous unparkNearViewportRows never runs on the switch frame or overwrites scrollTop.
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.viewerEl.scrollTop = 920;
+    let writeTopObservations = [];
+    let syncUnparkCalls = 0;
+    const origWriteTop = E.T.ScrollController.writeTop.bind(E.T.ScrollController);
+    E.T.ScrollController.writeTop = (sc, top, opts) => {
+      writeTopObservations.push({
+        top,
+        skipUnpark: !!opts?.skipUnpark,
+        readingPosAtCall: E.T.ScrollController.readingPosition ? { ...E.T.ScrollController.readingPosition } : null,
+      });
+      return origWriteTop(sc, top, opts);
+    };
+    const unhookUnpark = E.T.hookUnparkNear(() => { syncUnparkCalls++; });
+    E.T.enterTodayView("");
+    E.T.ScrollController.readingPosition = { atBottom: true, scrollTop: 0 }; // stale readingPosition while in Today
+    E.T.exitTodayView();
+    E.T.ScrollController.writeTop = origWriteTop;
+    unhookUnpark();
+    assert.equal(calls.length, 0, label + ": P1-2 fast-path skips renderSuper");
+    assert.equal(writeTopObservations.length, 1, label + ": P1-2 calls writeTop once");
+    assert.equal(writeTopObservations[0].skipUnpark, true, label + ": P1-2 writeTop passes skipUnpark: true");
+    assert.equal(writeTopObservations[0].readingPosAtCall?.scrollTop, 920, label + ": P1-2 restores readingPosition BEFORE calling writeTop");
+    assert.equal(writeTopObservations[0].readingPosAtCall?.atBottom, false, label + ": P1-2 restores readingPosition.atBottom BEFORE calling writeTop");
+    assert.equal(syncUnparkCalls, 0, label + ": P1-2 triggers 0 synchronous unparkNearViewportRows calls on exit frame");
+
+    // P2-1a: Midnight dayBounds() rollover invalidates fast-path
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.viewerEl.scrollTop = 920;
+    E.T.enterTodayView("");
+    E.advanceEpoch(20 * 60 * 1000); // 23:55 -> 00:15 next day
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": P2-1 midnight dayBounds() rollover triggers renderSuper() fallback");
+
+    // P2-1b: Pending LIVE_SUPER in liveUpdateMask / deferredScrollMask or bumped liveSuperGen invalidates fast-path
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.T.enterTodayView("");
+    E.T.queueLiveSuperMask("live");
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": P2-1 pending LIVE_SUPER in liveUpdateMask triggers renderSuper() fallback");
+    E.T.clearLiveSuperMasks();
+
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.T.enterTodayView("");
+    E.T.queueLiveSuperMask("scroll");
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": P2-1 pending LIVE_SUPER in deferredScrollMask triggers renderSuper() fallback");
+    E.T.clearLiveSuperMasks();
+
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.T.enterTodayView("");
+    E.T.bumpLiveSuperGen();
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": P2-1 bumped liveSuperGen triggers renderSuper() fallback");
+
+    // P2-1c: replyTo.mode change on same entry invalidates fast-path
+    calls.length = 0;
+    E.T.setReadyMain(baseEntries);
+    E.T.setReplyTo({ entry: "e2", mode: "quote" });
+    E.T.enterTodayView("");
+    E.T.setReplyTo({ entry: "e2", mode: "supplement" });
+    E.T.exitTodayView();
+    assert.equal(calls.length, 1, label + ": P2-1 replyTo.mode change triggers renderSuper() fallback");
+    E.T.setReplyTo(null);
     unhook();
+  }
+
+  // ── Part B2 (P1-1c): Mobile visible #pending-wrap hidden by .is-today-view forces renderSuper fallback ──
+  {
+    const E = bootEnv(label, appSrc, { width: 390, height: 844 });
+    E.T.setReadyMain([{ id: "e1", role: "collie", text: "Mobile msg", at: "2026-12-26T10:00:00Z" }]);
+    E.vCollie.classList.add("is-mob-home-bar");
+    E.pendingWrap.hidden = false;
+    E.viewerEl.scrollTop = 600;
+    const calls = [];
+    const unhook = E.T.hookRenderSuper((o) => calls.push(o));
+    E.T.enterTodayView("");
+    E.T.exitTodayView();
+    unhook();
+    assert.equal(calls.length, 1, label + ": P1-1 mobile visible #pending-wrap forces renderSuper() fallback so preScH never underestimates dist");
   }
 
   // ── Part C: Mobile bottom-sheet deferred restoreFocus & rapid reopen race guard ──
@@ -612,8 +763,57 @@ function runSuite(label, appSrc) {
     // 4. Immediate close still restores focus directly
     E.T.setMobileDrawerOpen(true);
     E.mobClose.focus();
+    E.mobDrawerBtn._focusCalls.length = 0;
     E.T.setMobileDrawerOpen(false, { immediate: true, restoreFocus: true });
     assert.equal(E.mobDrawerBtn._focusCalls.length, 1, label + ": immediate close restores focus synchronously");
+
+    // 5. P1-3a: Route change during 230ms close animation cancels .mob-drawer-closing and pending restoreFocus
+    E.mobDrawerBtn._focusCalls.length = 0;
+    E.T.setMobileDrawerOpen(true);
+    E.mobClose.focus();
+    E.T.setMobileDrawerOpen(false, { restoreFocus: true });
+    assert.equal(E.appEl.classList.contains("mob-drawer-closing"), true, label + ": P1-3 animated close sets .mob-drawer-closing");
+    E.sandbox.location.hash = "#/prefs";
+    E.T.route();
+    assert.equal(E.appEl.classList.contains("mob-drawer-closing"), false, label + ": P1-3 route() immediately clears .mob-drawer-closing");
+    E.sideEl.dispatchEvent({ type: "transitionend", target: E.sideEl, propertyName: "transform" });
+    E.advanceTimers(400);
+    E.flushRAF();
+    assert.equal(E.mobDrawerBtn._focusCalls.length, 0, label + ": P1-3 route() during close animation cancels deferred focus");
+    E.sandbox.location.hash = "#/collie";
+    E.T.setView("collie");
+
+    // 6. P1-3b: Parked #v-collie, view !== 'collie', open <dialog>, or overlay blocks deferred restoreBtnFocus
+    const guardCases = [
+      ["view !== collie", () => E.T.setView("prefs"), () => E.T.setView("collie")],
+      ["#v-collie.is-parked", () => E.vCollie.classList.add("is-parked"), () => E.vCollie.classList.remove("is-parked")],
+      ["#v-collie.is-topic-filtered", () => E.vCollie.classList.add("is-topic-filtered"), () => E.vCollie.classList.remove("is-topic-filtered")],
+      ["open <dialog>", () => E.setOpenDialog(true), () => E.setOpenDialog(false)],
+      ["mobile overlay (notesOpen)", () => E.T.setNotesOpen(true), () => E.T.setNotesOpen(false)],
+      ["superSearchOpen", () => E.T.setSuperSearchOpen(true), () => E.T.setSuperSearchOpen(false)],
+    ];
+    for (const [caseName, arm, disarm] of guardCases) {
+      E.mobDrawerBtn._focusCalls.length = 0;
+      E.T.setMobileDrawerOpen(true);
+      E.mobClose.focus();
+      E.T.setMobileDrawerOpen(false, { restoreFocus: true });
+      arm();
+      E.sideEl.dispatchEvent({ type: "transitionend", target: E.sideEl, propertyName: "transform" });
+      E.flushRAF();
+      assert.equal(E.mobDrawerBtn._focusCalls.length, 0, label + ": P1-3 " + caseName + " must block deferred focus restore");
+      disarm();
+    }
+
+    // 7. P1-3c: Switching to Today tab during 230ms close animation cancels deferred focus restore
+    E.mobDrawerBtn._focusCalls.length = 0;
+    E.T.setMobileDrawerOpen(true);
+    E.mobClose.focus();
+    E.T.setMobileDrawerOpen(false, { restoreFocus: true });
+    E.T.enterTodayView("");
+    E.sideEl.dispatchEvent({ type: "transitionend", target: E.sideEl, propertyName: "transform" });
+    E.flushRAF();
+    assert.equal(E.mobDrawerBtn._focusCalls.length, 0, label + ": P1-3 tab switch to Today during close animation cancels deferred focus");
+    E.T.exitTodayView({ immediate: true });
   }
 }
 

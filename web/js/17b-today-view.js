@@ -1854,15 +1854,29 @@
   }
 
   let _todayMainCleanSig = "";
-  function computeTodayMainRestoreSig(scWidth = -1) {
+  let _todayMainEnterH = 0;
+  function hasPendingLiveSuperUpdate() {
+    if (typeof LIVE_SUPER === "undefined") return false;
+    const mask = (typeof liveUpdateMask === "number" ? liveUpdateMask : 0)
+      | (typeof deferredScrollMask === "number" ? deferredScrollMask : 0)
+      | (typeof deferredViewportMask === "number" ? deferredViewportMask : 0)
+      | (typeof deferredSheetMask === "number" ? deferredSheetMask : 0);
+    return (mask & LIVE_SUPER) !== 0;
+  }
+  function computeTodayMainRestoreSig(scWidth = -1, scHeight = -1) {
     if (typeof superBodyKey !== "string" || !superBodyKey) return "";
     if (typeof activeThreadRoot !== "undefined" && activeThreadRoot) return "";
     if (typeof anchorWin !== "undefined" && anchorWin) return "";
     if (typeof pendingTopicSwitch !== "undefined" && pendingTopicSwitch?.skelEl) return "";
     if (typeof unreadAnchorApplied !== "undefined" && !unreadAnchorApplied) return "";
     if (typeof unreadSepDirty !== "undefined" && unreadSepDirty) return "";
+    if (hasPendingLiveSuperUpdate()) return "";
     const box = $("#super-thread");
     if (!box || !box.firstElementChild) return "";
+    const sc = (scWidth < 0 || scHeight < 0) ? viewScroller("collie") : null;
+    const cw = Math.round(scWidth >= 0 ? scWidth : (sc?.clientWidth || 0));
+    const ch = Math.round(scHeight >= 0 ? scHeight : (sc?.clientHeight || 0));
+    if (cw <= 0 || ch <= 0) return "";
     const entries = Array.isArray(sup?.entries) ? sup.entries : [];
     const lastE = entries.length ? entries[entries.length - 1] : null;
     const r = sup?.router || {};
@@ -1871,11 +1885,16 @@
     const openFile = !$("#file-view")?.hidden ? (typeof fvCur !== "undefined" ? (fvCur?.reqPath || "") : "") : "";
     const theme = document.documentElement?.dataset?.theme || "";
     const fastSig = typeof lastSuperFastSig === "string" ? lastSuperFastSig : "";
-    const cw = scWidth >= 0 ? Math.round(scWidth) : Math.round(viewScroller("collie")?.clientWidth || 0);
+    const dayStamp = typeof dayBounds === "function" ? dayBounds() : "";
+    const liveGen = typeof liveSuperGen === "number" ? liveSuperGen : 0;
+    const repSig = (typeof replyTo !== "undefined" && replyTo) ? `${replyTo.entry || ""}:${replyTo.mode || ""}` : "";
     return [
       superBodyKey,
       fastSig,
+      liveGen,
+      dayStamp,
       cw,
+      ch,
       entries.length,
       lastE?.id || "",
       lastE?.at || "",
@@ -1894,7 +1913,7 @@
       typeof readCursorId !== "undefined" ? (readCursorId || "") : "",
       typeof sessionUnreadMarkerId !== "undefined" ? (sessionUnreadMarkerId || "") : "",
       typeof openInlineDecisionId !== "undefined" ? (openInlineDecisionId || "") : "",
-      typeof replyTo !== "undefined" ? (replyTo?.entry || "") : "",
+      repSig,
       typeof flashEntry !== "undefined" && flashEntry?.until > Date.now() ? (flashEntry.id || "") : "",
       openFile,
       curLang(),
@@ -1918,6 +1937,7 @@
 
   function enterTodayView(dateStr = "", opts = {}) {
     if (!todayPaneEl) return;
+    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
     clearTodayIdleWarm();
     if (_todayRefreshTimer) { clearTimeout(_todayRefreshTimer); _todayRefreshTimer = 0; }
@@ -1933,6 +1953,7 @@
     _todaySavedScrollPos = null;
     if (activeThreadRoot) {
       _todayMainCleanSig = "";
+      _todayMainEnterH = 0;
       if (typeof _topicFilterSavedMainPos !== "undefined" && _topicFilterSavedMainPos) {
         _todaySavedMainPos = _topicFilterSavedMainPos;
       }
@@ -1940,15 +1961,18 @@
     } else if (!wasActive && view === "collie") {
       const sc = viewScroller("collie");
       const scW = sc ? sc.clientWidth : 0;
-      if (sc && sc.clientHeight > 0 && typeof captureColliePos === "function") {
+      const scH = sc ? sc.clientHeight : 0;
+      if (sc && scH > 0 && typeof captureColliePos === "function") {
         _todaySavedMainPos = captureColliePos(sc);
       }
-      _todayMainCleanSig = fromTopic ? "" : computeTodayMainRestoreSig(scW);
+      _todayMainEnterH = scH > 0 ? scH : 0;
+      _todayMainCleanSig = fromTopic ? "" : computeTodayMainRestoreSig(scW, scH);
       if (sc && !fromTopic && typeof parkOffscreenSuperRows === "function") {
         parkOffscreenSuperRows(sc, { minRows: 12, tightBuf: true, keepDuringScroll: true });
       }
     } else if (!wasActive) {
       _todayMainCleanSig = "";
+      _todayMainEnterH = 0;
     }
     todayViewActive = true;
     todayViewDate = nextTodayDate;
@@ -2005,6 +2029,7 @@
 
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
+    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
     cancelAllTodayListAnims(true);
     if (typeof disarmTodayLive === "function") disarmTodayLive();
     if (opts.enteringTopic && view === "collie") {
@@ -2043,9 +2068,16 @@
     const preScW = preSc ? preSc.clientWidth : 0;
     const preScH = preSc ? preSc.clientHeight : 0;
     const cleanMainSig = _todayMainCleanSig;
+    const enterH = _todayMainEnterH;
     _todayMainCleanSig = "";
+    _todayMainEnterH = 0;
+    const mobPendingHiddenByToday = narrow()
+      && !!vCollieEl?.classList?.contains?.("is-mob-home-bar")
+      && !!$("#pending-wrap")
+      && !$("#pending-wrap").hidden;
     const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
-      && !opts.skipRestoreMain && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW);
+      && !opts.skipRestoreMain && !mobPendingHiddenByToday
+      && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW, preScH);
     setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
@@ -2076,15 +2108,21 @@
         const sc = preSc || viewScroller("collie");
         if (sc && typeof ScrollController !== "undefined") {
           const hasSavedTop = !!saved && typeof saved.scrollTop === "number" && Number.isFinite(saved.scrollTop);
+          const refH = enterH > 0 ? enterH : preScH;
           if (saved && !saved.atBottom) {
             ScrollController.clearRestore?.();
             if (hasSavedTop && typeof ScrollController.writeTop === "function") {
-              ScrollController.writeTop(sc, saved.scrollTop, { markMs: 120, knownTop: saved.scrollTop });
               ScrollController.readingPosition = { ...saved, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: saved.scrollTop };
-              const savedDist = (typeof saved.fromBottom === "number" && preScH > 0)
-                ? Math.max(0, saved.fromBottom - preScH)
+              ScrollController.writeTop(sc, saved.scrollTop, { markMs: 120, knownTop: saved.scrollTop, skipUnpark: true });
+              const savedDist = (typeof saved.fromBottom === "number" && refH > 0)
+                ? Math.max(0, saved.fromBottom - refH)
                 : undefined;
               if (typeof updateSuperJump === "function") updateSuperJump(savedDist !== undefined ? { dist: savedDist } : undefined);
+              ScrollController.scheduleSuperRAF?.(() => {
+                if (typeof todayViewActive !== "undefined" && todayViewActive) return;
+                if (view !== "collie" || collieScrolling || collieTouchActive) return;
+                if (typeof updateSuperJump === "function") updateSuperJump();
+              });
             } else {
               ScrollController.restoreGeometry?.(sc, saved);
               if (typeof updateSuperJump === "function") updateSuperJump();
@@ -2094,14 +2132,37 @@
             ScrollController.setBottomStick?.(true);
             ScrollController.clearRestore?.();
             if (hasSavedTop && typeof ScrollController.writeTop === "function") {
-              ScrollController.writeTop(sc, saved.scrollTop, { markMs: 120, atBottom: true, knownTop: saved.scrollTop });
-              ScrollController.readingPosition = { atBottom: true, scrollTop: saved.scrollTop };
+              const bottomTop = (typeof saved.fromBottom === "number" && refH > 0)
+                ? Math.max(0, saved.scrollTop + saved.fromBottom - refH)
+                : saved.scrollTop;
+              ScrollController.readingPosition = { atBottom: true, scrollTop: bottomTop };
+              ScrollController.writeTop(sc, bottomTop, { markMs: 120, atBottom: true, knownTop: bottomTop, skipUnpark: true });
+              if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
+              if (!ScrollController.scheduleSuperRAF?.(() => {
+                if (typeof todayViewActive !== "undefined" && todayViewActive) return;
+                if (view !== "collie" || !ScrollController.stickBottom) return;
+                const sh = sc.scrollHeight;
+                const ch = sc.clientHeight;
+                const dist = Math.max(0, sh - sc.scrollTop - ch);
+                let finalDist = dist;
+                if (dist > 1 && !isCollieAutoScrollLocked($("#super-thread")) && !isSuperRowFlipActive()) {
+                  ScrollController.readingPosition = { atBottom: true, scrollTop: Math.max(0, sh - ch) };
+                  ScrollController.snapToBottom?.(sc, 120, sh, ch);
+                  finalDist = 0;
+                }
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof updateSuperJump === "function") updateSuperJump({ dist: finalDist });
+                if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
+              })) {
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
+              }
             } else {
               ScrollController.restoreGeometry?.(sc, { atBottom: true });
+              if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
+              if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+              if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
             }
-            if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
-            if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
-            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
           }
           if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
         }

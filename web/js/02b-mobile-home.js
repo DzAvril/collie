@@ -868,6 +868,14 @@
     }
   }
 
+  function cancelMobileDrawerFocusRestore() {
+    _mobDrawerCloseGen++;
+    if (_mobDrawerFocusRAF) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(_mobDrawerFocusRAF);
+      _mobDrawerFocusRAF = 0;
+    }
+  }
+
   function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side"), scrimEl = $("#mob-drawer-scrim")) {
     if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
     if (_mobDrawerFocusRAF) {
@@ -968,12 +976,28 @@
       if (sheetHeadBtn) sheetHeadBtn.hidden = true;
       if (closeBtn) closeBtn.hidden = true;
     };
-    const restoreBtnFocus = () => {
-      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen) return;
-      if (!wasOpen || !opts.restoreFocus || !btn || btn.hidden || btn.isConnected === false) return;
-      if (mainEl && ("inert" in mainEl) && mainEl.inert) return;
+    const canRestoreBtnFocus = () => {
+      if (closeGen !== _mobDrawerCloseGen || mobDrawerOpen) return false;
+      if (!wasOpen || !opts.restoreFocus || !btn || btn.hidden || btn.isConnected === false) return false;
+      if (!narrow() || !document.body?.classList?.contains?.("show-main")) return false;
+      if (typeof view !== "undefined" && view !== "collie") return false;
+      const colEl = $("#v-collie");
+      if (!colEl || colEl.hidden || colEl.classList?.contains?.("is-parked") || colEl.getAttribute?.("aria-hidden") === "true") return false;
+      if (colEl.classList?.contains?.("is-topic-filtered")) return false;
+      if (mainEl && (("inert" in mainEl && mainEl.inert) || mainEl.getAttribute?.("aria-hidden") === "true")) return false;
+      if (typeof isMainOverlayBlocked === "function" && isMainOverlayBlocked()) return false;
+      if (typeof isSuperSearchOpen === "function" && isSuperSearchOpen()) return false;
+      const searchEl = $("#super-search");
+      if (searchEl && !searchEl.hidden) return false;
+      if (typeof isLoginVisible === "function" && isLoginVisible()) return false;
+      const openDlg = document.querySelector?.("dialog[open]");
+      if (openDlg && (openDlg.open || openDlg.hasAttribute?.("open"))) return false;
       const ae = document.activeElement;
-      if (ae && ae !== document.body && ae !== document.documentElement && ae !== btn && !sideEl?.contains?.(ae)) return;
+      if (ae && ae !== document.body && ae !== document.documentElement && ae !== btn && !sideEl?.contains?.(ae)) return false;
+      return true;
+    };
+    const restoreBtnFocus = () => {
+      if (!canRestoreBtnFocus()) return;
       btn.focus?.({ preventScroll: true });
     };
     const scheduleRestoreFocus = () => {
@@ -1081,6 +1105,7 @@
       if (mobDrawerOpen && ev.cancelable) ev.preventDefault();
     }, { passive: false });
     const activateSeg = (which) => {
+      cancelMobileDrawerFocusRestore();
       if (which === "today") {
         if (typeof todayViewActive === "undefined" || !todayViewActive) {
           if (typeof enterTodayView === "function") enterTodayView("", { navKind: "tab-back" });
