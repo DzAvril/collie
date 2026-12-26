@@ -168,6 +168,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"--td-live-glow:",
 			"--td-live-glow-ring:",
 			".td-live-flip {",
+			".td-stream.td-live-stream::before {",
 			"@keyframes td-live-glow {",
 			".td-live-upd::after {",
 			"html.is-bg .td-live-upd::after,",
@@ -379,6 +380,16 @@ function makeEl(id = "", tag = "DIV") {
       return c;
     },
     remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
     focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
     getAnimations() { return []; },
     querySelector(sel) {
@@ -1854,6 +1865,16 @@ function makeEl(id = "", tag = "DIV") {
       return c;
     },
     remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
     focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
     getAnimations() { return []; },
     querySelector(sel) {
@@ -2495,6 +2516,16 @@ function makeEl(id = "", tag = "DIV") {
       return this.insertBefore(c, ref);
     },
     remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
     focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
     getAnimations() { return []; },
     querySelector(sel) {
@@ -2778,6 +2809,7 @@ const hookSrc = [
   "  enterTodayView, exitTodayView, loadTodayView, renderTodayView, renderTodayNeeds, refreshViewportSnap,",
   "  getLiveMaps: () => ({ motion: _todayLiveMotion.size, pulse: _todayLivePulse.size, armed: _todayLiveArmedDate, stepAnim: _todayAnimState }),",
   "  isBulkChurn: isTodaySectionBulkChurn,",
+  "  itemFp: todayItemFp,",
   "};",
 ].join("\n");
 vm.runInNewContext(i18nSrc, sandbox, { filename: "i18n.js" });
@@ -2825,17 +2857,11 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
     assert.deepEqual(ch.style._keys(), [], "first paint leaves zero inline styles");
   }
 
-  // 2. Existing row reorder (FLIP) + DOM identity preservation + in-place glow on changed row
+  // 2. P0-2: Timeline cross-order jump handoff + continuous vertical rail + shifted sibling FLIP
   const origR1 = tdListRecent.children[0];
   const origR2 = tdListRecent.children[1];
-  const origR3 = tdListRecent.children[2];
   const origR4 = tdListRecent.children[3];
-  const origR3Dot = origR3.children[0];
-  const origR3Row = origR3.children[1];
-  assert.ok(origR3Dot && origR3Dot.classList.contains("td-stream-node"));
-  assert.ok(origR3Row && origR3Row.classList.contains("td-row"));
 
-  moveBeforeCalls = 0;
   const p2 = mkPayload("2026-12-26", [
     mkItem("r3", "Gamma", "New SSE reply arrived!", "unread", "14:15"),
     mkItem("r1", "Alpha", "Initial alpha", "active", "14:01"),
@@ -2845,29 +2871,37 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   nextServerPayload = p2;
   await L.loadTodayView("", { silent: true });
 
-  assert.strictEqual(tdListRecent.children[0], origR3, "reordered r3 reuses exact <li> DOM node");
+  const newR3 = tdListRecent.children[0];
+  const newR3Row = newR3.children[1];
+  assert.equal(newR3.dataset.tdKey, "r3");
+  assert.equal(newR3.classList.contains("is-unread"), true, "r3 updated status class to is-unread");
+  assert.equal(newR3.classList.contains("td-live-in"), true, "cross-order jumper r3 uses clean arrival handoff (no transparent fly-through)");
+  assert.equal(newR3.classList.contains("td-live-flip"), false, "cross-order jumper r3 must NOT fly over transparent siblings");
+  assert.ok(newR3.style.getPropertyValue("transition").includes("85ms"), "delayed stream reveal waits for siblings to clear top slot");
+  assert.equal(tdListRecent.classList.contains("td-live-stream"), true, "timeline mounts continuous container rail during flight");
+  assert.ok(parseFloat(tdListRecent.style.getPropertyValue("--td-rail-h")) > 0, "continuous rail height computed from first to last dot");
   assert.strictEqual(tdListRecent.children[1], origR1, "shifted r1 reuses exact <li> DOM node");
   assert.strictEqual(tdListRecent.children[2], origR2, "shifted r2 reuses exact <li> DOM node");
   assert.strictEqual(tdListRecent.children[3], origR4, "stationary r4 reuses exact <li> DOM node");
-  assert.strictEqual(origR3.children[0], origR3Dot, "r3 preserves .td-stream-node dot for smooth status color transition");
-  assert.strictEqual(origR3.children[1], origR3Row, "r3 preserves .td-row DOM node");
-  assert.ok(moveBeforeCalls >= 1, "reordering prefers moveBefore() when available");
-  assert.equal(origR3.classList.contains("is-unread"), true, "r3 updated status class to is-unread");
-  assert.equal(origR3.classList.contains("td-live-flip"), true, "rising r3 FLIPs smoothly");
-  assert.equal(origR1.classList.contains("td-live-flip"), true, "displaced r1 FLIPs smoothly");
-  assert.equal(origR2.classList.contains("td-live-flip"), true, "displaced r2 FLIPs smoothly");
+  assert.equal(origR1.classList.contains("td-live-flip"), true, "displaced r1 FLIPs smoothly down");
+  assert.equal(origR2.classList.contains("td-live-flip"), true, "displaced r2 FLIPs smoothly down");
   assert.equal(origR4.classList.contains("td-live-flip"), false, "stationary r4 has zero unnecessary FLIP");
-  assert.equal(origR3Row.classList.contains("td-live-upd"), true, "changed r3 triggers subtle theme-token glow");
+  assert.equal(newR3Row.classList.contains("td-live-upd"), true, "changed r3 triggers subtle theme-token glow");
   assert.equal(origR1.children[1].classList.contains("td-live-upd"), false, "unchanged r1 does not glow");
 
-  // Completing transitionend & animationend cleans 100% of inline styles & classes
-  for (const el of [origR3, origR1, origR2]) {
+  // Completing transitionend & animationend + stream rail cleanup clears 100% of inline styles & classes
+  newR3.dispatchEvent({ type: "transitionend", propertyName: "opacity", bubbles: false });
+  assert.deepEqual(newR3.style._keys(), [], "transitionend cleans all inline styles on handoff row");
+  for (const el of [origR1, origR2]) {
     el.dispatchEvent({ type: "transitionend", propertyName: "transform", bubbles: false });
     assert.deepEqual(el.style._keys(), [], "transitionend cleans all inline styles on FLIPped row");
     assert.equal(el.classList.contains("td-live-flip"), false);
   }
-  origR3Row.dispatchEvent({ type: "animationend", animationName: "td-live-glow", bubbles: false });
-  assert.equal(origR3Row.classList.contains("td-live-upd"), false, "animationend clears td-live-upd");
+  newR3Row.dispatchEvent({ type: "animationend", animationName: "td-live-glow", bubbles: false });
+  assert.equal(newR3Row.classList.contains("td-live-upd"), false, "animationend clears td-live-upd");
+  advanceTimers(320);
+  assert.equal(tdListRecent.classList.contains("td-live-stream"), false, "continuous stream rail class cleaned after flight");
+  assert.deepEqual(tdListRecent.style._keys(), [], "zero residual --td-rail-h inline style");
   assert.equal(L.getLiveMaps().motion, 0);
   assert.equal(L.getLiveMaps().pulse, 0);
 
@@ -2886,23 +2920,27 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   assert.equal(newR5.classList.contains("td-live-in"), true, "newly inserted row animates entry");
   assert.equal(newR5.style.getPropertyValue("opacity"), "1", "enter commits target opacity 1");
   assert.equal(newR5.style.getPropertyValue("transform"), "translate3d(0, 0, 0)");
-  assert.equal(origR3.classList.contains("td-live-flip"), true, "existing rows below FLIP down");
+  assert.equal(newR3.classList.contains("td-live-flip"), true, "existing rows below FLIP down");
   assert.equal(tdSecDone.classList.contains("td-live-flip"), true, "sibling section #td-sec-done FLIPs smoothly down");
   assert.equal(origDoneCard0.classList.contains("td-live-flip"), false, "cards inside FLIPped #td-sec-done are ancestor-deduplicated");
   assert.equal(origDoneCard1.classList.contains("td-live-flip"), false);
 
   // Failsafe timer cleanup (without transitionend firing!) must 100% clean all inline styles
-  advanceTimers(400);
+  advanceTimers(450);
   assert.equal(L.getLiveMaps().motion, 0, "failsafe timer clears all live motion entries");
-  for (const el of [newR5, origR3, origR1, origR2, origR4, tdSecDone]) {
+  for (const el of [newR5, newR3, origR1, origR2, origR4, tdSecDone, tdListRecent]) {
     assert.deepEqual(el.style._keys(), [], "failsafe timer leaves zero inline styles");
     assert.equal(el.classList.contains("td-live-in"), false);
     assert.equal(el.classList.contains("td-live-flip"), false);
+    assert.equal(el.classList.contains("td-live-stream"), false);
   }
 
-  // 4. In-place content/status update ONLY (no move, no insert) + 2-col done-grid 2D FLIP
+  // 4. In-place content/status update preserves .td-stream-node + .td-row AND 2-col done-grid 2D FLIP + moveBefore()
+  const origR5Dot = newR5.children[0];
+  const origR5Row = newR5.children[1];
+  moveBeforeCalls = 0;
   const p4 = mkPayload("2026-12-26", [
-    mkItem("r5", "Epsilon", "Worker finished 80%", "running", "14:19"),
+    mkItem("r5", "Epsilon", "Worker finished 80%", "attn", "14:19"),
     ...p2.recent,
   ], [
     mkItem("d3", "Shipped Three", "Done 3", "done", "14:19"),
@@ -2911,37 +2949,108 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   nextServerPayload = p4;
   await L.loadTodayView("", { silent: true });
 
-  assert.strictEqual(tdListRecent.children[0], newR5, "in-place update keeps exact DOM node");
+  assert.strictEqual(tdListRecent.children[0], newR5, "in-place update keeps exact <li> DOM node");
+  assert.strictEqual(newR5.children[0], origR5Dot, "in-place update preserves .td-stream-node dot for smooth status transition");
+  assert.strictEqual(newR5.children[1], origR5Row, "in-place update preserves .td-row node");
+  assert.equal(newR5.classList.contains("is-attn"), true);
   assert.equal(newR5.classList.contains("td-live-flip"), false, "in-place update does not FLIP");
-  assert.equal(newR5.children[1].classList.contains("td-live-upd"), true, "in-place summary change triggers subtle glow");
+  assert.equal(origR5Row.classList.contains("td-live-upd"), true, "in-place summary change triggers subtle glow");
   assert.equal(tdListDone.children[0].classList.contains("td-live-in"), true, "new done card enters smoothly");
   assert.equal(origDoneCard0.classList.contains("td-live-flip"), true, "existing done card 0 FLIPs right into col 2");
   assert.equal(origDoneCard1.classList.contains("td-live-flip"), true, "existing done card 1 FLIPs diagonally into row 2 col 1");
   advanceTimers(1000);
+  // Equal-width reorder inside done uses moveBefore() and FLIPs cleanly
+  const p4Reord = mkPayload("2026-12-26", p4.recent, [p4.done[2], p4.done[0], p4.done[1]]);
+  nextServerPayload = p4Reord;
+  await L.loadTodayView("", { silent: true });
+  assert.ok(moveBeforeCalls >= 1, "reordering equal-width done cards uses moveBefore()");
+  assert.strictEqual(tdListDone.children[0], origDoneCard1, "equal-width done reorder reuses exact card DOM node");
+  assert.equal(origDoneCard1.classList.contains("td-live-flip"), true);
+  advanceTimers(1000);
   assert.equal(L.getLiveMaps().motion, 0);
   assert.equal(L.getLiveMaps().pulse, 0);
 
-  // 5. Scrolled-down viewport anchor preservation: inserting above viewport adjusts scrollTop cleanly & avoids hijacking view
-  // Expand recent to 5 items already; shrink recent to 3 then scroll down to read #td-sec-done (docTop = 100 + 28 + 3*50 + 22 = 300)
+  // 4b. P0-1: :only-child 2->1 and 1->2 width-change guard skips horizontal FLIP -> clean opacity fade (CLS === 0)
+  L.renderTodayView(mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc1", "Card One", "Left card", "done", "11:00"),
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot1", time: "18:00", title: "Timer 1", spec: "daily 18:00" },
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]));
+  const preOc2 = tdListDone.children[1];
+  const preOt2 = tdListTimers.children[1];
+  // 2 -> 1 (width 360 -> 760): must NOT horizontally FLIP (no +175px right-edge overshoot)
+  nextServerPayload = mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]);
+  await L.loadTodayView("", { silent: true });
+  const postOc2Single = tdListDone.children[0];
+  const postOt2Single = tdListTimers.children[0];
+  assert.notStrictEqual(postOc2Single, preOc2, "width-jumping 2->1 card swaps to fresh clone for CLS === 0");
+  assert.equal(postOc2Single.classList.contains("td-live-flip"), false, "2->1 width-jumping card must NOT apply horizontal FLIP");
+  assert.equal(postOc2Single.classList.contains("td-live-fade"), true, "2->1 width-jumping card uses soft opacity fade");
+  assert.equal(postOc2Single.style.getPropertyValue("transform"), "", "2->1 card has zero inline transform");
+  assert.notStrictEqual(postOt2Single, preOt2, "width-jumping 2->1 timer swaps to fresh clone");
+  assert.equal(postOt2Single.classList.contains("td-live-fade"), true);
+  assert.equal(postOt2Single.style.getPropertyValue("transform"), "");
+  advanceTimers(400);
+  assert.deepEqual(postOc2Single.style._keys(), [], "2->1 fade clears all inline styles");
+
+  // 1 -> 2 (width 760 -> 360): must NOT horizontally FLIP over the new left card
+  nextServerPayload = mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc3", "Card Three", "New left card", "done", "14:22"),
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot3", time: "17:00", title: "New Timer", spec: "daily 17:00" },
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]);
+  await L.loadTodayView("", { silent: true });
+  const postOc2Col2 = tdListDone.children[1];
+  const postOt2Col2 = tdListTimers.children[1];
+  assert.equal(tdListDone.children[0].classList.contains("td-live-in"), true, "new left card enters cleanly");
+  assert.notStrictEqual(postOc2Col2, postOc2Single, "width-jumping 1->2 card swaps to fresh clone for CLS === 0");
+  assert.equal(postOc2Col2.classList.contains("td-live-flip"), false, "1->2 width-jumping card must NOT slide over left card");
+  assert.equal(postOc2Col2.classList.contains("td-live-fade"), true, "1->2 width-jumping card uses soft opacity fade");
+  assert.equal(postOc2Col2.style.getPropertyValue("transform"), "");
+  assert.equal(postOt2Col2.classList.contains("td-live-flip"), false, "1->2 width-jumping timer must NOT overlap left timer");
+  assert.equal(postOt2Col2.classList.contains("td-live-fade"), true);
+  advanceTimers(400);
+  assert.equal(L.getLiveMaps().motion, 0);
+
+  // 5. P0-3: Scrolled-down viewport anchor compensation unified with FLIP -> zero false section/row counter-FLIP!
   const pScrollBase = mkPayload("2026-12-26", [
     mkItem("s1", "S1", "msg", "active", "14:01"),
     mkItem("s2", "S2", "msg", "active", "14:02"),
     mkItem("s3", "S3", "msg", "active", "14:03"),
+    mkItem("s4", "S4", "msg", "active", "14:04"),
+    mkItem("s5", "S5", "msg", "active", "14:05"),
   ], p4.done);
-  L.renderTodayView(pScrollBase); // non-live reset
-  viewerEl.scrollTop = 260; // #td-sec-done top in viewport = 300 - 260 = +40
+  L.renderTodayView(pScrollBase); // #td-sec-recent docTop=100, height=278; #td-sec-done docTop=400
+  viewerEl.scrollTop = 260; // #td-sec-recent top=-160 (< 0!), #td-sec-done top=+140
   const doneTopBefore = tdSecDone.getBoundingClientRect().top;
-  assert.equal(doneTopBefore, 40);
+  assert.equal(doneTopBefore, 140);
 
   const pScrollInsert = mkPayload("2026-12-26", [
     mkItem("s0", "S0 New", "above viewport", "unread", "14:25"),
     ...pScrollBase.recent,
   ], p4.done);
+  // Expand recent to show 6 items so adding s0 grows #td-sec-recent by +50px
+  sandbox.innerHeight = 1400; // cap recent=8
+  L.renderTodayView(pScrollBase);
+  viewerEl.scrollTop = 260;
+  const doneTopBefore2 = tdSecDone.getBoundingClientRect().top;
   nextServerPayload = pScrollInsert;
   await L.loadTodayView("", { silent: true });
   assert.equal(viewerEl.scrollTop, 310, "insertion above scrolled viewport compensates scrollTop by +50px");
-  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore, "#td-sec-done stays locked at exact same viewport pixel");
-  assert.equal(tdSecDone.classList.contains("td-live-flip"), false, "anchor-compensated #td-sec-done must not falsely FLIP");
+  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done stays locked at exact same viewport pixel");
+  assert.equal(tdSecRecent.classList.contains("td-live-flip"), false, "P0-3: off-top #td-sec-recent must NOT get bogus downward FLIP");
+  assert.equal(tdSecDone.classList.contains("td-live-flip"), false, "anchor-compensated #td-sec-done must NOT falsely FLIP");
+  for (let i = 1; i < tdListRecent.children.length; i++) {
+    assert.equal(tdListRecent.children[i].classList.contains("td-live-flip"), false, "P0-3: stationary viewport rows inside #td-sec-recent must NOT counter-FLIP");
+  }
   advanceTimers(1000);
 
   // 5b. Scrolled down while an existing row jumps to index 0 (no height change) -> scrollTop stays locked, zero hijack!
@@ -2950,13 +3059,57 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
     mkItem("s0", "S0 New", "above viewport", "unread", "14:25"),
     mkItem("s1", "S1", "msg", "active", "14:01"),
     mkItem("s2", "S2", "msg", "active", "14:02"),
+    mkItem("s4", "S4", "msg", "active", "14:04"),
+    mkItem("s5", "S5", "msg", "active", "14:05"),
   ], p4.done);
   nextServerPayload = pScrollJump;
   await L.loadTodayView("", { silent: true });
   assert.equal(viewerEl.scrollTop, 310, "row reorder above/inside scrolled view must NOT hijack scrollTop");
-  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore, "#td-sec-done remains rock-solid");
+  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done remains rock-solid");
   advanceTimers(1000);
+
+  // 5c. P0-4: Touch & momentum scroll guard MUST block programmatic scrollTop writes while touching or coasting!
+  viewerEl.dispatchEvent({ type: "touchstart", bubbles: false });
+  const pTouchInsert = mkPayload("2026-12-26", [
+    mkItem("s-touch", "S Touch", "arrived during touch", "unread", "14:27"),
+    ...pScrollJump.recent,
+  ], p4.done);
+  nextServerPayload = pTouchInsert;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "P0-4: active touch MUST prevent writing sc.scrollTop");
+  viewerEl.dispatchEvent({ type: "touchend", bubbles: false });
+  // Still inside 320ms post-touch momentum window -> MUST still block scrollTop write!
+  advanceTimers(120);
+  const pMomentumInsert = mkPayload("2026-12-26", [
+    mkItem("s-mom", "S Momentum", "arrived during momentum", "unread", "14:28"),
+    ...pTouchInsert.recent,
+  ], p4.done);
+  nextServerPayload = pMomentumInsert;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "P0-4: post-touch momentum window MUST prevent writing sc.scrollTop");
+  viewerEl.dispatchEvent({ type: "scrollend", bubbles: false });
+  advanceTimers(400);
+  sandbox.innerHeight = 900;
   viewerEl.scrollTop = 0;
+
+  // 5d. P1 checks: mobile cap=3 bulkSkip ratio & todayItemFp completeness (o.text, topic, ext)
+  assert.equal(L.isBulkChurn(3, 3, 2, 1, 1), false, "P1: mobile cap=3 with 1 added + 1 updated (2/3) must NOT falsely skip");
+  assert.equal(L.isBulkChurn(3, 3, 1, 2, 1), true, "P1: mobile cap=3 with 3/3 mutated still skips");
+  assert.notEqual(
+    L.itemFp("needs", { id: "n1", kind: "pending-inline", title: "T", options: [{ label: "Yes", text: "yes-A" }] }),
+    L.itemFp("needs", { id: "n1", kind: "pending-inline", title: "T", options: [{ label: "Yes", text: "yes-B" }] }),
+    "P1: needs fingerprint includes option text"
+  );
+  assert.notEqual(
+    L.itemFp("recent", { root_id: "x", title: "T", topic: "TopicA", summary: "s", status: "active" }),
+    L.itemFp("recent", { root_id: "x", title: "T", topic: "TopicB", summary: "s", status: "active" }),
+    "P1: recent fingerprint includes topic"
+  );
+  assert.notEqual(
+    L.itemFp("done", { root_id: "x", title: "T", topic: "A", artifacts: [{ kind: "file", path: "/a", name: "a", ext: "md" }] }),
+    L.itemFp("done", { root_id: "x", title: "T", topic: "A", artifacts: [{ kind: "file", path: "/a", name: "a", ext: "json" }] }),
+    "P1: done fingerprint includes artifact ext"
+  );
 
   // 6. Bulk-change refresh skip guard (majority of rows replaced/changed at once -> skip animation cleanly)
   const pBulk = mkPayload("2026-12-26", [
@@ -3097,7 +3250,7 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   assert.equal(L.getLiveMaps().pulse, 0, "prefers-reduced-motion: reduce skips all pulse glow");
   for (const ch of tdListRecent.children) assert.deepEqual(ch.style._keys(), []);
 
-  // 13. Mobile #td-sec-needs live insertion, update, and clear -> FLIPs #td-sec-recent without rebuilding recent
+  // 13. Mobile #td-sec-needs live insertion (P0-4 top-band visibility), single-reflow merge, update & clear
   reducedMotionFlag = false;
   L.refreshViewportSnap();
   sandbox.innerWidth = 390;
@@ -3105,25 +3258,49 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   L.refreshViewportSnap();
   L.renderTodayView(pReduced);
   const keptRecentNode0 = tdListRecent.children[0];
+  // P0-4: when near top (scrollTop = 48 <= 140), newly appearing #td-sec-needs stays visible (no downward scrollTop hide!)
+  viewerEl.scrollTop = 48;
   L.setStateAgents([{ name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() }]);
   L.renderTodayNeeds();
   assert.equal(tdSecNeeds.hidden, false, "mobile live needs card reveals #td-sec-needs");
+  assert.equal(viewerEl.scrollTop, 48, "P0-4: near-top scrollTop=48 must NOT push newly appearing #td-sec-needs out of view");
   assert.equal(tdSecNeeds.classList.contains("td-live-in"), true, "newly revealed needs section enters smoothly");
   assert.equal(tdSecRecent.classList.contains("td-live-flip"), true, "#td-sec-recent FLIPs down below #td-sec-needs");
   assert.strictEqual(tdListRecent.children[0], keptRecentNode0, "needs live update preserves #td-list-recent DOM nodes untouched");
   advanceTimers(400);
   assert.equal(L.getLiveMaps().motion, 0);
 
+  // P1: Merged needs + sections update in renderTodayView runs in ONE single forced reflow
+  let reflowCount = 0;
+  Object.defineProperty(todayPane, "offsetHeight", { configurable: true, get() { reflowCount++; return 800; } });
+  L.setStateAgents([
+    { name: "stray-2", pane_id: "p-stray-2", status: "blocked", cwd: "/tmp/work-2", updated: new Date().toISOString() },
+    { name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() },
+  ]);
+  const pMerged = mkPayload("2026-12-26", [
+    mkItem("m-merged", "Merged Live", "arrived with needs", "running", "15:29"),
+    ...pReduced.recent,
+  ], p4.done);
+  nextServerPayload = pMerged;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(reflowCount, 1, "P1: simultaneous needs + sections live refresh must execute only 1 forced reflow");
+  Object.defineProperty(todayPane, "offsetHeight", { configurable: true, value: 28, writable: true });
+  advanceTimers(1000);
+  viewerEl.scrollTop = 0;
+
   // 13b. In-place content change on existing need card -> reuses card DOM node & triggers subtle glow
   const origNeedCard = tdListNeeds.children[0];
-  L.setStateAgents([{ name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work-updated", updated: new Date().toISOString() }]);
+  L.setStateAgents([
+    { name: "stray-2", pane_id: "p-stray-2", status: "blocked", cwd: "/tmp/work-2-updated", updated: new Date().toISOString() },
+    { name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() },
+  ]);
   L.renderTodayNeeds();
   assert.strictEqual(tdListNeeds.children[0], origNeedCard, "in-place need update reuses DOM node");
   assert.equal(origNeedCard.classList.contains("td-live-upd"), true, "in-place need update triggers subtle glow");
   advanceTimers(1000);
   assert.equal(L.getLiveMaps().pulse, 0);
 
-  // Dismiss need card (1 -> 0) -> #td-sec-needs hides and #td-sec-recent FLIPs smoothly back up
+  // Dismiss all need cards -> #td-sec-needs hides and #td-sec-recent FLIPs smoothly back up
   L.setStateAgents([]);
   L.renderTodayNeeds();
   assert.equal(tdSecNeeds.hidden, true);

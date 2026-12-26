@@ -1124,11 +1124,24 @@
     `</div>`;
   }
 
-  function renderTodayNeeds(opts = null) {
-    if (!todaySecNeeds || !todayListNeeds) return 0;
+  function computeTodayNeedsState() {
+    if (!todaySecNeeds || !todayListNeeds) return { showZone: false, items: [], count: 0, sig: "", changed: false };
     const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
     const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate);
-    if (!showZone) {
+    if (!showZone) return { showZone: false, items: [], count: 0, sig: "", changed: !todaySecNeeds.hidden || _todayNeedsSig !== "" };
+    const items = collectTodayNeedsItems();
+    const count = items.length;
+    const sig = count === 0
+      ? "0"
+      : JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => [o.label, o.text])])]);
+    const changed = count === 0 ? (!todaySecNeeds.hidden || _todayNeedsSig !== "0") : (sig !== _todayNeedsSig || todaySecNeeds.hidden);
+    return { showZone: true, items, count, sig, changed };
+  }
+
+  function renderTodayNeeds(opts = null) {
+    if (!todaySecNeeds || !todayListNeeds) return 0;
+    const st = computeTodayNeedsState();
+    if (!st.showZone) {
       if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
       if (_todayNeedsSig !== "") {
         _todayNeedsSig = "";
@@ -1139,48 +1152,81 @@
       _todayNeedsLiveArmed = false;
       return 0;
     }
-    const items = collectTodayNeedsItems();
-    const count = items.length;
     const prevCount = _todayLastNeedsCount;
-    _todayLastNeedsCount = count;
+    _todayLastNeedsCount = st.count;
     const allowLive = !!_todayNeedsLiveArmed && !opts?.noLiveAnim && (!opts?.fromRenderToday || !!opts?.live);
     let didLiveAnim = false;
-    if (count === 0) {
-      if (!todaySecNeeds.hidden || _todayNeedsSig !== "0") {
-        _todayNeedsSig = "0";
-        if (allowLive && typeof applyTodayLiveNeedsClear === "function" && applyTodayLiveNeedsClear()) {
-          didLiveAnim = true;
-        } else {
-          if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
-          todayListNeeds.innerHTML = "";
-          if (todayCntNeeds) todayCntNeeds.textContent = "";
-        }
-      }
-    } else {
-      const sig = JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => o.label)])]);
-      if (sig !== _todayNeedsSig || todaySecNeeds.hidden) {
-        _todayNeedsSig = sig;
-        if (allowLive && typeof applyTodayLiveNeedsUpdate === "function" && applyTodayLiveNeedsUpdate(items)) {
-          didLiveAnim = true;
-        } else {
-          todaySecNeeds.hidden = false;
-          if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(count);
-          todayListNeeds.innerHTML = items.map(renderTodayNeedCard).join("");
-          if (typeof stampTodayListFps === "function") stampTodayListFps("needs", todayListNeeds, items);
-        }
+    if (st.changed) {
+      _todayNeedsSig = st.sig;
+      if (allowLive && typeof applyTodayLiveNeedsUpdate === "function" && applyTodayLiveNeedsUpdate(st.items)) {
+        didLiveAnim = true;
+      } else if (st.count === 0) {
+        if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
+        todayListNeeds.innerHTML = "";
+        if (todayCntNeeds) todayCntNeeds.textContent = "";
+      } else {
+        todaySecNeeds.hidden = false;
+        if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(st.count);
+        todayListNeeds.innerHTML = st.items.map(renderTodayNeedCard).join("");
+        if (typeof stampTodayListFps === "function") stampTodayListFps("needs", todayListNeeds, st.items);
       }
     }
     _todayNeedsLiveArmed = true;
-    if (!opts?.fromRenderToday && prevCount !== count && _todayData && todayViewActive) {
-      if (didLiveAnim && typeof syncTodaySummaryChrome === "function") {
-        syncTodaySummaryChrome(_todayData, count);
-        _todayRenderedSig = todayRenderSig(_todayData, count);
+    if (!opts?.fromRenderToday && prevCount !== st.count && _todayData && todayViewActive) {
+      if (didLiveAnim) {
+        syncTodaySummaryChrome(_todayData, st.count);
+        _todayRenderedSig = todayRenderSig(_todayData, st.count);
       } else {
         _todayRenderedSig = "";
         renderTodayView(_todayData);
       }
     }
-    return count;
+    return st.count;
+  }
+
+  function syncTodaySummaryChrome(data, needsCount) {
+    if (!data) return;
+    const isToday = !!data.is_today;
+    const recent = Array.isArray(data.recent) ? data.recent : [];
+    const done = Array.isArray(data.done) ? data.done : [];
+    const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+
+    if (todayDateSubEl) {
+      const nextSub = formatTodayStatusSubHtml(data, recent, done, timers, needsCount);
+      if (todayDateSubEl.innerHTML !== nextSub) todayDateSubEl.innerHTML = nextSub;
+    }
+
+    const allEmpty = needsCount === 0 && recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = (recent.length === 0 && done.length === 0 && timers.length === 0);
+    if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
+    if (todayEmptyEl) {
+      todayEmptyEl.hidden = !allEmpty;
+      if (allEmpty) {
+        const subLine = `<p class="td-empty-sub">${esc(tx(isToday ? "today.emptySubToday" : "today.emptySubPast"))}</p>`;
+        const actBtn = isToday && data.prev_date
+          ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
+          : (!isToday
+            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(_todayServerTodayYMD || TODAY_LIVE_KEY)}">${esc(tx("today.backToday"))} ›</button>`
+            : "");
+        const nextEmptyHtml = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${subLine}${actBtn}`;
+        if (todayEmptyEl.innerHTML !== nextEmptyHtml) todayEmptyEl.innerHTML = nextEmptyHtml;
+      } else if (todayEmptyEl.innerHTML !== "") {
+        todayEmptyEl.innerHTML = "";
+      }
+    }
+
+    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
+    if (todayPawFootEl) {
+      todayPawFootEl.hidden = !showPaw;
+      if (showPaw) {
+        const msg = esc(tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length }))
+          .replace(String(done.length), `<strong>${done.length}</strong>`);
+        const nextPawHtml = `${ICON_TD_PAW}<span>${msg}</span>`;
+        if (todayPawFootEl.innerHTML !== nextPawHtml) todayPawFootEl.innerHTML = nextPawHtml;
+      } else if (todayPawFootEl.innerHTML !== "") {
+        todayPawFootEl.innerHTML = "";
+      }
+    }
   }
 
   async function handleTodayNeedInlinePick(btn) {
@@ -1601,14 +1647,25 @@
     _todayRenderedSig = nextSig;
     _todayData = data;
 
-    const needsCount = renderTodayNeeds({ fromRenderToday: true, live: wantLive, noLiveAnim: !wantLive });
-    const didLive = wantLive
-      && typeof applyTodayLiveSectionsUpdate === "function"
-      && applyTodayLiveSectionsUpdate(data, needsCount);
+    // Merge needs + sections into ONE single live pipeline pass (zero double reflow).
+    let didLive = false;
+    let needsCount = 0;
+    if (wantLive && typeof applyTodayLiveSectionsUpdate === "function") {
+      const nst = computeTodayNeedsState();
+      if (nst.showZone) {
+        _todayLastNeedsCount = nst.count;
+        needsCount = nst.count;
+        didLive = applyTodayLiveSectionsUpdate(data, nst);
+      } else {
+        needsCount = renderTodayNeeds({ fromRenderToday: true, noLiveAnim: true });
+        didLive = applyTodayLiveSectionsUpdate(data, null);
+      }
+    }
 
     if (!didLive) {
       cancelAllTodayListAnims(false);
       syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
+      needsCount = renderTodayNeeds({ fromRenderToday: true, noLiveAnim: true });
 
       const recent = Array.isArray(data.recent) ? data.recent : [];
       const done = Array.isArray(data.done) ? data.done : [];
@@ -1640,9 +1697,7 @@
         syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
       }
 
-      if (typeof syncTodaySummaryChrome === "function") {
-        syncTodaySummaryChrome(data, needsCount);
-      }
+      syncTodaySummaryChrome(data, needsCount);
       syncTodayQuiet(quiet);
     }
 

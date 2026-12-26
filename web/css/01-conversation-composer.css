@@ -6519,9 +6519,24 @@ html.is-idle .td-skel-bar { animation: none; }
 /* Zone 1: Borderless Left-Rail Light Timeline Stream */
 .td-stream {
   --rail-x: 6px;
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
+}
+.td-stream.td-live-stream::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--rail-x) - 0.5px);
+  top: 15px;
+  height: var(--td-rail-h, 0px);
+  width: 1px;
+  background: var(--td-rail);
+  pointer-events: none;
+  z-index: 1;
+}
+.td-stream.td-live-stream > .td-stream-item::before {
+  opacity: 0;
 }
 .td-stream-item {
   position: relative;
@@ -7574,7 +7589,7 @@ html.is-idle .td-live-upd::after {
 @media (prefers-reduced-motion: reduce) {
   .today-pane.is-today-in { animation: none; }
   .td-live-upd::after { animation: none; opacity: 0; }
-  :is(.td-nav-btn, .td-copy-btn, .td-copy-tip, .td-row, .td-done-card, .td-quote-btn, .td-art-chip, .td-timer-row, .td-more-btn, .td-more-chev, .td-collapse-btn, .td-quiet-btn, .td-quiet-more-row, .td-anim-host, .td-anim-in, .td-anim-out, .td-stream-node, .td-live-flip, .td-live-in, .td-live-upd, .today-mob-bar, .mob-seg-tab, .td-need-stray-btn, .td-need-opt) { transition: none; }
+  :is(.td-nav-btn, .td-copy-btn, .td-copy-tip, .td-row, .td-done-card, .td-quote-btn, .td-art-chip, .td-timer-row, .td-more-btn, .td-more-chev, .td-collapse-btn, .td-quiet-btn, .td-quiet-more-row, .td-anim-host, .td-anim-in, .td-anim-out, .td-stream-node, .td-live-flip, .td-live-in, .td-live-fade, .td-live-upd, .today-mob-bar, .mob-seg-tab, .td-need-stray-btn, .td-need-opt) { transition: none; }
   :is(.td-collapse-btn, .td-quiet-more-row) { translate: none; }
   @starting-style { .td-collapse-btn, .td-quiet-more-row { opacity: 1; translate: none; } }
 }
