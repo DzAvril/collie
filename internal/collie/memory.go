@@ -619,7 +619,7 @@ func (sp *Super) formatSlidingWindowBullet(e *Entry, maxRunes, maxLines, maxByte
 	line := sanitize(formatIndentedBullet(header, body))
 	truncSuffix := "…"
 	if e.ID != "" {
-		truncSuffix = fmt.Sprintf("… (full: collie show %s --context 2)", e.ID)
+		truncSuffix = fmt.Sprintf("… (full: %s show %s --context 2)", sp.cliBin(), e.ID)
 	}
 	appendSuffix := func(s string) string {
 		s = strings.TrimRight(s, " \t\r\n")

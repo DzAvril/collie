@@ -930,7 +930,7 @@ func (t *transcript) acpLine(line []byte) bool {
 	case "turn_end", "result":
 		t.sawExplicitTurnEnd = true
 		stLow := strings.ToLower(strings.TrimSpace(e.Status))
-		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "cancelled" && stLow != "canceled" &&
+		if !e.Error && stLow != "error" && stLow != "failed" && stLow != "refusal" && stLow != "cancelled" && stLow != "canceled" &&
 			!t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
 			t.turnEndUserCount = t.userCount
 			t.turnEndClean = true

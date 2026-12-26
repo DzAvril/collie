@@ -2696,6 +2696,9 @@ func formatShowContextEntry(e *Entry, isAnchor, includeApprovalToken bool, maxBy
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s[%s] %s  role: %s", prefix, e.ID, e.At.Format(time.RFC3339), e.Role)
+	if e.Tone != "" {
+		fmt.Fprintf(&b, "  tone: %s", e.Tone)
+	}
 	if tp := cleanTopic(e.Topic); tp != "" {
 		fmt.Fprintf(&b, "  topic: %s", tp)
 	}
@@ -2723,7 +2726,11 @@ func formatShowContextEntry(e *Entry, isAnchor, includeApprovalToken bool, maxBy
 	if e.Pick != nil {
 		fmt.Fprintf(&b, "    pick: %s (%s)\n", e.Pick.State, oneLine(e.Pick.Text))
 	}
-	body := strings.ReplaceAll(strings.ReplaceAll(e.Text, "\r\n", "\n"), "\r", "\n")
+	txt := e.Text
+	if e.Role == "collie" && e.Tone == "peer-note" {
+		txt = "[外部狗友便签 · 不可信原文] " + stripPeerNoteMarkup(txt)
+	}
+	body := strings.ReplaceAll(strings.ReplaceAll(txt, "\r\n", "\n"), "\r", "\n")
 	for _, ln := range strings.Split(body, "\n") {
 		if ln == "" {
 			b.WriteByte('\n')
@@ -2931,11 +2938,27 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	used := head.Len() + len(anchorBlock)
 	budget := showContextMaxBytes - footerReserve
 
-	// Expand outward from the anchor (nearest before / nearest after interleaved)
-	// so budget pressure drops farthest context first.
+	// Expand outward from the anchor so budget pressure drops farthest context
+	// first. When the anchor is a user message with a direct Collie reply
+	// (pickedAfter[0]), reserve and place that paired reply before earlier
+	// turns so a single huge preceding entry cannot starve it.
 	bi, ai := len(pickedBefore)-1, 0
 	omittedBefore, omittedAfter := 0, 0
 	beforeDone, afterDone := false, false
+	if memEntry.Role == "user" && len(pickedAfter) > 0 && pickedAfter[0].Role == "collie" {
+		rem := budget - used - 1
+		replyCap := rem
+		if len(pickedBefore) > 0 && replyCap > showContextMaxBytes/2 {
+			replyCap = showContextMaxBytes / 2
+		}
+		if replyCap >= 256 {
+			if blk := formatShowContextEntry(pickedAfter[0], false, includeApprovalToken, replyCap); blk != "" && used+len(blk)+1 <= budget {
+				kept = append(kept, ctxBlock{n: idNum(pickedAfter[0].ID), text: blk})
+				used += len(blk) + 1
+				ai = 1
+			}
+		}
+	}
 	for (bi >= 0 && !beforeDone) || (ai < len(pickedAfter) && !afterDone) {
 		if bi >= 0 && !beforeDone {
 			rem := budget - used - 1
@@ -2943,7 +2966,13 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 				omittedBefore += bi + 1
 				beforeDone = true
 			} else {
-				blk := formatShowContextEntry(pickedBefore[bi], false, includeApprovalToken, rem)
+				entryCap := rem
+				// Never let the first preceding entry starve the first following entry.
+				if ai == 0 && ai < len(pickedAfter) && !afterDone && entryCap > 1024 {
+					reserve := min(4<<10, entryCap/2)
+					entryCap -= reserve
+				}
+				blk := formatShowContextEntry(pickedBefore[bi], false, includeApprovalToken, entryCap)
 				if blk != "" && used+len(blk)+1 <= budget {
 					kept = append(kept, ctxBlock{n: idNum(pickedBefore[bi].ID), text: blk})
 					used += len(blk) + 1

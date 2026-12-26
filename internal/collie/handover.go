@@ -622,7 +622,7 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 	}
 	msgs, userCount, trFormat, turnEndClean := snap.msgs, snap.userCount, snap.format, snap.turnEndClean
 	explicitTurnEnd := transcriptFormatHasExplicitTurnEnd(trFormat) ||
-		(strings.EqualFold(strings.TrimSpace(trFormat), "acp") && snap.sawExplicitTurnEnd)
+		(isACPFormat(strings.ToLower(strings.TrimSpace(trFormat))) && snap.sawExplicitTurnEnd)
 	st := handoverTranscriptState{
 		hasLog:          true,
 		explicitTurnEnd: explicitTurnEnd,

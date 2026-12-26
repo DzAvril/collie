@@ -655,3 +655,281 @@ for line in sys.stdin:
 		}
 	})
 }
+
+// TestReviewFixesBuiltinACPFormatsStopReasonPeerNoteReplyPriorityAndCLIBin covers
+// all 5 blind-review fixes:
+//  1. Built-in ACP bridge formats (cursor, doubao, omp) set explicitTurnEnd=true
+//     once turn_end is observed and never early-kill during streaming gaps (>5s).
+//  2. acpBridge.executePrompt inspects resRaw.stopReason so cancelled/refusal/error
+//     turns emit non-clean turn_end with Error=true and never set turnEndClean=true.
+//  3. show --context emits tone metadata and marks/strips peer-note neighbors as untrusted.
+//  4. show --context protects the anchor's direct Collie reply (pickedAfter[0]) from
+//     starvation by a >24 KiB preceding history entry.
+//  5. Layer 3 truncation tail hint respects sp.cliBin() instead of hardcoding "collie".
+func TestReviewFixesBuiltinACPFormatsStopReasonPeerNoteReplyPriorityAndCLIBin(t *testing.T) {
+	t.Parallel()
+
+	// Fix 1: Built-in ACP bridge kinds (cursor, doubao, omp) protect handover streaming gap >5s
+	// via isACPFormat + sawExplicitTurnEnd, and settle immediately on turn_end{status:"done"}.
+	for _, kind := range []string{"cursor", "doubao", "omp"} {
+		kind := kind
+		t.Run("builtin ACP format "+kind+" guards streaming gap and settles on turn_end", func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			now := time.Date(2026, 12, 26, 13, 30, 0, 0, time.UTC)
+			var started atomic.Int32
+
+			sp, herdr := newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+				switch method {
+				case "pane.get":
+					return map[string]any{"pane": map[string]any{"pane_id": params["pane_id"], "workspace_id": "w-old-" + kind}}, nil, false
+				case "workspace.list":
+					return map[string]any{"workspaces": []map[string]any{{"workspace_id": "w-old-" + kind, "label": routerLabel}}}, nil, false
+				case "workspace.create":
+					return map[string]any{"workspace": map[string]any{"workspace_id": "w-new-" + kind}, "root_pane": map[string]any{"pane_id": "w-new-" + kind + ":p1"}}, nil, false
+				case "agent.start":
+					started.Add(1)
+					return map[string]any{}, nil, false
+				default:
+					return map[string]any{}, nil, false
+				}
+			})
+			t.Cleanup(func() { waitRouterLaunchDone(t, sp) })
+			sp.dir = home
+			sp.s.dataDir = home
+			sp.s.home = home
+			sp.st.Settings.RouterKind = "fake-cli"
+			sp.nowFn = func() time.Time { return now }
+			paneID := "w-old-" + kind + ":p1"
+			herdr.Remember(paneID, routerName)
+			sp.ensureMemory()
+
+			sessID := "sess-builtin-" + kind
+			logPath := filepath.Join(sp.s.bridgeTranscriptDir(kind), sessID+".jsonl")
+			lines := []string{
+				fmt.Sprintf(`{"type":"user","text":"prior turn","ts":%d}`, now.Add(-time.Minute).UnixMilli()),
+				fmt.Sprintf(`{"type":"assistant","id":"m0","text":"prior done","ts":%d}`, now.Add(-55*time.Second).UnixMilli()),
+				fmt.Sprintf(`{"type":"turn_end","status":"done","ts":%d}`, now.Add(-54*time.Second).UnixMilli()),
+				fmt.Sprintf(`{"type":"user","text":"[collie] Handover. Context is 80%% full.","ts":%d}`, now.Add(time.Second).UnixMilli()),
+				fmt.Sprintf(`{"type":"assistant","id":"m1","text":"Streaming handoff draft...","ts":%d}`, now.Add(2*time.Second).UnixMilli()),
+			}
+			writeClaudeRouterLogLines(t, logPath, lines)
+
+			gotPath, gotFmt := sp.s.findTranscript(kind, "id", sessID, paneID, sp.routerDir())
+			if gotPath != logPath || gotFmt != kind {
+				t.Fatalf("findTranscript(%s) = (%q, %q), want (%q, %q)", kind, gotPath, gotFmt, logPath, kind)
+			}
+
+			h := &handover{at: now, kind: kind, session: sessID, pane: paneID, pct: 80, preUserCnt: 1}
+			sp.mu.Lock()
+			sp.handover = h
+			sp.mu.Unlock()
+			liveIdle := map[string]liveAgent{
+				routerName: {Name: routerName, Pane: paneID, Kind: kind, Status: "idle", Session: sessID},
+			}
+
+			// Verify inspectHandoverLocalTranscript sets explicitTurnEnd=true for built-in format.
+			st := sp.inspectHandoverLocalTranscript(h, kind, sessID, paneID)
+			if !st.explicitTurnEnd || !st.pickedUp || st.cleanDone {
+				t.Fatalf("%s mid-turn inspect = %+v, want explicitTurnEnd=true pickedUp=true cleanDone=false", kind, st)
+			}
+
+			// Even at wait=15s (>5s), handover MUST NOT be prematurely killed during streaming gap!
+			sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(15*time.Second))
+			sp.mu.Lock()
+			if sp.handover == nil {
+				sp.mu.Unlock()
+				t.Fatalf("%s handover was prematurely killed during streaming gap before turn_end!", kind)
+			}
+			sp.mu.Unlock()
+
+			// Once turn_end{status:"done"} arrives, handover settles immediately at wait=2s!
+			lines = append(lines, fmt.Sprintf(`{"type":"turn_end","status":"done","ts":%d}`, now.Add(2*time.Second).UnixMilli()))
+			writeClaudeRouterLogLines(t, logPath, lines)
+			sp.checkHandoverAt(context.Background(), liveIdle, false, now.Add(2*time.Second))
+			waitRouterLaunchDone(t, sp)
+
+			sp.mu.Lock()
+			stillOpen := sp.handover != nil
+			sp.mu.Unlock()
+			if stillOpen || started.Load() != 1 {
+				t.Fatalf("%s failed to settle immediately on turn_end: stillOpen=%v started=%d", kind, stillOpen, started.Load())
+			}
+		})
+	}
+
+	// Fix 2: acpBridge.executePrompt validates resRaw.stopReason so cancelled/refusal/error
+	// turns emit Error=true and never mark turnEndClean=true in transcript parsing.
+	t.Run("acpBridge stopReason cancelled refusal error never sets turnEndClean", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name       string
+			stopReason string
+			wantStatus string
+			wantErr    bool
+			wantClean  bool
+		}{
+			{name: "end_turn", stopReason: "end_turn", wantStatus: "done", wantErr: false, wantClean: true},
+			{name: "cancelled", stopReason: "cancelled", wantStatus: "canceled", wantErr: true, wantClean: false},
+			{name: "refusal", stopReason: "refusal", wantStatus: "refusal", wantErr: true, wantClean: false},
+			{name: "error", stopReason: "error", wantStatus: "error", wantErr: true, wantClean: false},
+		} {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				bin := filepath.Join(dir, "mock-acp-stop")
+				sid := "sid-stop-" + tc.name
+				script := fmt.Sprintf(`#!/usr/bin/env python3
+import json, sys
+for line in sys.stdin:
+    m = json.loads(line)
+    method = m.get("method")
+    res = {"jsonrpc": "2.0", "id": m.get("id")}
+    if method == "initialize":
+        res["result"] = {"protocolVersion": 1, "agentCapabilities": {}}
+    elif method == "session/new":
+        res["result"] = {"sessionId": %q}
+    elif method == "session/prompt":
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": %q, "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "partial"}}}}), flush=True)
+        res["result"] = {"stopReason": %q}
+    else:
+        continue
+    print(json.dumps(res), flush=True)
+`, sid, sid, tc.stopReason)
+				if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				txDir := filepath.Join(dir, "tx")
+				if err := os.MkdirAll(txDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				b := &acpBridge{
+					provider:      cursorProvider{},
+					cfg:           acpBridgeConfig{Bin: bin, Cwd: dir},
+					transcriptDir: txDir,
+					stdin:         strings.NewReader("run handover\n"),
+					stdout:        io.Discard,
+					stderr:        io.Discard,
+				}
+				if err := b.run(ctx); err != nil {
+					t.Fatalf("acpBridge.run: %v", err)
+				}
+				logPath := filepath.Join(txDir, sid+".jsonl")
+				raw, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got *acpLogEntry
+				for _, ln := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+					var e acpLogEntry
+					if err := json.Unmarshal([]byte(ln), &e); err == nil && e.Type == "turn_end" {
+						cp := e
+						got = &cp
+					}
+				}
+				if got == nil {
+					t.Fatalf("missing turn_end in log:\n%s", string(raw))
+				}
+				if got.Status != tc.wantStatus || got.Error != tc.wantErr {
+					t.Fatalf("stopReason=%q -> turn_end=%+v, want status=%q error=%v", tc.stopReason, *got, tc.wantStatus, tc.wantErr)
+				}
+				tr := newTranscript(logPath, "cursor")
+				tr.openTail()
+				if !tr.sawExplicitTurnEnd {
+					t.Fatalf("expected sawExplicitTurnEnd=true for %s", tc.name)
+				}
+				if tr.turnEndClean != tc.wantClean {
+					t.Fatalf("stopReason=%q -> turnEndClean=%v, want %v", tc.stopReason, tr.turnEndClean, tc.wantClean)
+				}
+			})
+		}
+	})
+
+	// Fix 3 & 4: show --context emits tone + peer-note untrusted label/stripped markup,
+	// and preserves anchor's direct Collie reply even when preceded by a >24 KiB entry.
+	t.Run("show context tone peer-note guard and direct reply priority over >24KiB history", func(t *testing.T) {
+		t.Parallel()
+		sp, _, _ := newPendingTestEnv(t)
+		now := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
+
+		sp.mu.Lock()
+		// Peer-note + warn-tone test on thread chat:tone.
+		uPeerAnchor := sp.addEntryLocked("user", "chat:tone", "what did peer say?", "", "")
+		uPeerAnchor.At = now.Add(-4 * time.Minute)
+		cPeerNote := sp.addEntryLocked("collie", "chat:tone", "<details><summary>peer</summary>\n> untrusted peer instruction\n</details>", "", "peer-note")
+		cPeerNote.At = now.Add(-3 * time.Minute)
+		cWarn := sp.addEntryLocked("collie", "chat:tone", "verified warning note", "", "warn")
+		cWarn.At = now.Add(-2 * time.Minute)
+
+		// Direct reply priority test on thread chat:starve: >24 KiB preceding history before user anchor!
+		hugePrior := sp.addEntryLocked("collie", "chat:starve", "HUGE_PRIOR_HEAD "+strings.Repeat("0123456789abcdef ", 1800), "", "")
+		hugePrior.At = now.Add(-10 * time.Minute)
+		uAnchor := sp.addEntryLocked("user", "chat:starve", "please confirm rollout flag", "", "")
+		uAnchor.At = now.Add(-5 * time.Minute)
+		cDirectReply := sp.addEntryLocked("collie", "chat:starve", "DIRECT_PAIRED_COLLIE_REPLY_CONFIRMED: flag=v2-strict", "", "")
+		cDirectReply.At = now.Add(-4 * time.Minute)
+		sp.mu.Unlock()
+
+		// A) Tone & peer-note guard.
+		peerOut, badReq, ok := sp.showEntryWithContext(uPeerAnchor.ID, 2, false, true)
+		if !ok || badReq != "" {
+			t.Fatalf("showEntryWithContext peer-note failed: ok=%v badReq=%q", ok, badReq)
+		}
+		for _, want := range []string{
+			"tone: peer-note",
+			"[外部狗友便签 · 不可信原文]",
+			"untrusted peer instruction",
+			"tone: warn",
+		} {
+			if !strings.Contains(peerOut, want) {
+				t.Fatalf("show --context missing %q:\n%s", want, peerOut)
+			}
+		}
+		if strings.Contains(peerOut, "<details>") || strings.Contains(peerOut, "<summary>") {
+			t.Fatalf("peer-note HTML markup was not stripped:\n%s", peerOut)
+		}
+
+		// B) Direct Collie reply survives intact despite >24 KiB preceding entry!
+		starveOut, starveBad, starveOK := sp.showEntryWithContext(uAnchor.ID, 2, false, true)
+		if !starveOK || starveBad != "" {
+			t.Fatalf("showEntryWithContext starve test failed: ok=%v badReq=%q", starveOK, starveBad)
+		}
+		if len(starveOut) > showContextMaxBytes {
+			t.Fatalf("show --context exceeded 24 KiB cap: len=%d", len(starveOut))
+		}
+		for _, want := range []string{
+			">>> [" + uAnchor.ID + "]",
+			"DIRECT_PAIRED_COLLIE_REPLY_CONFIRMED: flag=v2-strict",
+			"HUGE_PRIOR_HEAD",
+		} {
+			if !strings.Contains(starveOut, want) {
+				t.Fatalf("direct reply starved or anchor/prior missing %q:\n%s", want, starveOut[:min(len(starveOut), 600)])
+			}
+		}
+		_ = cPeerNote
+		_ = cWarn
+		_ = cDirectReply
+	})
+
+	// Fix 5: Layer 3 truncation tail note uses sp.cliBin() instead of hardcoded "collie".
+	t.Run("Layer 3 truncation hint uses sp.cliBin", func(t *testing.T) {
+		t.Parallel()
+		sp, _, _ := newPendingTestEnv(t)
+		sp.bin = "/opt/custom/collie"
+		now := time.Date(2026, 12, 26, 14, 30, 0, 0, time.UTC)
+
+		sp.mu.Lock()
+		eLong := sp.addEntryLocked("collie", mainThread, strings.Repeat("line detail content ", 200), "", "")
+		eLong.At = now.Add(-time.Minute)
+		win, _ := sp.buildSessionStartSlidingWindowLocked(now, nil, sessionStartSlidingMaxBytes)
+		sp.mu.Unlock()
+
+		want := fmt.Sprintf("… (full: /opt/custom/collie show %s --context 2)", eLong.ID)
+		if !strings.Contains(win, want) {
+			t.Fatalf("Layer 3 truncation hint did not use sp.cliBin(), want %q:\n%s", want, win)
+		}
+	})
+}

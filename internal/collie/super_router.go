@@ -3086,13 +3086,8 @@ func (sp *Super) loadRouterTranscript(srv *Server, kind, sess, pane, routerDir s
 }
 
 func (sp *Super) loadRouterTranscriptDetailed(srv *Server, kind, sess, pane, routerDir string) ([]*Message, int, bool, bool) {
-	msgs, userCount, exact, _, ok := sp.loadRouterTranscriptDetailedWithTurnEnd(srv, kind, sess, pane, routerDir)
-	return msgs, userCount, exact, ok
-}
-
-func (sp *Super) loadRouterTranscriptDetailedWithTurnEnd(srv *Server, kind, sess, pane, routerDir string) ([]*Message, int, bool, bool, bool) {
-	msgs, userCount, exact, _, turnEndClean, ok := sp.loadRouterTranscriptDetailedWithFormatAndTurnEnd(srv, kind, sess, pane, routerDir)
-	return msgs, userCount, exact, turnEndClean, ok
+	snap := sp.loadRouterTranscriptSnapshot(srv, kind, sess, pane, routerDir)
+	return snap.msgs, snap.userCount, snap.exact, snap.ok
 }
 
 type routerTranscriptSnapshot struct {
@@ -3103,11 +3098,6 @@ type routerTranscriptSnapshot struct {
 	turnEndClean       bool
 	sawExplicitTurnEnd bool
 	ok                 bool
-}
-
-func (sp *Super) loadRouterTranscriptDetailedWithFormatAndTurnEnd(srv *Server, kind, sess, pane, routerDir string) ([]*Message, int, bool, string, bool, bool) {
-	snap := sp.loadRouterTranscriptSnapshot(srv, kind, sess, pane, routerDir)
-	return snap.msgs, snap.userCount, snap.exact, snap.format, snap.turnEndClean, snap.ok
 }
 
 func (sp *Super) loadRouterTranscriptSnapshot(srv *Server, kind, sess, pane, routerDir string) routerTranscriptSnapshot {
