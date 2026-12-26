@@ -582,10 +582,12 @@
       _npHasExtraThreads = false;
       const otherActive = shownActive.filter((r) => r !== focusedRow), otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow), otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
       const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5), { extra: extraOther, html: otherActiveHtml } = renderActiveFold(otherActive, exp ? 3 : 2, otherCalmCi > 0 ? otherCalmCi : -1, false);
-      const otherInactiveHtml = otherShownInactive.length
-        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, !!_npOt.hist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, !!_npOt.hist, otherShownInactive, otherInactiveAll.length))
-        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
       const hEx = otherActive.length > 0 ? otherShownInactive.length : 0, tot = otherActive.length + otherInactiveAll.length;
+      const syncHist = !!(typeof _npOtherTopicsExpanded !== "undefined" && _npOtherTopicsExpanded && hEx > 0);
+      if (typeof _npOt !== "undefined") _npOt.hist = syncHist;
+      const otherInactiveHtml = otherShownInactive.length
+        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, syncHist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, syncHist, otherShownInactive, otherInactiveAll.length))
+        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
       Object.assign(_npOt, { has: otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier, tot, act: extraOther.length, hEx, ex: extraOther.length + hEx });
       if (_npO?.[2]) _npO[2].textContent = tot > 0 ? String(tot) : "";
       _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });

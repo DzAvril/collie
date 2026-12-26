@@ -1075,9 +1075,28 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
 
   // Resizing to taller viewport MUST NOT jump manually collapsed done section back open
   sandbox.innerWidth = 1440; sandbox.innerHeight = 1100;
-  await T.loadTodayView(busyDateStr);
-  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "manual collapse lock survives viewport growth");
-  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "unlocked recent adapts to 5 at vh=1100");
+  sandbox.dispatchEvent({ type: "resize" });
+  await new Promise((r) => setTimeout(r, 170));
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "manual collapse lock survives debounced resize growth");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "unlocked recent adapts to 5 via debounced resize at vh=1100");
+
+  // P1-4: Re-expand -> change tier (tall 1200x2000 -> done cap=6) -> collapse records NEW tier cap (6), not stale 2
+  tdMoreDone.dispatchEvent({ type: "click" });
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 6, "re-expanding done reveals all 6 cards");
+  sandbox.innerWidth = 1200; sandbox.innerHeight = 2000;
+  sandbox.dispatchEvent({ type: "resize" });
+  await new Promise((r) => setTimeout(r, 170));
+  assert.equal(tdMoreDone.hidden, true, "at tall tier (cap=6) total=6 hides done button");
+
+  // P1-4: Shrink from tall tier to mobile (<768px) strictly caps done at mobile compact limit (2)
+  sandbox.innerWidth = 390; sandbox.innerHeight = 844;
+  sandbox.dispatchEvent({ type: "resize" });
+  await new Promise((r) => setTimeout(r, 170));
+  // Even if manually collapsed earlier at vh=1100 (4), mobile (<768px) must cap at 2
+  tdMoreDone.dispatchEvent({ type: "click" }); // collapse at 390x844
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "mobile collapse strictly caps done at 2");
+  assert.equal(tdMoreDone.hidden, false, "mobile shows expand button for remaining 4 done cards");
+
   sandbox.innerWidth = 1440; sandbox.innerHeight = 800;
   await T.loadTodayView(busyDateStr);
 

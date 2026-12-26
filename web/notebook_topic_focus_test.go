@@ -50,6 +50,11 @@ assert.ok(
   htmlSrc.indexOf('id="np-wb-files"') < htmlSrc.indexOf('id="np-sec-plans"'),
   "web/index.html must maintain real DOM order: current topic -> topic timers -> divider (#np-ref) -> other topics -> topic files (lower priority) -> goals"
 );
+const refSecsLine = (webJS.match(/const refSecs\s*=\s*\[([\s\S]*?)\]\.filter/) || [])[1] || "";
+assert.ok(
+  refSecsLine && refSecsLine.indexOf("npRefEl") >= 0 && refSecsLine.indexOf("npRefEl") < refSecsLine.indexOf("_npW.files[0]"),
+  "web/app.js runNotebookTransition refSecs must place npRefEl before _npW.files[0] to avoid double translate3d"
+);
 assert.ok(
   htmlSrc.includes('data-np-wb-fold="files"') && htmlSrc.includes('id="np-body-wb-files"'),
   "web/index.html #np-wb-files must have .np-sec-toggle[data-np-wb-fold=\"files\"] and .np-sec-body wrapper"
@@ -448,7 +453,7 @@ function makeRealDOM() {
   const npWbTimersMore = mk("np-wb-timers-more", "BUTTON", "np-more-pill np-wb-more"); npWbTimersMore.dataset.npWbMore = "timers"; npWbTimersMore.hidden = true;
   const npWbTimersList = mk("np-wb-timers-list", "UL", "np-list");
   npWbTimers.append(npWbTimersCount, npWbTimersMore, npWbTimersList);
-  npPanelThreads.append(thPopList, npWbFiles, npWbTimers);
+  npPanelThreads.append(thPopList, npWbTimers);
   const npPanelPins = mk("np-panel-pins", "DIV", "np-sec-panel"); npPanelPins.hidden = true;
   const npPinsList = mk("np-pins-list", "DIV");
   npPanelPins.appendChild(npPinsList);
@@ -487,7 +492,7 @@ function makeRealDOM() {
   const npTimersList = mk("np-timers-list", "UL", "np-list");
   npSecTimers.append(npTimersCount, npTimersMore, npTimersList);
 
-  npRef.append(npSecOtherTopics, npSecPlans, npSecFiles, npSecTimers);
+  npRef.append(npSecOtherTopics, npWbFiles, npSecPlans, npSecFiles, npSecTimers);
   npBody.append(npSecTasks, npRef);
   notesPane.append(npHead, npBody);
   vCollie.append(collieTop, superBody, notesPane);
@@ -786,6 +791,16 @@ async function runRuntimeSuite(label, appSrc) {
   assert.equal(dom.npSecPlans.hidden, true, label + ": 0 goals hides plans");
   assert.equal(dom.npRef.hidden, true, label + ": hides #np-ref divider when lower zone is completely empty");
 
+  // Solo topic with 0 other topics and 0 goals BUT 1 topic artifact keeps #np-ref visible
+  const soloArtData = JSON.parse(JSON.stringify(soloData));
+  soloArtData.nbData.artifacts = [
+    { path: "~/reports/solo-art.md", name: "solo-art.md", title: "独立产物", ext: "md", topic: soloArtData.supData.topics[0].topic, root_id: "e20", at: minAgo(3) },
+  ];
+  T.setup(soloArtData);
+  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true, immediate: true });
+  assert.equal(dom.npWbFiles.hidden, false, label + ": solo topic with artifact shows #np-wb-files");
+  assert.equal(dom.npRef.hidden, false, label + ": #np-ref stays visible when only #np-wb-files is non-empty");
+
   // ── Case 5: Collapsed <-> Expanded toggling with 15+ other topics + fold/expand other topics ──
   const manyTopicsData = JSON.parse(JSON.stringify(baseData));
   for (let i = 1; i <= 15; i++) {
@@ -825,6 +840,25 @@ async function runRuntimeSuite(label, appSrc) {
   assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": expanded mode inherits notesExpanded for other topics");
   assert.equal(dom.npOtherTopicsMore.hidden, false, label + ": expanded mode keeps shrink pill on other topics");
   assert.equal(dom.npOtherTopicsMore.textContent, "收起", label + ": expanded mode shows 收起 on other topics");
+
+  // P1-1: Clicking 收起 while desktop notesExpanded=true MUST collapse other topics (not locked open by allOpen)
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), false, label + ": 收起 collapses other topics even while notesExpanded=true");
+  assert.equal(dom.npOtherTopicsMore.textContent, "+15", label + ": collapsed pill shows +15 while notesExpanded=true");
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": clicking +15 re-expands other topics while notesExpanded=true");
+
+  // P1-1: Drawer mode (narrow viewport) clicking 收起 MUST also collapse other topics cleanly
+  const savedW = mockWidth;
+  mockWidth = 390;
+  T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": drawer mode starts with persisted other topics open");
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), false, label + ": drawer mode 收起 closes other topics cleanly");
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": drawer mode +N re-expands other topics");
+  mockWidth = savedW;
+  T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
 
   // Collapse notebook -> resets other-topics expanded state cleanly
   T.setNotesExpanded(false);

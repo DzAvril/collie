@@ -413,7 +413,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [_npW.timers[0], npRefEl, _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop || !(npBodyEl && npBodyEl.scrollTop > 1)) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -476,7 +476,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([_npW.files[0], _npW.timers[0], _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([_npW.timers[0], _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
@@ -553,7 +553,7 @@
     const showOther = topicMode && ot.has;
     if (otSec) {
       nbSetProp(otSec, "hidden", !showOther);
-      const otherOpen = (allOpen || _npOtherTopicsExpanded) && !_npOtherTopicsFolded;
+      const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
       nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
       nbSetCls(otSec, "is-other-open", otherOpen);
       nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
@@ -640,7 +640,10 @@
       if (typeof renderNotebookPins === "function") renderNotebookPins();
       return;
     }
-    if (!want) {
+    if (want) {
+      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = true; store.set("notesOtherTopicsExpanded", true); }
+      if (typeof _npOt !== "undefined") _npOt.hist = _npOt.hEx > 0;
+    } else {
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
       if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = false; store.set("notesOtherTopicsExpanded", false); }

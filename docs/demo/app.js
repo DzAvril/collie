@@ -55528,7 +55528,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [_npW.files[0], _npW.timers[0], npRefEl, _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [_npW.timers[0], npRefEl, _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop || !(npBodyEl && npBodyEl.scrollTop > 1)) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -55591,7 +55591,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([_npW.files[0], _npW.timers[0], _npO[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([_npW.timers[0], _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
@@ -55668,7 +55668,7 @@
     const showOther = topicMode && ot.has;
     if (otSec) {
       nbSetProp(otSec, "hidden", !showOther);
-      const otherOpen = (allOpen || _npOtherTopicsExpanded) && !_npOtherTopicsFolded;
+      const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
       nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
       nbSetCls(otSec, "is-other-open", otherOpen);
       nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
@@ -55755,7 +55755,10 @@
       if (typeof renderNotebookPins === "function") renderNotebookPins();
       return;
     }
-    if (!want) {
+    if (want) {
+      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = true; store.set("notesOtherTopicsExpanded", true); }
+      if (typeof _npOt !== "undefined") _npOt.hist = _npOt.hEx > 0;
+    } else {
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
       if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = false; store.set("notesOtherTopicsExpanded", false); }
@@ -57564,10 +57567,12 @@
       _npHasExtraThreads = false;
       const otherActive = shownActive.filter((r) => r !== focusedRow), otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow), otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
       const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5), { extra: extraOther, html: otherActiveHtml } = renderActiveFold(otherActive, exp ? 3 : 2, otherCalmCi > 0 ? otherCalmCi : -1, false);
-      const otherInactiveHtml = otherShownInactive.length
-        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, !!_npOt.hist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, !!_npOt.hist, otherShownInactive, otherInactiveAll.length))
-        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
       const hEx = otherActive.length > 0 ? otherShownInactive.length : 0, tot = otherActive.length + otherInactiveAll.length;
+      const syncHist = !!(typeof _npOtherTopicsExpanded !== "undefined" && _npOtherTopicsExpanded && hEx > 0);
+      if (typeof _npOt !== "undefined") _npOt.hist = syncHist;
+      const otherInactiveHtml = otherShownInactive.length
+        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, syncHist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, syncHist, otherShownInactive, otherInactiveAll.length))
+        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
       Object.assign(_npOt, { has: otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier, tot, act: extraOther.length, hEx, ex: extraOther.length + hEx });
       if (_npO?.[2]) _npO[2].textContent = tot > 0 ? String(tot) : "";
       _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });
@@ -60138,10 +60143,11 @@
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
 
   function effectiveTodayCap(secKey) {
+    const curCap = TODAY_SECTION_CAP[secKey] || 4;
     if (_todayManualLock[secKey] && !_todayExpanded[secKey] && _todayManualCap[secKey] > 0) {
-      return _todayManualCap[secKey];
+      return Math.min(_todayManualCap[secKey], curCap);
     }
-    return TODAY_SECTION_CAP[secKey] || 4;
+    return curCap;
   }
   function resetTodayExpanded(dateKey = "") {
     _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
@@ -60714,11 +60720,12 @@
   function todayRenderSig(data) {
     if (!data) return "";
     const caps = syncTodaySectionCaps();
+    const eff = `${effectiveTodayCap("recent")}:${effectiveTodayCap("done")}:${effectiveTodayCap("timers")}`;
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${exp}|${lock}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -61030,6 +61037,7 @@
     _todayNeedScrollTop = false;
     _todayFgPending = 0;
     clearTodayBoundaryTimer();
+    if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
     setTodayLoadingSkeleton(false);
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
     if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
@@ -61190,7 +61198,12 @@
         _todayExpanded[sec] = !_todayExpanded[sec];
         if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
           _todayManualLock[sec] = true;
-          if (!_todayExpanded[sec]) _todayManualCap[sec] = effectiveTodayCap(sec);
+          if (_todayExpanded[sec]) {
+            _todayManualCap[sec] = 0;
+          } else {
+            syncTodaySectionCaps();
+            _todayManualCap[sec] = TODAY_SECTION_CAP[sec] || 4;
+          }
         }
         renderTodayView(_todayData);
       }

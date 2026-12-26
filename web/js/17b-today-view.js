@@ -83,10 +83,11 @@
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
 
   function effectiveTodayCap(secKey) {
+    const curCap = TODAY_SECTION_CAP[secKey] || 4;
     if (_todayManualLock[secKey] && !_todayExpanded[secKey] && _todayManualCap[secKey] > 0) {
-      return _todayManualCap[secKey];
+      return Math.min(_todayManualCap[secKey], curCap);
     }
-    return TODAY_SECTION_CAP[secKey] || 4;
+    return curCap;
   }
   function resetTodayExpanded(dateKey = "") {
     _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
@@ -659,11 +660,12 @@
   function todayRenderSig(data) {
     if (!data) return "";
     const caps = syncTodaySectionCaps();
+    const eff = `${effectiveTodayCap("recent")}:${effectiveTodayCap("done")}:${effectiveTodayCap("timers")}`;
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${exp}|${lock}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -975,6 +977,7 @@
     _todayNeedScrollTop = false;
     _todayFgPending = 0;
     clearTodayBoundaryTimer();
+    if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
     setTodayLoadingSkeleton(false);
     if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
     if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
@@ -1135,7 +1138,12 @@
         _todayExpanded[sec] = !_todayExpanded[sec];
         if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
           _todayManualLock[sec] = true;
-          if (!_todayExpanded[sec]) _todayManualCap[sec] = effectiveTodayCap(sec);
+          if (_todayExpanded[sec]) {
+            _todayManualCap[sec] = 0;
+          } else {
+            syncTodaySectionCaps();
+            _todayManualCap[sec] = TODAY_SECTION_CAP[sec] || 4;
+          }
         }
         renderTodayView(_todayData);
       }
