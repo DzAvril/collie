@@ -96,7 +96,7 @@
   --tc-pill-bg: color-mix(in srgb, var(--fg) 6.5%, transparent);
   --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 11%, transparent);
-  --sg-fg: color-mix(in srgb, var(--fg-3) 88%, var(--fg-2));
+  --sg-fg: color-mix(in srgb, var(--fg-3) 50%, var(--fg-2));
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
   --like-fg-hover: #e55b84;
@@ -6942,7 +6942,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 }
 .msg-suggest .ms-arrow {
   width: 12.5px; height: 12.5px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65;
-  stroke-linecap: round; stroke-linejoin: round; opacity: .73; transform: translateY(.5px);
+  stroke-linecap: round; stroke-linejoin: round; opacity: .85; transform: translateY(.5px);
   transition: transform .14s var(--ease-out-expo), opacity .13s;
 }
 .msg-suggest:focus-visible .ms-arrow { opacity: 1; transform: translate(1.5px, .5px); }
