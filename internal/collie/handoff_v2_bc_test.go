@@ -502,8 +502,11 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 		if strings.HasPrefix(lastKept, "- Task ") {
 			t.Fatalf("multi-line bullet was split without its continuation line: %q", lastKept)
 		}
-		if !strings.Contains(body, "## Decided") || !strings.Contains(body, "## Open") {
-			t.Fatalf("Decided/Open sections lost during top-down whole-line trim:\n%s", body)
+		if !strings.Contains(body, "## Active") {
+			t.Fatalf("highest-priority Active section lost during priority-aware trim:\n%s", body)
+		}
+		if strings.Contains(body, "## Decided") || strings.Contains(body, "## Open") {
+			t.Fatalf("expected Decided/Open to be trimmed before Active when Active alone fills budget:\n%s", body)
 		}
 	})
 
@@ -924,6 +927,125 @@ for line in sys.stdin:
 		want := fmt.Sprintf("… (full: /opt/custom/collie show %s --context 2)", eLong.ID)
 		if !strings.Contains(win, want) {
 			t.Fatalf("Layer 3 truncation hint did not use sp.cliBin(), want %q:\n%s", want, win)
+		}
+	})
+}
+
+func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
+	t.Parallel()
+
+	t.Run("3.2 KiB Chinese three-section handoff injects losslessly without trimmed", func(t *testing.T) {
+		sp, _, _ := newPendingTestEnv(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		var hb strings.Builder
+		hb.WriteString("## Decided\n")
+		for i := 1; i <= 8; i++ {
+			fmt.Fprintf(&hb, "- 已确认方案 %02d：保留核心三段交接结构并维持幂等校验，拒绝引入额外外部存储与复杂状态机。\n", i)
+		}
+		hb.WriteString("\n## Open\n")
+		for i := 1; i <= 8; i++ {
+			fmt.Fprintf(&hb, "- 待确认事项 %02d：补充跨平台边界回归用例并复核长文本注入后的首轮缓存命中率表现。\n", i)
+		}
+		hb.WriteString("\n## Active\n")
+		for i := 1; i <= 11; i++ {
+			fmt.Fprintf(&hb, "- 进行中任务 %02d：示例工作线程 w-%02d 正在处理文档解析模块重构与本地单元测试验证。\n", i, i)
+		}
+		raw := hb.String()
+		if len(raw) < 3100 || len(raw) > 3500 {
+			t.Fatalf("test fixture size=%d bytes, want 3100..3500", len(raw))
+		}
+
+		handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
+		if err := os.WriteFile(handoffPath, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		written := sp.finalizeHandoffFile(&handover{session: "sess-zh-full"}, now)
+		if written <= 0 || written > handoffMaxBytes {
+			t.Fatalf("finalized size=%d, want 1..%d", written, handoffMaxBytes)
+		}
+
+		sp.mu.Lock()
+		sp.lastHandoverSession = "sess-zh-full"
+		sp.mu.Unlock()
+		start := sp.sessionStart()
+		if strings.Contains(start, "… (trimmed)") {
+			t.Fatalf("3.2 KiB Chinese handoff was unexpectedly trimmed:\n%s", start)
+		}
+		for _, want := range []string{
+			"## Decided",
+			"## Open",
+			"## Active",
+			"已确认方案 08",
+			"待确认事项 08",
+			"进行中任务 11",
+		} {
+			if !strings.Contains(start, want) {
+				t.Fatalf("sessionStart missing %q from 3.2 KiB handoff", want)
+			}
+		}
+	})
+
+	t.Run("oversized handoff keeps Active and Open intact and trims Decided first", func(t *testing.T) {
+		sp, _, _ := newPendingTestEnv(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		var hb strings.Builder
+		hb.WriteString("## Decided\n")
+		for i := 1; i <= 40; i++ {
+			fmt.Fprintf(&hb, "- 已确认历史决策 %02d：记录此前的边界约束与被否决的替代实现细节以备审计追溯。\n", i)
+		}
+		hb.WriteString("\n## Open\n")
+		hb.WriteString("- 待决事项：等待审查者确认并发边界策略与回滚方案。\n")
+		hb.WriteString("- 潜在阻塞：本地回归套件需在无竞态模式下复验通过。\n")
+		hb.WriteString("\n## Active\n")
+		hb.WriteString("- 当前任务：worker-a 正在运行关键模块修复并准备提交补丁。\n")
+		hb.WriteString("- 下一步：汇总验证结果并交由审查流程复核。\n")
+		raw := hb.String()
+		if len(raw) <= handoffMaxBytes {
+			t.Fatalf("test fixture size=%d must exceed handoffMaxBytes=%d", len(raw), handoffMaxBytes)
+		}
+
+		handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
+		if err := os.WriteFile(handoffPath, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		written := sp.finalizeHandoffFile(&handover{session: "sess-zh-trim"}, now)
+		if written <= 0 || written > handoffMaxBytes {
+			t.Fatalf("finalized size=%d, want 1..%d", written, handoffMaxBytes)
+		}
+		finalRaw, err := os.ReadFile(handoffPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, hasMeta, body := parseHandoffFile(finalRaw)
+		if !hasMeta {
+			t.Fatal("missing handoff metadata header")
+		}
+		if !strings.HasSuffix(body, "\n… (trimmed)") {
+			t.Fatalf("expected trimmed suffix on oversized handoff, got tail: %q", body[max(0, len(body)-80):])
+		}
+		for _, want := range []string{
+			"## Open",
+			"- 待决事项：等待审查者确认并发边界策略与回滚方案。",
+			"- 潜在阻塞：本地回归套件需在无竞态模式下复验通过。",
+			"## Active",
+			"- 当前任务：worker-a 正在运行关键模块修复并准备提交补丁。",
+			"- 下一步：汇总验证结果并交由审查流程复核。",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("priority trim dropped high-priority content %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "已确认历史决策 40") {
+			t.Fatalf("expected trailing Decided bullets to be trimmed first:\n%s", body)
+		}
+		if !strings.Contains(body, "## Decided") || !strings.Contains(body, "已确认历史决策 01") {
+			t.Fatalf("expected leading Decided bullets that still fit to be preserved:\n%s", body)
 		}
 	})
 }
