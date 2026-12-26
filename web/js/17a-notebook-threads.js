@@ -2092,7 +2092,7 @@
         _topicFilterSavedMainPos = _todaySavedMainPos;
       }
       if (typeof exitTodayView === "function") {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
       }
     }
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
@@ -2265,10 +2265,10 @@
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
-    syncTopicStageUI();
+    if (!opts.forToday) syncTopicStageUI();
     const savedMain = _topicFilterSavedMainPos;
     if (!opts.keepSavedMainPos) _topicFilterSavedMainPos = null;
-    syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
+    syncActiveThreadMarks(opts.forToday ? null : computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
     const deferMenu = !opts.immediate;
     if (opts.rerender !== false && view === "collie") {
@@ -2283,8 +2283,10 @@
       else cancelTfAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
-      if (deferMenu) scheduleDeferredThreadsMenuRender();
-      else renderCollieThreadsMenu();
+      if (!opts.forToday) {
+        if (deferMenu) scheduleDeferredThreadsMenuRender();
+        else renderCollieThreadsMenu();
+      }
     }
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }

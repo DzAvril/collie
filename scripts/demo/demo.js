@@ -1839,7 +1839,7 @@ func List(ctx context.Context, db *sql.DB, userID int64, page, size int) ([]Orde
               fired_at: new Date(Date.now() - 120 * 60000).toISOString(),
               status: "silent",
               reason_kind: "check_cmd",
-              reason: en ? "check_cmd clean (no output)" : "检查脚本无新增输出",
+              reason: en ? "Checked — no changes" : "检查脚本无新增输出",
             },
             {
               id: "builtin:stale_follow",

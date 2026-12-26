@@ -35,8 +35,8 @@ func TestSidebarCollapseTopJumpRegression(t *testing.T) {
 		if !strings.Contains(pair[1], ".app:is(.is-side-opening, .is-side-closing) #v-collie .topic-crumb,") {
 			t.Fatalf("%s missing GPU will-change promotion for #topic-crumb during sidebar glide", pair[0])
 		}
-		if !strings.Contains(pair[1], ".app.side-collapsed #v-collie .topic-crumb {") {
-			t.Fatalf("%s missing immediate --side-w: 54px rule for .app.side-collapsed #v-collie .topic-crumb", pair[0])
+		if strings.Contains(pair[1], "#v-collie.has-notes:not(.notes-left) .topic-crumb") {
+			t.Fatalf("%s must keep #topic-crumb unbound from --notes-shift so sidebar/today transitions have zero horizontal jump", pair[0])
 		}
 	}
 	for _, pair := range [][2]string{{"web/app.js", appJS}, {"docs/demo/app.js", string(demoJSBytes)}} {

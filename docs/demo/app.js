@@ -11484,7 +11484,7 @@
         else activeN++;
       }
     }
-    if (doneN > 0) return { text: tx("side.mobTodayDone", "已落袋 {n} 项", { n: doneN }), isDone: true, hasActivity: true };
+    if (doneN > 0) return { text: tx("side.mobTodayDone", "已收尾 {n} 项", { n: doneN }), isDone: true, hasActivity: true };
     if (activeN > 0) return { text: tx("side.mobTodayActive", "{n} 个话题有进展", { n: activeN }), isDone: false, hasActivity: true };
     return { text: tx("side.mobTodaySub", "今日动态与回顾"), isDone: false, hasActivity: false };
   }
@@ -59057,7 +59057,7 @@
         _topicFilterSavedMainPos = _todaySavedMainPos;
       }
       if (typeof exitTodayView === "function") {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: true });
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
       }
     }
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
@@ -59230,10 +59230,10 @@
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
-    syncTopicStageUI();
+    if (!opts.forToday) syncTopicStageUI();
     const savedMain = _topicFilterSavedMainPos;
     if (!opts.keepSavedMainPos) _topicFilterSavedMainPos = null;
-    syncActiveThreadMarks(computeReplyThreads(allKnownEntries()), { skipMenu: true });
+    syncActiveThreadMarks(opts.forToday ? null : computeReplyThreads(allKnownEntries()), { skipMenu: true });
     syncNbActiveCls("");
     const deferMenu = !opts.immediate;
     if (opts.rerender !== false && view === "collie") {
@@ -59248,8 +59248,10 @@
       else cancelTfAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
-      if (deferMenu) scheduleDeferredThreadsMenuRender();
-      else renderCollieThreadsMenu();
+      if (!opts.forToday) {
+        if (deferMenu) scheduleDeferredThreadsMenuRender();
+        else renderCollieThreadsMenu();
+      }
     }
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
@@ -60043,11 +60045,17 @@
   var _todayData = null;
   var _todayCache = new Map();
   var _todayReqSeq = 0;
+  var _todayFgPending = 0;
+  var _todaySilentSeq = 0;
   var _todaySavedMainPos = null;
   var _todayNeedScrollTop = false;
   var _todayRefreshTimer = 0;
   var _todayBoundaryTimer = 0;
+  var _todayIdleWarmTimer = 0;
+  var _todayIdleWarmIdle = 0;
+  var _todayTransTimer = 0;
   var _todayLastSig = "";
+  var _todayRenderedSig = "";
   var _todayMobFetchedAt = 0;
   var _todayCopyTimer = 0;
   var _todayLastCopyMsg = "";
@@ -60056,6 +60064,8 @@
   var _todayExpandedDate = "";
 
   var todayPaneEl = $("#today-pane");
+  var todayBodyEl = $("#td-body");
+  var todaySkelEl = null;
   var todayEyebrowEl = $("#td-eyebrow");
   var todayDateTitleEl = $("#td-date-title");
   var todayDateSubEl = $("#td-date-sub");
@@ -60613,10 +60623,68 @@
     }, waitMs);
   }
 
-  function renderTodayView(data, errText = "") {
+  function clearTodayIdleWarm() {
+    if (_todayIdleWarmTimer) { clearTimeout(_todayIdleWarmTimer); _todayIdleWarmTimer = 0; }
+    if (_todayIdleWarmIdle && typeof cancelIdleCallback === "function") {
+      try { cancelIdleCallback(_todayIdleWarmIdle); } catch {}
+      _todayIdleWarmIdle = 0;
+    }
+  }
+
+  function armTodayNotesTrans(colEl, immediate) {
+    if (_todayTransTimer) { clearTimeout(_todayTransTimer); _todayTransTimer = 0; }
+    if (!colEl?.classList) return;
+    if (immediate) {
+      colEl.classList.remove("is-today-trans");
+      return;
+    }
+    colEl.classList.add("is-today-trans");
+    _todayTransTimer = setTimeout(() => {
+      _todayTransTimer = 0;
+      colEl.classList?.remove?.("is-today-trans");
+    }, 220);
+  }
+
+  function setTodayLoadingSkeleton(show) {
     if (!todayPaneEl) return;
+    if (!show) {
+      if (todaySkelEl) todaySkelEl.hidden = true;
+      todayPaneEl.removeAttribute?.("aria-busy");
+      return;
+    }
+    if (!todaySkelEl) {
+      todaySkelEl = document.createElement("div");
+      todaySkelEl.className = "td-skel";
+      todaySkelEl.id = "td-skel";
+      todaySkelEl.setAttribute("role", "status");
+      todaySkelEl.innerHTML =
+        `<div class="td-skel-row"><span class="td-skel-dot"></span><span class="td-skel-bar" style="--td-sk-w:36%"></span><span class="td-skel-bar is-sub" style="--td-sk-w:78%"></span></div>` +
+        `<div class="td-skel-row"><span class="td-skel-dot"></span><span class="td-skel-bar" style="--td-sk-w:44%"></span><span class="td-skel-bar is-sub" style="--td-sk-w:66%"></span></div>` +
+        `<div class="td-skel-row"><span class="td-skel-dot"></span><span class="td-skel-bar" style="--td-sk-w:30%"></span><span class="td-skel-bar is-sub" style="--td-sk-w:54%"></span></div>`;
+      const host = todayBodyEl || todayPaneEl;
+      if (host.firstChild && typeof host.insertBefore === "function") host.insertBefore(todaySkelEl, host.firstChild);
+      else host.appendChild?.(todaySkelEl);
+    }
+    todaySkelEl.setAttribute("aria-label", tx("today.loading"));
+    todaySkelEl.hidden = false;
+    todayPaneEl.setAttribute?.("aria-busy", "true");
+  }
+
+  function todayRenderSig(data) {
+    if (!data) return "";
+    const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
+    let payloadKey = "";
+    try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
+    return `${curLang()}|${_todayServerTodayYMD}|${exp}|${payloadKey}`;
+  }
+
+  function renderTodayView(data, errText = "") {
+    if (!todayPaneEl) return false;
     if (errText && !data) {
+      clearTodayBoundaryTimer();
+      setTodayLoadingSkeleton(false);
       _todayData = null;
+      _todayRenderedSig = "";
       if (todayDateSubEl) todayDateSubEl.innerHTML = "";
       if (todayCopyBtn) todayCopyBtn.hidden = true;
       if (todayCopyTip) todayCopyTip.textContent = "";
@@ -60632,14 +60700,30 @@
         todayEmptyEl.hidden = false;
         todayEmptyEl.innerHTML = `<p class="td-empty-txt">${esc(errText)}</p><button type="button" class="td-empty-act" data-td-retry="1">${esc(tx("today.retry"))}</button>`;
       }
-      return;
+      return true;
     }
-    if (!data) return;
+    if (!data) return false;
     const dateKey = String(data.date || "");
     if (dateKey && dateKey !== _todayExpandedDate) resetTodayExpanded(dateKey);
-    _todayData = data;
     const isToday = !!data.is_today;
     if (isToday && dateKey) _todayServerTodayYMD = dateKey;
+    const nextSig = todayRenderSig(data);
+    setTodayLoadingSkeleton(false);
+    if (_todayRenderedSig && nextSig === _todayRenderedSig && _todayData) {
+      _todayData = data;
+      if (isToday) syncTodayMobBar(data);
+      if (todayViewActive) {
+        if (_todayNeedScrollTop) {
+          _todayNeedScrollTop = false;
+          const sc = viewScroller("collie");
+          if (sc) sc.scrollTop = 0;
+        }
+        scheduleTodayBoundaryRefresh(data);
+      }
+      return false;
+    }
+    _todayRenderedSig = nextSig;
+    _todayData = data;
     syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
     const recent = Array.isArray(data.recent) ? data.recent : [];
@@ -60712,6 +60796,7 @@
       }
       scheduleTodayBoundaryRefresh(data);
     }
+    return true;
   }
 
   function syncTodayHash(dateStr = "") {
@@ -60728,13 +60813,22 @@
     const reqLiveToday = isServerTodayYMD(cleanDate);
     const reqDate = reqLiveToday ? "" : cleanDate;
     const cacheKey = reqDate || TODAY_LIVE_KEY;
-    const seq = ++_todayReqSeq;
+    const etagKey = "today:" + cacheKey;
+    const isSilent = !!opts.silent;
+    const seq = isSilent ? _todayReqSeq : ++_todayReqSeq;
+    const silentSeq = isSilent ? ++_todaySilentSeq : 0;
+    if (!isSilent) {
+      _todayFgPending = seq;
+      if (!reqLiveToday) clearTodayBoundaryTimer();
+    }
     const cached = _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
-    if (todayViewActive && !opts.silent) {
+    if (!cached && typeof apiEtags !== "undefined") apiEtags.delete(etagKey);
+    if (todayViewActive && !isSilent) {
       if (cached) {
         renderTodayView(cached);
       } else {
         _todayData = null;
+        _todayRenderedSig = "";
         const anchorYMD = todayDisplayAnchorYMD();
         const dispDate = reqDate || anchorYMD;
         const prevFallback = shiftYMDLocal(dispDate, -1);
@@ -60752,12 +60846,39 @@
         syncTodayQuiet([]);
         if (todayPawFootEl) todayPawFootEl.hidden = true;
         if (todayEmptyEl) todayEmptyEl.hidden = true;
+        setTodayLoadingSkeleton(true);
       }
     }
+    const canRenderToPane = () => {
+      if (!todayViewActive) return false;
+      if (!isSilent) return seq === _todayReqSeq;
+      if (_todayFgPending) return false;
+      if (seq !== _todayReqSeq || silentSeq !== _todaySilentSeq) return false;
+      const activeKey = isServerTodayYMD(todayViewDate) ? TODAY_LIVE_KEY : String(todayViewDate || "").trim();
+      return cacheKey === activeKey;
+    };
     const url = reqDate ? `/api/super/today?date=${encodeURIComponent(reqDate)}` : "/api/super/today";
     try {
-      const data = await api(url);
-      if (!data || typeof data !== "object") return null;
+      const data = await api(url, { etagKey });
+      if (!data || typeof data !== "object") {
+        if (!isSilent && canRenderToPane()) {
+          if (!cached) renderTodayView(null, tx("today.loadFailed"));
+          else setTodayLoadingSkeleton(false);
+        }
+        return null;
+      }
+      if (data._notModified) {
+        const latestCached = _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
+        if (reqLiveToday && latestCached?.is_today) {
+          _todayMobFetchedAt = Date.now();
+          syncTodayMobBar(latestCached);
+        }
+        if (canRenderToPane()) {
+          if (latestCached) renderTodayView(latestCached);
+          else if (!isSilent) setTodayLoadingSkeleton(false);
+        }
+        return latestCached || null;
+      }
       const respDate = String(data.date || "").trim();
       if (respDate) _todayCache.set(respDate, data);
       if (data.is_today) {
@@ -60769,7 +60890,7 @@
         _todayServerTodayYMD = "";
         _todayCache.delete(TODAY_LIVE_KEY);
       }
-      if (todayViewActive && seq === _todayReqSeq) {
+      if (canRenderToPane()) {
         if (data.is_today && respDate && todayViewDate === respDate) {
           todayViewDate = "";
           syncTodayHash("");
@@ -60778,20 +60899,46 @@
       }
       return data;
     } catch {
-      if (todayViewActive && seq === _todayReqSeq && !cached && !opts.silent) {
-        renderTodayView(null, tx("today.loadFailed"));
+      if (!isSilent && canRenderToPane()) {
+        if (!cached) renderTodayView(null, tx("today.loadFailed"));
+        else setTodayLoadingSkeleton(false);
       }
       return null;
+    } finally {
+      if (!isSilent && _todayFgPending === seq) {
+        _todayFgPending = 0;
+        if (todayViewActive && seq === _todayReqSeq && todaySkelEl && !todaySkelEl.hidden) {
+          setTodayLoadingSkeleton(false);
+        }
+      }
+    }
+  }
+
+  function setTodayMainHidden(hidden) {
+    for (const el of [$("#super-thread"), $("#super-working")]) {
+      if (!el) continue;
+      if (hidden) {
+        el.setAttribute?.("aria-hidden", "true");
+        if ("inert" in el) el.inert = true;
+      } else {
+        el.removeAttribute?.("aria-hidden");
+        if ("inert" in el) el.inert = false;
+      }
     }
   }
 
   function enterTodayView(dateStr = "", opts = {}) {
     if (!todayPaneEl) return;
     if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
+    clearTodayIdleWarm();
+    if (_todayRefreshTimer) { clearTimeout(_todayRefreshTimer); _todayRefreshTimer = 0; }
     const cleanDate = String(dateStr || "").trim();
     const wasActive = todayViewActive;
     if (activeThreadRoot) {
-      exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true });
+      if (typeof _topicFilterSavedMainPos !== "undefined" && _topicFilterSavedMainPos) {
+        _todaySavedMainPos = _topicFilterSavedMainPos;
+      }
+      exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true, forToday: true });
     } else if (!wasActive && view === "collie") {
       const sc = viewScroller("collie");
       if (sc && sc.clientHeight > 0 && typeof captureColliePos === "function") {
@@ -60800,12 +60947,23 @@
     }
     todayViewActive = true;
     todayViewDate = isServerTodayYMD(cleanDate) ? "" : cleanDate;
+    if (!opts.skipHash) syncTodayHash(todayViewDate);
+    if (typeof syncTopicStageUI === "function") {
+      _tsbUiSig = "";
+      syncTopicStageUI();
+    }
+    syncTodayMobBar();
     const vCollieEl = $("#v-collie");
+    if (!wasActive) armTodayNotesTrans(vCollieEl, !!opts.immediate);
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    setTodayMainHidden(true);
     vCollieEl?.classList?.add?.("is-today-view");
     todayPaneEl.hidden = false;
     if (!wasActive && !opts.immediate) {
-      todayPaneEl.classList?.remove?.("is-today-in");
-      void todayPaneEl.offsetWidth;
+      if (todayPaneEl.classList?.contains?.("is-today-in")) {
+        todayPaneEl.classList.remove("is-today-in");
+        void todayPaneEl.offsetWidth;
+      }
       todayPaneEl.classList?.add?.("is-today-in");
     }
     const jumpBtn = $("#super-jump");
@@ -60819,22 +60977,6 @@
       _todayNeedScrollTop = true;
       if (sc) sc.scrollTop = 0;
     }
-    if (!opts.skipHash) syncTodayHash(todayViewDate);
-    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: true });
-    if (typeof syncTopicStageUI === "function") {
-      _tsbUiSig = "";
-      syncTopicStageUI();
-    }
-    syncTodayMobBar();
-    const key = todayViewDate || TODAY_LIVE_KEY;
-    const cached = _todayCache.get(key) || (!todayViewDate && _todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null);
-    if (cached) {
-      renderTodayView(cached);
-    } else if (todayDateTitleEl) {
-      const anchorYMD = todayDisplayAnchorYMD();
-      const dispDate = todayViewDate || anchorYMD;
-      syncTodayHeaderNav(dispDate, !todayViewDate, shiftYMDLocal(dispDate, -1), todayViewDate && dispDate < anchorYMD ? shiftYMDLocal(dispDate, 1) : "");
-    }
     loadTodayView(todayViewDate);
   }
 
@@ -60843,35 +60985,40 @@
     todayViewActive = false;
     todayViewDate = "";
     _todayNeedScrollTop = false;
+    _todayFgPending = 0;
     clearTodayBoundaryTimer();
+    setTodayLoadingSkeleton(false);
+    if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+    if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
+    if (!opts.enteringTopic && typeof syncTopicStageUI === "function") {
+      _tsbUiSig = "";
+      syncTopicStageUI();
+    }
+    if (!opts.enteringTopic) syncTodayMobBar();
     const vCollieEl = $("#v-collie");
+    armTodayNotesTrans(vCollieEl, !!opts.immediate);
+    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
       todayPaneEl.hidden = true;
       todayPaneEl.classList?.remove?.("is-today-in");
     }
-    if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
-    if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
-    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (!cachePreAuth && view === "collie" && typeof loadNotebook === "function"
       && typeof notesOpen !== "undefined" && notesOpen
       && (typeof notebookData === "undefined" || !notebookData)) {
       loadNotebook(false);
     }
-    if (typeof syncTopicStageUI === "function") {
-      _tsbUiSig = "";
-      syncTopicStageUI();
-    }
-    syncTodayMobBar();
     if (!opts.enteringTopic && opts.rerender !== false && view === "collie") {
       const saved = _todaySavedMainPos;
       _todaySavedMainPos = null;
+      const deferMenu = !opts.immediate;
       if (opts.skipRestoreMain) {
-        renderSuper({ force: true, noEnterAnim: true });
+        renderSuper({ noEnterAnim: true, deferMenu });
       } else {
         renderSuper({
-          force: true,
           noEnterAnim: true,
+          deferMenu,
           ...(saved && !saved.atBottom ? { restore: saved } : { scrollBottom: true }),
         });
       }
@@ -60882,27 +61029,53 @@
     }
   }
 
+  function scheduleTodayIdleWarm() {
+    if (!todayPaneEl || _todayIdleWarmIdle || _todayIdleWarmTimer) return;
+    if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+    const run = () => {
+      clearTodayIdleWarm();
+      if (todayViewActive || view !== "collie" || cachePreAuth || document.hidden) return;
+      _todayMobFetchedAt = Date.now();
+      loadTodayView("", { silent: true });
+    };
+    if (typeof requestIdleCallback === "function") {
+      _todayIdleWarmIdle = requestIdleCallback(run, { timeout: 1500 });
+    } else {
+      _todayIdleWarmTimer = setTimeout(run, 300);
+    }
+  }
+
   function scheduleTodayRefresh(sig = "") {
     syncTodayMobBar();
     const sigChanged = !!sig && sig !== _todayLastSig;
     if (sig) _todayLastSig = sig;
     const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
     const wantLiveToday = todayViewActive && isServerTodayYMD(todayViewDate);
-    const wantMobWarm = !todayViewActive && isNarrow && (sigChanged || Date.now() - _todayMobFetchedAt > 30000);
-    if (!wantLiveToday && !wantMobWarm) return;
-    if (wantMobWarm && !_todayMobFetchedAt) {
-      _todayMobFetchedAt = Date.now();
-      loadTodayView("", { silent: true });
+    const staleWarm = !_todayMobFetchedAt || (Date.now() - _todayMobFetchedAt > 30000);
+    const wantWarm = !todayViewActive && (sigChanged || staleWarm);
+    if (!wantLiveToday && !wantWarm) return;
+    if (wantWarm && !_todayMobFetchedAt) {
+      if (isNarrow) {
+        _todayMobFetchedAt = Date.now();
+        loadTodayView("", { silent: true });
+      } else {
+        scheduleTodayIdleWarm();
+      }
       return;
     }
     if (_todayRefreshTimer) return;
     _todayRefreshTimer = setTimeout(() => {
       _todayRefreshTimer = 0;
-      if (view !== "collie" || cachePreAuth) return;
+      if (view !== "collie" || cachePreAuth || document.hidden) return;
       if (todayViewActive && isServerTodayYMD(todayViewDate)) {
         loadTodayView("", { silent: true });
-      } else if (!todayViewActive && (typeof narrow === "function" ? narrow() : false)) {
-        loadTodayView("", { silent: true });
+      } else if (!todayViewActive) {
+        const curNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
+        if (curNarrow) {
+          loadTodayView("", { silent: true });
+        } else {
+          scheduleTodayIdleWarm();
+        }
       }
     }, 900);
   }
@@ -60932,6 +61105,7 @@
     const d = String(todayPrevBtn.dataset?.tdDate || "").trim();
     if (!d) return;
     todayViewDate = isServerTodayYMD(d) ? "" : d;
+    if (todayViewDate) clearTodayBoundaryTimer();
     _todayNeedScrollTop = true;
     const sc = viewScroller("collie");
     if (sc) sc.scrollTop = 0;
@@ -60943,6 +61117,7 @@
     const d = String(todayNextBtn.dataset?.tdDate || "").trim();
     if (!d) return;
     todayViewDate = isServerTodayYMD(d) ? "" : d;
+    if (todayViewDate) clearTodayBoundaryTimer();
     _todayNeedScrollTop = true;
     const sc = viewScroller("collie");
     if (sc) sc.scrollTop = 0;
@@ -60960,6 +61135,7 @@
       if (_todayData) {
         _todayExpanded.quiet = !_todayExpanded.quiet;
         syncTodayQuiet(_todayData.quiet);
+        _todayRenderedSig = todayRenderSig(_todayData);
       }
       return;
     }
@@ -60985,6 +61161,7 @@
       const d = String(goDateBtn.dataset?.tdGoDate || "").trim();
       if (d) {
         todayViewDate = isServerTodayYMD(d) ? "" : d;
+        if (todayViewDate) clearTodayBoundaryTimer();
         syncTodayHash(todayViewDate);
         loadTodayView(todayViewDate);
       }

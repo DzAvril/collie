@@ -262,7 +262,7 @@
         else activeN++;
       }
     }
-    if (doneN > 0) return { text: tx("side.mobTodayDone", "已落袋 {n} 项", { n: doneN }), isDone: true, hasActivity: true };
+    if (doneN > 0) return { text: tx("side.mobTodayDone", "已收尾 {n} 项", { n: doneN }), isDone: true, hasActivity: true };
     if (activeN > 0) return { text: tx("side.mobTodayActive", "{n} 个话题有进展", { n: activeN }), isDone: false, hasActivity: true };
     return { text: tx("side.mobTodaySub", "今日动态与回顾"), isDone: false, hasActivity: false };
   }

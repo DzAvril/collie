@@ -6211,10 +6211,33 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .topic-crumb.is-today-active .tc-today-item.is-selected { height: 34px; }
 }
 
-#v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working),
 #v-collie.is-today-view #super-jump,
 #v-collie.is-today-view #open-notes-btn { display: none; }
 #v-collie.is-today-view #open-today-btn { display: none; }
+#app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working) {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 0;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  content-visibility: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+@supports not (content-visibility: hidden) {
+  #app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working) {
+    display: none;
+  }
+}
+@supports (-webkit-touch-callout: none) {
+  #app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working) {
+    content-visibility: visible;
+    display: none;
+  }
+}
 .today-pane[hidden] { display: none; }
 .today-pane {
   /* 100% derived from Collie global theme CSS variables (light, dark, and all coat palettes) */
@@ -6409,6 +6432,55 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   flex-direction: column;
   gap: 22px;
 }
+.td-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 8px;
+  pointer-events: none;
+}
+.td-skel[hidden] { display: none; }
+.td-skel-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-block-size: 52px;
+  margin-left: 15px;
+  padding: 6px 10px;
+  box-sizing: border-box;
+}
+.td-skel-row:nth-child(2) { opacity: .78; }
+.td-skel-row:nth-child(3) { opacity: .52; }
+.td-skel-dot {
+  position: absolute;
+  left: -13px;
+  top: 13px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bg-2);
+}
+.td-skel-bar {
+  display: block;
+  height: 12px;
+  width: var(--td-sk-w, 42%);
+  max-width: 100%;
+  border-radius: 6px;
+  background: var(--td-surface);
+  opacity: .72;
+}
+.td-skel-bar.is-sub {
+  height: 10px;
+  border-radius: 5px;
+  opacity: .52;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-skel-bar { animation: wd-sk-breathe 1.6s ease-in-out infinite; }
+}
+html.is-bg .td-skel-bar,
+html.is-idle .td-skel-bar { animation: none; }
 .td-sec { margin: 0; }
 .td-sec[hidden] { display: none; }
 .td-sec-head {

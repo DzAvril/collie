@@ -106,8 +106,16 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.backMainAria": "Back to Main"`,
 		`"today.copyBrief": "复制今日简报"`,
 		`"today.secRecent": "刚发生"`,
-		`"today.secDone": "今日已落袋"`,
+		`"today.secDone": "已收尾"`,
+		`"today.secDone": "Wrapped up"`,
 		`"today.secRemaining": "今天还剩"`,
+		`"today.subDone": "收尾了 {n} 项"`,
+		`"today.subTimers": "还有 {n} 条定时"`,
+		`"today.stRunning": "工作中"`,
+		`"today.mobEntryDone": "今日已收尾 · {n} 项"`,
+		`"side.mobTodayDone": "已收尾 {n} 项"`,
+		`"today.pawWrapped": "今天收尾 {n} 项，可以安心收工了。"`,
+		`"today.pawWrappedPast": "这一天共收尾 {n} 项。"`,
 		`"today.showMore": "展开其余 {n} 项"`,
 		`"today.showLess": "收起"`,
 		`"today.cadenceOnce": "单次"`,
@@ -117,7 +125,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		`"today.err.rate_limit": "请求过于频繁，稍后会自动重试"`,
 		`"today.err.rate_limit": "Rate limited — retrying shortly"`,
 		`"today.quietReason.check_cmd": "检查脚本无新增输出"`,
-		`"today.quietReason.check_cmd": "check_cmd clean (no output)"`,
+		`"today.quietReason.check_cmd": "Checked — no changes"`,
 	} {
 		if !strings.Contains(i18nSrc, want) {
 			t.Fatalf("web/i18n.js missing %q", want)
@@ -156,9 +164,28 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			"-webkit-line-clamp: 2;",
 			"calc(var(--composer-h, 110px) + 32px)",
 			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
+			".app:not(.has-drawer) #v-collie #super-composer {",
+			"#v-collie.is-today-trans:not(.no-notes-anim) .notepane {",
+			".td-skel {",
+			".td-skel-row {",
+			".td-skel-bar {",
+			"#app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working)",
+			"content-visibility: hidden;",
+			"@supports not (content-visibility: hidden)",
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today CSS rule %q", label, want)
+			}
+		}
+		for _, forbiddenRule := range []string{
+			"#v-collie.has-notes:not(.notes-left) .topic-crumb",
+			".app:not(.has-drawer) #v-collie:not(.is-today-view) #super-composer",
+			"#v-collie.no-notes-anim .today-pane",
+			"#v-collie.no-notes-anim .topic-crumb",
+			"#v-collie.is-notes-shifting:not(.no-notes-anim) .topic-crumb",
+		} {
+			if strings.Contains(src, forbiddenRule) {
+				t.Fatalf("%s must NOT retain Plan A removed CSS rule %q", label, forbiddenRule)
 			}
 		}
 		if strings.Contains(src, "\n.today-head-btn { display: none; }") {
@@ -350,7 +377,7 @@ function makeEl(id = "", tag = "DIV") {
   Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
   el.classList = makeClassList(el);
   Object.defineProperty(el, "className", { get() { return this._className; }, set(v) { this.classList._setFromString(v); } });
-  Object.defineProperty(el, "innerHTML", { get() { return this._html; }, set(v) { this._html = String(v || ""); } });
+  Object.defineProperty(el, "innerHTML", { configurable: true, get() { return this._html; }, set(v) { this._html = String(v || ""); } });
   return el;
 }
 
@@ -453,7 +480,11 @@ notesPaneEl.className = "notepane is-hidden";
 const openNotesBtnEl = getEl("open-notes-btn", "BUTTON");
 collieTop.append(tsbMobBack, topicCrumb, openTodayBtnEl, openNotesBtnEl, todayMobBar);
 vCollie.append(collieTop, viewerEl, getEl("super-composer", "FORM"));
-appEl.append(vCollie, notesPaneEl, getEl("file-view", "ASIDE"));
+const sideItemThBtn = makeEl("side-th-e10", "BUTTON");
+sideItemThBtn.className = "item-th-btn";
+sideItemThBtn.dataset.agentThread = "e10";
+sideItemThBtn.setAttribute("aria-expanded", "false");
+appEl.append(vCollie, notesPaneEl, getEl("file-view", "ASIDE"), sideItemThBtn);
 getEl("file-view").hidden = true;
 
 const docListeners = new Map();
@@ -476,7 +507,12 @@ const doc = {
     if (!docSubBySel.has(sel)) docSubBySel.set(sel, makeEl("", "DIV"));
     return docSubBySel.get(sel);
   },
-  querySelectorAll() { return []; },
+  querySelectorAll(sel) {
+    if (sel === ".item-th-btn.active") return sideItemThBtn.classList.contains("active") ? [sideItemThBtn] : [];
+    const m = String(sel || "").match(/^\.item-th-btn\[data-agent-thread="([^"]+)"\]$/);
+    if (m) return sideItemThBtn.dataset.agentThread === m[1] ? [sideItemThBtn] : [];
+    return [];
+  },
   addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
   removeEventListener() {},
   dispatchEvent(ev) {
@@ -583,15 +619,21 @@ const ydayPayload = {
 
 const failDateStr = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 3));
 const apiCalls = [];
+const apiCallHeaders = [];
 let copiedText = "";
 let failNextTodayDate = "";
 let serverTzAheadMode = false;
+let todayEtagMode = false;
+let todayEtagRev = 1;
+const idleCallbacks = [];
 const lsMap = new Map();
 const loc = { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" };
 const winListeners = new Map();
 const sandbox = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {},
   requestAnimationFrame: (fn) => { fn(0); return 1; }, cancelAnimationFrame() {},
+  requestIdleCallback: (fn) => { const id = idleCallbacks.length + 1; idleCallbacks.push({ id, fn, canceled: false }); return id; },
+  cancelIdleCallback: (id) => { const it = idleCallbacks.find((x) => x.id === id); if (it) it.canceled = true; },
   URL, URLSearchParams, Intl, Date, Math, JSON, Map, Set, Array, Object, Promise, Error, RegExp, Number, String, Boolean,
   document: doc, location: loc,
   history: { state: {}, replaceState(_s, _t, u) { const i = String(u).indexOf("#"); if (i >= 0) loc.hash = String(u).slice(i); }, pushState() {} },
@@ -620,12 +662,17 @@ const sandbox = {
   addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
   removeEventListener() {},
   dispatchEvent(ev) { for (const fn of [...(winListeners.get(ev.type) || [])]) fn(ev); return true; },
-  fetch: async (url) => {
+  fetch: async (url, fetchOpts) => {
     const u = String(url);
     apiCalls.push(u);
+    apiCallHeaders.push({ url: u, headers: { ...(fetchOpts?.headers || {}) } });
     if (u.startsWith("/api/super/today")) {
       if (failNextTodayDate && u.includes("date=" + failNextTodayDate)) {
         return { ok: false, status: 500, headers: { get: () => "application/json" }, text: async () => '{"error":"boom"}', json: async () => ({ error: "boom" }) };
+      }
+      const etag = '"td-rev-' + todayEtagRev + '-' + u + '"';
+      if (todayEtagMode && fetchOpts?.headers?.["If-None-Match"] === etag) {
+        return { ok: false, status: 304, headers: { get: (k) => (String(k).toLowerCase() === "etag" ? etag : null) }, text: async () => "", json: async () => ({}) };
       }
       let data;
       if (serverTzAheadMode) {
@@ -635,7 +682,11 @@ const sandbox = {
           ? ydayPayload
           : (u.includes("date=" + busyDateStr) ? busyPayload : (u.includes("date=" + quietDateStr) ? quietPayload : todayPayload));
       }
-      return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify(data), json: async () => data };
+      return {
+        ok: true, status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === "etag" ? etag : (String(k).toLowerCase() === "content-type" ? "application/json" : null)) },
+        text: async () => JSON.stringify(data), json: async () => data,
+      };
     }
     if (u.startsWith("/api/super/topics/view")) {
       return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ revision: 1, topic: { root_id: "e10", latest_id: "e11", topic: "Query Planner", entry_ids: ["e10", "e11"] }, entries: [{ id: "e10", role: "user", text: "hi", topic: "Query Planner", at: nowD.toISOString() }, { id: "e11", role: "collie", text: "Composite index cut p99 latency to 24ms.", topic: "Query Planner", re: { entry: "e10" }, at: nowD.toISOString() }] }) };
@@ -686,7 +737,22 @@ const hookSrc = [
   "    _todayCache.clear();",
   "    _todayServerTodayYMD = '';",
   "    _todayData = null;",
+  "    _todayRenderedSig = '';",
+  "    _todayMobFetchedAt = 0;",
+  "    _todayLastSig = '';",
+  "    _todayFgPending = 0;",
+  "    clearTodayIdleWarm();",
   "  },",
+  "  scheduleTodayRefresh,",
+  "  exitTopicFilter,",
+  "  getTodaySkel: () => todaySkelEl,",
+  "  getBoundaryTimer: () => _todayBoundaryTimer,",
+  "  getSubOrigin: () => (typeof _collieSubEntryOrigin !== 'undefined' ? _collieSubEntryOrigin : undefined),",
+  "  setSubOrigin: (v) => { if (typeof _collieSubEntryOrigin !== 'undefined') _collieSubEntryOrigin = String(v || ''); },",
+  "  getTodayRenderCalls: () => _todayRenderedSig,",
+  "  hookSuperRender(fn) { const orig = renderSuper; renderSuper = (...a) => { fn(...a); return orig(...a); }; return () => { renderSuper = orig; }; },",
+  "  hookThreadsMenu(fn) { const orig = renderCollieThreadsMenu; renderCollieThreadsMenu = (...a) => { fn(...a); return orig(...a); }; return () => { renderCollieThreadsMenu = orig; }; },",
+  "  hookTopicStageUI(fn) { const orig = syncTopicStageUI; syncTopicStageUI = (...a) => { fn(...a); return orig(...a); }; return () => { syncTopicStageUI = orig; }; },",
   "  setDrawerSlot(slot) { setDrawerLeftSlot(slot); },",
   "  canRecallLeftNotes: () => (typeof _canRecallLeftNotes === 'function' ? _canRecallLeftNotes() : null),",
   "  recallLeftNotes: () => (typeof _onSideCollapseRecallNotebook === 'function' ? _onSideCollapseRecallNotebook({ immediate: true }) : null),",
@@ -745,10 +811,10 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tcTodayBtn.classList.contains("is-selected"), false);
   assert.equal(todayPane.hidden, true);
   assert.equal(todayMobBar.hidden, false, "mobile bar is unhidden in main view");
-  assert.equal(todayMobTxt.textContent, "今日已落袋 · 1 项");
+  assert.equal(todayMobTxt.textContent, "今日已收尾 · 1 项");
   assert.equal(openTodayBtnEl.hidden, false, "mobile header Today button is unhidden in main view");
-  assert.equal(openTodayBtnEl.getAttribute("aria-label"), "今日已落袋 · 1 项");
-  assert.equal(openTodayBtnEl.getAttribute("title"), "今日已落袋 · 1 项");
+  assert.equal(openTodayBtnEl.getAttribute("aria-label"), "今日已收尾 · 1 项");
+  assert.equal(openTodayBtnEl.getAttribute("title"), "今日已收尾 · 1 项");
   assert.equal(openTodayDotEl.hidden, false, "mobile header Today green dot shows when items exist");
   assert.equal(openTodayDotEl.classList.contains("is-done"), true);
 
@@ -758,6 +824,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true);
   assert.equal(vCollie.classList.contains("is-today-view"), true);
+  assert.equal(superThread.getAttribute("aria-hidden"), "true", "entering Today marks #super-thread aria-hidden for accessibility");
+  assert.equal(superThread.inert, true, "entering Today marks #super-thread inert while hidden via content-visibility");
   assert.equal(todayPane.hidden, false);
   assert.equal(todayPane.classList.contains("is-today-in"), true);
   assert.equal(tcTodayBtn.classList.contains("is-selected"), true);
@@ -774,11 +842,11 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdCntDone.textContent, "01");
   assert.equal(tdCntTimers.textContent, "02");
   assert.ok(tdEyebrow.textContent.includes("年") && tdEyebrow.textContent.includes("周"), "masthead eyebrow displays year-month and weekday");
-  assert.ok(tdDateSub.innerHTML.includes("已落袋 <strong>1</strong> 项成果"), "masthead subtitle emphasizes real section counts");
+  assert.ok(tdDateSub.innerHTML.includes("收尾了 <strong>1</strong> 项") && tdDateSub.innerHTML.includes("还有 <strong>2</strong> 条定时"), "masthead subtitle emphasizes real section counts with updated copy");
   assert.equal(tdNavSep.hidden, true, "single-button nav on today hides separator");
   assert.equal(tdEmpty.hidden, true);
   assert.equal(tdPawFoot.hidden, false, "wrapped_up=true must display borderless monochrome paw footer");
-  assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico"), "paw footer uses monochrome SVG icon");
+  assert.ok(tdPawFoot.innerHTML.includes("td-paw-ico") && tdPawFoot.innerHTML.includes("今天收尾 <strong>1</strong> 项，可以安心收工了。"), "paw footer uses monochrome SVG icon and updated warm copy");
   assert.ok(!tdListRecent.innerHTML.includes("条"), "recent row must never display message counts");
   assert.ok(tdListRecent.innerHTML.includes("td-stream-node"), "recent row uses borderless left-rail timeline node");
   assert.ok(tdListRecent.innerHTML.includes("td-inl-num") && tdListRecent.innerHTML.includes("24ms"), "summary emphasizes metric tokens cleanly");
@@ -795,7 +863,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   tdCopyBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   assert.ok(copiedText.includes("刚发生") && copiedText.includes("Query Planner"));
-  assert.ok(copiedText.includes("今日已落袋") && copiedText.includes("audit.md"));
+  assert.ok(copiedText.includes("已收尾") && copiedText.includes("audit.md"));
   assert.ok(copiedText.includes("今天还剩") && copiedText.includes("18:00"));
   assert.equal(tdCopyBtn.disabled, false, "copy button must never be disabled during feedback");
   assert.equal(tdCopyBtn.hasAttribute("data-copied"), true);
@@ -865,6 +933,8 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
   assert.equal(vCollie.classList.contains("is-today-view"), false);
+  assert.equal(superThread.getAttribute("aria-hidden"), null, "exiting Today clears #super-thread aria-hidden");
+  assert.equal(superThread.inert, false, "exiting Today clears #super-thread inert");
   assert.equal(tcMainBtn.classList.contains("is-selected"), true);
   assert.equal(todayMobBar.hidden, false);
 
@@ -1167,7 +1237,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   sandbox.CollieI18n.setLang("en");
   sandbox.dispatchEvent({ type: "collie:lang" });
   assert.ok(tdQuietBtn.innerHTML.includes("2 more with nothing to report"), "en quiet toggle copy matches spec");
-  assert.ok(tdQuietList.innerHTML.includes("Stale item nudge") && tdQuietList.innerHTML.includes("check_cmd clean (no output)") && tdQuietList.innerHTML.includes("No signals to report"), "en quiet rows localize builtin title and reasons");
+  assert.ok(tdQuietList.innerHTML.includes("Stale item nudge") && tdQuietList.innerHTML.includes("Checked — no changes") && tdQuietList.innerHTML.includes("No signals to report"), "en quiet rows localize builtin title and reasons without raw check_cmd");
   assert.ok(tdListRecent.innerHTML.includes("Rate limited — retrying shortly"), "en friendly error localizes error_kind");
   copiedText = "";
   await T.copyTodayBrief();
@@ -1181,6 +1251,181 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tdQuietBtn.getAttribute("aria-expanded"), "false", "switching dates resets quiet fold to collapsed");
   assert.equal(tdQuietList.hidden, true);
   T.exitTodayView({ immediate: true });
+
+  // 17. Plan A perf & UX contracts: ETag 304, hot-switch 0/1 DOM rebuild, desktop idle pre-warm,
+  //     cold 3-row skeleton, symmetric 180ms transition (no no-notes-anim), exitTodayView non-force deferMenu,
+  //     and Topic -> Today forToday: true skipping redundant Notebook redraws.
+  T.clearTodayCache();
+  todayEtagMode = true;
+  todayEtagRev = 10;
+  idleCallbacks.length = 0;
+  apiCalls.length = 0;
+  apiCallHeaders.length = 0;
+
+  // 17a. Desktop scheduleTodayRefresh arms requestIdleCallback silent pre-warm
+  T.scheduleTodayRefresh("sig-boot-1");
+  assert.equal(idleCallbacks.length, 1, "desktop scheduleTodayRefresh queues requestIdleCallback pre-warm");
+  assert.equal(apiCalls.filter((u) => u.startsWith("/api/super/today")).length, 0, "pre-warm waits for idle callback instead of blocking first paint");
+  idleCallbacks[0].fn({ didTimeout: false, timeRemaining: () => 12 });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(apiCalls.filter((u) => u === "/api/super/today").length, 1, "idle pre-warm fetches /api/super/today once");
+  assert.equal(T.getState().todayViewActive, false, "idle pre-warm stays silent without entering Today view");
+
+  // 17b. First click after pre-warm hits cache immediately (no skeleton, 1 DOM write) + 304 ETag (0 extra rebuilds)
+  let recentHtmlWrites = 0;
+  const origDesc = Object.getOwnPropertyDescriptor(tdListRecent, "innerHTML");
+  Object.defineProperty(tdListRecent, "innerHTML", {
+    configurable: true,
+    get() { return origDesc.get.call(this); },
+    set(v) { recentHtmlWrites++; return origDesc.set.call(this, v); },
+  });
+  let noNotesAnimAdds = 0;
+  const origColAdd = vCollie.classList.add;
+  vCollie.classList.add = (...cs) => {
+    if (cs.includes("no-notes-anim")) noNotesAnimAdds++;
+    return origColAdd(...cs);
+  };
+  T.setNotesPref("threads");
+  noNotesAnimAdds = 0;
+  recentHtmlWrites = 0;
+  apiCallHeaders.length = 0;
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(noNotesAnimAdds, 0, "interactive enterTodayView must NOT add no-notes-anim (prevents 2-frame double-flash)");
+  assert.equal(vCollie.classList.contains("is-today-trans"), true, "interactive enterTodayView arms 180ms is-today-trans");
+  assert.equal(recentHtmlWrites, 1, "first click after pre-warm renders DOM exactly once (304 skips rebuild)");
+  const etagReq = apiCallHeaders.find((x) => x.url === "/api/super/today");
+  assert.ok(etagReq && etagReq.headers["If-None-Match"], "loadTodayView sends If-None-Match via etagKey");
+  assert.ok(!T.getTodaySkel() || T.getTodaySkel().hidden, "pre-warmed first click shows zero loading skeleton");
+
+  // 17c. Interactive exitTodayView calls renderSuper WITHOUT force: true and WITH deferMenu: true
+  const renderSuperCalls = [];
+  const unhookSuper = T.hookSuperRender((o) => renderSuperCalls.push(o));
+  noNotesAnimAdds = 0;
+  tcMainBtn.dispatchEvent({ type: "click" });
+  unhookSuper();
+  assert.equal(noNotesAnimAdds, 0, "interactive exitTodayView must NOT add no-notes-anim");
+  assert.equal(vCollie.classList.contains("is-today-trans"), true, "interactive exitTodayView arms 180ms is-today-trans");
+  assert.equal(renderSuperCalls.length, 1, "exitTodayView calls renderSuper once");
+  assert.ok(!renderSuperCalls[0]?.force, "exitTodayView must NOT pass force: true to renderSuper");
+  assert.equal(renderSuperCalls[0]?.deferMenu, true, "interactive exitTodayView passes deferMenu: true to renderSuper");
+
+  // 17d. Hot switch back to Today (unchanged 304) performs 0 DOM rebuilds; changed payload (200) performs 1 DOM rebuild
+  recentHtmlWrites = 0;
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(recentHtmlWrites, 0, "unchanged hot switch back to Today performs 0 DOM rebuilds");
+
+  // Now simulate server payload change (new ETag + modified summary)
+  todayEtagRev = 11;
+  const origSummary = todayPayload.recent[0].summary;
+  todayPayload.recent[0].summary = "Updated p99 latency to 18ms.";
+  tcMainBtn.dispatchEvent({ type: "click" });
+  recentHtmlWrites = 0;
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(recentHtmlWrites, 1, "changed hot switch rebuilds DOM exactly once (never 3 times)");
+  todayPayload.recent[0].summary = origSummary;
+
+  // 17e. Cold uncached historical date: clears boundary timer immediately, shows 3-row skeleton with today.loading,
+  //      and concurrent silent refreshes (succeeding or failing) NEVER preempt foreground load or leave aria-busy stuck
+  assert.ok(T.getBoundaryTimer() !== 0, "live Today arms boundary refresh timer");
+  const coldDate = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 9));
+  const coldFailDate = fmtYMD(new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - 10));
+  let resolveCold = null;
+  let rejectSilent = false;
+  const origFetch = sandbox.fetch;
+  sandbox.fetch = (u, o) => {
+    const s = String(u);
+    if (s.includes("date=" + coldDate)) {
+      return new Promise((res) => { resolveCold = () => res(origFetch(u, o)); });
+    }
+    if (s.includes("date=" + coldFailDate)) {
+      return new Promise((_res, rej) => { resolveCold = () => rej(new Error("net down")); });
+    }
+    if (rejectSilent && s === "/api/super/today") {
+      return Promise.reject(new Error("silent bg failed"));
+    }
+    return origFetch(u, o);
+  };
+  const coldP = T.loadTodayView(coldDate);
+  const skel = T.getTodaySkel();
+  assert.equal(T.getBoundaryTimer(), 0, "switching to historical date immediately clears live Today boundary timer");
+  assert.ok(skel && !skel.hidden, "cold uncached date switch displays loading skeleton");
+  assert.equal(skel.getAttribute("aria-label"), "加载中…", "skeleton reuses today.loading aria-label");
+  assert.equal(todayPane.getAttribute("aria-busy"), "true", "#today-pane marks aria-busy during cold load");
+  assert.equal((skel.innerHTML.match(/td-skel-row/g) || []).length, 3, "cold skeleton renders 3 equal-height rows");
+
+  // Fire overlapping silent refreshes (1 ok + 1 error) while foreground cold historical request is still in-flight
+  await T.loadTodayView("", { silent: true });
+  rejectSilent = true;
+  await T.loadTodayView("", { silent: true });
+  rejectSilent = false;
+  assert.equal(skel.hidden, false, "overlapping silent refreshes must not prematurely clear or corrupt cold skeleton");
+  resolveCold();
+  await coldP;
+  assert.equal(skel.hidden, true, "skeleton hides once cold date resolves even after overlapping silent refreshes");
+  assert.equal(todayPane.getAttribute("aria-busy"), null, "#today-pane clears aria-busy after resolve");
+
+  // Same check when cold foreground request fails after an overlapping silent refresh
+  const coldFailP = T.loadTodayView(coldFailDate);
+  assert.equal(skel.hidden, false, "cold failing date initially shows loading skeleton");
+  await T.loadTodayView("", { silent: true });
+  resolveCold();
+  await coldFailP;
+  assert.equal(skel.hidden, true, "skeleton hides on foreground load failure even after overlapping silent refresh");
+  assert.equal(todayPane.getAttribute("aria-busy"), null, "#today-pane clears aria-busy on foreground load failure");
+  assert.equal(tdEmpty.hidden, false, "foreground load failure renders retry state instead of stuck skeleton");
+  sandbox.fetch = origFetch;
+  await T.loadTodayView("");
+
+  // 17f. Topic -> Today uses exitTopicFilter({ keepSubOrigin: true, forToday: true }):
+  //      skips redundant syncTopicStageUI & renderCollieThreadsMenu, clears sidebar .item-th-btn.active, and preserves subOrigin
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  assert.equal(sideItemThBtn.classList.contains("active"), true, "entering topic marks sidebar .item-th-btn.active");
+  assert.equal(sideItemThBtn.getAttribute("aria-expanded"), "true");
+  T.setSubOrigin("mobile-home");
+  let menuCalls = 0, stageCalls = 0;
+  const unhookMenu = T.hookThreadsMenu(() => { menuCalls++; });
+  const unhookStage = T.hookTopicStageUI(() => { stageCalls++; });
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  unhookMenu();
+  unhookStage();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(T.getState().activeThreadRoot, null);
+  assert.equal(menuCalls, 0, "Topic -> Today must skip synchronous renderCollieThreadsMenu via forToday: true");
+  assert.equal(stageCalls, 1, "Topic -> Today must run syncTopicStageUI only once (skipping exitTopicFilter redundant pass)");
+  assert.equal(sideItemThBtn.classList.contains("active"), false, "Topic -> Today must clear sidebar .item-th-btn.active highlight");
+  assert.equal(sideItemThBtn.getAttribute("aria-expanded"), "false", "Topic -> Today must reset sidebar .item-th-btn aria-expanded");
+  assert.equal(T.getSubOrigin(), "mobile-home", "Topic -> Today preserves _collieSubEntryOrigin via keepSubOrigin: true");
+
+  // 17g. Today -> Topic (interactive) keeps unified non-immediate transition rhythm (no no-notes-anim)
+  noNotesAnimAdds = 0;
+  T.openRow(todayPayload.recent[0]);
+  assert.equal(T.getState().todayViewActive, false);
+  assert.equal(T.getState().activeThreadRoot, "e10");
+  assert.equal(noNotesAnimAdds, 0, "interactive Today -> Topic preserves unified transition without no-notes-anim");
+  assert.equal(vCollie.classList.contains("is-today-trans"), true, "interactive Today -> Topic arms 180ms is-today-trans");
+  assert.equal(T.getSubOrigin(), "mobile-home", "Today -> Topic preserves mobile-home subOrigin");
+
+  // Exiting Today to Main clears _collieSubEntryOrigin
+  tcTodayBtn.dispatchEvent({ type: "click" });
+  await new Promise((r) => setImmediate(r));
+  tcMainBtn.dispatchEvent({ type: "click" });
+  assert.equal(T.getSubOrigin(), "", "exiting Today to Main clears _collieSubEntryOrigin");
+
+  vCollie.classList.add = origColAdd;
+  Object.defineProperty(tdListRecent, "innerHTML", origDesc);
+  todayEtagMode = false;
+  T.exitTopicFilter({ rerender: false, skipHash: true, immediate: true, forToday: true });
+  T.exitTodayView({ immediate: true });
+  T.clearTodayCache();
 })().catch((err) => {
   console.error(err);
   process.exit(1);
