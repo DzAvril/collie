@@ -508,6 +508,7 @@
       "side.mobTodaySub": "今日动态与回顾",
       "side.mobDrawerOpenAria": "打开工作区抽屉",
       "side.mobDrawerCloseAria": "关闭抽屉",
+      "side.mobDrawerHandleAria": "下滑或轻点收起抽屉",
       "side.mobDrawerNavAria": "工作区导航",
       "side.mobHomeTabsAria": "主视图切换",
       // ── Plan A sidebar refinement (#t16992)
@@ -590,6 +591,7 @@
       "collie.head.popAria": "Collie 模型与上下文",
       "collie.head.popTitle": "切换模型、引擎与查看上下文",
       "collie.head.engine": "引擎 · {engine}",
+      "collie.head.engineLabel": "引擎",
       "collie.head.modelSection": "切换模型",
       "collie.head.modelAria": "选择 Collie 模型",
       "collie.head.modelInstant": "即时生效",
@@ -3974,6 +3976,7 @@
       "side.mobTodaySub": "Daily recap",
       "side.mobDrawerOpenAria": "Open workspace drawer",
       "side.mobDrawerCloseAria": "Close drawer",
+      "side.mobDrawerHandleAria": "Swipe down or tap to close drawer",
       "side.mobDrawerNavAria": "Workspace navigation",
       "side.mobHomeTabsAria": "Primary view switcher",
       // ── Plan A sidebar refinement (#t16992)
@@ -4056,6 +4059,7 @@
       "collie.head.popAria": "Collie model & context",
       "collie.head.popTitle": "Switch model, engine & view context",
       "collie.head.engine": "Engine · {engine}",
+      "collie.head.engineLabel": "Engine",
       "collie.head.modelSection": "Switch model",
       "collie.head.modelAria": "Choose Collie model",
       "collie.head.modelInstant": "Applies instantly",

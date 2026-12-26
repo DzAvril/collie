@@ -2792,7 +2792,7 @@
       zone.addEventListener("touchstart", (e) => {
         tTracking = false;
         if (dismissing || !isSheetMode() || !isOpenFn() || !e.touches || e.touches.length !== 1) return;
-        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target?.closest?.("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         tStartX = e.touches[0].clientX;
         tStartY = e.touches[0].clientY;
         tTracking = true;
@@ -2811,7 +2811,7 @@
       zone.addEventListener("pointerdown", (e) => {
         if (dismissing || !isSheetMode() || !isOpenFn()) return;
         if (e.pointerType === "mouse" && e.button !== 0) return;
-        if (e.target.closest("button:not(.sd-handle):not(.np-handle), a, input, textarea, select, [popover]")) return;
+        if (e.target.closest("button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a, input, textarea, select, [popover]")) return;
         cancelFrame();
         clearSpringBack();
         pid = e.pointerId;
@@ -3917,15 +3917,22 @@
     if (!e.target?.closest?.("[data-toggle-side]")) return;
     e.preventDefault();
     if (innerWidth <= 760) {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false);
+      }
       if (location.hash !== "#/collie") location.hash = "#/collie";
       else if (view !== "collie") route();
     } else DrawerShell.toggleSidebar();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (sideOverlayOpen || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
-      if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
+      const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
+      if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen() && typeof closeMobSheetCtrl === "function") {
+        closeMobSheetCtrl({ restoreFocus: true });
+        return;
+      }
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
         setMobileDrawerOpen(false, { restoreFocus: true });
       }

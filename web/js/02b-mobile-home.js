@@ -578,6 +578,7 @@
   // ───────────────────────────── Mobile Today Home & Adaptive Landing (#t100923)
   var mobDrawerOpen = false;
   var _mobDrawerCloseTimer = 0;
+  var _mobDrawerCloseOnEnd = null;
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
   var MOB_NAV_CLASSES = ["is-mn-tab-fwd", "is-mn-tab-back", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
@@ -865,17 +866,42 @@
     }
   }
 
+  function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side"), scrimEl = $("#mob-drawer-scrim")) {
+    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    if (_mobDrawerCloseOnEnd && sideEl) {
+      sideEl.removeEventListener?.("transitionend", _mobDrawerCloseOnEnd);
+      sideEl.removeEventListener?.("transitioncancel", _mobDrawerCloseOnEnd);
+      _mobDrawerCloseOnEnd = null;
+    }
+    appEl?.classList?.remove?.("mob-drawer-closing");
+    for (const el of [sideEl, scrimEl]) {
+      if (!el) continue;
+      el.classList?.remove?.("is-dragging", "is-sheet-spring", "is-drag-dismissing");
+      if (typeof clearSheetDismissMotion === "function") clearSheetDismissMotion(el);
+      if (typeof clearSheetWillChange === "function") clearSheetWillChange(el);
+    }
+    if (sideEl?.style) sideEl.style.transform = "";
+    if (scrimEl?.style) scrimEl.style.opacity = "";
+  }
+
   function setMobileDrawerOpen(next, opts = {}) {
     const appEl = $("#app");
+    const sideEl = $(".side");
+    const scrimEl = $("#mob-drawer-scrim");
     const sf = $("#side-full") || $(".side .side-full");
     const mainEl = $(".main");
     const btn = $("#mob-drawer-btn");
     const closeBtn = $("#mob-drawer-close");
+    const handleBtn = $("#mob-sheet-handle");
+    const sheetHeadBtn = $("#mob-sheet-head-btn");
     if (!appEl) return;
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
-    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
+    if (sideEl) sideEl._pendingDismissMotion = null;
+    if (want || !dragMotion) sideEl?._cancelSheetDrag?.();
+    clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
       const ae = document.activeElement;
@@ -897,9 +923,12 @@
       }
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
-      if (typeof syncElVH === "function") syncElVH($(".side"));
+      if (typeof syncElVH === "function") syncElVH(sideEl);
       expandMobileEngineeringGroups();
+      if (handleBtn) handleBtn.hidden = false;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
+      if (typeof renderCollieHead === "function") renderCollieHead();
       btn?.setAttribute?.("aria-expanded", "true");
       if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
       if (booted && !document.hidden && typeof loadExternal === "function") {
@@ -918,37 +947,65 @@
       sf.removeAttribute?.("aria-modal");
       sf.removeAttribute?.("aria-label");
     }
-    if (closeBtn) closeBtn.hidden = true;
     btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeMobSheetCtrl === "function" && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen()) {
+      closeMobSheetCtrl({ immediate: true });
+    }
+    if (typeof closeCollieHeadPop === "function" && typeof isCollieHeadPopOpen === "function" && isCollieHeadPopOpen()) closeCollieHeadPop();
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
     const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
+    const hideChrome = () => {
+      if (mobDrawerOpen) return;
+      if (handleBtn) handleBtn.hidden = true;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = true;
+      if (closeBtn) closeBtn.hidden = true;
+    };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
       appEl.classList.add("mob-drawer-closing");
-      _mobDrawerCloseTimer = setTimeout(() => {
-        _mobDrawerCloseTimer = 0;
-        appEl.classList?.remove?.("mob-drawer-closing");
-      }, 240);
+      if (dragMotion && sideEl) {
+        sideEl.classList.add("is-drag-dismissing");
+        scrimEl?.classList?.add?.("is-drag-dismissing");
+        if (typeof applySheetDismissMotion === "function") applySheetDismissMotion(sideEl, scrimEl, dragMotion);
+      }
+      const closeMs = dragMotion ? dragMotion.durationMs : 230;
+      const settleClose = (ev) => {
+        if (ev && ev.target !== sideEl) return;
+        if (ev && ev.propertyName && ev.propertyName !== "transform") return;
+        clearMobileDrawerMotion(appEl, sideEl, scrimEl);
+        hideChrome();
+      };
+      _mobDrawerCloseOnEnd = settleClose;
+      sideEl?.addEventListener?.("transitionend", settleClose);
+      sideEl?.addEventListener?.("transitioncancel", settleClose);
+      _mobDrawerCloseTimer = setTimeout(settleClose, closeMs + 60);
     } else {
-      appEl.classList.remove("mob-drawer-closing");
+      clearMobileDrawerMotion(appEl, sideEl, scrimEl);
+      hideChrome();
     }
     if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
       btn.focus?.({ preventScroll: true });
     }
   }
 
-  function computeMobileDrawerDotState() {
+  function computeMobileDrawerState(routerOverride = null) {
     const intErr = Math.max(0, Number(sup?.integrations_summary?.error) || 0) + Math.max(0, Number(sup?.plugins_summary?.error) || 0);
     const peerPending = Math.max(0, Number(sup?.peers_summary?.pending_incoming) || 0);
-    if (intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0) return "warn";
-    let hasRunning = false;
+    const r = routerOverride || sup?.router || {};
+    const rSt = String(r.status || "");
+    const rPct = Math.max(0, Math.min(100, Math.round(Number(r.context) || 0)));
+    const nudgePct = typeof mobDogCtxWarnPct === "function" ? mobDogCtxWarnPct() : 70;
+    const rWarn = !!(r.alive && rPct >= nudgePct)
+      || rSt === "blocked" || rSt === "failed"
+      || ((rSt === "working" || rSt === "waiting") && (r.health === "stuck" || r.health === "slow"));
+    const rThinking = !!r.handover || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
+    let hasAlert = intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0 || rWarn;
     const agents = Array.isArray(state?.agents) ? state.agents : [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a || a.ended || a.name === ROUTER) continue;
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
-      if (st === "blocked" || st === "error") return "warn";
-      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") hasRunning = true;
+      if (st === "blocked" || st === "error") hasAlert = true;
     }
     const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
     const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
@@ -956,10 +1013,15 @@
       const e = extList[i];
       if (!e || !e.live) continue;
       if (filter && filter.isCollieExternal(e)) continue;
-      if (e.status === "blocked") return "warn";
-      if (e.status !== "idle" && e.status !== "unknown") hasRunning = true;
+      if (e.status === "blocked") hasAlert = true;
     }
-    return hasRunning ? "ok" : "";
+    const runningCount = typeof countLiveBusyTasks === "function" ? countLiveBusyTasks() : 0;
+    let dotKind = "idle";
+    if (hasAlert) dotKind = "warn";
+    else if (runningCount > 0) dotKind = "ok";
+    else if (rThinking) dotKind = "thinking";
+    else if (r.alive && !sup?.paused) dotKind = "ok";
+    return { dotKind, runningCount, hasAlert };
   }
 
   function wireMobileHomeTopbarEvents() {
@@ -980,11 +1042,15 @@
       ev.stopPropagation();
       setMobileDrawerOpen(false, { restoreFocus: true });
     });
-    $("#mob-drawer-scrim")?.addEventListener("click", (ev) => {
+    const scrimEl = $("#mob-drawer-scrim");
+    scrimEl?.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
       setMobileDrawerOpen(false, { restoreFocus: true });
     });
+    scrimEl?.addEventListener("touchmove", (ev) => {
+      if (mobDrawerOpen && ev.cancelable) ev.preventDefault();
+    }, { passive: false });
     const activateSeg = (which) => {
       if (which === "today") {
         if (typeof todayViewActive === "undefined" || !todayViewActive) {
@@ -1014,27 +1080,21 @@
       activateSeg(next);
       (next === "today" ? tabToday : tabChat)?.focus?.({ preventScroll: true });
     });
-    // Swipe-left gesture on .side to close mobile light drawer smoothly.
+    // Native-feel bottom-sheet drag-to-dismiss on grab handle, sheet header, and top of scroll body.
     const sideEl = $(".side");
-    if (sideEl) {
-      let sx = 0, sy = 0, tracking = false;
-      sideEl.addEventListener("touchstart", (ev) => {
-        if (!mobDrawerOpen || !narrow() || ev.touches?.length !== 1) return;
-        sx = ev.touches[0].clientX;
-        sy = ev.touches[0].clientY;
-        tracking = true;
-      }, { passive: true });
-      sideEl.addEventListener("touchend", (ev) => {
-        if (!tracking || !mobDrawerOpen) { tracking = false; return; }
-        tracking = false;
-        const t = ev.changedTouches?.[0];
-        if (!t) return;
-        const dx = t.clientX - sx, dy = t.clientY - sy;
-        if (dx < -48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-          setMobileDrawerOpen(false);
-        }
-      }, { passive: true });
-      sideEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+    if (sideEl && typeof bindDrawerSheetDrag === "function") {
+      bindDrawerSheetDrag(
+        sideEl,
+        scrimEl,
+        [$("#mob-sheet-handle"), $(".side .side-head")],
+        () => mobDrawerOpen && narrow() && !!document.body?.classList?.contains?.("show-main"),
+        () => setMobileDrawerOpen(false, { restoreFocus: true }),
+        {
+          isSheetMode: () => narrow() && !!document.body?.classList?.contains?.("show-main"),
+          scrollAreas: [$(".side .side-scroll"), $("#mob-sheet-ctrl-clip")],
+          allowRightSwipe: false,
+        },
+      );
     }
     window.addEventListener?.("collie:lang", () => {
       _mobHomeBarSig = "";
@@ -1046,11 +1106,15 @@
     }, { passive: true });
   }
 
-  function syncMobileHomeTopbar(opts = null) {
+  function syncMobileHomeTopbar(arg = null) {
+    const isOpts = !!(arg && typeof arg === "object" && ("immediate" in arg || "router" in arg));
+    const opts = isOpts ? arg : null;
+    const routerOverride = isOpts ? (arg.router || null) : arg;
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
+    const drawerCnt = $("#mob-drawer-cnt");
     const segEl = $("#mob-home-seg");
     const thumbEl = $("#mob-seg-thumb");
     const tabToday = $("#mob-seg-today");
@@ -1062,7 +1126,9 @@
     const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
     const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
-    const drawerDotKind = showHomeBar ? computeMobileDrawerDotState() : "";
+    const drawerState = showHomeBar ? computeMobileDrawerState(routerOverride) : { dotKind: "", runningCount: 0, hasAlert: false };
+    const drawerDotKind = drawerState.dotKind;
+    const drawerRunN = drawerState.runningCount;
     let todayDotKind = "";
     let chatDotOn = false;
     if (showHomeBar) {
@@ -1076,7 +1142,7 @@
       }
     }
     const lang = curLang();
-    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) {
       if (opts?.immediate) stopMobSegThumbGlide();
       return;
@@ -1096,10 +1162,22 @@
     if (drawerBtn) {
       drawerBtn.hidden = !showHomeBar;
       drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+      if (showHomeBar) {
+        const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
+        const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
+        const fullLbl = baseLbl + suffix;
+        if (drawerBtn.title !== fullLbl) drawerBtn.title = fullLbl;
+        if (drawerBtn.getAttribute("aria-label") !== fullLbl) drawerBtn.setAttribute("aria-label", fullLbl);
+      }
     }
     if (drawerDot) {
       drawerDot.hidden = !showHomeBar || !drawerDotKind;
       drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+    }
+    if (drawerCnt) {
+      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
+      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
+      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
     }
     if (segEl) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {

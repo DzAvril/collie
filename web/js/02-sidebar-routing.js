@@ -321,6 +321,40 @@
     return "running";
   }
 
+  // Single source of truth for running/busy live sessions (same status set as
+  // #live-count "工作中 · N/M 在跑": working / waiting / starting / retrying).
+  function countLiveBusyTasks() {
+    const isBusy = (s) => s === "working" || s === "waiting" || s === "starting" || s === "retrying";
+    const seenPanes = new Set();
+    const seenNames = new Set();
+    let n = 0;
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended || a.name === ROUTER) continue;
+      if (a.pane_id) seenPanes.add(a.pane_id);
+      if (a.name) seenNames.add(a.name);
+      const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
+      if (isBusy(st)) n++;
+    }
+    const workers = Array.isArray(sup?.workers) ? sup.workers : [];
+    for (let i = 0; i < workers.length; i++) {
+      const w = workers[i];
+      if (!w || w.ended || w.name === ROUTER) continue;
+      if ((w.pane_id && seenPanes.has(w.pane_id)) || (w.name && seenNames.has(w.name))) continue;
+      if (typeof workerBusy === "function" && workerBusy(w)) n++;
+    }
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live) continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      if (isBusy(String(e.status || ""))) n++;
+    }
+    return n;
+  }
+
   let sideRenderedOnce = false;
   let _lastAppBadgeCount = -1;
   function syncDocTitleAndBadge(pendingCount, blockedCount) {
