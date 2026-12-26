@@ -2081,7 +2081,7 @@
     ScrollController.cancelAnchors();
     ScrollController.releaseBottomStick({ cancelRAF: true });
     jumpReturnOrigin = null;
-    if (resetNb) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
+    if (resetNb) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
   };
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
@@ -2101,7 +2101,7 @@
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 140;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
-    if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
+    if (prev !== canonRoot) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");

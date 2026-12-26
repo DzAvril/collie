@@ -476,13 +476,6 @@
               </div>
               <div class="np-sec-panel" id="np-panel-threads" role="tabpanel" aria-labelledby="np-tab-threads">
                 <div class="np-th-list th-pop-list" id="collie-threads-list" role="list"></div>
-                <section class="np-wb-sec" id="np-wb-files" aria-labelledby="np-h-wb-files" hidden>
-                  <div class="np-sec-head">
-                    <h3 class="np-sec-title" id="np-h-wb-files"><span data-i18n="notes.topicFiles">本话题产物</span><span class="np-wb-cnt" id="np-wb-files-count" aria-hidden="true"></span></h3>
-                    <button type="button" class="np-more-pill np-wb-more" id="np-wb-files-more" data-np-wb-more="files" hidden></button>
-                  </div>
-                  <ul class="np-list" id="np-wb-files-list"></ul>
-                </section>
                 <section class="np-wb-sec" id="np-wb-timers" aria-labelledby="np-h-wb-timers" hidden>
                   <div class="np-sec-head">
                     <h3 class="np-sec-title" id="np-h-wb-timers"><span data-i18n="notes.topicTimers">本话题定时</span><span class="np-wb-cnt" id="np-wb-timers-count" aria-hidden="true"></span></h3>
@@ -507,6 +500,19 @@
                 </div>
                 <div class="np-sec-body" id="np-body-other-topics">
                   <div class="np-th-list th-pop-list is-other-topics" id="np-other-topics-list" role="list"></div>
+                </div>
+              </section>
+              <section class="np-sec np-ref-sec np-wb-sec is-folded" id="np-wb-files" aria-labelledby="np-h-wb-files" hidden>
+                <div class="np-sec-head">
+                  <h3 class="np-sec-title" id="np-h-wb-files">
+                    <button type="button" class="np-sec-toggle" data-np-wb-fold="files" aria-expanded="false">
+                      <span data-i18n="notes.topicFiles">本话题产物</span><span class="np-wb-cnt" id="np-wb-files-count" aria-hidden="true"></span><svg class="np-sec-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+                    </button>
+                  </h3>
+                  <button type="button" class="np-more-pill np-wb-more" id="np-wb-files-more" data-np-wb-more="files" hidden></button>
+                </div>
+                <div class="np-sec-body" id="np-body-wb-files">
+                  <ul class="np-list" id="np-wb-files-list"></ul>
                 </div>
               </section>
               <section class="np-sec np-ref-sec" id="np-sec-todos" data-np-ref="todos" aria-labelledby="np-h-todos" hidden>

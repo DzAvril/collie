@@ -55144,7 +55144,10 @@
   let _npRefExtras = { todos: 0, plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
   let _npTodosSig = "", _npTodosTotal = 0;
   var notesWbExpanded = new Set();
-  var _npOtherTopicsFolded = false, _npOtherTopicsExpanded = false, _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
+  var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
+  var _npOtherTopicsFolded = store.get("notesOtherTopicsFolded", false) === true;
+  var _npOtherTopicsExpanded = store.get("notesOtherTopicsExpanded", false) === true;
+  var _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
   let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
@@ -55642,7 +55645,7 @@
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), shrink = tx("notes.shrink");
     const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
-    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
+    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbFilesOpen ? 1 : 0}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
     const ot = _npOt, otSec = _npO[0], otherSig = `${ot.has ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${ot.ex}:${ot.tot}:${ot.act}:${ot.hEx}`;
     const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
@@ -55653,14 +55656,19 @@
       const [sec, , , moreBtn] = _npW[key];
       if (!sec) continue;
       if (!topicMode) { nbSetProp(sec, "hidden", true); continue; }
+      const wbFolded = key === "files" && !_npWbFilesOpen;
       const wbOpen = allOpen || notesWbExpanded.has(key), rem = _npWbExtras[key] || 0;
-      nbSetCls(sec, "is-wb-open", wbOpen);
-      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || !wbOpen);
+      if (key === "files") {
+        nbSetCls(sec, "is-folded", wbFolded);
+        nbSetAttr(sec.querySelector?.(`[data-np-wb-fold="files"]`), "aria-expanded", wbFolded ? "false" : "true");
+      }
+      nbSetCls(sec, "is-wb-open", wbOpen && !wbFolded);
+      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || wbFolded || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || wbFolded || !wbOpen);
     }
     const showOther = topicMode && ot.has;
     if (otSec) {
       nbSetProp(otSec, "hidden", !showOther);
-      const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
+      const otherOpen = (allOpen || _npOtherTopicsExpanded) && !_npOtherTopicsFolded;
       nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
       nbSetCls(otSec, "is-other-open", otherOpen);
       nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
@@ -55690,7 +55698,7 @@
       const moreTitle = refOpen ? shrink : (key === "todos" ? tx("collie.todoCue") : tx(titleKey, "", { n: total }));
       syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, moreTitle, sec.hidden || folded || !refOpen);
     }
-    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
+    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!_npW.files[0]?.hidden && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
     scheduleNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
@@ -55750,7 +55758,7 @@
     if (!want) {
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
-      if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
+      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = false; store.set("notesOtherTopicsExpanded", false); }
       if (typeof _npOt !== "undefined") _npOt.hist = false;
     }
     runNotebookTransition(() => {
@@ -55768,15 +55776,22 @@
     const open = !notesWbExpanded.has(key);
     runNbSecToggle(() => (open ? notesWbExpanded.add(key) : notesWbExpanded.delete(key)), !open, _npW[key][1]);
   }
+  function toggleNbWbFold(key) {
+    if (key !== "files") return;
+    const open = !_npWbFilesOpen;
+    runNbSecToggle(() => { _npWbFilesOpen = open; store.set("notesWbFilesOpen", open); }, !open, open ? $("#np-body-wb-files") : null);
+  }
   function toggleNbOtFold() {
     const fold = !_npOtherTopicsFolded;
-    runNbSecToggle(() => { _npOtherTopicsFolded = fold; }, fold, fold ? null : $("#np-body-other-topics"));
+    runNbSecToggle(() => { _npOtherTopicsFolded = fold; store.set("notesOtherTopicsFolded", fold); }, fold, fold ? null : $("#np-body-other-topics"));
   }
   function toggleNbOtExp() {
     const open = !_npOtherTopicsExpanded;
     runNbSecToggle(() => {
       _npOtherTopicsFolded = false;
       _npOtherTopicsExpanded = open;
+      store.set("notesOtherTopicsFolded", false);
+      store.set("notesOtherTopicsExpanded", open);
       _npOt.hist = open && _npOt.hEx > 0;
       if (typeof renderCollieThreadsMenu === "function" && _npOt.hEx > 0) { invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); }
     }, !open, open ? npOtherTopicsListEl : null);
@@ -56706,6 +56721,8 @@
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
     if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
+    const wbFoldBtn = ev.target.closest("[data-np-wb-fold]");
+    if (wbFoldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWbFold(wbFoldBtn.dataset.npWbFold); return; }
     const wbMoreBtn = ev.target.closest("[data-np-wb-more]");
     if (wbMoreBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWb(wbMoreBtn.dataset.npWbMore); return; }
     if (ev.target.closest("[data-np-other-topics-toggle]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtFold(); return; }
@@ -59046,7 +59063,7 @@
     ScrollController.cancelAnchors();
     ScrollController.releaseBottomStick({ cancelRAF: true });
     jumpReturnOrigin = null;
-    if (resetNb) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
+    if (resetNb) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
   };
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
@@ -59066,7 +59083,7 @@
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 140;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
-    if (prev !== canonRoot) { _nbWkExpRoot = ""; _npOtherTopicsExpanded = false; if (typeof _npOt !== "undefined") _npOt.hist = false; notesWbExpanded.clear(); }
+    if (prev !== canonRoot) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
@@ -60061,7 +60078,23 @@
   var _todayLastCopyMsg = "";
   var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
   var _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+  var _todayManualLock = { recent: false, done: false, timers: false };
+  var _todayManualCap = { recent: 0, done: 0, timers: 0 };
   var _todayExpandedDate = "";
+  var _todayResizeTimer = 0;
+
+  function getTodaySectionCaps() {
+    const w = typeof window !== "undefined" ? (Number(window.innerWidth) || 0) : 0;
+    const h = typeof window !== "undefined" ? (Number(window.innerHeight) || 0) : 0;
+    if (w < 768) return { recent: 3, done: 2, timers: 4 };
+    if (h >= 1300) return { recent: 8, done: 6, timers: 6 };
+    if (h >= 900) return { recent: 5, done: 4, timers: 4 };
+    return { recent: 3, done: 2, timers: 4 };
+  }
+  function syncTodaySectionCaps() {
+    TODAY_SECTION_CAP = getTodaySectionCaps();
+    return TODAY_SECTION_CAP;
+  }
 
   var todayPaneEl = $("#today-pane");
   var todayBodyEl = $("#td-body");
@@ -60104,8 +60137,16 @@
   var ICON_TD_CHEV = `<svg class="td-more-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>`;
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
 
+  function effectiveTodayCap(secKey) {
+    if (_todayManualLock[secKey] && !_todayExpanded[secKey] && _todayManualCap[secKey] > 0) {
+      return _todayManualCap[secKey];
+    }
+    return TODAY_SECTION_CAP[secKey] || 4;
+  }
   function resetTodayExpanded(dateKey = "") {
     _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+    _todayManualLock = { recent: false, done: false, timers: false };
+    _todayManualCap = { recent: 0, done: 0, timers: 0 };
     _todayExpandedDate = String(dateKey || "");
   }
 
@@ -60406,7 +60447,7 @@
 
   function syncTodayMoreBtn(btn, secKey, total) {
     if (!btn) return;
-    const cap = TODAY_SECTION_CAP[secKey] || 4;
+    const cap = effectiveTodayCap(secKey);
     const overflow = total - cap;
     if (overflow <= 0) {
       btn.hidden = true;
@@ -60672,10 +60713,12 @@
 
   function todayRenderSig(data) {
     if (!data) return "";
+    const caps = syncTodaySectionCaps();
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
+    const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${exp}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${exp}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -60734,21 +60777,21 @@
     if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
 
     if (todaySecRecent && todayListRecent) {
-      const visRecent = _todayExpanded.recent ? recent : recent.slice(0, TODAY_SECTION_CAP.recent);
+      const visRecent = _todayExpanded.recent ? recent : recent.slice(0, effectiveTodayCap("recent"));
       todaySecRecent.hidden = recent.length === 0;
       if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(recent.length);
       todayListRecent.innerHTML = visRecent.length ? visRecent.map(renderTodayRecentRow).join("") : "";
       syncTodayMoreBtn(todayMoreRecent, "recent", recent.length);
     }
     if (todaySecDone && todayListDone) {
-      const visDone = _todayExpanded.done ? done : done.slice(0, TODAY_SECTION_CAP.done);
+      const visDone = _todayExpanded.done ? done : done.slice(0, effectiveTodayCap("done"));
       todaySecDone.hidden = done.length === 0;
       if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
       todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
       syncTodayMoreBtn(todayMoreDone, "done", done.length);
     }
     if (todaySecTimers && todayListTimers) {
-      const visTimers = _todayExpanded.timers ? timers : timers.slice(0, TODAY_SECTION_CAP.timers);
+      const visTimers = _todayExpanded.timers ? timers : timers.slice(0, effectiveTodayCap("timers"));
       todaySecTimers.hidden = timers.length === 0;
       if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
       todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
@@ -61145,6 +61188,10 @@
       const sec = String(toggleBtn.dataset?.tdToggleSec || "").trim();
       if (sec && Object.prototype.hasOwnProperty.call(_todayExpanded, sec) && _todayData) {
         _todayExpanded[sec] = !_todayExpanded[sec];
+        if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
+          _todayManualLock[sec] = true;
+          if (!_todayExpanded[sec]) _todayManualCap[sec] = effectiveTodayCap(sec);
+        }
         renderTodayView(_todayData);
       }
       return;
@@ -61245,6 +61292,17 @@
   window.addEventListener?.("collie:lang", () => {
     if (todayViewActive && _todayData) renderTodayView(_todayData);
     syncTodayMobBar();
+  });
+  window.addEventListener?.("resize", () => {
+    if (_todayResizeTimer) clearTimeout(_todayResizeTimer);
+    _todayResizeTimer = setTimeout(() => {
+      _todayResizeTimer = 0;
+      const prev = TODAY_SECTION_CAP;
+      const next = getTodaySectionCaps();
+      if (prev.recent === next.recent && prev.done === next.done && prev.timers === next.timers) return;
+      TODAY_SECTION_CAP = next;
+      if (todayViewActive && _todayData) renderTodayView(_todayData);
+    }, 120);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;

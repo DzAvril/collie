@@ -23,7 +23,23 @@
   var _todayLastCopyMsg = "";
   var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
   var _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+  var _todayManualLock = { recent: false, done: false, timers: false };
+  var _todayManualCap = { recent: 0, done: 0, timers: 0 };
   var _todayExpandedDate = "";
+  var _todayResizeTimer = 0;
+
+  function getTodaySectionCaps() {
+    const w = typeof window !== "undefined" ? (Number(window.innerWidth) || 0) : 0;
+    const h = typeof window !== "undefined" ? (Number(window.innerHeight) || 0) : 0;
+    if (w < 768) return { recent: 3, done: 2, timers: 4 };
+    if (h >= 1300) return { recent: 8, done: 6, timers: 6 };
+    if (h >= 900) return { recent: 5, done: 4, timers: 4 };
+    return { recent: 3, done: 2, timers: 4 };
+  }
+  function syncTodaySectionCaps() {
+    TODAY_SECTION_CAP = getTodaySectionCaps();
+    return TODAY_SECTION_CAP;
+  }
 
   var todayPaneEl = $("#today-pane");
   var todayBodyEl = $("#td-body");
@@ -66,8 +82,16 @@
   var ICON_TD_CHEV = `<svg class="td-more-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>`;
   var ICON_TD_PAW = `<svg class="td-paw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.4" cy="9.2" r="2.1"/><circle cx="12" cy="7.2" r="2.1"/><circle cx="16.6" cy="9.2" r="2.1"/><circle cx="19.1" cy="13.2" r="1.9"/><path d="M12 11.4c-3.1 0-5.7 2.4-5.7 5.2 0 1.8 1.3 2.9 3 2.9 1.1 0 1.8-.4 2.7-.4s1.6.4 2.7.4c1.7 0 3-1.1 3-2.9 0-2.8-2.6-5.2-5.7-5.2z"/></svg>`;
 
+  function effectiveTodayCap(secKey) {
+    if (_todayManualLock[secKey] && !_todayExpanded[secKey] && _todayManualCap[secKey] > 0) {
+      return _todayManualCap[secKey];
+    }
+    return TODAY_SECTION_CAP[secKey] || 4;
+  }
   function resetTodayExpanded(dateKey = "") {
     _todayExpanded = { recent: false, done: false, timers: false, quiet: false };
+    _todayManualLock = { recent: false, done: false, timers: false };
+    _todayManualCap = { recent: 0, done: 0, timers: 0 };
     _todayExpandedDate = String(dateKey || "");
   }
 
@@ -368,7 +392,7 @@
 
   function syncTodayMoreBtn(btn, secKey, total) {
     if (!btn) return;
-    const cap = TODAY_SECTION_CAP[secKey] || 4;
+    const cap = effectiveTodayCap(secKey);
     const overflow = total - cap;
     if (overflow <= 0) {
       btn.hidden = true;
@@ -634,10 +658,12 @@
 
   function todayRenderSig(data) {
     if (!data) return "";
+    const caps = syncTodaySectionCaps();
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
+    const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${exp}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${exp}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -696,21 +722,21 @@
     if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
 
     if (todaySecRecent && todayListRecent) {
-      const visRecent = _todayExpanded.recent ? recent : recent.slice(0, TODAY_SECTION_CAP.recent);
+      const visRecent = _todayExpanded.recent ? recent : recent.slice(0, effectiveTodayCap("recent"));
       todaySecRecent.hidden = recent.length === 0;
       if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(recent.length);
       todayListRecent.innerHTML = visRecent.length ? visRecent.map(renderTodayRecentRow).join("") : "";
       syncTodayMoreBtn(todayMoreRecent, "recent", recent.length);
     }
     if (todaySecDone && todayListDone) {
-      const visDone = _todayExpanded.done ? done : done.slice(0, TODAY_SECTION_CAP.done);
+      const visDone = _todayExpanded.done ? done : done.slice(0, effectiveTodayCap("done"));
       todaySecDone.hidden = done.length === 0;
       if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
       todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
       syncTodayMoreBtn(todayMoreDone, "done", done.length);
     }
     if (todaySecTimers && todayListTimers) {
-      const visTimers = _todayExpanded.timers ? timers : timers.slice(0, TODAY_SECTION_CAP.timers);
+      const visTimers = _todayExpanded.timers ? timers : timers.slice(0, effectiveTodayCap("timers"));
       todaySecTimers.hidden = timers.length === 0;
       if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
       todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
@@ -1107,6 +1133,10 @@
       const sec = String(toggleBtn.dataset?.tdToggleSec || "").trim();
       if (sec && Object.prototype.hasOwnProperty.call(_todayExpanded, sec) && _todayData) {
         _todayExpanded[sec] = !_todayExpanded[sec];
+        if (Object.prototype.hasOwnProperty.call(_todayManualLock, sec)) {
+          _todayManualLock[sec] = true;
+          if (!_todayExpanded[sec]) _todayManualCap[sec] = effectiveTodayCap(sec);
+        }
         renderTodayView(_todayData);
       }
       return;
@@ -1207,6 +1237,17 @@
   window.addEventListener?.("collie:lang", () => {
     if (todayViewActive && _todayData) renderTodayView(_todayData);
     syncTodayMobBar();
+  });
+  window.addEventListener?.("resize", () => {
+    if (_todayResizeTimer) clearTimeout(_todayResizeTimer);
+    _todayResizeTimer = setTimeout(() => {
+      _todayResizeTimer = 0;
+      const prev = TODAY_SECTION_CAP;
+      const next = getTodaySectionCaps();
+      if (prev.recent === next.recent && prev.done === next.done && prev.timers === next.timers) return;
+      TODAY_SECTION_CAP = next;
+      if (todayViewActive && _todayData) renderTodayView(_todayData);
+    }, 120);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;

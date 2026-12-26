@@ -43,12 +43,16 @@ const demoCSS = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "
 
 // 1. HTML, CSS & i18n aesthetic + sync contracts
 assert.ok(
-  htmlSrc.indexOf('id="collie-threads-list"') < htmlSrc.indexOf('id="np-wb-files"') &&
-  htmlSrc.indexOf('id="np-wb-files"') < htmlSrc.indexOf('id="np-wb-timers"') &&
+  htmlSrc.indexOf('id="collie-threads-list"') < htmlSrc.indexOf('id="np-wb-timers"') &&
   htmlSrc.indexOf('id="np-wb-timers"') < htmlSrc.indexOf('id="np-ref"') &&
   htmlSrc.indexOf('id="np-ref"') < htmlSrc.indexOf('id="np-sec-other-topics"') &&
-  htmlSrc.indexOf('id="np-sec-other-topics"') < htmlSrc.indexOf('id="np-sec-plans"'),
-  "web/index.html must maintain real DOM two-zone order: current topic -> topic files -> topic timers -> divider (#np-ref) -> other topics -> goals"
+  htmlSrc.indexOf('id="np-sec-other-topics"') < htmlSrc.indexOf('id="np-wb-files"') &&
+  htmlSrc.indexOf('id="np-wb-files"') < htmlSrc.indexOf('id="np-sec-plans"'),
+  "web/index.html must maintain real DOM order: current topic -> topic timers -> divider (#np-ref) -> other topics -> topic files (lower priority) -> goals"
+);
+assert.ok(
+  htmlSrc.includes('data-np-wb-fold="files"') && htmlSrc.includes('id="np-body-wb-files"'),
+  "web/index.html #np-wb-files must have .np-sec-toggle[data-np-wb-fold=\"files\"] and .np-sec-body wrapper"
 );
 for (const [label, css] of [["web/app.css", webCSS], ["docs/demo/app.css", demoCSS]]) {
   assert.ok(css.includes(".th-card.is-topic-focused > .th-row-wrap.is-active::before"), label + ": focused topic uses subtle 2px left accent bar");
@@ -430,11 +434,15 @@ function makeRealDOM() {
   npTabs.append(npTabThreads, npTabPins, npThreadsCnt, npPinsCnt);
   const npPanelThreads = mk("np-panel-threads", "DIV", "np-sec-panel");
   const thPopList = mk("collie-threads-list", "DIV", "np-th-list th-pop-list");
-  const npWbFiles = mk("np-wb-files", "SECTION", "np-wb-sec"); npWbFiles.hidden = true;
+  const npWbFiles = mk("np-wb-files", "SECTION", "np-sec np-ref-sec np-wb-sec is-folded"); npWbFiles.hidden = true;
+  const npWbFilesToggle = mk("", "BUTTON", "np-sec-toggle"); npWbFilesToggle.dataset.npWbFold = "files"; npWbFilesToggle.setAttribute("aria-expanded", "false");
   const npWbFilesCount = mk("np-wb-files-count", "SPAN");
   const npWbFilesMore = mk("np-wb-files-more", "BUTTON", "np-more-pill np-wb-more"); npWbFilesMore.dataset.npWbMore = "files"; npWbFilesMore.hidden = true;
+  const npWbFilesBody = mk("np-body-wb-files", "DIV", "np-sec-body");
   const npWbFilesList = mk("np-wb-files-list", "UL", "np-list");
-  npWbFiles.append(npWbFilesCount, npWbFilesMore, npWbFilesList);
+  npWbFilesBody.appendChild(npWbFilesList);
+  npWbFilesToggle.appendChild(npWbFilesCount);
+  npWbFiles.append(npWbFilesToggle, npWbFilesMore, npWbFilesBody);
   const npWbTimers = mk("np-wb-timers", "SECTION", "np-wb-sec"); npWbTimers.hidden = true;
   const npWbTimersCount = mk("np-wb-timers-count", "SPAN");
   const npWbTimersMore = mk("np-wb-timers-more", "BUTTON", "np-more-pill np-wb-more"); npWbTimersMore.dataset.npWbMore = "timers"; npWbTimersMore.hidden = true;
@@ -499,7 +507,7 @@ function makeRealDOM() {
 
   return {
     doc, notesPane, npBody, npSecTasks, npPanelThreads, thPopList,
-    npWbFiles, npWbFilesList, npWbFilesCount, npWbFilesMore,
+    npWbFiles, npWbFilesToggle, npWbFilesList, npWbFilesCount, npWbFilesMore,
     npWbTimers, npWbTimersList, npWbTimersCount, npWbTimersMore,
     npRef, npSecOtherTopics, npOtherToggle, npOtherTopicsList, npOtherTopicsCount, npOtherTopicsMore,
     npSecPlans, npPlansList, npPlansTree, npPlansGroups,
@@ -795,36 +803,50 @@ async function runRuntimeSuite(label, appSrc) {
   T.setup(manyTopicsData);
   T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
 
-  // Collapsed state: upper artifacts compact 3 + "+1" pill; lower other topics compact 2 + "+16" pill (18 other total: e1, e20 + 15 added active + 1 inactive e30)
+  // Collapsed state: #np-wb-files defaults to folded (hides +1 pill until unfolded); lower other topics compact 2 + "+16" pill
   assert.equal(dom.notesPane.classList.contains("is-expanded"), false, label + ": starts collapsed");
-  assert.equal(dom.npWbFilesMore.hidden, false, label + ": >3 topic artifacts shows +1 pill in collapsed mode");
-  assert.equal(dom.npWbFilesMore.textContent, "+1", label + ": workbench files more pill says +1");
+  assert.equal(dom.npWbFiles.classList.contains("is-folded"), true, label + ": #np-wb-files defaults to folded");
+  assert.equal(dom.npWbFilesMore.hidden, true, label + ": folded #np-wb-files hides +1 pill");
   assert.equal(dom.npOtherTopicsMore.hidden, false, label + ": 18 other topics shows +16 pill in collapsed mode");
   assert.equal(dom.npOtherTopicsMore.textContent, "+16", label + ": collapsed other topics caps at 2 visible + 16 remaining");
 
-  // Expand notebook: upper workbench stays at top & unfolds all 4 topic artifacts; lower other topics stays compact at 3 + "+15" pill (never floods upper workbench!)
+  // Unfold #np-wb-files via toggle -> shows +1 pill; fold back -> hides +1 pill
+  dom.npWbFilesToggle.dispatchEvent({ type: "click" });
+  assert.equal(dom.npWbFiles.classList.contains("is-folded"), false, label + ": clicking #np-wb-files toggle unfolds section");
+  assert.equal(dom.npWbFilesToggle.getAttribute("aria-expanded"), "true", label + ": unfolded toggle updates aria-expanded");
+  assert.equal(dom.npWbFilesMore.hidden, false, label + ": unfolded >3 topic artifacts shows +1 pill");
+  assert.equal(dom.npWbFilesMore.textContent, "+1", label + ": workbench files more pill says +1");
+
+  // Expand notebook: upper workbench unfolds all 4 topic artifacts; lower other topics inherits global notesExpanded
   T.setNotesExpanded(true);
   assert.equal(dom.notesPane.classList.contains("is-expanded"), true, label + ": notebook expanded");
   assert.equal(dom.npWbFiles.classList.contains("is-wb-open"), true, label + ": expanded mode unfolds upper topic artifacts");
   assert.equal(dom.npWbFilesMore.hidden, true, label + ": expanded mode hides upper files +N pill");
-  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), false, label + ": expanded mode keeps other topics compact by default");
-  assert.equal(dom.npOtherTopicsMore.hidden, false, label + ": expanded mode keeps +15 pill on other topics");
-  assert.equal(dom.npOtherTopicsMore.textContent, "+15", label + ": expanded mode shows 3 visible + 15 remaining other topics");
-
-  // Click +15 on other topics -> expands inline; click fold toggle -> folds cleanly
-  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
-  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": clicking +15 opens full other-topics list");
-  assert.equal(dom.npOtherTopicsMore.textContent, "收起", label + ": expanded other-topics pill flips to 收起");
-  dom.npOtherToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npSecOtherTopics.classList.contains("is-folded"), true, label + ": clicking 其他话题 heading folds section");
-  dom.npOtherToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npSecOtherTopics.classList.contains("is-folded"), false, label + ": clicking 其他话题 heading unfolds section");
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": expanded mode inherits notesExpanded for other topics");
+  assert.equal(dom.npOtherTopicsMore.hidden, false, label + ": expanded mode keeps shrink pill on other topics");
+  assert.equal(dom.npOtherTopicsMore.textContent, "收起", label + ": expanded mode shows 收起 on other topics");
 
   // Collapse notebook -> resets other-topics expanded state cleanly
   T.setNotesExpanded(false);
   assert.equal(dom.notesPane.classList.contains("is-expanded"), false, label + ": notebook collapsed back");
   assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), false, label + ": collapsing notebook resets other-topics expand");
   assert.equal(dom.npOtherTopicsMore.textContent, "+16", label + ": returns to 2 visible + 16 remaining in collapsed mode");
+
+  // Click +16 on other topics -> expands inline; switching topics PRESERVES expanded state
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": clicking +16 opens full other-topics list");
+  T.enterTopicFilter("e1", "", "e2", { defaultBottom: true, immediate: true });
+  assert.equal(T.getState().otherExp, true, label + ": switching topics preserves _npOtherTopicsExpanded");
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), true, label + ": other-topics stays open after topic switch");
+  T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
+  dom.npOtherToggle.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-folded"), true, label + ": clicking 其他话题 heading folds section");
+  dom.npOtherToggle.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-folded"), false, label + ": clicking 其他话题 heading unfolds section");
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npSecOtherTopics.classList.contains("is-other-open"), false, label + ": clicking 收起 collapses other-topics inline");
+  dom.npWbFilesToggle.dispatchEvent({ type: "click" });
+  assert.equal(dom.npWbFiles.classList.contains("is-folded"), true, label + ": clicking #np-wb-files toggle folds section back");
 
   // Switching to Bookmarks tab in topic view yields topic mode cleanly; switching back restores it
   T.switchNotebookTab("pins");
@@ -929,7 +951,9 @@ async function runRuntimeSuite(label, appSrc) {
   const otherPicksOnInactive = dom.npOtherTopicsList.querySelectorAll("[data-th-pick]").map((el) => el.dataset.thPick);
   assert.ok(!otherPicksOnInactive.includes("e70"), label + ": inactive focused topic excluded from 其他话题 list");
   assert.equal(dom.npOtherTopicsCount.textContent, "6", label + ": 其他话题 count excludes inactive focused topic (3 active + 3 history = 6)");
-  assert.equal(dom.npOtherTopicsMore.textContent, "+4", label + ": collapsed shows 2 active + 4 remaining (1 active + 3 history = +4, 2+4=6)");
+  assert.equal(dom.npOtherTopicsMore.textContent, "收起", label + ": switching topics keeps other topics expanded (no auto-collapse)");
+  dom.npOtherTopicsMore.dispatchEvent({ type: "click" });
+  assert.equal(dom.npOtherTopicsMore.textContent, "+4", label + ": clicking 收起 collapses back to 2 active + 4 remaining (1 active + 3 history = +4, 2+4=6)");
 }
 
 (async () => {

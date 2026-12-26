@@ -999,16 +999,49 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(T.getState().todayViewActive, true, "post-auth route replay must enter Today view");
   assert.equal(T.getState().todayViewDate, ydayStr, "post-auth replay must preserve requested historical date");
 
-  // 11. Multi-item overflow protection: tightened default caps (recent=3, done=2, timers=4) + expand/collapse + full Copy Brief + zero stray quote arrow on done cards
+  // 11. Multi-item overflow protection: adaptive viewport caps + expand/collapse + full Copy Brief + zero stray quote arrow on done cards
   const countMatches = (html, token) => (String(html).match(new RegExp(token, "g")) || []).length;
+  // 11a. Desktop 1440x900 tier -> 5/4/4
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 900;
   await T.loadTodayView(busyDateStr);
   assert.equal(tdCntRecent.textContent, "06", "recent header counter shows full total");
   assert.equal(tdCntDone.textContent, "06", "done header counter shows full total");
   assert.equal(tdCntTimers.textContent, "05", "timers header counter shows full total");
-  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "recent defaults to compact 3 items");
-  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "done defaults to symmetrical 2 compact cards");
-  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "timers defaults to compact 4 items");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "recent defaults to 5 items at 1440x900");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 4, "done defaults to 4 cards at 1440x900");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "timers defaults to 4 items at 1440x900");
   assert.ok(!tdListDone.innerHTML.includes("td-quote-btn"), "done cards must NOT render redundant quote arrow in top-right");
+  assert.equal(tdMoreRecent.hidden, false);
+  assert.equal(tdMoreDone.hidden, false);
+  assert.equal(tdMoreTimers.hidden, false);
+  assert.ok(tdMoreRecent.innerHTML.includes("展开其余 1 项"));
+  assert.ok(tdMoreDone.innerHTML.includes("展开其余 2 项"));
+  assert.ok(tdMoreTimers.innerHTML.includes("展开其余 1 项"));
+
+  // 11b. Desktop 1200x2000 tall tier -> 8/6/6 (all 6/6/5 fit -> expand buttons auto-hidden)
+  sandbox.innerWidth = 1200; sandbox.innerHeight = 2000;
+  sandbox.dispatchEvent?.({ type: "resize" });
+  await T.loadTodayView(busyDateStr);
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 6, "tall tier shows all 6 recent items");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 6, "tall tier shows all 6 done cards");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 5, "tall tier shows all 5 timers");
+  assert.equal(tdMoreRecent.hidden, true, "overflow <= 0 hides recent expand button");
+  assert.equal(tdMoreDone.hidden, true, "overflow <= 0 hides done expand button");
+  assert.equal(tdMoreTimers.hidden, true, "overflow <= 0 hides timers expand button");
+
+  // 11c. Mobile 390x844 (< 768px) -> fixed 3/2/4 even if height is tall
+  sandbox.innerWidth = 390; sandbox.innerHeight = 1600;
+  await T.loadTodayView(busyDateStr);
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "mobile stays compact 3 recent items");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "mobile stays compact 2 done cards");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "mobile stays compact 4 timers");
+
+  // 11d. Desktop compact 1440x800 (< 900px) -> 3/2/4
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 800;
+  await T.loadTodayView(busyDateStr);
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "recent defaults to compact 3 items at <900px");
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "done defaults to symmetrical 2 compact cards at <900px");
+  assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "timers defaults to compact 4 items at <900px");
   assert.equal(tdMoreRecent.hidden, false);
   assert.equal(tdMoreDone.hidden, false);
   assert.equal(tdMoreTimers.hidden, false);
@@ -1034,11 +1067,19 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 3, "expanding done leaves recent collapsed");
   assert.equal(countMatches(tdListTimers.innerHTML, "td-sched-item"), 4, "expanding done leaves timers collapsed");
 
-  // Collapse done section back to 2
+  // Collapse done section back to 2 (locks manual collapsed state)
   tdMoreDone.dispatchEvent({ type: "click" });
   assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "clicking collapse returns done to 2 cards");
   assert.equal(tdMoreDone.getAttribute("aria-expanded"), "false");
   assert.ok(tdMoreDone.innerHTML.includes("展开其余 4 项"));
+
+  // Resizing to taller viewport MUST NOT jump manually collapsed done section back open
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 1100;
+  await T.loadTodayView(busyDateStr);
+  assert.equal(countMatches(tdListDone.innerHTML, "td-done-card"), 2, "manual collapse lock survives viewport growth");
+  assert.equal(countMatches(tdListRecent.innerHTML, "td-stream-item"), 5, "unlocked recent adapts to 5 at vh=1100");
+  sandbox.innerWidth = 1440; sandbox.innerHeight = 800;
+  await T.loadTodayView(busyDateStr);
 
   // Expand recent & timers, then switch date -> expansion state resets cleanly
   tdMoreRecent.dispatchEvent({ type: "click" });

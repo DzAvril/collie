@@ -29,7 +29,10 @@
   let _npRefExtras = { todos: 0, plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
   let _npTodosSig = "", _npTodosTotal = 0;
   var notesWbExpanded = new Set();
-  var _npOtherTopicsFolded = false, _npOtherTopicsExpanded = false, _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
+  var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
+  var _npOtherTopicsFolded = store.get("notesOtherTopicsFolded", false) === true;
+  var _npOtherTopicsExpanded = store.get("notesOtherTopicsExpanded", false) === true;
+  var _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
   let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
@@ -527,7 +530,7 @@
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), shrink = tx("notes.shrink");
     const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
-    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
+    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbFilesOpen ? 1 : 0}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
     const ot = _npOt, otSec = _npO[0], otherSig = `${ot.has ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${ot.ex}:${ot.tot}:${ot.act}:${ot.hEx}`;
     const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
@@ -538,14 +541,19 @@
       const [sec, , , moreBtn] = _npW[key];
       if (!sec) continue;
       if (!topicMode) { nbSetProp(sec, "hidden", true); continue; }
+      const wbFolded = key === "files" && !_npWbFilesOpen;
       const wbOpen = allOpen || notesWbExpanded.has(key), rem = _npWbExtras[key] || 0;
-      nbSetCls(sec, "is-wb-open", wbOpen);
-      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || !wbOpen);
+      if (key === "files") {
+        nbSetCls(sec, "is-folded", wbFolded);
+        nbSetAttr(sec.querySelector?.(`[data-np-wb-fold="files"]`), "aria-expanded", wbFolded ? "false" : "true");
+      }
+      nbSetCls(sec, "is-wb-open", wbOpen && !wbFolded);
+      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || wbFolded || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || wbFolded || !wbOpen);
     }
     const showOther = topicMode && ot.has;
     if (otSec) {
       nbSetProp(otSec, "hidden", !showOther);
-      const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
+      const otherOpen = (allOpen || _npOtherTopicsExpanded) && !_npOtherTopicsFolded;
       nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
       nbSetCls(otSec, "is-other-open", otherOpen);
       nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
@@ -575,7 +583,7 @@
       const moreTitle = refOpen ? shrink : (key === "todos" ? tx("collie.todoCue") : tx(titleKey, "", { n: total }));
       syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, moreTitle, sec.hidden || folded || !refOpen);
     }
-    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
+    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!_npW.files[0]?.hidden && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
     scheduleNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
@@ -635,7 +643,7 @@
     if (!want) {
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
-      if (typeof _npOtherTopicsExpanded !== "undefined") _npOtherTopicsExpanded = false;
+      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = false; store.set("notesOtherTopicsExpanded", false); }
       if (typeof _npOt !== "undefined") _npOt.hist = false;
     }
     runNotebookTransition(() => {
@@ -653,15 +661,22 @@
     const open = !notesWbExpanded.has(key);
     runNbSecToggle(() => (open ? notesWbExpanded.add(key) : notesWbExpanded.delete(key)), !open, _npW[key][1]);
   }
+  function toggleNbWbFold(key) {
+    if (key !== "files") return;
+    const open = !_npWbFilesOpen;
+    runNbSecToggle(() => { _npWbFilesOpen = open; store.set("notesWbFilesOpen", open); }, !open, open ? $("#np-body-wb-files") : null);
+  }
   function toggleNbOtFold() {
     const fold = !_npOtherTopicsFolded;
-    runNbSecToggle(() => { _npOtherTopicsFolded = fold; }, fold, fold ? null : $("#np-body-other-topics"));
+    runNbSecToggle(() => { _npOtherTopicsFolded = fold; store.set("notesOtherTopicsFolded", fold); }, fold, fold ? null : $("#np-body-other-topics"));
   }
   function toggleNbOtExp() {
     const open = !_npOtherTopicsExpanded;
     runNbSecToggle(() => {
       _npOtherTopicsFolded = false;
       _npOtherTopicsExpanded = open;
+      store.set("notesOtherTopicsFolded", false);
+      store.set("notesOtherTopicsExpanded", open);
       _npOt.hist = open && _npOt.hEx > 0;
       if (typeof renderCollieThreadsMenu === "function" && _npOt.hEx > 0) { invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); }
     }, !open, open ? npOtherTopicsListEl : null);
@@ -1591,6 +1606,8 @@
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
     if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
+    const wbFoldBtn = ev.target.closest("[data-np-wb-fold]");
+    if (wbFoldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWbFold(wbFoldBtn.dataset.npWbFold); return; }
     const wbMoreBtn = ev.target.closest("[data-np-wb-more]");
     if (wbMoreBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWb(wbMoreBtn.dataset.npWbMore); return; }
     if (ev.target.closest("[data-np-other-topics-toggle]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtFold(); return; }
