@@ -2615,14 +2615,17 @@
     if (!card || !stage) return;
     const hash = card.dataset?.rvHash || "";
     const szText = fmtHtmlCardSize(size);
-    const meta = szText ? `${title} · ${szText}` : title;
-    const actLabel = tx("rv.htmlTapPreview", "点击加载内联预览");
+    const actLabel = tx("rv.htmlTapPreview", "点击加载预览");
     card.classList.remove("is-pending", "is-error", "is-ready");
     card.classList.add("is-deferred");
     card.dataset.rvDeferredHash = hash;
     if (size > 0) card.dataset.rvDeferredSize = String(size);
     delete card.dataset.rvMounting;
-    stage.innerHTML = `<button type="button" class="rv-html-defer" data-rv-load-html aria-label="${esc(tx("rv.htmlTapPreviewAria", "加载 {name} 的内联预览", { name: title }))}"><span class="rv-html-defer-ico" aria-hidden="true">${ICON_RV_VISUAL}</span><span class="rv-html-defer-act">${esc(actLabel)}</span><span class="rv-html-defer-meta">${esc(meta)}</span></button>`;
+    if (stage.style) stage.style.height = "";
+    const infoHtml = `<span class="rv-html-defer-ico" aria-hidden="true">${ICON_RV_VISUAL}</span>`
+      + `<span class="rv-html-defer-name">${esc(title)}</span>`
+      + (szText ? `<span class="rv-html-defer-sep" aria-hidden="true">·</span><span class="rv-html-defer-size">${esc(szText)}</span>` : "");
+    stage.innerHTML = `<button type="button" class="rv-html-defer" data-rv-load-html aria-label="${esc(tx("rv.htmlTapPreviewAria", "加载 {name} 的内联预览", { name: title }))}"><span class="rv-html-defer-meta">${infoHtml}</span><span class="rv-html-defer-act">${esc(actLabel)}</span></button>`;
   }
   async function getCachedHtmlFile(path, opts = null) {
     const maxAutoBytes = opts && opts.maxAutoBytes > 0 ? opts.maxAutoBytes : 0;
