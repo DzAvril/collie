@@ -2443,9 +2443,17 @@
       if (activeThreadRoot) {
         const colSc = viewScroller("collie");
         const snap = typeof saveViewScrollPos === "function" ? saveViewScrollPos(colSc) : captureColliePos(colSc);
+        const savedTopicTitle = typeof cleanTopicText === "function"
+          ? cleanTopicText(
+              (typeof activeThreadTopic === "function" ? activeThreadTopic()?.topic : "")
+              || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "")
+              || (/^topic:/i.test(activeThreadRoot) ? activeThreadRoot.slice(6) : "")
+            )
+          : "";
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
+          topic: savedTopicTitle,
           scrollTop: colSc?.scrollTop || 0,
           fromMobileHome: _collieSubEntryOrigin === "mobile-home",
           ...(snap ? { snap } : null),
@@ -2507,6 +2515,13 @@
     const wantEntry = next === "collie" ? pendingJumpEntry : null;
     const wantEntryOpts = next === "collie" ? pendingJumpOpts : null;
     const savedThread = (next === "collie" && !wantThread && !wantEntry && wasExistingIdx) ? threadByIdx.get(navCur) : null;
+    const savedThreadMatchesHash = !!(savedThread?.rootId && (
+      !collieHashTopic
+      || collieHashTopic === savedThread.rootId
+      || (savedThread.topic && typeof normalizeTopicKey === "function"
+        && normalizeTopicKey(collieHashTopic) === normalizeTopicKey(savedThread.topic))
+    ));
+    const matchedSavedThread = savedThreadMatchesHash ? savedThread : null;
     const wantMobHomeNotesTab = next === "collie" ? _pendingMobHomeNotesTab : "";
     if (next === "collie") {
       pendingOpenWorker = null;
@@ -2523,11 +2538,11 @@
     const willOpenTopic = next === "collie" && !wantWorker && !wantEntry && !willOpenToday && (
       !!(wantThread?.rootId || wantThread?.topic)
       || !!collieHashTopic
-      || !!savedThread?.rootId
+      || !!matchedSavedThread?.rootId
     );
     const directToday = prevView !== "collie" && willOpenToday && !cachePreAuth && typeof enterTodayView === "function";
     const directTopic = prevView !== "collie" && willOpenTopic && (
-      !!wantThread?.rootId || !!wantThread?.topic || (!cachePreAuth && !!collieHashTopic) || !!savedThread?.rootId
+      !!wantThread?.rootId || !!wantThread?.topic || (!cachePreAuth && !!collieHashTopic) || !!matchedSavedThread?.rootId
     );
     const directSubCollie = directToday || directTopic;
     const directMobHomeNotes = prevView !== "collie" && !!wantMobHomeNotesTab && narrow() && !directSubCollie && !wantWorker && !wantEntry;
@@ -2536,8 +2551,8 @@
     // so frame 1 never flashes main chat bubbles or the Collie header.
     if (next === "collie") {
       if (directSubCollie) {
-        if (savedThread?.rootId && !wantThread && !collieHashTopic && !directToday) {
-          _collieSubEntryOrigin = savedThread.fromMobileHome ? "mobile-home" : "";
+        if (matchedSavedThread?.rootId && !wantThread && !directToday) {
+          _collieSubEntryOrigin = matchedSavedThread.fromMobileHome ? "mobile-home" : "";
         } else {
           _collieSubEntryOrigin = (narrow() && prevView === null) ? "mobile-home" : "";
         }
@@ -2569,33 +2584,27 @@
             ...(wantThread.fallbackTopic ? { fallbackTopic: wantThread.fallbackTopic } : {}),
             immediate: true,
           });
-          directTopicPostScroll = focusId ? { focusId } : { atBottom: true };
+          if (focusId) directTopicPostScroll = { focusId };
         } else if (wantThread?.topic) {
           openTopicByTitle(wantThread.topic, { immediate: true });
-          directTopicPostScroll = { atBottom: true };
+        } else if (matchedSavedThread?.rootId) {
+          const restoreOpt = matchedSavedThread.snap && !matchedSavedThread.snap.atBottom
+            ? { restoreSnap: matchedSavedThread.snap }
+            : matchedSavedThread.snap?.atBottom
+              ? { defaultBottom: true, ignoreSavedPos: true }
+              : { restoreScrollTop: matchedSavedThread.scrollTop };
+          openThreadDrawer(matchedSavedThread.rootId, "", matchedSavedThread.anchorId || matchedSavedThread.rootId, {
+            ...restoreOpt,
+            skipHash: !!collieHashTopic,
+            immediate: true,
+            focusInput: false,
+          });
         } else if (collieHashTopic) {
           if (/^e\d+$/.test(collieHashTopic)) {
             openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true, immediate: true });
           } else {
             openTopicByTitle(collieHashTopic, { skipHash: true, immediate: true });
           }
-          directTopicPostScroll = { atBottom: true };
-        } else if (savedThread?.rootId) {
-          const restoreOpt = savedThread.snap && !savedThread.snap.atBottom
-            ? { restoreSnap: savedThread.snap }
-            : savedThread.snap?.atBottom
-              ? { defaultBottom: true, ignoreSavedPos: true }
-              : { restoreScrollTop: savedThread.scrollTop };
-          openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
-            ...restoreOpt,
-            immediate: true,
-            focusInput: false,
-          });
-          directTopicPostScroll = savedThread.snap && !savedThread.snap.atBottom
-            ? { restore: savedThread.snap }
-            : savedThread.snap?.atBottom
-              ? { atBottom: true }
-              : (typeof savedThread.scrollTop === "number" ? { restore: { atBottom: false, scrollTop: savedThread.scrollTop } } : { atBottom: true });
         }
       } else if (directMobHomeNotes) {
         document.body?.classList?.add?.("is-mob-home-notes");
@@ -2626,15 +2635,17 @@
         if (directToday) {
           const sc = viewScroller("collie");
           if (sc) sc.scrollTop = 0;
-        } else if (directTopic && directTopicPostScroll) {
+        } else if (directTopic) {
           const sc = viewScroller("collie");
-          if (directTopicPostScroll.focusId) {
-            if (!focusEntryInTopicStage(directTopicPostScroll.focusId) && sc) {
+          const activeRestore = ScrollController.activeRestore();
+          if (directTopicPostScroll?.focusId) {
+            if (!focusEntryInTopicStage(directTopicPostScroll.focusId) && sc && !activeRestore && ScrollController.stickBottom) {
               ScrollController.restoreGeometry(sc, { atBottom: true });
             }
-          } else if (directTopicPostScroll.restore && sc) {
-            ScrollController.restoreGeometry(sc, directTopicPostScroll.restore);
-          } else if (directTopicPostScroll.atBottom && sc) {
+          } else if (activeRestore && sc) {
+            ScrollController.restoreGeometry(sc, activeRestore);
+            updateSuperJump();
+          } else if (sc && ScrollController.stickBottom) {
             ScrollController.restoreGeometry(sc, { atBottom: true });
           }
         }

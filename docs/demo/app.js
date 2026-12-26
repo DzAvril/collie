@@ -10888,9 +10888,17 @@
       if (activeThreadRoot) {
         const colSc = viewScroller("collie");
         const snap = typeof saveViewScrollPos === "function" ? saveViewScrollPos(colSc) : captureColliePos(colSc);
+        const savedTopicTitle = typeof cleanTopicText === "function"
+          ? cleanTopicText(
+              (typeof activeThreadTopic === "function" ? activeThreadTopic()?.topic : "")
+              || (typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "")
+              || (/^topic:/i.test(activeThreadRoot) ? activeThreadRoot.slice(6) : "")
+            )
+          : "";
         threadByIdx.set(prevIdx, {
           rootId: activeThreadRoot,
           anchorId: activeThreadAnchor,
+          topic: savedTopicTitle,
           scrollTop: colSc?.scrollTop || 0,
           fromMobileHome: _collieSubEntryOrigin === "mobile-home",
           ...(snap ? { snap } : null),
@@ -10952,6 +10960,13 @@
     const wantEntry = next === "collie" ? pendingJumpEntry : null;
     const wantEntryOpts = next === "collie" ? pendingJumpOpts : null;
     const savedThread = (next === "collie" && !wantThread && !wantEntry && wasExistingIdx) ? threadByIdx.get(navCur) : null;
+    const savedThreadMatchesHash = !!(savedThread?.rootId && (
+      !collieHashTopic
+      || collieHashTopic === savedThread.rootId
+      || (savedThread.topic && typeof normalizeTopicKey === "function"
+        && normalizeTopicKey(collieHashTopic) === normalizeTopicKey(savedThread.topic))
+    ));
+    const matchedSavedThread = savedThreadMatchesHash ? savedThread : null;
     const wantMobHomeNotesTab = next === "collie" ? _pendingMobHomeNotesTab : "";
     if (next === "collie") {
       pendingOpenWorker = null;
@@ -10968,11 +10983,11 @@
     const willOpenTopic = next === "collie" && !wantWorker && !wantEntry && !willOpenToday && (
       !!(wantThread?.rootId || wantThread?.topic)
       || !!collieHashTopic
-      || !!savedThread?.rootId
+      || !!matchedSavedThread?.rootId
     );
     const directToday = prevView !== "collie" && willOpenToday && !cachePreAuth && typeof enterTodayView === "function";
     const directTopic = prevView !== "collie" && willOpenTopic && (
-      !!wantThread?.rootId || !!wantThread?.topic || (!cachePreAuth && !!collieHashTopic) || !!savedThread?.rootId
+      !!wantThread?.rootId || !!wantThread?.topic || (!cachePreAuth && !!collieHashTopic) || !!matchedSavedThread?.rootId
     );
     const directSubCollie = directToday || directTopic;
     const directMobHomeNotes = prevView !== "collie" && !!wantMobHomeNotesTab && narrow() && !directSubCollie && !wantWorker && !wantEntry;
@@ -10981,8 +10996,8 @@
     // so frame 1 never flashes main chat bubbles or the Collie header.
     if (next === "collie") {
       if (directSubCollie) {
-        if (savedThread?.rootId && !wantThread && !collieHashTopic && !directToday) {
-          _collieSubEntryOrigin = savedThread.fromMobileHome ? "mobile-home" : "";
+        if (matchedSavedThread?.rootId && !wantThread && !directToday) {
+          _collieSubEntryOrigin = matchedSavedThread.fromMobileHome ? "mobile-home" : "";
         } else {
           _collieSubEntryOrigin = (narrow() && prevView === null) ? "mobile-home" : "";
         }
@@ -11014,33 +11029,27 @@
             ...(wantThread.fallbackTopic ? { fallbackTopic: wantThread.fallbackTopic } : {}),
             immediate: true,
           });
-          directTopicPostScroll = focusId ? { focusId } : { atBottom: true };
+          if (focusId) directTopicPostScroll = { focusId };
         } else if (wantThread?.topic) {
           openTopicByTitle(wantThread.topic, { immediate: true });
-          directTopicPostScroll = { atBottom: true };
+        } else if (matchedSavedThread?.rootId) {
+          const restoreOpt = matchedSavedThread.snap && !matchedSavedThread.snap.atBottom
+            ? { restoreSnap: matchedSavedThread.snap }
+            : matchedSavedThread.snap?.atBottom
+              ? { defaultBottom: true, ignoreSavedPos: true }
+              : { restoreScrollTop: matchedSavedThread.scrollTop };
+          openThreadDrawer(matchedSavedThread.rootId, "", matchedSavedThread.anchorId || matchedSavedThread.rootId, {
+            ...restoreOpt,
+            skipHash: !!collieHashTopic,
+            immediate: true,
+            focusInput: false,
+          });
         } else if (collieHashTopic) {
           if (/^e\d+$/.test(collieHashTopic)) {
             openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true, immediate: true });
           } else {
             openTopicByTitle(collieHashTopic, { skipHash: true, immediate: true });
           }
-          directTopicPostScroll = { atBottom: true };
-        } else if (savedThread?.rootId) {
-          const restoreOpt = savedThread.snap && !savedThread.snap.atBottom
-            ? { restoreSnap: savedThread.snap }
-            : savedThread.snap?.atBottom
-              ? { defaultBottom: true, ignoreSavedPos: true }
-              : { restoreScrollTop: savedThread.scrollTop };
-          openThreadDrawer(savedThread.rootId, "", savedThread.anchorId || savedThread.rootId, {
-            ...restoreOpt,
-            immediate: true,
-            focusInput: false,
-          });
-          directTopicPostScroll = savedThread.snap && !savedThread.snap.atBottom
-            ? { restore: savedThread.snap }
-            : savedThread.snap?.atBottom
-              ? { atBottom: true }
-              : (typeof savedThread.scrollTop === "number" ? { restore: { atBottom: false, scrollTop: savedThread.scrollTop } } : { atBottom: true });
         }
       } else if (directMobHomeNotes) {
         document.body?.classList?.add?.("is-mob-home-notes");
@@ -11071,15 +11080,17 @@
         if (directToday) {
           const sc = viewScroller("collie");
           if (sc) sc.scrollTop = 0;
-        } else if (directTopic && directTopicPostScroll) {
+        } else if (directTopic) {
           const sc = viewScroller("collie");
-          if (directTopicPostScroll.focusId) {
-            if (!focusEntryInTopicStage(directTopicPostScroll.focusId) && sc) {
+          const activeRestore = ScrollController.activeRestore();
+          if (directTopicPostScroll?.focusId) {
+            if (!focusEntryInTopicStage(directTopicPostScroll.focusId) && sc && !activeRestore && ScrollController.stickBottom) {
               ScrollController.restoreGeometry(sc, { atBottom: true });
             }
-          } else if (directTopicPostScroll.restore && sc) {
-            ScrollController.restoreGeometry(sc, directTopicPostScroll.restore);
-          } else if (directTopicPostScroll.atBottom && sc) {
+          } else if (activeRestore && sc) {
+            ScrollController.restoreGeometry(sc, activeRestore);
+            updateSuperJump();
+          } else if (sc && ScrollController.stickBottom) {
             ScrollController.restoreGeometry(sc, { atBottom: true });
           }
         }
@@ -11230,25 +11241,6 @@
 
   function mobHomeChevronSVG() {
     return '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>';
-  }
-
-  function mobHomeTodayAtmo(hour) {
-    if (hour >= 5 && hour < 12) {
-      return {
-        cls: "is-morning",
-        svg: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 11.5h11.6M4.5 11.5a3.5 3.5 0 0 1 7 0M8 4.2v1.6M4.2 6.2l1.1 1.1M11.8 6.2l-1.1 1.1"/></svg>',
-      };
-    }
-    if (hour >= 12 && hour < 18) {
-      return {
-        cls: "is-day",
-        svg: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 2.2v1.4M8 12.4v1.4M2.2 8h1.4M12.4 8h1.4M3.9 3.9l1 1M11.1 11.1l1 1M12.1 3.9l-1 1M4.9 11.1l-1 1"/></svg>',
-      };
-    }
-    return {
-      cls: "is-evening",
-      svg: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.4 9.7A4.9 4.9 0 0 1 6.3 3.6a5.1 5.1 0 1 0 6.1 6.1Z"/></svg>',
-    };
   }
 
   function mobHomeCleanSnippet(raw) {
@@ -11492,15 +11484,15 @@
         else activeN++;
       }
     }
-    if (doneN > 0) return { text: tx("side.mobTodayDone", "已落袋 {n} 项", { n: doneN }), isDone: true };
-    if (activeN > 0) return { text: tx("side.mobTodayActive", "{n} 个话题有进展", { n: activeN }), isDone: false };
-    return { text: tx("side.mobTodaySub", "今日动态与回顾"), isDone: false };
+    if (doneN > 0) return { text: tx("side.mobTodayDone", "已落袋 {n} 项", { n: doneN }), isDone: true, hasActivity: true };
+    if (activeN > 0) return { text: tx("side.mobTodayActive", "{n} 个话题有进展", { n: activeN }), isDone: false, hasActivity: true };
+    return { text: tx("side.mobTodaySub", "今日动态与回顾"), isDone: false, hasActivity: false };
   }
 
   function renderMobileHomeOverview(opts = null) {
     wireMobileHomeEvents();
     const pendSec = $("#mob-pending"), topSec = $("#mob-topics");
-    const quietEl = $("#mob-home-quiet"), dockEl = $("#mob-home-dock");
+    const quietEl = $("#mob-home-quiet"), todayEl = $("#mob-today-entry"), todayDotEl = $("#mob-today-dot");
     const liveErrEl = $("#mob-live-err");
     const liveGrp = $("#live-group"), recGrp = $("#recent-group"), shGrp = $("#shell-group");
     if (!narrow()) {
@@ -11510,7 +11502,8 @@
         if (pendSec && !pendSec.hidden) pendSec.hidden = true;
         if (topSec && !topSec.hidden) topSec.hidden = true;
         if (quietEl && !quietEl.hidden) quietEl.hidden = true;
-        if (dockEl && !dockEl.hidden) dockEl.hidden = true;
+        if (todayEl && !todayEl.hidden) todayEl.hidden = true;
+        if (todayDotEl && !todayDotEl.hidden) todayDotEl.hidden = true;
         if (liveErrEl && !liveErrEl.hidden) liveErrEl.hidden = true;
         liveGrp?.classList?.remove?.("is-mob-empty", "has-mob-err");
         recGrp?.classList?.remove?.("is-mob-empty");
@@ -11539,8 +11532,6 @@
     const shellCount = typeof opts?.shellCount === "number" ? opts.shellCount : (state.shells || []).length;
     const hasToday = mobHomeHasTodayView();
     const todaySum = hasToday ? computeMobileTodaySummary(now) : null;
-    const hour = new Date(now).getHours();
-    const atmoPhase = hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 18 ? "day" : "evening";
     const isAllEmpty = pendingTotal === 0 && topicsTotal === 0 && liveCount === 0 && recentCount === 0 && shellCount === 0;
     const recFindOn = !!_mobHomeLastStats.recentFindOpen;
 
@@ -11551,7 +11542,7 @@
       topicsTotal,
       shownTopics.map((t) => [t.rootId, t.topicName, t.state, t.blockedKind || "", t.errorKind || "", t.cue]),
       liveCount, liveErrCount, recentCount, recFindOn ? 1 : 0, shellCount,
-      hasToday ? 1 : 0, todaySum?.text || "", todaySum?.isDone ? 1 : 0, atmoPhase,
+      hasToday ? 1 : 0, todaySum?.hasActivity ? 1 : 0, todaySum?.text || "",
     ]);
     if (sig === _mobHomeSig) return;
     _mobHomeSig = sig;
@@ -11650,21 +11641,15 @@
     // Calm empty whisper when nothing pending, active, running, or stray
     if (quietEl) quietEl.hidden = !isAllEmpty;
 
-    // Reserved Bottom Today Entry Dock (visible iff Today View feature is present)
-    if (dockEl) {
-      dockEl.hidden = !hasToday;
+    // Top-right header Today entry (visible iff Today View feature is present)
+    if (todayEl) {
+      todayEl.hidden = !hasToday;
       if (hasToday) {
-        const icoEl = $("#mob-today-ico");
-        if (icoEl) {
-          const atmo = mobHomeTodayAtmo(hour);
-          icoEl.className = `mob-today-ico ${atmo.cls}`;
-          icoEl.innerHTML = atmo.svg;
-        }
-        const subEl = $("#mob-today-sub");
-        if (subEl && todaySum) {
-          setText(subEl, todaySum.text);
-          subEl.classList?.toggle?.("is-done", !!todaySum.isDone);
-        }
+        if (todayDotEl) todayDotEl.hidden = !todaySum?.hasActivity;
+        const todayLbl = tx("side.mobToday", "今日");
+        const tip = todaySum?.text ? `${todayLbl} · ${todaySum.text}` : todayLbl;
+        if (todayEl.title !== tip) todayEl.title = tip;
+        if (todayEl.getAttribute?.("aria-label") !== tip) todayEl.setAttribute?.("aria-label", tip);
       }
     }
   }

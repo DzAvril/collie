@@ -34,19 +34,26 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 		if regexp.MustCompile(`(?is)<summary\b[^>]*>[^<]*<h[1-6]\b`).MatchString(html) {
 			t.Fatalf("%s: must not nest heading tags inside <summary>", label)
 		}
-		// Mobile home containers & reserved Today bottom dock exist and default hidden.
+		// Mobile home containers & top-right header Today entry exist and default hidden (no bottom Today dock).
 		for _, want := range []string{
 			`id="mob-pending"`,
 			`id="mob-topics"`,
 			`id="mob-live-err"`,
 			`id="mob-home-quiet"`,
-			`id="mob-home-dock"`,
 			`id="mob-today-entry"`,
+			`id="mob-today-dot"`,
 			`href="#/collie?view=today"`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("%s missing required markup %q", label, want)
 			}
+		}
+		if strings.Contains(html, `id="mob-home-dock"`) {
+			t.Fatalf("%s must not render bottom #mob-home-dock (Today entry lives in .side-head top-right)", label)
+		}
+		sideHeadBlock := regexp.MustCompile(`(?s)<header class="side-head">.*?</header>`).FindString(html)
+		if !strings.Contains(sideHeadBlock, `id="mob-today-entry"`) || !strings.Contains(sideHeadBlock, `id="mob-today-dot"`) {
+			t.Fatalf("%s: #mob-today-entry and #mob-today-dot must live inside .side-head", label)
 		}
 		// Attention order inside .side-scroll: #mob-pending -> #mob-topics -> #live-group -> #recent-group -> #shell-group.
 		idxP := strings.Index(html, `id="mob-pending"`)
@@ -85,17 +92,19 @@ func TestMobileHomeOverviewV051(t *testing.T) {
 			"--sem-info-dot",
 			"--sem-ok-dot",
 			"#live-group::details-content",
-			".mob-home-dock",
+			".side-head-acts",
 			".mob-today-btn",
+			".mob-today-dot",
 		} {
 			if !strings.Contains(css, want) {
 				t.Fatalf("%s missing required mobile home CSS contract %q", label, want)
 			}
 		}
 		// Collie native light/flat guardrail: zero floating cards, zero row dividers,
-		// no left-column hollow todo circles, and no 4-col grid leaving a trailing gap.
+		// no left-column hollow todo circles, no bottom Today dock, and no 4-col grid leaving a trailing gap.
 		for _, forbid := range []string{
 			".mob-home-card",
+			".mob-home-dock",
 			".mh-item + .mh-item::before",
 			".mh-todo-ring",
 			"--mh-card-shadow",
@@ -141,6 +150,7 @@ function makeEl(id, tagName = "DIV") {
   const cl = makeClassList();
   let _className = "";
   let _innerHTML = "";
+  let _scrollTop = 0;
   const el = {
     id, tagName, value: "", textContent: "",
     get innerHTML() { return _innerHTML; },
@@ -148,7 +158,13 @@ function makeEl(id, tagName = "DIV") {
     _innerHTMLWrites: 0,
     hidden: false, open: true, disabled: false, title: "",
     dataset: {}, classList: cl, children: [],
-    scrollTop: 0, scrollHeight: 400, clientHeight: 400, clientWidth: 390,
+    get scrollTop() { return _scrollTop; },
+    set scrollTop(v) {
+      const n = Number(v) || 0;
+      const max = Math.max(0, (Number(el.scrollHeight) || 0) - (Number(el.clientHeight) || 0));
+      _scrollTop = Math.max(0, Math.min(max, n));
+    },
+    scrollHeight: 400, clientHeight: 400, clientWidth: 390,
     offsetWidth: 390, offsetHeight: 40, offsetParent: {}, isConnected: true,
     style: { setProperty() {}, getPropertyValue() { return ""; }, removeProperty() {} },
     get className() { return _className || cl.toString(); },
@@ -203,8 +219,8 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
   for (const id of [
     "#mob-pending", "#mob-pending-cnt", "#mob-pending-list", "#mob-pending-more",
     "#mob-topics", "#mob-topics-cnt", "#mob-topics-list", "#mob-topics-more",
-    "#mob-live-err", "#mob-home-quiet", "#mob-home-dock", "#mob-today-entry",
-    "#mob-today-ico", "#mob-today-sub", "#nav-collie-sub", "#nav-collie-dot", "#nav-pending",
+    "#mob-live-err", "#mob-home-quiet", "#mob-today-entry",
+    "#mob-today-ico", "#mob-today-dot", "#nav-collie-sub", "#nav-collie-dot", "#nav-pending",
     "#live-group", "#live-list", "#live-count", "#recent-group", "#recent-list", "#shell-group", "#shells", "#shell-count", "#shell-add-btn",
   ]) {
     const el = getEl(id);
@@ -241,9 +257,9 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
         if (nextH !== this._hash) {
           this._hash = nextH;
           histStack.splice(histPos + 1);
-          histStack.push({ hash: nextH, idx: histStack.length });
+          histStack.push({ hash: nextH, idx: null });
           histPos = histStack.length - 1;
-          ctx.history.state = { collieIdx: histStack[histPos].idx };
+          ctx.history.state = null;
         }
       },
       search: "", pathname: "/", origin: "http://127.0.0.1:18080", href: "http://127.0.0.1:18080/",
@@ -251,7 +267,10 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     history: {
       state: { collieIdx: 0 },
       replaceState(st, _t, url) {
-        if (st) this.state = st;
+        if (st) {
+          this.state = st;
+          if (histStack[histPos] && typeof st.collieIdx === "number") histStack[histPos].idx = st.collieIdx;
+        }
         if (typeof url === "string") {
           ctx.location._hash = url.startsWith("#") ? url : "";
           if (histStack[histPos]) histStack[histPos].hash = ctx.location._hash;
@@ -271,7 +290,15 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
         if (histPos > 0) {
           histPos--;
           ctx.location._hash = histStack[histPos].hash;
-          this.state = { collieIdx: histStack[histPos].idx };
+          this.state = histStack[histPos].idx != null ? { collieIdx: histStack[histPos].idx } : null;
+          ctx.__mh?.route?.();
+        }
+      },
+      forward() {
+        if (histPos + 1 < histStack.length) {
+          histPos++;
+          ctx.location._hash = histStack[histPos].hash;
+          this.state = histStack[histPos].idx != null ? { collieIdx: histStack[histPos].idx } : null;
           ctx.__mh?.route?.();
         }
       },
@@ -337,10 +364,14 @@ function bootEnv(label, srcPath, { width = 390, withTodayView = false } = {}) {
     "    setExt: (e) => { ext = e || []; },",
     "    setHist: (h) => { hist = h || []; },",
     "    setView: (v) => { view = v; },",
+    "    setBooted: (b) => { booted = !!b; },",
     "    getView: () => view,",
     "    getActiveThreadRoot: () => activeThreadRoot,",
     "    getTodayActive: () => typeof todayViewActive !== 'undefined' ? todayViewActive : false,",
     "    getSubOrigin: () => _collieSubEntryOrigin,",
+    "    getStickBottom: () => ScrollController.stickBottom,",
+    "    getActiveRestore: () => ScrollController.activeRestore(),",
+    "    getCollieScroller: () => viewScroller('collie'),",
     "    getNotesOpen: () => notesOpen,",
     "    getPendingTopicSwitch: () => pendingTopicSwitch,",
     "    getPendingOpen: () => pendingOpen,",
@@ -391,7 +422,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.getEl("#live-group").open, true, label + ": desktop #live-group stays open by default");
     assert.equal(E.getEl("#mob-pending").hidden, true, label + ": desktop keeps #mob-pending hidden");
     assert.equal(E.getEl("#mob-topics").hidden, true, label + ": desktop keeps #mob-topics hidden");
-    assert.equal(E.getEl("#mob-home-dock").hidden, true, label + ": desktop keeps #mob-home-dock hidden even when Today View exists");
+    assert.equal(E.getEl("#mob-today-entry").hidden, true, label + ": desktop keeps #mob-today-entry hidden even when Today View exists");
     assert.ok(E.getEl("#nav-collie-sub").textContent.includes("1 个任务在跑"), label + ": desktop preserves running count in #nav-collie-sub");
     assert.equal(E.getEl("#nav-pending").hidden, false, label + ": desktop keeps #nav-pending visible");
     assert.equal(E.getEl("#nav-pending").textContent, "1", label + ": desktop #nav-pending shows 1");
@@ -413,7 +444,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.getEl("#shell-group").classList.contains("is-mob-empty"), false, label + ": 0-shell mobile keeps #shell-group visible (never hides create-terminal entry)");
     assert.equal(E.getEl("#shell-group").hidden, false, label + ": 0-shell mobile keeps #shell-group unhidden");
     assert.equal(E.getEl("#shell-add-btn").hidden, false, label + ": 0-shell mobile keeps #shell-add-btn visible");
-    assert.equal(E.getEl("#mob-home-dock").hidden, true, label + ": mobile hides #mob-home-dock when Today View is absent");
+    assert.equal(E.getEl("#mob-today-entry").hidden, true, label + ": mobile hides #mob-today-entry when Today View is absent");
     assert.equal(E.getEl("#nav-collie-sub").textContent, "随时可聊", label + ": empty mobile shows calm Ready subtitle");
     // Graceful fallback when Today entry is triggered without Today View present:
     E.T.openMobileTodayEntry({ preventDefault() {} });
@@ -517,11 +548,12 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.getEl("#mob-live-err").hidden, false, label + ": blocked worker shows silent error badge in collapsed Working summary");
     assert.equal(E.getEl("#mob-live-err").textContent, "1 异常", label + ": error badge reports 1");
 
-    // Today bottom dock automatically reveals when Today View is present!
-    assert.equal(E.getEl("#mob-home-dock").hidden, false, label + ": #mob-home-dock visible when Today View is present");
-    assert.ok(E.getEl("#mob-today-sub").textContent.includes("7 个话题有进展"), label + ": Today dock shows live daily topic progress");
+    // Top-right Today header entry automatically reveals with subtle green dot when Today View is present!
+    assert.equal(E.getEl("#mob-today-entry").hidden, false, label + ": #mob-today-entry visible when Today View is present");
+    assert.equal(E.getEl("#mob-today-dot").hidden, false, label + ": #mob-today-dot reveals when today has active topics");
+    assert.ok(E.getEl("#mob-today-entry").title.includes("7 个话题有进展"), label + ": Today entry tooltip carries live daily topic progress");
     E.T.openMobileTodayEntry({ preventDefault() {} });
-    assert.equal(E.ctx.location.hash, "#/collie?view=today", label + ": Today dock navigates to #/collie?view=today");
+    assert.equal(E.ctx.location.hash, "#/collie?view=today", label + ": Today entry navigates to #/collie?view=today");
 
     // SSE signature stability: second identical renderSide() performs ZERO innerHTML rewrites.
     const pendWritesBefore = E.getEl("#mob-pending-list")._innerHTMLWrites;
@@ -536,7 +568,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.ok(E.getEl("#mob-pending-more").innerHTML.includes("View all 5"), label + ": English pending overflow label");
     assert.ok(E.getEl("#mob-topics-more").innerHTML.includes("View all 7 topics"), label + ": English topics overflow label");
     assert.equal(E.getEl("#mob-live-err").textContent, "1 attention", label + ": English live error badge");
-    assert.ok(E.getEl("#mob-today-sub").textContent.includes("7 active today"), label + ": English Today dock subtitle");
+    assert.ok(E.getEl("#mob-today-entry").title.includes("7 active today"), label + ": English Today header tooltip");
 
     // Click delegation from mobile home (view=null, hash=""):
     // 1) pending item routes to #/collie and dispatches jumpToEntry;
@@ -698,6 +730,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
   // 5) Untagged single-turn main-chat unread stub is excluded from Mobile Home Active Topics while kept in Notebook.
   {
     const E = bootEnv(label, srcPath, { width: 390, withTodayView: true });
+    E.T.setBooted(true);
     const entries = [
       { id: "e600", role: "user", text: "Start hot topic", topic: "Hot Topic", at: ago(15) },
       { id: "e601", role: "collie", text: "Hot reply 1", topic: "Hot Topic", re: { entry: "e600" }, at: ago(14) },
@@ -821,6 +854,116 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.T.getNotesOpen(), true, label + ": second mobile home notebook open succeeds");
     E.getEl("#notes-scrim").dispatch("click");
     assert.equal(E.T.getView(), null, label + ": closing mobile home notebook via scrim returns straight to Mobile Home");
+  }
+
+  // I) Blind-review regressions:
+  // 1) savedThread.fromMobileHome must recover across history back/forward even when collieHashTopic is non-empty
+  //    (both Home -> Topic -> File/Pane -> Back -> < to Home, and Main -> Topic -> Back to Home -> Forward -> < to Main).
+  // 2) Returning to a topic via savedThread or re-entering a topic with saved _topicScrollPos must preserve the saved
+  //    mid-thread reading position (never clobbering scrollTop to bottom), while a brand-new topic still scrolls to bottom.
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: true });
+    E.T.setBooted(true);
+    const entries = [
+      { id: "e700", role: "user", text: "Topic Alpha root", topic: "Topic Alpha", at: ago(20) },
+      { id: "e701", role: "collie", text: "Topic Alpha mid", topic: "Topic Alpha", re: { entry: "e700" }, at: ago(18) },
+      { id: "e702", role: "collie", text: "Topic Alpha latest", topic: "Topic Alpha", re: { entry: "e701" }, at: ago(15) },
+      { id: "e710", role: "user", text: "Topic Beta root", topic: "Topic Beta", at: ago(10) },
+      { id: "e711", role: "collie", text: "Topic Beta mid", topic: "Topic Beta", re: { entry: "e710" }, at: ago(8) },
+      { id: "e712", role: "collie", text: "Topic Beta latest", topic: "Topic Beta", re: { entry: "e711" }, at: ago(6) },
+    ];
+    const topics = [
+      { root_id: "e700", latest_id: "e702", latest_at: ago(15), topic: "Topic Alpha", title: "Topic Alpha", total_count: 3, entry_ids: ["e700", "e701", "e702"] },
+      { root_id: "e710", latest_id: "e712", latest_at: ago(6), topic: "Topic Beta", title: "Topic Beta", total_count: 3, entry_ids: ["e710", "e711", "e712"] },
+    ];
+    E.T.setState({ ok: true, agents: [{ pane_id: "w1:1", name: "wk-1", status: "working", is_agent: true, cwd: "/tmp/app" }], shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true }, entries, workers: [], topics, pending: [], todos: [], pinned: [] });
+    E.T.setReadCursor("e712");
+    E.T.setView(null);
+    E.T.renderSide();
+
+    // Give the collie scroller real scrollable geometry (maxScroll = 1600 - 400 = 1200).
+    const sc = E.T.getCollieScroller();
+    sc.clientHeight = 400;
+    sc.scrollHeight = 1600;
+
+    // Case I-1: Home -> Topic Alpha -> scroll mid-thread (240) -> jump to Pane (#/p/w1:1) -> history.back() ->
+    // must restore fromMobileHome="mobile-home" AND preserve scrollTop=240 (not 1200!), and < returns to Home.
+    E.ctx.location.hash = "#/collie?topic=e700";
+    E.T.route();
+    assert.equal(E.T.getView(), "collie", label + ": I-1 enters collie topic e700");
+    assert.equal(E.T.getActiveThreadRoot(), "e700", label + ": I-1 active root e700");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": I-1 records mobile-home origin");
+    assert.equal(sc.scrollTop, 1200, label + ": I-1 first open scrolls cleanly to bottom");
+    assert.equal(E.T.getStickBottom(), true, label + ": I-1 first open sticks bottom");
+
+    // Simulate user scrolling up to mid-thread reading position (240) before jumping to a pane.
+    sc.scrollTop = 240;
+    E.ctx.location.hash = "#/p/w1:1";
+    E.T.route();
+    assert.equal(E.T.getView(), "pane", label + ": I-1 navigated from topic to pane");
+
+    // Browser Back from pane -> #/collie?topic=e700 (prevView="pane" !== null, collieHashTopic="e700" non-empty!).
+    E.ctx.history.back();
+    assert.equal(E.T.getView(), "collie", label + ": I-1 back from pane returns to collie");
+    assert.equal(E.T.getActiveThreadRoot(), "e700", label + ": I-1 back restores topic e700");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": I-1 back restores savedThread.fromMobileHome despite non-empty collieHashTopic & prevView=pane");
+    assert.equal(sc.scrollTop, 240, label + ": I-1 back preserves saved reading scrollTop=240 without clobbering to bottom");
+    assert.equal(E.T.getStickBottom(), false, label + ": I-1 back does not force stickBottom over saved reading position");
+
+    // Clicking #tsb-mob-back (<) must return straight to Mobile Home, not Main Chat.
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": I-1 #tsb-mob-back after returning from pane goes straight back to Mobile Home");
+
+    // Case I-2: Main Chat -> enter Topic Alpha -> scroll mid-thread (310) -> Back to Mobile Home ->
+    // Browser Forward (prevView=null, collieHashTopic="e700") -> must keep fromMobileHome="" (NOT mobile-home!),
+    // preserve scrollTop=310, and < returns to Main Chat.
+    E.ctx.location.hash = "#/collie";
+    E.T.route();
+    assert.equal(E.T.getView(), "collie", label + ": I-2 enters main chat");
+    assert.equal(E.T.getSubOrigin(), "", label + ": I-2 main chat origin is empty");
+    E.T.enterTopicFilter("e700", "", "e702", { defaultBottom: true, ignoreSavedPos: true });
+    assert.equal(E.T.getActiveThreadRoot(), "e700", label + ": I-2 enters topic e700 from main chat");
+    assert.equal(E.ctx.location.hash, "#/collie?topic=e700", label + ": I-2 syncs ?topic=e700 into hash");
+    sc.scrollTop = 310;
+    E.ctx.history.back();
+    assert.equal(E.T.getView(), null, label + ": I-2 back returns to Mobile Home");
+
+    E.ctx.history.forward();
+    assert.equal(E.T.getView(), "collie", label + ": I-2 forward returns to topic e700");
+    assert.equal(E.T.getActiveThreadRoot(), "e700", label + ": I-2 forward activates e700");
+    assert.equal(E.T.getSubOrigin(), "", label + ": I-2 forward preserves fromMobileHome=false even when prevView===null");
+    assert.equal(sc.scrollTop, 310, label + ": I-2 forward preserves saved reading scrollTop=310");
+    assert.equal(E.T.getStickBottom(), false, label + ": I-2 forward does not force stickBottom");
+
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.T.getView(), "collie", label + ": I-2 #tsb-mob-back exits to Main Chat (not Mobile Home)");
+    assert.equal(E.T.getActiveThreadRoot(), null, label + ": I-2 #tsb-mob-back clears topic filter");
+
+    // Return to Mobile Home cleanly before I-3.
+    E.ctx.history.back();
+    assert.equal(E.T.getView(), null, label + ": I-3 starts on Mobile Home");
+
+    // Case I-3: Fresh direct open to Topic Alpha (saved in _topicScrollPos at scrollTop=310, wasExistingIdx=false)
+    // must honor _topicScrollPos (310, not clobbered to bottom 1200); brand-new Topic Beta (no saved pos) scrolls to bottom (1200).
+    E.ctx.location.hash = "#/collie?topic=e700";
+    E.T.route();
+    assert.equal(E.T.getActiveThreadRoot(), "e700", label + ": I-3 fresh open activates e700");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": I-3 fresh open from home sets mobile-home origin");
+    assert.equal(sc.scrollTop, 310, label + ": I-3 fresh open honors saved _topicScrollPos=310 without clobbering to bottom");
+    assert.equal(E.T.getStickBottom(), false, label + ": I-3 fresh open with saved pos does not force stickBottom");
+
+    E.getEl("#tsb-mob-back").dispatch("click");
+    assert.equal(E.T.getView(), null, label + ": I-3 back to Mobile Home");
+
+    // Fresh open of brand-new Topic Beta (never scrolled up, no _topicScrollPos entry) must scroll to bottom (1200).
+    sc.scrollTop = 0;
+    E.ctx.location.hash = "#/collie?topic=e710";
+    E.T.route();
+    assert.equal(E.T.getActiveThreadRoot(), "e710", label + ": I-3 brand-new topic e710 active");
+    assert.equal(E.T.getSubOrigin(), "mobile-home", label + ": I-3 brand-new topic from home sets mobile-home origin");
+    assert.equal(sc.scrollTop, 1200, label + ": I-3 brand-new topic with no saved reading pos scrolls cleanly to bottom");
+    assert.equal(E.T.getStickBottom(), true, label + ": I-3 brand-new topic sticks to bottom");
   }
 }
 

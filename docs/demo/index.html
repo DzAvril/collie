@@ -120,11 +120,18 @@
           </button>
           <a class="brand-name" href="#/collie" data-i18n-title="side.brandHome" title="回到 Collie 主会话">Collie</a>
         </div>
-        <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
-          <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
-          <span class="hub-trig-lbl" id="hub-switch-lbl"></span>
-          <svg class="hub-trig-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8l3 3 3-3"/></svg>
-        </button>
+        <div class="side-head-acts">
+          <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
+            <span class="dot online" id="hub-switch-dot" aria-hidden="true"></span>
+            <span class="hub-trig-lbl" id="hub-switch-lbl"></span>
+            <svg class="hub-trig-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8l3 3 3-3"/></svg>
+          </button>
+          <a class="mob-today-btn mob-home-only" id="mob-today-entry" href="#/collie?view=today" hidden>
+            <span class="mob-today-ico" id="mob-today-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M2.2 11.5h11.6M4.5 11.5a3.5 3.5 0 0 1 7 0M8 4.2v1.6M4.2 6.2l1.1 1.1M11.8 6.2l-1.1 1.1"/></svg></span>
+            <span class="mob-today-lbl" data-i18n="side.mobToday">今日</span>
+            <span class="mob-today-dot" id="mob-today-dot" aria-hidden="true" hidden></span>
+          </a>
+        </div>
       </header>
 
       <nav class="side-nav" data-i18n-aria="side.primaryNav" aria-label="主导航">
@@ -206,16 +213,6 @@
         <button class="icon-btn" id="local-app-x" data-i18n-title="side.dismissLocalApp" title="不再提示"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div class="side-plugins" id="side-plugins" hidden></div>
-      <div class="mob-home-dock mob-home-only" id="mob-home-dock" hidden>
-        <a class="mob-today-btn" id="mob-today-entry" href="#/collie?view=today">
-          <span class="mob-today-ico" id="mob-today-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9"/></svg></span>
-          <span class="mob-today-body">
-            <span class="mob-today-lbl" data-i18n="side.mobToday">今日</span>
-            <span class="mob-today-sub" id="mob-today-sub"></span>
-          </span>
-          <svg class="mob-row-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>
-        </a>
-      </div>
       <footer class="side-foot">
         <button type="button" class="update-pill" id="update-all-btn" hidden></button>
         <div class="sf-row">

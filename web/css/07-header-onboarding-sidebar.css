@@ -2275,6 +2275,9 @@ img.av-bitmap { object-fit: cover; }
 }
 
 /* Quick Hub switcher trigger (.side-head + narrow rail) and popover rows (shell shared with #side-plugins-pop) */
+.side-head-acts {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; flex: 0 1 auto; min-width: 0;
+}
 .hub-trig {
   position: relative; display: inline-flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 0; max-width: 146px;
   height: 28px; padding: 0 7px 0 8px; border: 1px solid transparent; border-radius: 8px;
@@ -2358,6 +2361,7 @@ img.av-bitmap { object-fit: cover; }
   .side-head {
     padding: max(10px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
   }
+  .side-head .hub-trig { max-width: 112px; }
   .side-nav {
     gap: 2px;
     padding: 2px max(10px, env(safe-area-inset-right, 0px)) 8px max(10px, env(safe-area-inset-left, 0px));
@@ -2414,7 +2418,7 @@ img.av-bitmap { object-fit: cover; }
     margin-top: 2px;
     border-top: 1px solid var(--line);
     padding: 14px max(10px, env(safe-area-inset-right, 0px)) 16px max(10px, env(safe-area-inset-left, 0px));
-    scroll-padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   }
   .side-scroll > .group { margin-top: 0; }
 
@@ -2761,91 +2765,72 @@ img.av-bitmap { object-fit: cover; }
     text-wrap: pretty;
   }
 
-  /* Reserved Bottom Today Entry Dock (#mob-home-dock — frameless native bar above .side-foot) */
-  .mob-home-dock {
-    flex: none;
-    padding: 4px max(10px, env(safe-area-inset-right, 0px)) 4px max(10px, env(safe-area-inset-left, 0px));
-    border-top: 1px solid var(--line);
-    background: var(--bg-2);
-  }
+  /* Top-right Header Today Entry (#mob-today-entry — frameless monochrome line-art + label + subtle active dot) */
   .mob-today-btn {
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr) auto;
+    display: inline-flex;
     align-items: center;
-    gap: 9px;
-    width: 100%;
-    min-block-size: 38px;
-    padding: 6px 10px;
-    border-radius: 8px;
+    justify-content: center;
+    gap: 5px;
+    flex: none;
+    min-block-size: 36px;
+    min-inline-size: 36px;
+    height: 36px;
+    padding: 0 8px;
+    margin-right: -4px;
     border: 0;
+    border-radius: 8px;
     background: transparent;
-    color: var(--fg);
+    box-shadow: none;
+    color: var(--fg-2);
     text-decoration: none;
+    white-space: nowrap;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 120ms ease;
+    transition: background-color 120ms ease, color 120ms ease;
   }
-  .mob-today-btn:active { background: var(--st-tint); }
+  .mob-today-btn[hidden] { display: none; }
+  .mob-today-btn:hover,
+  .mob-today-btn:active { background: var(--st-tint); color: var(--fg); }
   .mob-today-ico {
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     background: transparent;
-    color: var(--fg-3);
+    color: currentColor;
+    opacity: .8;
     flex: none;
   }
-  .mob-today-ico.is-morning { color: color-mix(in oklab, var(--sem-warn-dot) 82%, var(--fg-3)); }
-  .mob-today-ico.is-day { color: color-mix(in oklab, var(--sem-warn-fg) 80%, var(--fg-3)); }
-  .mob-today-ico.is-evening { color: color-mix(in oklab, var(--sem-info-dot) 80%, var(--fg-3)); }
   .mob-today-ico svg {
-    width: 14px;
-    height: 14px;
+    width: 14.5px;
+    height: 14.5px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.7;
+    stroke-width: 1.65;
     stroke-linecap: round;
     stroke-linejoin: round;
-  }
-  .mob-today-body {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    min-inline-size: 0;
   }
   .mob-today-lbl {
-    font: 500 13px/1.3 var(--sans);
-    color: var(--fg);
+    font: 500 13px/1 var(--sans);
+    letter-spacing: -.01em;
+    color: inherit;
     white-space: nowrap;
   }
-  .mob-today-sub {
-    min-inline-size: 0;
-    font: 400 12px/1.3 var(--sans);
-    color: var(--fg-3);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-  }
-  .mob-today-sub.is-done { color: color-mix(in oklab, var(--sem-ok-fg) 80%, var(--fg-3)); }
-  .mob-row-chev {
-    width: 12px;
-    height: 12px;
-    fill: none;
-    stroke: var(--fg-3);
-    stroke-width: 1.7;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    opacity: .62;
+  .mob-today-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
     flex: none;
+    background: var(--sem-ok-dot);
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--sem-ok-dot) 16%, transparent);
   }
+  .mob-today-dot[hidden] { display: none; }
 
   @media (pointer: coarse) {
     .mh-row,
-    .mob-today-btn,
     #live-group > summary { min-block-size: 40px; }
+    .mob-today-btn { min-block-size: 36px; }
     .mh-more { min-block-size: 36px; }
   }
   @media (prefers-reduced-motion: reduce) {
