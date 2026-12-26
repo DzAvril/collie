@@ -6478,7 +6478,7 @@ window.__collieRegisterPanels = function(__H) {
                 <input type="checkbox" id="${esc(cid)}" class="visually-hidden" name="members" value="${esc(p.id)}" ${checked ? "checked" : ""} ${ed.busy ? "disabled" : ""}>
                 <span class="pm-circle-pick-box" aria-hidden="true"><svg class="pm-circle-pick-ico" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></span>
                 <span class="pm-circle-pick-text">
-                  <span class="pm-circle-pick-name">${esc(p.name || p.id)}</span>${noteText ? `<span class="pm-circle-pick-note">${esc(noteText)}</span>` : ""}
+                  <span class="pm-circle-pick-name">${esc(p.name || p.id)}</span>${noteText ? ` <span class="pm-circle-pick-note">${esc(noteText)}</span>` : ""}
                 </span>
               </label>`;
       }).join("");
@@ -6510,7 +6510,7 @@ window.__collieRegisterPanels = function(__H) {
             <span class="pm-circle-members-hint">${esc(tx("peer.circleMembersMinHint", "至少 1 位"))}</span>
           </span></legend>
           ${filterHTML}
-          <div class="pm-circle-picks${visiblePicks > 9 ? " is-scroll" : ""}">
+          <div class="pm-circle-picks${visiblePicks > 9 ? " is-scroll" : ""}"${visiblePicks === 0 ? " hidden" : ""}>
             ${pickItemsHTML}
           </div>
           ${showFilter ? `<div class="pm-circle-filter-empty" data-circle-filter-empty${visiblePicks > 0 ? " hidden" : ""}>${esc(tx("peer.circleFilterEmpty", "没有匹配的狗友"))}</div>` : ""}
@@ -8347,7 +8347,10 @@ window.__collieRegisterPanels = function(__H) {
         if (filterEmptyEl) filterEmptyEl.hidden = visible > 0;
         if (filterClearBtn) filterClearBtn.hidden = !ed.filterQuery;
         const picksEl = circleForm.querySelector(".pm-circle-picks");
-        if (picksEl) picksEl.classList.toggle("is-scroll", visible > 9 && picksEl.scrollHeight > picksEl.clientHeight + 2);
+        if (picksEl) {
+          picksEl.hidden = visible === 0;
+          picksEl.classList.toggle("is-scroll", visible > 9 && picksEl.scrollHeight > picksEl.clientHeight + 2);
+        }
       };
       nameInp?.addEventListener("input", (ev) => {
         ed.name = ev.target.value;

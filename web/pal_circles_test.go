@@ -332,9 +332,19 @@ assert.equal(form18.includes('data-circle-submit disabled'), false, "submit must
 assert.equal(form18.includes('value="p1" checked'), true, "hidden picked members must keep checked state");
 assert.equal(form18.includes('data-pick-search="小林的 collie 后端发布值班 p15" title="后端发布值班">'), true, "matching note peer must stay visible");
 assert.equal(form18.includes('pm-circle-pick-box'), true, "picker rows must reserve fixed checkbox slot");
-assert.equal(form18.includes('<span class="pm-circle-pick-note">后端发布值班</span>'), true, "picker rows must display peer note inline");
+assert.equal(form18.includes('</span> <span class="pm-circle-pick-note">后端发布值班</span>'), true, "picker rows must separate name and note spans with a space for screen readers");
 assert.equal(cssSrc.includes(".pm-circle-pick:not(.is-picked) .pm-circle-pick-ico { display: none; }"), false, "picker icon must not toggle display:none and cause layout shift");
 assert.equal(cssSrc.includes('.pm-circle-pick > input[type="checkbox"]'), true, "picker checkbox must stay visually hidden even on focus-within");
+assert.equal(cssSrc.includes(".pm-circle-picks[hidden] { display: none; }"), true, "hidden picker list must collapse cleanly on zero filter hits");
+assert.equal(cssSrc.includes(".pm-circle-pick-name:only-child { max-width: 100%; }"), true, "nameless-note rows must allow name to span full width");
+assert.equal(cssSrc.includes(".pm-circle-picks.is-scroll"), false, "redundant .pm-circle-picks.is-scroll padding-bottom rule must be removed");
+assert.equal(panelsSrc.includes("picksEl.hidden = visible === 0;"), true, "applyMemberFilter must hide .pm-circle-picks when visible === 0");
+const form18Zero = PH.renderPeerCirclesSection(
+  { circles: [] },
+  eighteenPeers,
+  { circleEditor: { mode: "create", id: "", name: "核心发布小队", topic: "", memberIds: [], filterQuery: "no-such-peer-xyz", err: "", errField: "", busy: false } }
+);
+assert.equal(form18Zero.includes('<div class="pm-circle-picks" hidden>'), true, "zero matching peers must render .pm-circle-picks with hidden");
 
 // 3f. English locale uses Squads / Squad consistently without cartoon trademark
 i18nCtx.CollieI18n.setLang("en", { persist: false });
