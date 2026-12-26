@@ -1758,8 +1758,8 @@ func (sp *Super) handoverPrompt(u ctxUsage) string {
 	if mdir := sp.resolvedMemDir(); mdir != "" {
 		memRef = filepath.ToSlash(mdir) + "/"
 	}
-	return fmt.Sprintf(`%s Context is %s; restarting fresh. Update unsaved %s (`+"`instructions.md`"+` standing rules/prefs, `+"`notes/`"+`, `+"`tasks/`"+`, ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open).
-Plain-text delta notes only (Hub saves; live state & chat auto-inject): ## Decided (vetoes/limits), ## Open (gotchas), ## Active (next cues). Omit empty; no `+"`reply`"+`/workers.%s%s`, handoverPromptHeader, sizeDesc, memRef, func() string {
+	return fmt.Sprintf(`%s %s; rotating. Save unsaved %s (`+"`instructions.md`"+` standing rules/prefs, `+"`notes/`"+`, `+"`tasks/`"+`, ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open).
+Plain-text delta (Hub saves; terse, no repeats; workers/cards/chat auto-inject): ## Decided (vetoes/rules), ## Open (gotchas), ## Active (special triggers; skip routine). Omit empty; no `+"`reply`"+`/workers.%s%s`, handoverPromptHeader, sizeDesc, memRef, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote
 		}

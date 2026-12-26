@@ -437,6 +437,9 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 		if len(hp) > 512 {
 			t.Fatalf("handoverPrompt len=%d exceeds 512 B:\n%s", len(hp), hp)
 		}
+		if !strings.Contains(hp, "Hub saves") || !strings.Contains(hp, "terse, no repeats") || !strings.Contains(hp, "skip routine") {
+			t.Fatalf("handoverPrompt missing concise/dedup guidance:\n%s", hp)
+		}
 		dIdx := strings.Index(hp, "## Decided")
 		oIdx := strings.Index(hp, "## Open")
 		aIdx := strings.Index(hp, "## Active")
@@ -505,11 +508,14 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 		if strings.HasPrefix(lastKept, "- Task ") {
 			t.Fatalf("multi-line bullet was split without its continuation line: %q", lastKept)
 		}
-		if !strings.Contains(body, "## Active") {
-			t.Fatalf("highest-priority Active section lost during priority-aware trim:\n%s", body)
+		if !strings.Contains(body, "## Decided") || !strings.Contains(body, "## Open") || !strings.Contains(body, "## Active") {
+			t.Fatalf("priority-aware trim should retain Decided, Open, and leading Active items:\n%s", body)
 		}
-		if strings.Contains(body, "## Decided") || strings.Contains(body, "## Open") {
-			t.Fatalf("expected Decided/Open to be trimmed before Active when Active alone fills budget:\n%s", body)
+		if !strings.Contains(body, "reject external vector store additions") || !strings.Contains(body, "showEntryWithContext") {
+			t.Fatalf("Decided/Open items must survive Active overflow:\n%s", body)
+		}
+		if strings.Contains(body, "Task 45 verifying path") {
+			t.Fatalf("expected trailing Active bullets to be trimmed first when Active overflows:\n%s", body)
 		}
 	})
 
@@ -991,7 +997,67 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 		}
 	})
 
-	t.Run("oversized handoff keeps Active and Open intact and trims Decided first", func(t *testing.T) {
+	t.Run("oversized Active trims Active first and preserves 100% of Decided and Open", func(t *testing.T) {
+		sp, _, _ := newPendingTestEnv(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		var hb strings.Builder
+		hb.WriteString("## Decided\n")
+		hb.WriteString("- 硬护栏：严禁执行不可逆清理脚本（会永久耗尽任务重试配额）。\n")
+		hb.WriteString("- 人类否决：保持单机存储方案，拒绝引入外部集群依赖。\n")
+		hb.WriteString("\n## Open\n")
+		hb.WriteString("- 路径坑位：实时进度改读新工作目录，勿读停滞的旧目录。\n")
+		hb.WriteString("- 版本约束：上游已占用旧版本号，本轮补丁须递增修订号。\n")
+		hb.WriteString("\n## Active\n")
+		for i := 1; i <= 45; i++ {
+			fmt.Fprintf(&hb, "- 常规任务 %02d：worker-%02d 正在执行模块扫描与回归检查，完成后按常规格式回报。\n", i, i)
+		}
+		raw := hb.String()
+		if len(raw) <= handoffMaxBytes {
+			t.Fatalf("test fixture size=%d must exceed handoffMaxBytes=%d", len(raw), handoffMaxBytes)
+		}
+
+		handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
+		if err := os.WriteFile(handoffPath, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		written := sp.finalizeHandoffFile(&handover{session: "sess-zh-trim-active"}, now)
+		if written <= 0 || written > handoffMaxBytes {
+			t.Fatalf("finalized size=%d, want 1..%d", written, handoffMaxBytes)
+		}
+		finalRaw, err := os.ReadFile(handoffPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, hasMeta, body := parseHandoffFile(finalRaw)
+		if !hasMeta {
+			t.Fatal("missing handoff metadata header")
+		}
+		if !strings.HasSuffix(body, "\n… (trimmed)") {
+			t.Fatalf("expected trimmed suffix on oversized handoff, got tail: %q", body[max(0, len(body)-80):])
+		}
+		for _, want := range []string{
+			"## Decided",
+			"严禁执行不可逆清理脚本",
+			"保持单机存储方案",
+			"## Open",
+			"实时进度改读新工作目录",
+			"本轮补丁须递增修订号",
+			"## Active",
+			"常规任务 01",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("priority trim dropped high-priority content %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "常规任务 45") {
+			t.Fatalf("expected trailing Active bullets to be trimmed first:\n%s", body)
+		}
+	})
+
+	t.Run("oversized Decided trims trailing Decided while guarding leading Open and Active from starvation", func(t *testing.T) {
 		sp, _, _ := newPendingTestEnv(t)
 		sp.ensureMemory()
 		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
@@ -1033,22 +1099,19 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 			t.Fatalf("expected trimmed suffix on oversized handoff, got tail: %q", body[max(0, len(body)-80):])
 		}
 		for _, want := range []string{
+			"## Decided",
+			"已确认历史决策 01",
 			"## Open",
 			"- 待决事项：等待审查者确认并发边界策略与回滚方案。",
-			"- 潜在阻塞：本地回归套件需在无竞态模式下复验通过。",
 			"## Active",
 			"- 当前任务：worker-a 正在运行关键模块修复并准备提交补丁。",
-			"- 下一步：汇总验证结果并交由审查流程复核。",
 		} {
 			if !strings.Contains(body, want) {
-				t.Fatalf("priority trim dropped high-priority content %q:\n%s", want, body)
+				t.Fatalf("starvation guard failed to retain %q:\n%s", want, body)
 			}
 		}
 		if strings.Contains(body, "已确认历史决策 40") {
-			t.Fatalf("expected trailing Decided bullets to be trimmed first:\n%s", body)
-		}
-		if !strings.Contains(body, "## Decided") || !strings.Contains(body, "已确认历史决策 01") {
-			t.Fatalf("expected leading Decided bullets that still fit to be preserved:\n%s", body)
+			t.Fatalf("expected trailing Decided bullets to be trimmed once Active/Open hit floor:\n%s", body)
 		}
 	})
 }
@@ -1329,13 +1392,12 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		now := time.Date(2026, 12, 26, 18, 40, 0, 0, time.UTC)
 		sp.nowFn = func() time.Time { return now.Add(5 * time.Second) }
 
-		// Oversized >5 KiB plain-text reply on ACP bridge -> keeps Active & Open, trims Decided first.
+		// Oversized >5 KiB plain-text reply on ACP bridge -> keeps Decided & Open intact, trims Active first.
 		var big strings.Builder
-		big.WriteString("## Decided\n")
+		big.WriteString("## Decided\n- 关键红线：禁止重置消费位点，保留无外部依赖约束。\n\n## Open\n- 关键风险：02:00 UTC 密钥轮换窗口内 401 需延后重试。\n\n## Active\n")
 		for i := 1; i <= 40; i++ {
-			fmt.Fprintf(&big, "- 历史否决记录 %02d：保留无外部依赖约束并拒绝引入额外同步状态机，供后续排障参考。\n", i)
+			fmt.Fprintf(&big, "- 常规队列任务 %02d：校验 `--max-batch=64` 与 `internal/search/merger_%02d.go:142` 的输出完整性。\n", i, i)
 		}
-		big.WriteString("\n## Open\n- 关键风险：02:00 UTC 密钥轮换窗口内 401 需延后重试。\n\n## Active\n- 下一步：校验 `--max-batch=64` 与 `internal/search/merger.go:142`。\n")
 
 		const acpSid = "sess-pt-acp-trim"
 		acpPath := filepath.Join(srv.bridgeTranscriptDir("demo-acp"), acpSid+".jsonl")
@@ -1351,13 +1413,13 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		}
 		rawACP, _ := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
 		_, _, bodyACP := parseHandoffFile(rawACP)
-		for _, want := range []string{"## Open", "02:00 UTC", "## Active", "--max-batch=64", "… (trimmed)"} {
+		for _, want := range []string{"## Decided", "禁止重置消费位点", "## Open", "02:00 UTC", "## Active", "常规队列任务 01", "… (trimmed)"} {
 			if !strings.Contains(bodyACP, want) {
 				t.Fatalf("oversized plain-text priority trim dropped %q:\n%s", want, bodyACP)
 			}
 		}
-		if strings.Contains(bodyACP, "历史否决记录 40") {
-			t.Fatalf("expected trailing Decided bullets trimmed first:\n%s", bodyACP)
+		if strings.Contains(bodyACP, "常规队列任务 40") {
+			t.Fatalf("expected trailing Active bullets trimmed first:\n%s", bodyACP)
 		}
 
 		// Codex rollout transcript direct plain-text capture.

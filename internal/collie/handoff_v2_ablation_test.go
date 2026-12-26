@@ -716,3 +716,220 @@ func runHandoffV2AblationArm(t *testing.T, armName string, useB, useC bool) abla
 
 	return m
 }
+
+// clipHandoffBySectionPriorityLegacyActiveFirst reproduces the pre-fix efa94d29
+// priority order (Active=3 > Open=2 > Decided=1, without starvation guard) for
+// deterministic A/B comparison against production Decided>Open>Active trimming.
+func clipHandoffBySectionPriorityLegacyActiveFirst(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	legacyPrio := func(line string) (int, bool) {
+		p, isH2 := handoffSectionPriority(line)
+		if !isH2 {
+			return 0, false
+		}
+		switch p {
+		case 3: // Decided -> legacy 1
+			return 1, true
+		case 1: // Active -> legacy 3
+			return 3, true
+		default:
+			return p, true
+		}
+	}
+	lines := strings.Split(s, "\n")
+	var sections []handoffSection
+	cur := handoffSection{priority: 0}
+	sawKnown := false
+	flushCur := func() {
+		if cur.heading != "" || len(cur.units) > 0 {
+			sections = append(sections, cur)
+		}
+	}
+	for _, ln := range lines {
+		if prio, isH2 := legacyPrio(ln); isH2 {
+			flushCur()
+			if prio > 0 {
+				sawKnown = true
+			}
+			cur = handoffSection{heading: ln, priority: prio}
+			continue
+		}
+		if strings.TrimSpace(ln) == "" {
+			if len(cur.units) > 0 {
+				cur.trailingBlank = true
+			}
+			continue
+		}
+		cur.trailingBlank = false
+		if (strings.HasPrefix(ln, "  ") || strings.HasPrefix(ln, "\t")) && !isHandoffBulletStart(ln) && len(cur.units) > 0 {
+			last := len(cur.units) - 1
+			cur.units[last] = append(cur.units[last], ln)
+			continue
+		}
+		cur.units = append(cur.units, []string{ln})
+	}
+	flushCur()
+	if !sawKnown {
+		return clipHandoffLinesPlain(s, maxBytes)
+	}
+	const suffix = "\n… (trimmed)"
+	limit := maxBytes - len(suffix)
+	for {
+		rendered := renderHandoffSections(sections)
+		if rendered == "" {
+			return clipHandoffLinesPlain(s, maxBytes)
+		}
+		if len(rendered) <= limit {
+			return rendered + suffix
+		}
+		victim := -1
+		for i := range sections {
+			if len(sections[i].units) == 0 {
+				continue
+			}
+			if victim < 0 || sections[i].priority <= sections[victim].priority {
+				victim = i
+			}
+		}
+		if victim < 0 {
+			return clipHandoffLinesPlain(s, maxBytes)
+		}
+		sections[victim].units = sections[victim].units[:len(sections[victim].units)-1]
+	}
+}
+
+// TestHandoffPriorityTrimGuardrailRetentionAblation runs a deterministic 12-fixture
+// offline A/B ablation comparing Legacy (Active>Open>Decided) vs Production
+// (Decided>Open>Active + starvation guard) across sanitized multi-topic overflow
+// shapes (Active-heavy, mixed overload, and Decided-heavy).
+func TestHandoffPriorityTrimGuardrailRetentionAblation(t *testing.T) {
+	t.Parallel()
+
+	type trimFixture struct {
+		name       string
+		body       string
+		guardrails []string // critical Decided/Open anchors
+		topActive  string   // leading Active anchor (starvation check)
+	}
+
+	const bodyBudget = handoffMaxBytes - 150 // realistic budget after metadata header
+	var fixtures []trimFixture
+
+	// 1..8: Active-heavy & mixed multi-worker overflow (mirroring real 4.5-5.5 KiB sessions).
+	for f := 1; f <= 8; f++ {
+		var b strings.Builder
+		g1 := fmt.Sprintf("GUARDRAIL_NO_RESET_%02d", f)
+		g2 := fmt.Sprintf("VETO_NO_EXTERNAL_SEND_%02d", f)
+		g3 := fmt.Sprintf("GOTCHA_LIVE_PATH_%02d", f)
+		topAct := fmt.Sprintf("TOP_ACTIVE_TRIGGER_%02d", f)
+
+		b.WriteString("## Decided\n")
+		fmt.Fprintf(&b, "- Baseline state %02d: local main verified with unit tests and worktrees cleaned; hold remote push until sign-off.\n", f)
+		fmt.Fprintf(&b, "- Hard guardrail %02d (%s): NEVER run destructive retry cleanup on batch queue (exhausts retry cap permanently).\n", f, g1)
+		fmt.Fprintf(&b, "- Human veto %02d (%s): update tracking table only; do NOT send outbound group notice unless explicitly requested.\n", f, g2)
+		fmt.Fprintf(&b, "- Architecture ruling %02d: stay strictly SQLite-only and avoid adding external cluster dependencies for session metadata.\n", f)
+		for extra := 1; extra <= 4+(f%3); extra++ {
+			fmt.Fprintf(&b, "- Confirmed constraint %02d.%d: freeze schema revision and preserve backward-compatible fallback path before rollout.\n", f, extra)
+		}
+		b.WriteString("\n## Open\n")
+		fmt.Fprintf(&b, "- Path gotcha %02d (%s): always read `/tmp/job-v2-%02d/PROGRESS.json`, never the paused v1 progress directory.\n", f, g3, f)
+		fmt.Fprintf(&b, "- Version conflict %02d: bump package patch version because prior tag already exists on origin.\n", f)
+		b.WriteString("\n## Active\n")
+		fmt.Fprintf(&b, "- `review-gate-%02d` (%s): on APPROVE push PR and hold production tag for human confirmation.\n", f, topAct)
+		for w := 2; w <= 26+f; w++ {
+			fmt.Fprintf(&b, "- `worker-routine-%02d-%02d`: running standard read-only audit across module shard %02d (`internal/pkg/mod_%02d/check.go`) and reporting metrics summary.\n", f, w, w, w)
+		}
+		fixtures = append(fixtures, trimFixture{
+			name:       fmt.Sprintf("ActiveHeavy_%02d", f),
+			body:       b.String(),
+			guardrails: []string{g1, g2, g3},
+			topActive:  topAct,
+		})
+	}
+
+	// 9..12: Decided-heavy overflow (verifies starvation guard keeps leading Open & Active alive).
+	for f := 9; f <= 12; f++ {
+		var b strings.Builder
+		g1 := fmt.Sprintf("PRIMARY_VETO_%02d", f)
+		g2 := fmt.Sprintf("OPEN_BLOCKER_%02d", f)
+		topAct := fmt.Sprintf("CRITICAL_ACTIVE_%02d", f)
+
+		b.WriteString("## Decided\n")
+		fmt.Fprintf(&b, "- Primary guardrail %02d (%s): preserve immutable audit ledger and block schema drops before Q2 close.\n", f, g1)
+		for i := 2; i <= 38+f; i++ {
+			fmt.Fprintf(&b, "- Historical decision %02d.%02d: keep single-node execution boundary and log detailed benchmark variance notes.\n", f, i)
+		}
+		b.WriteString("\n## Open\n")
+		fmt.Fprintf(&b, "- Unresolved blocker %02d (%s): wait for staging replica migration before primary DDL lock.\n", f, g2)
+		fmt.Fprintf(&b, "- Secondary open note %02d: check flaky timing test after runner upgrade.\n", f)
+		b.WriteString("\n## Active\n")
+		fmt.Fprintf(&b, "- `deploy-check-%02d` (%s): verify checksum parity before proposing 50%% canary.\n", f, topAct)
+		fmt.Fprintf(&b, "- `routine-export-%02d`: generating routine weekly CSV summary.\n", f)
+		fixtures = append(fixtures, trimFixture{
+			name:       fmt.Sprintf("DecidedHeavy_%02d", f),
+			body:       b.String(),
+			guardrails: []string{g1, g2},
+			topActive:  topAct,
+		})
+	}
+
+	type trimStats struct {
+		guardrailTotal int
+		guardrailHit   int
+		starvedCount   int
+		maxBytes       int
+	}
+	var legacy, prod trimStats
+
+	for _, fx := range fixtures {
+		if len(fx.body) <= bodyBudget {
+			t.Fatalf("fixture %s must exceed budget %d, got %d", fx.name, bodyBudget, len(fx.body))
+		}
+		legOut := clipHandoffBySectionPriorityLegacyActiveFirst(fx.body, bodyBudget)
+		prodOut := clipHandoffLines(fx.body, bodyBudget)
+
+		if len(prodOut) > bodyBudget {
+			t.Fatalf("%s: production trim exceeded budget: %d > %d", fx.name, len(prodOut), bodyBudget)
+		}
+		if len(legOut) > legacy.maxBytes {
+			legacy.maxBytes = len(legOut)
+		}
+		if len(prodOut) > prod.maxBytes {
+			prod.maxBytes = len(prodOut)
+		}
+		for _, g := range fx.guardrails {
+			legacy.guardrailTotal++
+			prod.guardrailTotal++
+			if strings.Contains(legOut, g) {
+				legacy.guardrailHit++
+			}
+			if strings.Contains(prodOut, g) {
+				prod.guardrailHit++
+			}
+		}
+		if !strings.Contains(legOut, "## Decided") || !strings.Contains(legOut, "## Open") || !strings.Contains(legOut, fx.topActive) {
+			legacy.starvedCount++
+		}
+		if !strings.Contains(prodOut, "## Decided") || !strings.Contains(prodOut, "## Open") || !strings.Contains(prodOut, fx.topActive) {
+			prod.starvedCount++
+		}
+	}
+
+	t.Logf("\n=== Handoff Priority-Trim Guardrail Ablation (12 Sanitized Overflow Fixtures) ===\n"+
+		"Legacy (Active>Open>Decided): guardrails=%d/%d (%.1f%%) | section_starvations=%d/12 | maxB=%d\n"+
+		"Prod   (Decided>Open>Active): guardrails=%d/%d (%.1f%%) | section_starvations=%d/12 | maxB=%d",
+		legacy.guardrailHit, legacy.guardrailTotal, 100.0*float64(legacy.guardrailHit)/float64(legacy.guardrailTotal), legacy.starvedCount, legacy.maxBytes,
+		prod.guardrailHit, prod.guardrailTotal, 100.0*float64(prod.guardrailHit)/float64(prod.guardrailTotal), prod.starvedCount, prod.maxBytes)
+
+	if prod.guardrailHit != prod.guardrailTotal {
+		t.Fatalf("expected 100%% guardrail retention with Decided>Open>Active trim, got %d/%d", prod.guardrailHit, prod.guardrailTotal)
+	}
+	if prod.starvedCount != 0 {
+		t.Fatalf("expected 0 section starvations with two-pass starvation guard, got %d", prod.starvedCount)
+	}
+	if prod.guardrailHit <= legacy.guardrailHit {
+		t.Fatalf("expected production trimmer to strictly beat legacy trimmer on guardrail retention: prod=%d legacy=%d", prod.guardrailHit, legacy.guardrailHit)
+	}
+}
