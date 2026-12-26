@@ -167,7 +167,8 @@
     const timeStr = String(item?.time || "").trim();
     const name = resolveTodayQuietTitle(item);
     const reason = resolveTodayQuietReason(item);
-    return `<li class="td-quiet-item">` +
+    const key = typeof todayItemKey === "function" ? todayItemKey("quiet", item) : String(item?.id || "").trim();
+    return `<li class="td-quiet-item" data-td-key="${esc(key)}">` +
       (timeStr ? `<time class="td-quiet-time">${esc(timeStr)}</time>` : "") +
       `<span class="td-quiet-name">${esc(name)}</span>` +
       (reason ? `<span class="td-quiet-reason">${esc(reason)}</span>` : "") +
@@ -234,6 +235,7 @@
 
   function cancelAllTodayListAnims(runCleanup = false) {
     cancelTodayScrollAnim();
+    if (typeof cancelAllTodayLiveAnims === "function") cancelAllTodayLiveAnims();
     for (const sec of ["recent", "done", "timers", "quiet"]) {
       const st = _todayAnimState[sec];
       if (!st) continue;
@@ -400,6 +402,7 @@
       }
       listEl.appendChild(frag);
     }
+    if (typeof stampTodayListFps === "function") stampTodayListFps(sec, listEl, items.slice(0, targetCount));
     if (wasQuietHidden) listEl.hidden = false;
 
     listEl.classList.remove("td-anim-zero");
@@ -591,6 +594,7 @@
 
   function stepTodaySection(sec, dir) {
     if (!_todayData) return;
+    if (typeof cancelAllTodayLiveAnims === "function") cancelAllTodayLiveAnims();
     const cfg = getTodaySectionCfg(sec);
     if (!cfg || !cfg.listEl) {
       renderTodayView(_todayData);
@@ -607,6 +611,7 @@
       const preAnchor = dir === "collapse" ? captureTodayScrollAnchor(cfg.secEl || listEl) : null;
       const vis = items.slice(0, targetCount);
       listEl.innerHTML = vis.length ? vis.map(cfg.renderRow).join("") : "";
+      if (typeof stampTodayListFps === "function") stampTodayListFps(sec, listEl, vis);
       if (preAnchor) stabilizeTodayCollapseScroll(cfg.secEl || listEl, 0, 0, true, preAnchor);
       return;
     }
@@ -619,6 +624,7 @@
 
   function stepTodayQuiet(quiet, dir, targetCount) {
     if (!todayQuietEl || !todayQuietBtn || !todayQuietList) return;
+    if (typeof cancelAllTodayLiveAnims === "function") cancelAllTodayLiveAnims();
     const items = Array.isArray(quiet) ? quiet : [];
     if (items.length === 0) {
       syncTodayQuiet([]);
@@ -681,6 +687,7 @@
       : Math.min(items.length, TODAY_STEP_SIZE);
     const visItems = items.slice(0, shown);
     todayQuietList.innerHTML = visItems.map(renderTodayQuietRow).join("");
+    if (typeof stampTodayListFps === "function") stampTodayListFps("quiet", todayQuietList, visItems);
     syncTodayQuietMoreControls(items, shown);
   }
 
@@ -831,11 +838,12 @@
     const topic = String(item?.topic || "").trim();
     const status = String(item?.status || "active");
     const quoteAria = tx("today.quoteRowAria");
+    const key = typeof todayItemKey === "function" ? todayItemKey("recent", item) : (rootId || topic || latestId || title);
     let stTagHtml = "";
     if (status === "unread") stTagHtml = `<span class="td-st-tag is-unread">${esc(tx("today.stUnread"))}</span>`;
     else if (status === "attn") stTagHtml = `<span class="td-st-tag is-attn">${esc(tx("today.stAttn"))}</span>`;
     else if (status === "running") stTagHtml = `<span class="td-st-tag is-running">${esc(tx("today.stRunning"))}</span>`;
-    return `<li class="td-stream-item is-${esc(status)}">` +
+    return `<li class="td-stream-item is-${esc(status)}" data-td-key="${esc(key)}">` +
       `<span class="td-stream-node" aria-hidden="true"></span>` +
       `<div class="td-row is-recent" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
         `<div class="td-row-top">` +
@@ -858,10 +866,11 @@
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
     const topic = String(item?.topic || "").trim();
+    const key = typeof todayItemKey === "function" ? todayItemKey("done", item) : (rootId || topic || latestId || title);
     const artHtml = Array.isArray(item?.artifacts) && item.artifacts.length
       ? item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")
       : "";
-    return `<article class="td-done-card td-row is-done" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
+    return `<article class="td-done-card td-row is-done" data-td-key="${esc(key)}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
       `<header class="td-card-head">` +
         `<h4 class="td-card-title">${esc(title)}</h4>` +
         `<span class="td-card-meta">` +
@@ -888,7 +897,8 @@
     const topic = String(tm?.topic || "").trim();
     const rootId = String(tm?.root_id || "").trim();
     const cadence = formatTimerCadence(tm?.spec);
-    return `<li class="td-sched-item">` +
+    const key = typeof todayItemKey === "function" ? todayItemKey("timers", tm) : id;
+    return `<li class="td-sched-item" data-td-key="${esc(key)}">` +
       `<button type="button" class="td-timer-row" data-td-timer="${esc(id)}" data-td-root="${esc(rootId)}" data-td-topic="${esc(topic)}">` +
         `<span class="td-sched-bar" aria-hidden="true"></span>` +
         `<time class="td-sched-time">${esc(timeStr)}</time>` +
@@ -1116,11 +1126,24 @@
     `</div>`;
   }
 
-  function renderTodayNeeds(opts = null) {
-    if (!todaySecNeeds || !todayListNeeds) return 0;
+  function computeTodayNeedsState() {
+    if (!todaySecNeeds || !todayListNeeds) return { showZone: false, items: [], count: 0, sig: "", changed: false };
     const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
     const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate);
-    if (!showZone) {
+    if (!showZone) return { showZone: false, items: [], count: 0, sig: "", changed: !todaySecNeeds.hidden || _todayNeedsSig !== "" };
+    const items = collectTodayNeedsItems();
+    const count = items.length;
+    const sig = count === 0
+      ? "0"
+      : JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => [o.label, o.text])])]);
+    const changed = count === 0 ? (!todaySecNeeds.hidden || _todayNeedsSig !== "0") : (sig !== _todayNeedsSig || todaySecNeeds.hidden);
+    return { showZone: true, items, count, sig, changed };
+  }
+
+  function renderTodayNeeds(opts = null) {
+    if (!todaySecNeeds || !todayListNeeds) return 0;
+    const st = computeTodayNeedsState();
+    if (!st.showZone) {
       if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
       if (_todayNeedsSig !== "") {
         _todayNeedsSig = "";
@@ -1128,33 +1151,84 @@
         if (todayCntNeeds) todayCntNeeds.textContent = "";
       }
       _todayLastNeedsCount = 0;
+      _todayNeedsLiveArmed = false;
       return 0;
     }
-    const items = collectTodayNeedsItems();
-    const count = items.length;
     const prevCount = _todayLastNeedsCount;
-    _todayLastNeedsCount = count;
-    if (count === 0) {
-      if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
-      if (_todayNeedsSig !== "0") {
-        _todayNeedsSig = "0";
+    _todayLastNeedsCount = st.count;
+    const allowLive = !!_todayNeedsLiveArmed && !opts?.noLiveAnim && (!opts?.fromRenderToday || !!opts?.live);
+    let didLiveAnim = false;
+    if (st.changed) {
+      _todayNeedsSig = st.sig;
+      if (allowLive && typeof applyTodayLiveNeedsUpdate === "function" && applyTodayLiveNeedsUpdate(st.items)) {
+        didLiveAnim = true;
+      } else if (st.count === 0) {
+        if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
         todayListNeeds.innerHTML = "";
         if (todayCntNeeds) todayCntNeeds.textContent = "";
-      }
-    } else {
-      const sig = JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => o.label)])]);
-      if (sig !== _todayNeedsSig || todaySecNeeds.hidden) {
-        _todayNeedsSig = sig;
+      } else {
         todaySecNeeds.hidden = false;
-        if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(count);
-        todayListNeeds.innerHTML = items.map(renderTodayNeedCard).join("");
+        if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(st.count);
+        todayListNeeds.innerHTML = st.items.map(renderTodayNeedCard).join("");
+        if (typeof stampTodayListFps === "function") stampTodayListFps("needs", todayListNeeds, st.items);
       }
     }
-    if (!opts?.fromRenderToday && prevCount !== count && _todayData && todayViewActive) {
-      _todayRenderedSig = "";
-      renderTodayView(_todayData);
+    _todayNeedsLiveArmed = true;
+    if (!opts?.fromRenderToday && prevCount !== st.count && _todayData && todayViewActive) {
+      if (didLiveAnim) {
+        syncTodaySummaryChrome(_todayData, st.count);
+        _todayRenderedSig = todayRenderSig(_todayData, st.count);
+      } else {
+        _todayRenderedSig = "";
+        renderTodayView(_todayData);
+      }
     }
-    return count;
+    return st.count;
+  }
+
+  function syncTodaySummaryChrome(data, needsCount) {
+    if (!data) return;
+    const isToday = !!data.is_today;
+    const recent = Array.isArray(data.recent) ? data.recent : [];
+    const done = Array.isArray(data.done) ? data.done : [];
+    const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+
+    if (todayDateSubEl) {
+      const nextSub = formatTodayStatusSubHtml(data, recent, done, timers, needsCount);
+      if (todayDateSubEl.innerHTML !== nextSub) todayDateSubEl.innerHTML = nextSub;
+    }
+
+    const allEmpty = needsCount === 0 && recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = (recent.length === 0 && done.length === 0 && timers.length === 0);
+    if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
+    if (todayEmptyEl) {
+      todayEmptyEl.hidden = !allEmpty;
+      if (allEmpty) {
+        const subLine = `<p class="td-empty-sub">${esc(tx(isToday ? "today.emptySubToday" : "today.emptySubPast"))}</p>`;
+        const actBtn = isToday && data.prev_date
+          ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
+          : (!isToday
+            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(_todayServerTodayYMD || TODAY_LIVE_KEY)}">${esc(tx("today.backToday"))} ›</button>`
+            : "");
+        const nextEmptyHtml = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${subLine}${actBtn}`;
+        if (todayEmptyEl.innerHTML !== nextEmptyHtml) todayEmptyEl.innerHTML = nextEmptyHtml;
+      } else if (todayEmptyEl.innerHTML !== "") {
+        todayEmptyEl.innerHTML = "";
+      }
+    }
+
+    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
+    if (todayPawFootEl) {
+      todayPawFootEl.hidden = !showPaw;
+      if (showPaw) {
+        const msg = esc(tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length }))
+          .replace(String(done.length), `<strong>${done.length}</strong>`);
+        const nextPawHtml = `${ICON_TD_PAW}<span>${msg}</span>`;
+        if (todayPawFootEl.innerHTML !== nextPawHtml) todayPawFootEl.innerHTML = nextPawHtml;
+      } else if (todayPawFootEl.innerHTML !== "") {
+        todayPawFootEl.innerHTML = "";
+      }
+    }
   }
 
   async function handleTodayNeedInlinePick(btn) {
@@ -1513,10 +1587,11 @@
     return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
-  function renderTodayView(data, errText = "") {
+  function renderTodayView(data, errText = "", opts = null) {
     if (!todayPaneEl) return false;
     if (errText && !data) {
       cancelAllTodayListAnims(false);
+      if (typeof disarmTodayLive === "function") disarmTodayLive();
       clearTodayBoundaryTimer();
       _todayPendingRestoreTop = null;
       setTodayLoadingSkeleton(false);
@@ -1553,7 +1628,8 @@
     setTodayLoadingSkeleton(false);
     if (_todayRenderedSig && nextSig === _todayRenderedSig && _todayData) {
       _todayData = data;
-      renderTodayNeeds({ fromRenderToday: true });
+      renderTodayNeeds({ fromRenderToday: true, live: !!opts?.live });
+      if (todayViewActive && dateKey) _todayLiveArmedDate = dateKey;
       if (isToday) syncTodayMobBar(data);
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (todayViewActive) {
@@ -1571,72 +1647,69 @@
       }
       return false;
     }
+    const wantLive = !!opts?.live
+      && todayViewActive
+      && !!dateKey
+      && _todayLiveArmedDate === dateKey
+      && canAnimateTodayList(todayPaneEl);
     _todayRenderedSig = nextSig;
     _todayData = data;
-    cancelAllTodayListAnims(false);
-    syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
-    const needsCount = renderTodayNeeds({ fromRenderToday: true });
-    const recent = Array.isArray(data.recent) ? data.recent : [];
-    const done = Array.isArray(data.done) ? data.done : [];
-    const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
-    const quiet = Array.isArray(data.quiet) ? data.quiet : [];
-
-    if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers, needsCount);
-
-    if (todaySecRecent && todayListRecent) {
-      const visRecent = recent.slice(0, todayVisibleCount("recent", recent.length));
-      todaySecRecent.hidden = recent.length === 0;
-      if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(recent.length);
-      todayListRecent.innerHTML = visRecent.length ? visRecent.map(renderTodayRecentRow).join("") : "";
-      syncTodayMoreBtn(todayMoreRecent, "recent", recent.length, todayCollapseRecent);
-    }
-    if (todaySecDone && todayListDone) {
-      const visDone = done.slice(0, todayVisibleCount("done", done.length));
-      todaySecDone.hidden = done.length === 0;
-      if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
-      todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
-      syncTodayMoreBtn(todayMoreDone, "done", done.length, todayCollapseDone);
-    }
-    if (todaySecTimers && todayListTimers) {
-      const visTimers = timers.slice(0, todayVisibleCount("timers", timers.length));
-      todaySecTimers.hidden = timers.length === 0;
-      if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
-      todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
-      syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
-    }
-
-    const allEmpty = needsCount === 0 && recent.length === 0 && done.length === 0 && timers.length === 0;
-    if (todayCopyBtn) todayCopyBtn.hidden = (recent.length === 0 && done.length === 0 && timers.length === 0);
-    if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
-    if (todayEmptyEl) {
-      todayEmptyEl.hidden = !allEmpty;
-      if (allEmpty) {
-        const subLine = `<p class="td-empty-sub">${esc(tx(isToday ? "today.emptySubToday" : "today.emptySubPast"))}</p>`;
-        const actBtn = isToday && data.prev_date
-          ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(data.prev_date)}">${esc(tx("today.viewYesterday"))} ›</button>`
-          : (!isToday
-            ? `<button type="button" class="td-empty-act" data-td-go-date="${esc(_todayServerTodayYMD || TODAY_LIVE_KEY)}">${esc(tx("today.backToday"))} ›</button>`
-            : "");
-        todayEmptyEl.innerHTML = `<span class="td-empty-paw" aria-hidden="true">${ICON_TD_PAW}</span><p class="td-empty-txt">${esc(tx(isToday ? "today.emptyToday" : "today.emptyPast"))}</p>${subLine}${actBtn}`;
+    // Merge needs + sections into ONE single live pipeline pass (zero double reflow).
+    let didLive = false;
+    let needsCount = 0;
+    if (wantLive && typeof applyTodayLiveSectionsUpdate === "function") {
+      const nst = computeTodayNeedsState();
+      if (nst.showZone) {
+        _todayLastNeedsCount = nst.count;
+        needsCount = nst.count;
+        didLive = applyTodayLiveSectionsUpdate(data, nst);
       } else {
-        todayEmptyEl.innerHTML = "";
+        needsCount = renderTodayNeeds({ fromRenderToday: true, noLiveAnim: true });
+        didLive = applyTodayLiveSectionsUpdate(data, null);
       }
     }
 
-    syncTodayQuiet(quiet);
+    if (!didLive) {
+      cancelAllTodayListAnims(false);
+      syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
+      needsCount = renderTodayNeeds({ fromRenderToday: true, noLiveAnim: true });
 
-    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
-    if (todayPawFootEl) {
-      todayPawFootEl.hidden = !showPaw;
-      if (showPaw) {
-        const msg = esc(tx(isToday ? "today.pawWrapped" : "today.pawWrappedPast", "", { n: done.length }))
-          .replace(String(done.length), `<strong>${done.length}</strong>`);
-        todayPawFootEl.innerHTML = `${ICON_TD_PAW}<span>${msg}</span>`;
-      } else {
-        todayPawFootEl.innerHTML = "";
+      const recent = Array.isArray(data.recent) ? data.recent : [];
+      const done = Array.isArray(data.done) ? data.done : [];
+      const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
+      const quiet = Array.isArray(data.quiet) ? data.quiet : [];
+
+      if (todaySecRecent && todayListRecent) {
+        const visRecent = recent.slice(0, todayVisibleCount("recent", recent.length));
+        todaySecRecent.hidden = recent.length === 0;
+        if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(recent.length);
+        todayListRecent.innerHTML = visRecent.length ? visRecent.map(renderTodayRecentRow).join("") : "";
+        if (typeof stampTodayListFps === "function") stampTodayListFps("recent", todayListRecent, visRecent);
+        syncTodayMoreBtn(todayMoreRecent, "recent", recent.length, todayCollapseRecent);
       }
+      if (todaySecDone && todayListDone) {
+        const visDone = done.slice(0, todayVisibleCount("done", done.length));
+        todaySecDone.hidden = done.length === 0;
+        if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
+        todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
+        if (typeof stampTodayListFps === "function") stampTodayListFps("done", todayListDone, visDone);
+        syncTodayMoreBtn(todayMoreDone, "done", done.length, todayCollapseDone);
+      }
+      if (todaySecTimers && todayListTimers) {
+        const visTimers = timers.slice(0, todayVisibleCount("timers", timers.length));
+        todaySecTimers.hidden = timers.length === 0;
+        if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
+        todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
+        if (typeof stampTodayListFps === "function") stampTodayListFps("timers", todayListTimers, visTimers);
+        syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
+      }
+
+      syncTodaySummaryChrome(data, needsCount);
+      syncTodayQuiet(quiet);
     }
+
+    if (todayViewActive && dateKey) _todayLiveArmedDate = dateKey;
 
     if (isToday) syncTodayMobBar(data);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
@@ -1684,6 +1757,7 @@
     const cached = _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
     if (!cached && typeof apiEtags !== "undefined") apiEtags.delete(etagKey);
     if (todayViewActive && !isSilent) {
+      if (typeof disarmTodayLive === "function") disarmTodayLive();
       if (cached) {
         renderTodayView(cached);
       } else {
@@ -1760,7 +1834,7 @@
           todayViewDate = "";
           syncTodayHash("");
         }
-        renderTodayView(data);
+        renderTodayView(data, "", { live: isSilent && !opts.noLiveAnim });
       }
       return data;
     } catch {
@@ -1799,6 +1873,7 @@
     if (_todayRefreshTimer) { clearTimeout(_todayRefreshTimer); _todayRefreshTimer = 0; }
     const cleanDate = String(dateStr || "").trim();
     const wasActive = todayViewActive;
+    if (!wasActive && typeof disarmTodayLive === "function") disarmTodayLive();
     const fromTopic = !!(opts.fromTopicReturn || activeThreadRoot);
     const effDate = (!cleanDate && opts.fromTopicReturn && _todaySavedScrollPos?.date) ? _todaySavedScrollPos.date : cleanDate;
     const nextTodayDate = isServerTodayYMD(effDate) ? "" : effDate;
@@ -1873,6 +1948,7 @@
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
     cancelAllTodayListAnims(true);
+    if (typeof disarmTodayLive === "function") disarmTodayLive();
     if (opts.enteringTopic && view === "collie") {
       const sc = viewScroller("collie");
       _todaySavedScrollPos = { date: todayViewDate || "", scrollTop: Math.max(0, Number(sc?.scrollTop) || 0) };
@@ -2313,9 +2389,13 @@
     }, 120);
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden || view !== "collie" || cachePreAuth || !todayViewActive) return;
+    if (document.hidden) {
+      cancelAllTodayListAnims(true);
+      return;
+    }
+    if (view !== "collie" || cachePreAuth || !todayViewActive) return;
     if (isServerTodayYMD(todayViewDate)) {
-      loadTodayView("", { silent: true });
+      loadTodayView("", { silent: true, noLiveAnim: true });
     } else {
       scheduleTodayBoundaryRefresh(_todayData);
     }

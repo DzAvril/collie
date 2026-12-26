@@ -165,6 +165,15 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-anim-host > .td-anim-out {",
 			".td-quiet-list.td-anim-zero {",
 			"@starting-style {",
+			"--td-live-glow:",
+			"--td-live-glow-ring:",
+			".td-live-flip {",
+			".td-stream.td-live-stream::before {",
+			"@keyframes td-live-glow {",
+			".td-live-upd::after {",
+			"html.is-bg .td-live-upd::after,",
+			".td-live-upd::after { animation: none; opacity: 0; }",
+			".td-live-upd::after { display: none; }",
 			".td-quiet {",
 			".td-quiet-btn {",
 			".td-quiet-list {",
@@ -371,6 +380,16 @@ function makeEl(id = "", tag = "DIV") {
       return c;
     },
     remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
     focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
     getAnimations() { return []; },
     querySelector(sel) {
@@ -534,6 +553,7 @@ const doc = {
   documentElement: makeEl("html", "HTML"),
   body: makeEl("body", "BODY"),
   hidden: false, visibilityState: "visible", activeElement: null,
+  hasFocus() { return !this.hidden; },
   createElement(tag) { return makeEl("", String(tag || "DIV").toUpperCase()); },
   createTextNode(t) { return { nodeType: 3, textContent: String(t || "") }; },
   createDocumentFragment() { return makeEl("", "#FRAGMENT"); },
@@ -1845,6 +1865,16 @@ function makeEl(id = "", tag = "DIV") {
       return c;
     },
     remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
     focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
     getAnimations() { return []; },
     querySelector(sel) {
@@ -1971,6 +2001,7 @@ const doc = {
   documentElement: makeEl("html", "HTML"),
   body: makeEl("body", "BODY"),
   hidden: false, visibilityState: "visible", activeElement: null,
+  hasFocus() { return !this.hidden; },
   createElement(tag) {
     const t = String(tag || "DIV").toUpperCase();
     if (t === "TEMPLATE") {
@@ -2208,5 +2239,1083 @@ vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.le
 `
 	if out, err := runNodeScript(t, ".", script, appJSPath); err != nil {
 		t.Fatalf("Today animation runtime test failed: %v\n%s", err, string(out))
+	}
+}
+
+// TestTodayLiveUpdateAnimationRuntime verifies the Today view real-time update
+// animation state machine and guards: keyed DOM reuse & FLIP reorder, new-row
+// entry with sibling-section FLIP (ancestor-deduplicated) & scroll-anchor lock,
+// in-place theme-token glow without DOM churn, 2-col done-grid 2D FLIP, bulk
+// churn skip, date-switch & view-return skip, rapid SSE burst interruption +
+// failsafe cleanup, +10 expand/collapse coordination, hidden-tab cleanup,
+// prefers-reduced-motion synchronous fallback, and mobile needs-zone live flow.
+func TestTodayLiveUpdateAnimationRuntime(t *testing.T) {
+	t.Parallel()
+
+	appJS := string(AppJS())
+	appCSS := string(AppCSS())
+
+	// Verify dark-theme & pure-opacity constraints for live glow CSS.
+	if strings.Count(appCSS, "--td-live-glow:") < 3 {
+		t.Fatalf("app.css must define --td-live-glow across light, [data-theme=dark], and prefers-color-scheme:dark")
+	}
+	kfStart := strings.Index(appCSS, "@keyframes td-live-glow")
+	if kfStart < 0 {
+		t.Fatalf("app.css missing @keyframes td-live-glow")
+	}
+	kfEnd := strings.Index(appCSS[kfStart:], "}\n")
+	if kfEnd > 0 {
+		kfBlock := appCSS[kfStart : kfStart+kfEnd]
+		if strings.Contains(kfBlock, "background") || strings.Contains(kfBlock, "transform") {
+			t.Fatalf("@keyframes td-live-glow must stay pure compositor opacity only: %s", kfBlock)
+		}
+	}
+
+	tmpDir := t.TempDir()
+	appJSPath := filepath.Join(tmpDir, "app.js")
+	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+
+	script := `
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const appSrc = fs.readFileSync(process.argv[1], "utf8");
+const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
+const cacheSrc = fs.readFileSync(path.join(process.cwd(), "cache.js"), "utf8");
+
+function makeClassList(el) {
+  const set = new Set();
+  const sync = () => { el._className = [...set].join(" "); };
+  return {
+    _setFromString(s) { set.clear(); for (const c of String(s || "").trim().split(/\s+/)) if (c) set.add(c); sync(); },
+    add: (...cs) => { for (const c of cs) if (c) set.add(c); sync(); },
+    remove: (...cs) => { for (const c of cs) if (c) set.delete(c); sync(); },
+    toggle: (c, f) => { const on = f === undefined ? !set.has(c) : !!f; if (on) set.add(c); else set.delete(c); sync(); return on; },
+    contains: (c) => set.has(c),
+    toString: () => [...set].join(" "),
+  };
+}
+
+function makeStyle() {
+  const map = new Map();
+  const norm = (k) => String(k || "").replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
+  const api = {
+    setProperty(k, v) {
+      const nk = norm(k);
+      if (v === "" || v === null || v === undefined) map.delete(nk);
+      else map.set(nk, String(v));
+    },
+    removeProperty(k) { const nk = norm(k); const prev = map.get(nk) || ""; map.delete(nk); return prev; },
+    getPropertyValue(k) { return map.get(norm(k)) || ""; },
+    _keys() { return [...map.keys()]; },
+  };
+  return new Proxy(api, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (typeof prop === "string") return map.get(norm(prop)) || "";
+      return undefined;
+    },
+    set(target, prop, val) {
+      if (prop in target) { target[prop] = val; return true; }
+      if (typeof prop === "string") { api.setProperty(prop, val); return true; }
+      return true;
+    },
+  });
+}
+
+function parseAttrs(attrStr, node) {
+  const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
+  let am;
+  while ((am = attrRe.exec(attrStr || ""))) {
+    node.setAttribute(am[1], am[2]);
+  }
+}
+
+// Parse top-level elements (balanced for same tag) and preserve 1st-level inner children for recent/timer/need rows.
+function parseHtmlNodes(html) {
+  const src = String(html || "").trim();
+  if (!src) return [];
+  const out = [];
+  let pos = 0;
+  while (pos < src.length) {
+    const lt = src.indexOf("<", pos);
+    if (lt < 0) break;
+    const m = src.slice(lt).match(/^<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/);
+    if (!m) break;
+    const tag = m[1];
+    const attrs = m[2] || "";
+    const openEnd = lt + m[0].length;
+    let depth = 1;
+    let scan = openEnd;
+    const tagRe = new RegExp("<(/?)" + tag + "\\b[^>]*>", "gi");
+    tagRe.lastIndex = scan;
+    let closeStart = -1;
+    let closeEnd = -1;
+    let tm;
+    while ((tm = tagRe.exec(src))) {
+      if (tm[1] === "/") depth--;
+      else depth++;
+      if (depth === 0) {
+        closeStart = tm.index;
+        closeEnd = tagRe.lastIndex;
+        break;
+      }
+    }
+    if (closeStart < 0) break;
+    const inner = src.slice(openEnd, closeStart);
+    const node = makeEl("", tag.toUpperCase());
+    parseAttrs(attrs, node);
+    node._html = inner;
+    node.textContent = inner.replace(/<[^>]+>/g, "");
+    if (tag.toLowerCase() === "li" || tag.toLowerCase() === "div" || tag.toLowerCase() === "article") {
+      // Parse direct children for .td-stream-node + .td-row or .td-timer-row preservation checks.
+      if (inner.includes("td-stream-node") || inner.includes("td-timer-row")) {
+        for (const ch of parseHtmlNodes(inner)) node.appendChild(ch);
+      }
+    }
+    out.push(node);
+    pos = closeEnd;
+  }
+  return out;
+}
+
+const ROW_H = 50;
+const CARD_H = 110;
+const CARD_W = 360;
+const NEED_H = 84;
+let reducedMotionFlag = false;
+let fakeNowMs = 5000;
+let moveBeforeCalls = 0;
+const pendingTimers = [];
+let timerSeq = 1;
+
+function fakeSetTimeout(fn, ms) {
+  const id = timerSeq++;
+  pendingTimers.push({ id, fn, at: fakeNowMs + (Number(ms) || 0), canceled: false });
+  return id;
+}
+function fakeClearTimeout(id) {
+  const t = pendingTimers.find((x) => x.id === id);
+  if (t) t.canceled = true;
+}
+function advanceTimers(deltaMs) {
+  fakeNowMs += deltaMs;
+  for (let guard = 0; guard < 50; guard++) {
+    const due = pendingTimers.filter((x) => !x.canceled && x.at <= fakeNowMs).sort((a, b) => a.at - b.at);
+    if (!due.length) break;
+    for (const job of due) {
+      if (job.canceled) continue;
+      job.canceled = true;
+      job.fn();
+    }
+  }
+}
+
+function parseTranslate3d(val) {
+  const m = String(val || "").match(/translate3d\(\s*([-\d.]+)px\s*,\s*([-\d.]+)px/);
+  return m ? { dx: parseFloat(m[1]) || 0, dy: parseFloat(m[2]) || 0 } : { dx: 0, dy: 0 };
+}
+
+function makeEl(id = "", tag = "DIV") {
+  const listeners = new Map();
+  const el = {
+    id, tagName: tag, hidden: false, _className: "", _html: "", textContent: "", value: "",
+    title: "", placeholder: "", disabled: false, inert: false, tabIndex: 0, isContentEditable: false,
+    scrollTop: 0, scrollLeft: 0, scrollHeight: 2400, scrollWidth: 320, clientHeight: 700, clientWidth: 760,
+    offsetWidth: 80, offsetHeight: 28, offsetLeft: 0, isConnected: true, dataset: {}, attrs: {}, children: [],
+    style: makeStyle(),
+    setAttribute(k, v) {
+      this.attrs[k] = String(v);
+      if (k === "class") this.classList._setFromString(v);
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[dk] = String(v);
+      }
+    },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    removeAttribute(k) {
+      delete this.attrs[k];
+      if (k.startsWith("data-")) {
+        const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        delete this.dataset[dk];
+      }
+    },
+    addEventListener(t, fn) { if (!listeners.has(t)) listeners.set(t, []); listeners.get(t).push(fn); },
+    removeEventListener(t, fn) { const l = listeners.get(t); if (!l) return; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); },
+    dispatchEvent(ev) {
+      const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: this, currentTarget: this, ...ev };
+      let cur = this;
+      while (cur) {
+        e.currentTarget = cur;
+        for (const fn of [...(cur._listeners?.get(e.type) || [])]) fn(e);
+        if (ev.bubbles === false) break;
+        cur = cur.parentNode || null;
+      }
+      return e;
+    },
+    _listeners: listeners,
+    matches(sel) {
+      for (const part of String(sel || "").split(",").map((s) => s.trim())) {
+        if (!part) continue;
+        if (part.startsWith("#") && this.id === part.slice(1)) return true;
+        if (part.startsWith(".") && this.classList.contains(part.slice(1))) return true;
+        if (part === "[data-td-toggle-sec]" && this.dataset.tdToggleSec) return true;
+        if (part === "[data-td-collapse-sec]" && this.dataset.tdCollapseSec) return true;
+      }
+      return false;
+    },
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches && cur.matches(sel)) return cur;
+        cur = cur.parentNode || null;
+      }
+      return null;
+    },
+    contains(node) {
+      if (!node) return false;
+      if (node === this) return true;
+      for (const c of this.children) if (c.contains && c.contains(node)) return true;
+      return false;
+    },
+    append(...cs) { for (const c of cs) this.appendChild(c); },
+    appendChild(c) {
+      if (!c || typeof c !== "object") return c;
+      if (c.tagName === "#FRAGMENT") {
+        for (const sub of [...c.children]) this.appendChild(sub);
+        return c;
+      }
+      if (c.parentNode) c.parentNode.removeChild(c);
+      c.parentNode = this;
+      c.isConnected = true;
+      this.children.push(c);
+      return c;
+    },
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); if (c) { c.parentNode = null; c.isConnected = false; } return c; },
+    insertBefore(c, ref) {
+      if (!c || typeof c !== "object") return c;
+      if (c.tagName === "#FRAGMENT") {
+        for (const sub of [...c.children]) this.insertBefore(sub, ref);
+        return c;
+      }
+      if (c.parentNode) c.parentNode.removeChild(c);
+      c.parentNode = this;
+      c.isConnected = true;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, c);
+      else this.children.push(c);
+      return c;
+    },
+    moveBefore(c, ref) {
+      moveBeforeCalls++;
+      return this.insertBefore(c, ref);
+    },
+    remove() { this.parentNode?.removeChild?.(this); },
+    cloneNode(deep) {
+      const c = makeEl(this.id, this.tagName);
+      c.hidden = this.hidden;
+      c.classList._setFromString(this._className);
+      for (const [k, v] of Object.entries(this.attrs)) c.setAttribute(k, v);
+      c._html = this._html;
+      c.textContent = this.textContent;
+      if (deep) for (const ch of this.children) c.appendChild(ch.cloneNode(true));
+      return c;
+    },
+    focus() { doc.activeElement = this; }, blur() {}, select() {}, scrollTo() {}, scrollIntoView() {},
+    getAnimations() { return []; },
+    querySelector(sel) {
+      const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+      if (m) return getEl(m[1]);
+      for (const c of this.children) {
+        if (c.matches?.(sel)) return c;
+        const hit = c.querySelector?.(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    getBoundingClientRect() {
+      return computeLayoutRect(this);
+    },
+    get parentElement() { return this.parentNode || null; },
+    get firstElementChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+  };
+  Object.defineProperty(el, "parentNode", { value: null, writable: true, enumerable: false, configurable: true });
+  el.classList = makeClassList(el);
+  Object.defineProperty(el, "className", { get() { return this._className; }, set(v) { this.classList._setFromString(v); } });
+  Object.defineProperty(el, "innerHTML", {
+    configurable: true,
+    get() { return this._html; },
+    set(v) {
+      this._html = String(v || "");
+      for (const old of this.children) { old.parentNode = null; old.isConnected = false; }
+      this.children.length = 0;
+      for (const n of parseHtmlNodes(this._html)) this.appendChild(n);
+    },
+  });
+  return el;
+}
+
+const byId = new Map();
+const getEl = (id, tag = "DIV") => {
+  if (!byId.has(id)) byId.set(id, makeEl(id, tag));
+  return byId.get(id);
+};
+
+// Dynamic vertical/grid geometry model for #today-pane so FLIP, ancestor deduplication,
+// viewport culling, and scroll-anchor compensation compute exact coordinates!
+const appEl = getEl("app");
+const vCollie = getEl("v-collie", "SECTION");
+const viewerEl = makeEl("", "DIV");
+viewerEl.className = "viewer chatbg";
+viewerEl.clientHeight = 700;
+viewerEl.clientWidth = 760;
+
+const todayPane = getEl("today-pane", "SECTION");
+todayPane.className = "today-pane";
+const tdSecNeeds = getEl("td-sec-needs", "SECTION");
+tdSecNeeds.hidden = true;
+const tdCntNeeds = getEl("td-cnt-needs", "SPAN");
+const tdListNeeds = getEl("td-list-needs", "DIV");
+tdSecNeeds.append(tdCntNeeds, tdListNeeds);
+
+const tdSecRecent = getEl("td-sec-recent", "SECTION");
+const tdCntRecent = getEl("td-cnt-recent", "SPAN");
+const tdListRecent = getEl("td-list-recent", "OL");
+const tdMoreRecent = getEl("td-more-recent", "BUTTON");
+tdMoreRecent.setAttribute("data-td-toggle-sec", "recent");
+const tdCollapseRecent = getEl("td-collapse-recent", "BUTTON");
+tdCollapseRecent.setAttribute("data-td-collapse-sec", "recent");
+tdSecRecent.append(tdCntRecent, tdListRecent, tdMoreRecent, tdCollapseRecent);
+
+const tdSecDone = getEl("td-sec-done", "SECTION");
+const tdCntDone = getEl("td-cnt-done", "SPAN");
+const tdListDone = getEl("td-list-done", "DIV");
+const tdMoreDone = getEl("td-more-done", "BUTTON");
+tdMoreDone.setAttribute("data-td-toggle-sec", "done");
+const tdCollapseDone = getEl("td-collapse-done", "BUTTON");
+tdCollapseDone.setAttribute("data-td-collapse-sec", "done");
+tdSecDone.append(tdCntDone, tdListDone, tdMoreDone, tdCollapseDone);
+
+const tdSecTimers = getEl("td-sec-timers", "SECTION");
+const tdCntTimers = getEl("td-cnt-timers", "SPAN");
+const tdListTimers = getEl("td-list-timers", "OL");
+const tdMoreTimers = getEl("td-more-timers", "BUTTON");
+tdMoreTimers.setAttribute("data-td-toggle-sec", "timers");
+const tdCollapseTimers = getEl("td-collapse-timers", "BUTTON");
+tdCollapseTimers.setAttribute("data-td-collapse-sec", "timers");
+tdSecTimers.append(tdCntTimers, tdListTimers, tdMoreTimers, tdCollapseTimers);
+
+const tdQuiet = getEl("td-quiet", "DIV");
+tdQuiet.hidden = true;
+const tdQuietBtn = getEl("td-quiet-btn", "BUTTON");
+tdQuietBtn.setAttribute("data-td-toggle-quiet", "1");
+const tdQuietList = getEl("td-quiet-list", "UL");
+tdQuietList.hidden = true;
+const tdQuietMoreRow = getEl("td-quiet-more-row", "DIV");
+tdQuietMoreRow.hidden = true;
+const tdQuietMore = getEl("td-quiet-more", "BUTTON");
+tdQuietMore.setAttribute("data-td-quiet-more", "1");
+const tdQuietCollapse = getEl("td-quiet-collapse", "BUTTON");
+tdQuietCollapse.setAttribute("data-td-quiet-collapse", "1");
+tdQuietMoreRow.append(tdQuietMore, tdQuietCollapse);
+tdQuiet.append(tdQuietBtn, tdQuietList, tdQuietMoreRow);
+
+const tdPawFoot = getEl("td-paw-foot", "FOOTER");
+tdPawFoot.hidden = true;
+
+todayPane.append(
+  getEl("td-eyebrow", "P"), getEl("td-date-title", "H2"), getEl("td-date-sub", "P"),
+  getEl("td-prev-btn", "BUTTON"), getEl("td-nav-sep", "SPAN"), getEl("td-next-btn", "BUTTON"),
+  getEl("td-copy-btn", "BUTTON"), getEl("td-copy-lbl", "SPAN"), getEl("td-copy-tip", "SPAN"),
+  tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot
+);
+viewerEl.append(getEl("super-thread", "DIV"), getEl("super-working", "DIV"), todayPane);
+vCollie.append(viewerEl, getEl("super-composer", "FORM"));
+appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
+
+function sectionMetrics() {
+  const GAP = 22;
+  const HEAD = 28;
+  let y = 100; // masthead height
+  const out = new Map();
+  const addSec = (secEl, listH) => {
+    if (secEl.hidden) { out.set(secEl, { docTop: y, height: 0, listTop: y }); return; }
+    const h = HEAD + listH;
+    out.set(secEl, { docTop: y, height: h, listTop: y + HEAD });
+    y += h + GAP;
+  };
+  const visKids = (listEl) => listEl.children.filter((c) => !c.classList.contains("td-anim-measure-hide")).length;
+  addSec(tdSecNeeds, visKids(tdListNeeds) * NEED_H);
+  addSec(tdSecRecent, visKids(tdListRecent) * ROW_H);
+  const doneRows = Math.ceil(visKids(tdListDone) / 2);
+  addSec(tdSecDone, doneRows * CARD_H);
+  const timerRows = Math.ceil(visKids(tdListTimers) / 2);
+  addSec(tdSecTimers, timerRows * ROW_H);
+  addSec(tdQuiet, tdQuietList.hidden ? 0 : visKids(tdQuietList) * 28);
+  addSec(tdPawFoot, tdPawFoot.hidden ? 0 : 32);
+  return out;
+}
+
+function computeLayoutRect(el) {
+  if (el === viewerEl) {
+    return { top: 0, left: 0, right: viewerEl.clientWidth, bottom: viewerEl.clientHeight, width: viewerEl.clientWidth, height: viewerEl.clientHeight };
+  }
+  const sm = sectionMetrics();
+  const tSelf = parseTranslate3d(el.style.getPropertyValue("transform"));
+  if (sm.has(el)) {
+    const m = sm.get(el);
+    const top = m.docTop - viewerEl.scrollTop + tSelf.dy;
+    return { top, left: tSelf.dx, right: 760 + tSelf.dx, bottom: top + m.height, width: 760, height: m.height };
+  }
+  if (el === tdListRecent || el === tdListDone || el === tdListTimers || el === tdListNeeds || el === tdQuietList) {
+    const secEl = el.parentNode;
+    const m = sm.get(secEl) || { listTop: 100, height: 0 };
+    const inlineH = el.style.getPropertyValue("height");
+    const h = (inlineH && inlineH.endsWith("px")) ? parseFloat(inlineH) : Math.max(0, m.height - 28);
+    const top = m.listTop - viewerEl.scrollTop;
+    return { top, left: 0, right: 760, bottom: top + h, width: 760, height: h };
+  }
+  // Row / card inside a list (or inner .td-row / .td-timer-row)
+  let rowEl = el;
+  if (el.classList.contains("td-row") && el.parentNode?.classList?.contains("td-stream-item")) rowEl = el.parentNode;
+  if (el.classList.contains("td-timer-row") && el.parentNode?.classList?.contains("td-sched-item")) rowEl = el.parentNode;
+  const listEl = rowEl.parentNode;
+  if (listEl === tdListRecent || listEl === tdListNeeds || listEl === tdQuietList) {
+    const secEl = listEl.parentNode;
+    const m = sm.get(secEl) || { listTop: 100 };
+    const secT = parseTranslate3d(secEl.style.getPropertyValue("transform"));
+    const rowT = parseTranslate3d(rowEl.style.getPropertyValue("transform"));
+    const idx = listEl.children.indexOf(rowEl);
+    const rowH = listEl === tdListNeeds ? NEED_H : (listEl === tdQuietList ? 28 : ROW_H);
+    const top = m.listTop + idx * rowH - viewerEl.scrollTop + secT.dy + rowT.dy;
+    const left = secT.dx + rowT.dx;
+    return { top, left, right: left + 760, bottom: top + rowH, width: 760, height: rowH };
+  }
+  if (listEl === tdListDone || listEl === tdListTimers) {
+    const secEl = listEl.parentNode;
+    const m = sm.get(secEl) || { listTop: 100 };
+    const secT = parseTranslate3d(secEl.style.getPropertyValue("transform"));
+    const rowT = parseTranslate3d(rowEl.style.getPropertyValue("transform"));
+    const idx = listEl.children.indexOf(rowEl);
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const cellH = listEl === tdListDone ? CARD_H : ROW_H;
+    const w = listEl.children.length === 1 ? 760 : CARD_W;
+    const left = (listEl.children.length === 1 ? 0 : col * (CARD_W + 12)) + secT.dx + rowT.dx;
+    const top = m.listTop + row * cellH - viewerEl.scrollTop + secT.dy + rowT.dy;
+    return { top, left, right: left + w, bottom: top + cellH, width: w, height: cellH };
+  }
+  return { top: 0, left: 0, right: 760, bottom: 40, width: 760, height: 40 };
+}
+
+const docListeners = new Map();
+const docSubBySel = new Map();
+const doc = {
+  documentElement: makeEl("html", "HTML"),
+  body: makeEl("body", "BODY"),
+  hidden: false, visibilityState: "visible", activeElement: null,
+  hasFocus() { return !this.hidden; },
+  createElement(tag) {
+    const t = String(tag || "DIV").toUpperCase();
+    if (t === "TEMPLATE") {
+      const content = makeEl("", "#FRAGMENT");
+      return {
+        tagName: "TEMPLATE", content,
+        set innerHTML(s) { content.innerHTML = s; },
+        get innerHTML() { return content.innerHTML; },
+      };
+    }
+    return makeEl("", t);
+  },
+  createTextNode(t) { return { nodeType: 3, textContent: String(t || "") }; },
+  createDocumentFragment() { return makeEl("", "#FRAGMENT"); },
+  getElementById(id) { return getEl(id); },
+  querySelector(sel) {
+    if (sel === "#v-collie > .viewer.chatbg" || sel === "#v-collie .viewer.chatbg") return viewerEl;
+    if (sel === "dialog[open]" || sel.includes(":focus") || sel.includes(".flash") || sel.includes("[data-id=")) return null;
+    const m = String(sel || "").match(/^#([a-zA-Z0-9_-]+)$/);
+    if (m) return getEl(m[1]);
+    if (!docSubBySel.has(sel)) docSubBySel.set(sel, makeEl("", "DIV"));
+    return docSubBySel.get(sel);
+  },
+  querySelectorAll() { return []; },
+  addEventListener(t, fn) { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener() {},
+  dispatchEvent(ev) {
+    const e = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, target: doc, ...ev };
+    for (const fn of [...(docListeners.get(e.type) || [])]) fn(e);
+    return e;
+  },
+};
+
+let nextServerPayload = null;
+const sandbox = {
+  console, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, setInterval: () => 1, clearInterval() {},
+  requestAnimationFrame: (fn) => { fn(fakeNowMs); return 1; }, cancelAnimationFrame() {},
+  URL, URLSearchParams, Intl, Date, Math, JSON, Map, Set, Array, Object, Promise, Error, RegExp, Number, String, Boolean, WeakMap,
+  document: doc, location: { hash: "#/collie", pathname: "/", search: "", origin: "http://127.0.0.1:17799", href: "http://127.0.0.1:17799/#/collie" },
+  history: { state: {}, replaceState() {}, pushState() {} },
+  navigator: { userAgent: "Mozilla/5.0" },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  matchMedia: (q) => ({
+    matches: String(q || "").includes("prefers-reduced-motion: reduce")
+      ? reducedMotionFlag
+      : (String(q || "").includes("max-width: 760px") && sandbox.innerWidth <= 760),
+    addEventListener() {}, removeEventListener() {},
+  }),
+  getComputedStyle: () => ({ opacity: "1", transform: "none" }),
+  ResizeObserver: class { observe() {} disconnect() {} },
+  MutationObserver: class { observe() {} disconnect() {} },
+  IntersectionObserver: class { observe() {} disconnect() {} },
+  EventSource: class { close() {} },
+  HTMLElement: class {},
+  CSS: { supports: () => true, escape: (s) => String(s) },
+  innerWidth: 1440, innerHeight: 900,
+  performance: { now: () => fakeNowMs },
+  Event: class { constructor(t) { this.type = t; } },
+  CustomEvent: class { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+  addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
+  fetch: async (url) => {
+    if (String(url).startsWith("/api/super/today") && nextServerPayload) {
+      const p = nextServerPayload;
+      return {
+        ok: true, status: 200,
+        headers: { get: (k) => (String(k).toLowerCase() === "content-type" ? "application/json" : null) },
+        text: async () => JSON.stringify(p), json: async () => p,
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => "{}", json: async () => ({}) };
+  },
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+
+const marker = "boot();";
+const idx = appSrc.lastIndexOf(marker);
+assert.ok(idx > 0, "boot() marker not found");
+const hookSrc = [
+  "window.__LIVE_TEST = {",
+  "  setEnv({ active, v = 'collie' }) { view = v; cachePreAuth = false; todayViewActive = !!active; },",
+  "  setStateAgents(agents) { state.agents = agents || []; },",
+  "  enterTodayView, exitTodayView, loadTodayView, renderTodayView, renderTodayNeeds, refreshViewportSnap,",
+  "  getLiveMaps: () => ({ motion: _todayLiveMotion.size, pulse: _todayLivePulse.size, armed: _todayLiveArmedDate, stepAnim: _todayAnimState }),",
+  "  isBulkChurn: isTodaySectionBulkChurn,",
+  "  itemFp: todayItemFp,",
+  "};",
+].join("\n");
+vm.runInNewContext(i18nSrc, sandbox, { filename: "i18n.js" });
+vm.runInNewContext(cacheSrc, sandbox, { filename: "cache.js" });
+vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.length), sandbox, { filename: "app.js" });
+
+const mkItem = (id, title, summary, status = "active", time = "14:00") => ({
+  root_id: id, latest_id: id + "-m", topic: title, title, time, summary, status,
+});
+const mkPayload = (date, recent, done = [], timers = []) => ({
+  date,
+  is_today: date === "2026-12-26",
+  prev_date: "2026-12-25",
+  recent,
+  done,
+  remaining_timers: timers,
+  quiet: [],
+  stats: { recent_count: recent.length, done_count: done.length, remaining_timer_count: timers.length, wrapped_up: done.length > 0 && recent.length === 0 },
+});
+
+(async () => {
+  sandbox.CollieI18n.setLang("zh");
+  const L = sandbox.__LIVE_TEST;
+  L.setEnv({ active: false });
+
+  // 1. First screen / enterTodayView -> strictly skips live animation, leaves zero inline styles
+  const p1 = mkPayload("2026-12-26", [
+    mkItem("r1", "Alpha", "Initial alpha", "active", "14:01"),
+    mkItem("r2", "Beta", "Initial beta", "active", "14:02"),
+    mkItem("r3", "Gamma", "Initial gamma", "active", "14:03"),
+    mkItem("r4", "Delta", "Initial delta", "active", "14:04"),
+  ], [
+    mkItem("d1", "Shipped One", "Done 1", "done", "11:00"),
+    mkItem("d2", "Shipped Two", "Done 2", "done", "11:10"),
+  ]);
+  nextServerPayload = p1;
+  L.enterTodayView();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(tdListRecent.children.length, 4);
+  assert.equal(L.getLiveMaps().motion, 0, "first paint must not trigger live FLIP/enter motion");
+  assert.equal(L.getLiveMaps().pulse, 0, "first paint must not trigger live pulse");
+  assert.equal(L.getLiveMaps().armed, "2026-12-26", "first paint arms live updates for current date");
+  for (const ch of tdListRecent.children) {
+    assert.deepEqual(ch.style._keys(), [], "first paint leaves zero inline styles");
+  }
+
+  // 2. P0-2: Timeline cross-order jump handoff + continuous vertical rail + shifted sibling FLIP
+  const origR1 = tdListRecent.children[0];
+  const origR2 = tdListRecent.children[1];
+  const origR4 = tdListRecent.children[3];
+
+  const p2 = mkPayload("2026-12-26", [
+    mkItem("r3", "Gamma", "New SSE reply arrived!", "unread", "14:15"),
+    mkItem("r1", "Alpha", "Initial alpha", "active", "14:01"),
+    mkItem("r2", "Beta", "Initial beta", "active", "14:02"),
+    mkItem("r4", "Delta", "Initial delta", "active", "14:04"),
+  ], p1.done);
+  nextServerPayload = p2;
+  await L.loadTodayView("", { silent: true });
+
+  const newR3 = tdListRecent.children[0];
+  const newR3Row = newR3.children[1];
+  assert.equal(newR3.dataset.tdKey, "r3");
+  assert.equal(newR3.classList.contains("is-unread"), true, "r3 updated status class to is-unread");
+  assert.equal(newR3.classList.contains("td-live-in"), true, "cross-order jumper r3 uses clean arrival handoff (no transparent fly-through)");
+  assert.equal(newR3.classList.contains("td-live-flip"), false, "cross-order jumper r3 must NOT fly over transparent siblings");
+  assert.ok(newR3.style.getPropertyValue("transition").includes("85ms"), "delayed stream reveal waits for siblings to clear top slot");
+  assert.equal(tdListRecent.classList.contains("td-live-stream"), true, "timeline mounts continuous container rail during flight");
+  assert.ok(parseFloat(tdListRecent.style.getPropertyValue("--td-rail-h")) > 0, "continuous rail height computed from first to last dot");
+  assert.strictEqual(tdListRecent.children[1], origR1, "shifted r1 reuses exact <li> DOM node");
+  assert.strictEqual(tdListRecent.children[2], origR2, "shifted r2 reuses exact <li> DOM node");
+  assert.strictEqual(tdListRecent.children[3], origR4, "stationary r4 reuses exact <li> DOM node");
+  assert.equal(origR1.classList.contains("td-live-flip"), true, "displaced r1 FLIPs smoothly down");
+  assert.equal(origR2.classList.contains("td-live-flip"), true, "displaced r2 FLIPs smoothly down");
+  assert.equal(origR4.classList.contains("td-live-flip"), false, "stationary r4 has zero unnecessary FLIP");
+  assert.equal(newR3Row.classList.contains("td-live-upd"), true, "changed r3 triggers subtle theme-token glow");
+  assert.equal(origR1.children[1].classList.contains("td-live-upd"), false, "unchanged r1 does not glow");
+
+  // Completing transitionend & animationend + stream rail cleanup clears 100% of inline styles & classes
+  newR3.dispatchEvent({ type: "transitionend", propertyName: "opacity", bubbles: false });
+  assert.deepEqual(newR3.style._keys(), [], "transitionend cleans all inline styles on handoff row");
+  for (const el of [origR1, origR2]) {
+    el.dispatchEvent({ type: "transitionend", propertyName: "transform", bubbles: false });
+    assert.deepEqual(el.style._keys(), [], "transitionend cleans all inline styles on FLIPped row");
+    assert.equal(el.classList.contains("td-live-flip"), false);
+  }
+  newR3Row.dispatchEvent({ type: "animationend", animationName: "td-live-glow", bubbles: false });
+  assert.equal(newR3Row.classList.contains("td-live-upd"), false, "animationend clears td-live-upd");
+  advanceTimers(320);
+  assert.equal(tdListRecent.classList.contains("td-live-stream"), false, "continuous stream rail class cleaned after flight");
+  assert.deepEqual(tdListRecent.style._keys(), [], "zero residual --td-rail-h inline style");
+  assert.equal(L.getLiveMaps().motion, 0);
+  assert.equal(L.getLiveMaps().pulse, 0);
+
+  // 3. New event insertion at top (viewport at scrollTop=0): enter anim + sibling rows FLIP + #td-sec-done FLIP (ancestor-deduplicated!)
+  const origDoneCard0 = tdListDone.children[0];
+  const origDoneCard1 = tdListDone.children[1];
+  const p3 = mkPayload("2026-12-26", [
+    mkItem("r5", "Epsilon", "Brand new event", "running", "14:18"),
+    ...p2.recent,
+  ], p1.done);
+  nextServerPayload = p3;
+  await L.loadTodayView("", { silent: true });
+
+  const newR5 = tdListRecent.children[0];
+  assert.equal(newR5.dataset.tdKey, "r5");
+  assert.equal(newR5.classList.contains("td-live-in"), true, "newly inserted row animates entry");
+  assert.equal(newR5.style.getPropertyValue("opacity"), "1", "enter commits target opacity 1");
+  assert.equal(newR5.style.getPropertyValue("transform"), "translate3d(0, 0, 0)");
+  assert.equal(newR3.classList.contains("td-live-flip"), true, "existing rows below FLIP down");
+  assert.equal(tdSecDone.classList.contains("td-live-flip"), true, "sibling section #td-sec-done FLIPs smoothly down");
+  assert.equal(origDoneCard0.classList.contains("td-live-flip"), false, "cards inside FLIPped #td-sec-done are ancestor-deduplicated");
+  assert.equal(origDoneCard1.classList.contains("td-live-flip"), false);
+
+  // Failsafe timer cleanup (without transitionend firing!) must 100% clean all inline styles
+  advanceTimers(450);
+  assert.equal(L.getLiveMaps().motion, 0, "failsafe timer clears all live motion entries");
+  for (const el of [newR5, newR3, origR1, origR2, origR4, tdSecDone, tdListRecent]) {
+    assert.deepEqual(el.style._keys(), [], "failsafe timer leaves zero inline styles");
+    assert.equal(el.classList.contains("td-live-in"), false);
+    assert.equal(el.classList.contains("td-live-flip"), false);
+    assert.equal(el.classList.contains("td-live-stream"), false);
+  }
+
+  // 4. In-place content/status update preserves .td-stream-node + .td-row AND 2-col done-grid 2D FLIP + moveBefore()
+  const origR5Dot = newR5.children[0];
+  const origR5Row = newR5.children[1];
+  moveBeforeCalls = 0;
+  const p4 = mkPayload("2026-12-26", [
+    mkItem("r5", "Epsilon", "Worker finished 80%", "attn", "14:19"),
+    ...p2.recent,
+  ], [
+    mkItem("d3", "Shipped Three", "Done 3", "done", "14:19"),
+    ...p1.done,
+  ]);
+  nextServerPayload = p4;
+  await L.loadTodayView("", { silent: true });
+
+  assert.strictEqual(tdListRecent.children[0], newR5, "in-place update keeps exact <li> DOM node");
+  assert.strictEqual(newR5.children[0], origR5Dot, "in-place update preserves .td-stream-node dot for smooth status transition");
+  assert.strictEqual(newR5.children[1], origR5Row, "in-place update preserves .td-row node");
+  assert.equal(newR5.classList.contains("is-attn"), true);
+  assert.equal(newR5.classList.contains("td-live-flip"), false, "in-place update does not FLIP");
+  assert.equal(origR5Row.classList.contains("td-live-upd"), true, "in-place summary change triggers subtle glow");
+  assert.equal(tdListDone.children[0].classList.contains("td-live-in"), true, "new done card enters smoothly");
+  assert.equal(origDoneCard0.classList.contains("td-live-flip"), true, "existing done card 0 FLIPs right into col 2");
+  assert.equal(origDoneCard1.classList.contains("td-live-flip"), true, "existing done card 1 FLIPs diagonally into row 2 col 1");
+  advanceTimers(1000);
+  // Equal-width reorder inside done uses moveBefore() and FLIPs cleanly
+  const p4Reord = mkPayload("2026-12-26", p4.recent, [p4.done[2], p4.done[0], p4.done[1]]);
+  nextServerPayload = p4Reord;
+  await L.loadTodayView("", { silent: true });
+  assert.ok(moveBeforeCalls >= 1, "reordering equal-width done cards uses moveBefore()");
+  assert.strictEqual(tdListDone.children[0], origDoneCard1, "equal-width done reorder reuses exact card DOM node");
+  assert.equal(origDoneCard1.classList.contains("td-live-flip"), true);
+  advanceTimers(1000);
+  assert.equal(L.getLiveMaps().motion, 0);
+  assert.equal(L.getLiveMaps().pulse, 0);
+
+  // 4b. P0-1: :only-child 2->1 and 1->2 width-change guard skips horizontal FLIP -> clean opacity fade (CLS === 0)
+  L.renderTodayView(mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc1", "Card One", "Left card", "done", "11:00"),
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot1", time: "18:00", title: "Timer 1", spec: "daily 18:00" },
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]));
+  const preOc2 = tdListDone.children[1];
+  const preOt2 = tdListTimers.children[1];
+  // 2 -> 1 (width 360 -> 760): must NOT horizontally FLIP (no +175px right-edge overshoot)
+  nextServerPayload = mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]);
+  await L.loadTodayView("", { silent: true });
+  const postOc2Single = tdListDone.children[0];
+  const postOt2Single = tdListTimers.children[0];
+  assert.notStrictEqual(postOc2Single, preOc2, "width-jumping 2->1 card swaps to fresh clone for CLS === 0");
+  assert.equal(postOc2Single.classList.contains("td-live-flip"), false, "2->1 width-jumping card must NOT apply horizontal FLIP");
+  assert.equal(postOc2Single.classList.contains("td-live-fade"), true, "2->1 width-jumping card uses soft opacity fade");
+  assert.equal(postOc2Single.style.getPropertyValue("transform"), "", "2->1 card has zero inline transform");
+  assert.notStrictEqual(postOt2Single, preOt2, "width-jumping 2->1 timer swaps to fresh clone");
+  assert.equal(postOt2Single.classList.contains("td-live-fade"), true);
+  assert.equal(postOt2Single.style.getPropertyValue("transform"), "");
+  advanceTimers(400);
+  assert.deepEqual(postOc2Single.style._keys(), [], "2->1 fade clears all inline styles");
+
+  // 1 -> 2 (width 760 -> 360): must NOT horizontally FLIP over the new left card
+  nextServerPayload = mkPayload("2026-12-26", p4.recent, [
+    mkItem("oc3", "Card Three", "New left card", "done", "14:22"),
+    mkItem("oc2", "Card Two", "Right card", "done", "11:10"),
+  ], [
+    { id: "ot3", time: "17:00", title: "New Timer", spec: "daily 17:00" },
+    { id: "ot2", time: "21:30", title: "Timer 2", spec: "daily 21:30" },
+  ]);
+  await L.loadTodayView("", { silent: true });
+  const postOc2Col2 = tdListDone.children[1];
+  const postOt2Col2 = tdListTimers.children[1];
+  assert.equal(tdListDone.children[0].classList.contains("td-live-in"), true, "new left card enters cleanly");
+  assert.notStrictEqual(postOc2Col2, postOc2Single, "width-jumping 1->2 card swaps to fresh clone for CLS === 0");
+  assert.equal(postOc2Col2.classList.contains("td-live-flip"), false, "1->2 width-jumping card must NOT slide over left card");
+  assert.equal(postOc2Col2.classList.contains("td-live-fade"), true, "1->2 width-jumping card uses soft opacity fade");
+  assert.equal(postOc2Col2.style.getPropertyValue("transform"), "");
+  assert.equal(postOt2Col2.classList.contains("td-live-flip"), false, "1->2 width-jumping timer must NOT overlap left timer");
+  assert.equal(postOt2Col2.classList.contains("td-live-fade"), true);
+  advanceTimers(400);
+  assert.equal(L.getLiveMaps().motion, 0);
+
+  // 5. P0-3: Scrolled-down viewport anchor compensation unified with FLIP -> zero false section/row counter-FLIP!
+  const pScrollBase = mkPayload("2026-12-26", [
+    mkItem("s1", "S1", "msg", "active", "14:01"),
+    mkItem("s2", "S2", "msg", "active", "14:02"),
+    mkItem("s3", "S3", "msg", "active", "14:03"),
+    mkItem("s4", "S4", "msg", "active", "14:04"),
+    mkItem("s5", "S5", "msg", "active", "14:05"),
+  ], p4.done);
+  L.renderTodayView(pScrollBase); // #td-sec-recent docTop=100, height=278; #td-sec-done docTop=400
+  viewerEl.scrollTop = 260; // #td-sec-recent top=-160 (< 0!), #td-sec-done top=+140
+  const doneTopBefore = tdSecDone.getBoundingClientRect().top;
+  assert.equal(doneTopBefore, 140);
+
+  const pScrollInsert = mkPayload("2026-12-26", [
+    mkItem("s0", "S0 New", "above viewport", "unread", "14:25"),
+    ...pScrollBase.recent,
+  ], p4.done);
+  // Expand recent to show 6 items so adding s0 grows #td-sec-recent by +50px
+  sandbox.innerHeight = 1400; // cap recent=8
+  L.renderTodayView(pScrollBase);
+  viewerEl.scrollTop = 260;
+  const doneTopBefore2 = tdSecDone.getBoundingClientRect().top;
+  nextServerPayload = pScrollInsert;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "insertion above scrolled viewport compensates scrollTop by +50px");
+  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done stays locked at exact same viewport pixel");
+  assert.equal(tdSecRecent.classList.contains("td-live-flip"), false, "P0-3: off-top #td-sec-recent must NOT get bogus downward FLIP");
+  assert.equal(tdSecDone.classList.contains("td-live-flip"), false, "anchor-compensated #td-sec-done must NOT falsely FLIP");
+  for (let i = 1; i < tdListRecent.children.length; i++) {
+    assert.equal(tdListRecent.children[i].classList.contains("td-live-flip"), false, "P0-3: stationary viewport rows inside #td-sec-recent must NOT counter-FLIP");
+  }
+  advanceTimers(1000);
+
+  // 5b. Scrolled down while an existing row jumps to index 0 (no height change) -> scrollTop stays locked, zero hijack!
+  const pScrollJump = mkPayload("2026-12-26", [
+    mkItem("s3", "S3", "jumped to top while reading done", "unread", "14:26"),
+    mkItem("s0", "S0 New", "above viewport", "unread", "14:25"),
+    mkItem("s1", "S1", "msg", "active", "14:01"),
+    mkItem("s2", "S2", "msg", "active", "14:02"),
+    mkItem("s4", "S4", "msg", "active", "14:04"),
+    mkItem("s5", "S5", "msg", "active", "14:05"),
+  ], p4.done);
+  nextServerPayload = pScrollJump;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "row reorder above/inside scrolled view must NOT hijack scrollTop");
+  assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done remains rock-solid");
+  advanceTimers(1000);
+
+  // 5c. P0-4: Touch & momentum scroll guard MUST block programmatic scrollTop writes while touching or coasting!
+  viewerEl.dispatchEvent({ type: "touchstart", bubbles: false });
+  const pTouchInsert = mkPayload("2026-12-26", [
+    mkItem("s-touch", "S Touch", "arrived during touch", "unread", "14:27"),
+    ...pScrollJump.recent,
+  ], p4.done);
+  nextServerPayload = pTouchInsert;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "P0-4: active touch MUST prevent writing sc.scrollTop");
+  viewerEl.dispatchEvent({ type: "touchend", bubbles: false });
+  // Still inside 320ms post-touch momentum window -> MUST still block scrollTop write!
+  advanceTimers(120);
+  const pMomentumInsert = mkPayload("2026-12-26", [
+    mkItem("s-mom", "S Momentum", "arrived during momentum", "unread", "14:28"),
+    ...pTouchInsert.recent,
+  ], p4.done);
+  nextServerPayload = pMomentumInsert;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(viewerEl.scrollTop, 310, "P0-4: post-touch momentum window MUST prevent writing sc.scrollTop");
+  viewerEl.dispatchEvent({ type: "scrollend", bubbles: false });
+  advanceTimers(400);
+  sandbox.innerHeight = 900;
+  viewerEl.scrollTop = 0;
+
+  // 5d. P1 checks: mobile cap=3 bulkSkip ratio & todayItemFp completeness (o.text, topic, ext)
+  assert.equal(L.isBulkChurn(3, 3, 2, 1, 1), false, "P1: mobile cap=3 with 1 added + 1 updated (2/3) must NOT falsely skip");
+  assert.equal(L.isBulkChurn(3, 3, 1, 2, 1), true, "P1: mobile cap=3 with 3/3 mutated still skips");
+  assert.notEqual(
+    L.itemFp("needs", { id: "n1", kind: "pending-inline", title: "T", options: [{ label: "Yes", text: "yes-A" }] }),
+    L.itemFp("needs", { id: "n1", kind: "pending-inline", title: "T", options: [{ label: "Yes", text: "yes-B" }] }),
+    "P1: needs fingerprint includes option text"
+  );
+  assert.notEqual(
+    L.itemFp("recent", { root_id: "x", title: "T", topic: "TopicA", summary: "s", status: "active" }),
+    L.itemFp("recent", { root_id: "x", title: "T", topic: "TopicB", summary: "s", status: "active" }),
+    "P1: recent fingerprint includes topic"
+  );
+  assert.notEqual(
+    L.itemFp("done", { root_id: "x", title: "T", topic: "A", artifacts: [{ kind: "file", path: "/a", name: "a", ext: "md" }] }),
+    L.itemFp("done", { root_id: "x", title: "T", topic: "A", artifacts: [{ kind: "file", path: "/a", name: "a", ext: "json" }] }),
+    "P1: done fingerprint includes artifact ext"
+  );
+
+  // 6. Bulk-change refresh skip guard (majority of rows replaced/changed at once -> skip animation cleanly)
+  const pBulk = mkPayload("2026-12-26", [
+    mkItem("b1", "Bulk 1", "x", "active", "15:01"),
+    mkItem("b2", "Bulk 2", "x", "active", "15:02"),
+    mkItem("b3", "Bulk 3", "x", "active", "15:03"),
+    mkItem("b4", "Bulk 4", "x", "active", "15:04"),
+  ], p4.done);
+  nextServerPayload = pBulk;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(L.getLiveMaps().motion, 0, "bulk refresh must skip FLIP/enter animation");
+  assert.equal(L.getLiveMaps().pulse, 0, "bulk refresh must skip pulse glow");
+  assert.equal(tdListRecent.children[0].dataset.tdKey, "b1", "bulk refresh still renders latest DOM");
+  for (const ch of tdListRecent.children) assert.deepEqual(ch.style._keys(), []);
+
+  // 7. High-frequency SSE burst interruption: second live update interrupts first mid-flight cleanly
+  const pBurst1 = mkPayload("2026-12-26", [
+    mkItem("b0", "Burst 0", "arrived", "unread", "15:05"),
+    ...pBulk.recent,
+  ], p4.done);
+  nextServerPayload = pBurst1;
+  await L.loadTodayView("", { silent: true });
+  assert.ok(L.getLiveMaps().motion > 0, "burst 1 starts motion");
+
+  advanceTimers(40); // mid-flight!
+  const pBurst2 = mkPayload("2026-12-26", [
+    mkItem("b3", "Bulk 3", "jumped mid-flight!", "running", "15:06"),
+    mkItem("b0", "Burst 0", "arrived", "unread", "15:05"),
+    mkItem("b1", "Bulk 1", "x", "active", "15:01"),
+    mkItem("b2", "Bulk 2", "x", "active", "15:02"),
+    mkItem("b4", "Bulk 4", "x", "active", "15:04"),
+  ], p4.done);
+  nextServerPayload = pBurst2;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(tdListRecent.children[0].dataset.tdKey, "b3");
+  assert.equal(tdListRecent.children[1].dataset.tdKey, "b0");
+  advanceTimers(1000);
+  assert.equal(L.getLiveMaps().motion, 0, "interrupted burst cleans 100% of motion state");
+  assert.equal(L.getLiveMaps().pulse, 0, "interrupted burst cleans 100% of pulse state");
+  for (const ch of tdListRecent.children) {
+    assert.deepEqual(ch.style._keys(), [], "zero residual inline styles after rapid SSE burst");
+  }
+
+  // 8. Coordination with +10 expand/collapse:
+  // 8a. Clicking +10 while live animation is in-flight clears live inline styles immediately before expand
+  const manyRecent = Array.from({ length: 18 }, (_, i) => mkItem("m" + i, "Many " + i, "line " + i, "active", "15:10"));
+  L.renderTodayView(mkPayload("2026-12-26", manyRecent, p4.done));
+  const manyUpdated = [
+    mkItem("m2", "Many 2", "bumped!", "unread", "15:11"),
+    manyRecent[0], manyRecent[1], ...manyRecent.slice(3),
+  ];
+  nextServerPayload = mkPayload("2026-12-26", manyUpdated, p4.done);
+  await L.loadTodayView("", { silent: true });
+  assert.ok(L.getLiveMaps().motion > 0, "live FLIP active before +10 click");
+  tdMoreRecent.dispatchEvent({ type: "click" });
+  assert.equal(L.getLiveMaps().motion, 0, "clicking +10 immediately clears in-flight live FLIP/enter styles");
+  assert.equal(L.getLiveMaps().pulse, 0, "clicking +10 clears in-flight live pulse");
+  assert.equal(tdListRecent.children.length, 15, "+10 expand proceeds cleanly to 15 rows");
+
+  // 8b. Live SSE update arriving mid-collapse finalizes collapse cleanly and skips fighting that section
+  tdListRecent.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
+  tdCollapseRecent.dispatchEvent({ type: "click" });
+  assert.ok(L.getLiveMaps().stepAnim.recent, "collapse anim is mid-flight");
+  const manyDuringCollapse = [
+    mkItem("m0", "Many 0", "updated mid-collapse", "running", "15:12"),
+    ...manyUpdated.filter((x) => x.root_id !== "m0"),
+  ];
+  nextServerPayload = mkPayload("2026-12-26", manyDuringCollapse, p4.done);
+  await L.loadTodayView("", { silent: true });
+  assert.equal(L.getLiveMaps().stepAnim.recent, null, "mid-collapse live update finalizes collapse cleanly");
+  assert.equal(tdListRecent.children.length, 5, "collapsed target count (5) respected");
+  assert.deepEqual(tdListRecent.style._keys(), [], "no residual height/overflow inline styles");
+  advanceTimers(1000);
+
+  // 9. Hidden tab (visibilitychange -> hidden) immediately clears in-flight styles; returning skips stale anim
+  const pVis1 = mkPayload("2026-12-26", [
+    mkItem("m1", "Many 1", "hot update", "unread", "15:15"),
+    ...manyDuringCollapse.filter((x) => x.root_id !== "m1"),
+  ], p4.done);
+  nextServerPayload = pVis1;
+  await L.loadTodayView("", { silent: true });
+  assert.ok(L.getLiveMaps().motion > 0, "live motion running before tab hides");
+  doc.hidden = true;
+  doc.dispatchEvent({ type: "visibilitychange" });
+  assert.equal(L.getLiveMaps().motion, 0, "hiding tab immediately cleans all live motion inline styles");
+  assert.equal(L.getLiveMaps().pulse, 0, "hiding tab immediately cleans all live pulse classes");
+  for (const ch of tdListRecent.children) assert.deepEqual(ch.style._keys(), []);
+
+  const pVis2 = mkPayload("2026-12-26", [
+    mkItem("m3", "Many 3", "arrived while away", "unread", "15:20"),
+    ...pVis1.recent.filter((x) => x.root_id !== "m3"),
+  ], p4.done);
+  nextServerPayload = pVis2;
+  doc.hidden = false;
+  doc.dispatchEvent({ type: "visibilitychange" });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(L.getLiveMaps().motion, 0, "returning to tab refreshes cleanly without replaying stale animations");
+  assert.equal(tdListRecent.children[0].dataset.tdKey, "m3");
+
+  // 10. Date switch skip guard (midnight rollover or historical date -> strictly skips live anim)
+  const pPrevDay = mkPayload("2026-12-25", [
+    mkItem("y1", "Yesterday 1", "past", "active", "10:00"),
+  ], []);
+  nextServerPayload = pPrevDay;
+  await L.loadTodayView("2026-12-25");
+  assert.equal(L.getLiveMaps().motion, 0, "date switch must skip live anim");
+  assert.equal(L.getLiveMaps().pulse, 0);
+  // Even an explicit live=true call across date boundary skips animation
+  L.renderTodayView(pVis2, "", { live: true });
+  assert.equal(L.getLiveMaps().motion, 0, "cross-date live render must skip anim");
+  assert.equal(L.getLiveMaps().pulse, 0);
+
+  // 11. View switch back from Main/Topic -> enterTodayView skips live anim even if payload changed
+  L.exitTodayView({ immediate: true });
+  const pBack = mkPayload("2026-12-26", [
+    mkItem("m4", "Many 4", "changed while in Main", "unread", "15:25"),
+    ...pVis2.recent.filter((x) => x.root_id !== "m4"),
+  ], p4.done);
+  nextServerPayload = pBack;
+  L.enterTodayView();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(L.getLiveMaps().motion, 0, "returning to Today from Main skips live anim");
+  assert.equal(L.getLiveMaps().pulse, 0);
+
+  // 12. prefers-reduced-motion: reduce -> synchronous live updates with zero anim classes / inline styles
+  reducedMotionFlag = true;
+  L.refreshViewportSnap();
+  const pReduced = mkPayload("2026-12-26", [
+    mkItem("m5", "Many 5", "reduced motion update", "unread", "15:28"),
+    ...pBack.recent.filter((x) => x.root_id !== "m5"),
+  ], p4.done);
+  nextServerPayload = pReduced;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(tdListRecent.children[0].dataset.tdKey, "m5");
+  assert.equal(L.getLiveMaps().motion, 0, "prefers-reduced-motion: reduce skips all FLIP/enter motion");
+  assert.equal(L.getLiveMaps().pulse, 0, "prefers-reduced-motion: reduce skips all pulse glow");
+  for (const ch of tdListRecent.children) assert.deepEqual(ch.style._keys(), []);
+
+  // 13. Mobile #td-sec-needs live insertion (P0-4 top-band visibility), single-reflow merge, update & clear
+  reducedMotionFlag = false;
+  L.refreshViewportSnap();
+  sandbox.innerWidth = 390;
+  sandbox.innerHeight = 844;
+  L.refreshViewportSnap();
+  L.renderTodayView(pReduced);
+  const keptRecentNode0 = tdListRecent.children[0];
+  // P0-4: when near top (scrollTop = 48 <= 140), newly appearing #td-sec-needs stays visible (no downward scrollTop hide!)
+  viewerEl.scrollTop = 48;
+  L.setStateAgents([{ name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() }]);
+  L.renderTodayNeeds();
+  assert.equal(tdSecNeeds.hidden, false, "mobile live needs card reveals #td-sec-needs");
+  assert.equal(viewerEl.scrollTop, 48, "P0-4: near-top scrollTop=48 must NOT push newly appearing #td-sec-needs out of view");
+  assert.equal(tdSecNeeds.classList.contains("td-live-in"), true, "newly revealed needs section enters smoothly");
+  assert.equal(tdSecRecent.classList.contains("td-live-flip"), true, "#td-sec-recent FLIPs down below #td-sec-needs");
+  assert.strictEqual(tdListRecent.children[0], keptRecentNode0, "needs live update preserves #td-list-recent DOM nodes untouched");
+  advanceTimers(400);
+  assert.equal(L.getLiveMaps().motion, 0);
+
+  // P1: Merged needs + sections update in renderTodayView runs in ONE single forced reflow
+  let reflowCount = 0;
+  Object.defineProperty(todayPane, "offsetHeight", { configurable: true, get() { reflowCount++; return 800; } });
+  L.setStateAgents([
+    { name: "stray-2", pane_id: "p-stray-2", status: "blocked", cwd: "/tmp/work-2", updated: new Date().toISOString() },
+    { name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() },
+  ]);
+  const pMerged = mkPayload("2026-12-26", [
+    mkItem("m-merged", "Merged Live", "arrived with needs", "running", "15:29"),
+    ...pReduced.recent,
+  ], p4.done);
+  nextServerPayload = pMerged;
+  await L.loadTodayView("", { silent: true });
+  assert.equal(reflowCount, 1, "P1: simultaneous needs + sections live refresh must execute only 1 forced reflow");
+  Object.defineProperty(todayPane, "offsetHeight", { configurable: true, value: 28, writable: true });
+  advanceTimers(1000);
+  viewerEl.scrollTop = 0;
+
+  // 13b. In-place content change on existing need card -> reuses card DOM node & triggers subtle glow
+  const origNeedCard = tdListNeeds.children[0];
+  L.setStateAgents([
+    { name: "stray-2", pane_id: "p-stray-2", status: "blocked", cwd: "/tmp/work-2-updated", updated: new Date().toISOString() },
+    { name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() },
+  ]);
+  L.renderTodayNeeds();
+  assert.strictEqual(tdListNeeds.children[0], origNeedCard, "in-place need update reuses DOM node");
+  assert.equal(origNeedCard.classList.contains("td-live-upd"), true, "in-place need update triggers subtle glow");
+  advanceTimers(1000);
+  assert.equal(L.getLiveMaps().pulse, 0);
+
+  // Dismiss all need cards -> #td-sec-needs hides and #td-sec-recent FLIPs smoothly back up
+  L.setStateAgents([]);
+  L.renderTodayNeeds();
+  assert.equal(tdSecNeeds.hidden, true);
+  assert.equal(tdSecRecent.classList.contains("td-live-flip"), true, "#td-sec-recent FLIPs back up when needs clears");
+  advanceTimers(400);
+  assert.equal(L.getLiveMaps().motion, 0);
+  assert.deepEqual(tdSecRecent.style._keys(), []);
+
+  L.exitTodayView({ immediate: true });
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+`
+	if out, err := runNodeScript(t, ".", script, appJSPath); err != nil {
+		t.Fatalf("Today live update animation runtime test failed: %v\n%s", err, string(out))
 	}
 }

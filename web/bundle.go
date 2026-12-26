@@ -66,6 +66,7 @@ var AppJSFiles = []string{
 	"js/16a-notebook-pins.js",
 	"js/17a-notebook-threads.js",
 	"js/17b-today-view.js",
+	"js/17c-today-live-anim.js",
 	"js/18a-worker-drawer-stub.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
