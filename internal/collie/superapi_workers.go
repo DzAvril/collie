@@ -52,53 +52,65 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	body.Topic = topic
 	session := ""
 	if body.Resume != "" {
-		old, err := s.sup.resumeFrom(body.Resume)
-		if err != nil {
-			if body.OrSend && errors.Is(err, errWorkerStillRunning) {
-				if strings.TrimSpace(body.Task) == "" {
-					writeJSON(w, 400, map[string]any{"error": "task is required"})
-					return
+		const maxOrSendAttempts = 2
+		for attempt := 0; attempt < maxOrSendAttempts; attempt++ {
+			old, err := s.sup.resumeFrom(body.Resume)
+			if err != nil {
+				if body.OrSend && errors.Is(err, errWorkerStillRunning) {
+					if strings.TrimSpace(body.Task) == "" {
+						writeJSON(w, 400, map[string]any{"error": "task is required"})
+						return
+					}
+					if err := validateWorkerBrief(body.Task); err != nil {
+						writeJSON(w, 400, map[string]any{"error": err.Error()})
+						return
+					}
+					if s.superSendRequest(w, r, superSendBody{
+						To:     body.Resume,
+						Text:   body.Task,
+						Thread: body.Thread,
+						IfBusy: "warn",
+					}, map[string]any{
+						"worker": body.Resume,
+						"action": "send",
+						"sent":   true,
+					}, true) {
+						return
+					}
+					// Worker transitioned offline between resumeFrom and send; retry resumeFrom
+					// so we fall back to superSpawn's own resume path with all caller overrides.
+					continue
 				}
-				if err := validateWorkerBrief(body.Task); err != nil {
-					writeJSON(w, 400, map[string]any{"error": err.Error()})
-					return
-				}
-				s.superSendRequest(w, r, superSendBody{
-					To:     body.Resume,
-					Text:   body.Task,
-					Thread: body.Thread,
-					IfBusy: "warn",
-				}, map[string]any{
-					"worker": body.Resume,
-					"action": "send",
-					"sent":   true,
-				})
+				writeJSON(w, 400, map[string]any{"error": err.Error()})
 				return
 			}
-			writeJSON(w, 400, map[string]any{"error": err.Error()})
-			return
-		}
-		// Its own computer, directory and agent: that is where the conversation is.
-		body.Kind, body.Cwd, session = old.Kind, old.Cwd, old.Session
-		m := old.Machine
-		body.Machine = &m
-		if body.Name == "" {
-			body.Name = old.Name
-		}
-		if body.Label == "" {
-			body.Label = old.Label
-		}
-		if body.Topic == "" && strings.TrimSpace(body.Origin) == "" {
-			body.Topic = cleanTopic(old.Topic)
-		}
-		if body.Model == "" && body.Effort == "" {
-			body.Model, body.Effort = old.Model, old.Effort
-			if body.Model == "" && body.Effort == "" && old.Run != nil {
-				body.Model, body.Effort = old.Run[0], old.Run[1]
+			// Its own computer, directory and agent: that is where the conversation is.
+			body.Kind, body.Cwd, session = old.Kind, old.Cwd, old.Session
+			m := old.Machine
+			body.Machine = &m
+			if body.Name == "" {
+				body.Name = old.Name
 			}
+			if body.Label == "" {
+				body.Label = old.Label
+			}
+			if body.Topic == "" && strings.TrimSpace(body.Origin) == "" {
+				body.Topic = cleanTopic(old.Topic)
+			}
+			if body.Model == "" && body.Effort == "" {
+				body.Model, body.Effort = old.Model, old.Effort
+				if body.Model == "" && body.Effort == "" && old.Run != nil {
+					body.Model, body.Effort = old.Run[0], old.Run[1]
+				}
+			}
+			if body.Thread == "" {
+				body.Thread = old.Thread
+			}
+			break
 		}
-		if body.Thread == "" {
-			body.Thread = old.Thread
+		if session == "" {
+			writeJSON(w, 409, map[string]any{"error": "worker state changed, retry spawn --resume --or-send"})
+			return
 		}
 	}
 	if strings.TrimSpace(body.Task) == "" {
@@ -219,36 +231,48 @@ func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	s.superSendRequest(w, r, body, nil)
+	s.superSendRequest(w, r, body, nil, false)
 }
 
-func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body superSendBody, extraResp map[string]any) {
+func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body superSendBody, extraResp map[string]any, allowResumeFallback bool) bool {
 	body.IfBusy = firstNonEmpty(body.IfBusy, "warn")
 	if !validSendBusyPolicy(body.IfBusy) {
 		writeJSON(w, 400, map[string]any{"error": "if_busy must be fail, warn, or queue"})
-		return
+		return true
 	}
 	if strings.TrimSpace(body.Text) == "" {
 		writeJSON(w, 400, map[string]any{"error": "text is required"})
-		return
+		return true
 	}
 	if err := validateWorkerBrief(body.Text); err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
-		return
+		return true
 	}
 	sp := s.sup
 	sp.mu.Lock()
 	wk := sp.st.Workers[body.To]
 	if wk == nil || sp.isQuarantinedWorkerLocked(wk) {
 		sp.mu.Unlock()
+		if allowResumeFallback {
+			return false
+		}
 		writeJSON(w, 404, map[string]any{"error": "no running worker named " + body.To})
-		return
+		return true
 	}
-	if (wk.Ended || wk.Stopped) && sp.workerStopLocked(wk) == nil {
+	if allowResumeFallback && wk.Hibernating {
+		sp.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "worker is hibernating, retry in a moment"})
+		return true
+	}
+	if (wk.Ended || wk.Stopped || wk.Status == workerStatusGone || wk.Status == workerStatusFailed) && sp.workerStopLocked(wk) == nil {
+		if allowResumeFallback {
+			sp.mu.Unlock()
+			return false
+		}
 		if sp.workerSendResuming[wk.Name] {
 			sp.mu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "worker is resuming, retry send"})
-			return
+			return true
 		}
 		sess := strings.TrimSpace(wk.Session)
 		canAutoResume := !wk.Hibernating && sess != "" &&
@@ -257,7 +281,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		if !canAutoResume {
 			sp.mu.Unlock()
 			writeJSON(w, 404, map[string]any{"error": "no running worker named " + body.To})
-			return
+			return true
 		}
 		if sp.workerSendResuming == nil {
 			sp.workerSendResuming = map[string]bool{}
@@ -266,7 +290,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		old := *cloneWorker(wk)
 		sp.mu.Unlock()
 		s.superSendResumeHibernated(w, &old, sess, body.Text, body.Thread)
-		return
+		return true
 	}
 	var live liveAgent
 	probeFailed := false
@@ -279,10 +303,26 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		cancel()
 		sp.mu.Lock()
 		wk = sp.workerForRefLocked(obs.workerRef)
-		if wk == nil || wk.Ended || wk.Stopped || sp.isQuarantinedWorkerLocked(wk) {
+		if wk == nil || sp.isQuarantinedWorkerLocked(wk) {
 			sp.mu.Unlock()
+			if allowResumeFallback && wk == nil {
+				return false
+			}
 			writeJSON(w, 409, map[string]any{"error": "worker changed, retry send"})
-			return
+			return true
+		}
+		if wk.Hibernating {
+			sp.mu.Unlock()
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "worker is hibernating, retry in a moment"})
+			return true
+		}
+		if !isWorkerOnlineForFollowUp(wk) {
+			sp.mu.Unlock()
+			if allowResumeFallback {
+				return false
+			}
+			writeJSON(w, 409, map[string]any{"error": "worker changed, retry send"})
+			return true
 		}
 		if sp.observedWorkerLocked(obs) != nil {
 			probeFailed = err != nil || info.Agent.PaneID == ""
@@ -293,7 +333,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 			if !probeFailed && !workerMatchesLivePane(wk, live, time.Time{}) {
 				sp.mu.Unlock()
 				writeJSON(w, 409, map[string]any{"error": "worker binding changed, retry send"})
-				return
+				return true
 			}
 		}
 	}
@@ -314,7 +354,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	if result["error"] != nil {
 		sp.mu.Unlock()
 		writeJSON(w, 409, result)
-		return
+		return true
 	}
 
 	if body.Interrupt && !wk.Hibernating && wk.PaneID != "" && s.herdr != nil {
@@ -383,10 +423,10 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 
 		sp.mu.Lock()
 		wk = sp.workerForRefLocked(obs.workerRef)
-		if wk == nil || wk.Ended || wk.Stopped || sp.isQuarantinedWorkerLocked(wk) || sp.workerStopLocked(wk) != nil {
+		if wk == nil || !sp.isWorkerOnlineSendableLocked(wk) || sp.workerStopLocked(wk) != nil {
 			sp.mu.Unlock()
 			writeJSON(w, 409, map[string]any{"error": "worker changed, retry send"})
-			return
+			return true
 		}
 		now = sp.now()
 		sp.cancelWorkerOneShotRetireLocked(wk.Name)
@@ -427,7 +467,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 			result[k] = v
 		}
 		writeJSON(w, 202, result)
-		return
+		return true
 	}
 
 	sp.cancelWorkerOneShotRetireLocked(wk.Name)
@@ -443,6 +483,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		result[k] = v
 	}
 	writeJSON(w, 202, result)
+	return true
 }
 
 func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, session, text, reqThread string) {

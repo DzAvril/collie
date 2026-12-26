@@ -13,9 +13,17 @@ func (sp *Super) ownsWorkerLocked(w *Worker) bool {
 	return w != nil && sp.st != nil && sp.st.Workers[w.Name] == w
 }
 
-func (sp *Super) workerAcceptsLiveEventLocked(w *Worker) bool {
-	return sp.ownsWorkerLocked(w) && !w.Ended && !w.Stopped && !w.Hibernating &&
+func isWorkerOnlineForFollowUp(w *Worker) bool {
+	return w != nil && !w.Ended && !w.Stopped && !w.Hibernating &&
 		w.Status != workerStatusGone && w.Status != workerStatusFailed
+}
+
+func (sp *Super) workerAcceptsLiveEventLocked(w *Worker) bool {
+	return sp.ownsWorkerLocked(w) && isWorkerOnlineForFollowUp(w)
+}
+
+func (sp *Super) isWorkerOnlineSendableLocked(w *Worker) bool {
+	return sp.workerAcceptsLiveEventLocked(w) && !sp.isQuarantinedWorkerLocked(w)
 }
 
 func (sp *Super) workerCanRetryLocked(w *Worker) bool {

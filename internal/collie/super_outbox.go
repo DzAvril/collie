@@ -2406,12 +2406,13 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		quoteText string
 	}
 	var (
-		hitWorker     bool
-		wc            Worker
-		workerNow     time.Time
-		workerMachine string
-		workerLocal   bool
-		workerActive  time.Time
+		hitWorker         bool
+		wc                Worker
+		workerNow         time.Time
+		workerMachine     string
+		workerLocal       bool
+		workerActive      time.Time
+		workerQuarantined bool
 
 		hitThread   bool
 		threadID    string
@@ -2433,6 +2434,7 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 	if w := sp.st.Workers[rawID]; w != nil {
 		hitWorker = true
 		wc = *w
+		workerQuarantined = sp.isQuarantinedWorkerLocked(w)
 		workerNow = sp.now()
 		workerMachine = workerMachineID(w)
 		workerLocal = sp.isLocalMachine(workerMachine)
@@ -2527,20 +2529,23 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 			fmt.Fprintf(&b, "\nnote: %s\n", wc.Note)
 		}
 		bin := sp.cliBin()
-		if wc.Ended || wc.Stopped || wc.Hibernating {
-			if wc.Session != "" {
-				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback; resume via `%s send %s` or `%s spawn --resume %s`)\n", bin, wc.Name, bin, wc.Name, bin, wc.Name)
-				switch {
-				case wc.Hibernating:
-					fmt.Fprintf(&b, "follow-up: hibernating — retry `%s spawn --resume %s` or `%s send %s` in a moment\n", bin, wc.Name, bin, wc.Name)
-				case wc.Status == workerStatusFailed || wc.Status == workerStatusError:
-					fmt.Fprintf(&b, "follow-up: exited — resume via `%s spawn --resume %s`\n", bin, wc.Name)
-				default:
-					fmt.Fprintf(&b, "follow-up: hibernated/exited — resume via `%s spawn --resume %s` (or `%s send %s`)\n", bin, wc.Name, bin, wc.Name)
-				}
-			} else {
+		if workerQuarantined {
+			fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback when available)\n", bin, wc.Name)
+			fmt.Fprintf(&b, "follow-up: quarantined — cannot send or resume\n")
+		} else if !isWorkerOnlineForFollowUp(&wc) {
+			switch {
+			case wc.Session == "":
 				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback when available; no resumable session)\n", bin, wc.Name)
 				fmt.Fprintf(&b, "follow-up: exited — no resumable session; spawn a new worker\n")
+			case wc.Hibernating:
+				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback)\n", bin, wc.Name)
+				fmt.Fprintf(&b, "follow-up: hibernating — retry `%s spawn --resume %s` or `%s send %s` in a moment\n", bin, wc.Name, bin, wc.Name)
+			case wc.Status == workerStatusFailed || wc.Status == workerStatusError:
+				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback; resume via `%s spawn --resume %s`)\n", bin, wc.Name, bin, wc.Name)
+				fmt.Fprintf(&b, "follow-up: exited — resume via `%s spawn --resume %s`\n", bin, wc.Name)
+			default:
+				fmt.Fprintf(&b, "\ntranscript: %s show --screen %s --lines 80 (transcript fallback; resume via `%s send %s` or `%s spawn --resume %s`)\n", bin, wc.Name, bin, wc.Name, bin, wc.Name)
+				fmt.Fprintf(&b, "follow-up: hibernated/exited — resume via `%s spawn --resume %s` (or `%s send %s`)\n", bin, wc.Name, bin, wc.Name)
 			}
 		} else {
 			src := "recent-unwrapped"

@@ -286,10 +286,13 @@ func (sp *Super) resumeFrom(name string) (*Worker, error) {
 	sp.mu.Lock()
 	w := sp.st.Workers[name]
 	switch {
+	case w != nil && sp.isQuarantinedWorkerLocked(w):
+		sp.mu.Unlock()
+		return nil, fmt.Errorf("%s is quarantined; cannot resume", name)
 	case w != nil && w.Hibernating:
 		sp.mu.Unlock()
 		return nil, fmt.Errorf("%s is hibernating; retry in a moment", name)
-	case w != nil && !w.Ended:
+	case w != nil && isWorkerOnlineForFollowUp(w):
 		sp.mu.Unlock()
 		return nil, fmt.Errorf("%w: %s is still running; use `collie send %s` or `collie spawn --resume %s --or-send`", errWorkerStillRunning, name, name, name)
 	case w != nil && w.Session != "":
@@ -722,7 +725,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		sp.mu.Unlock()
 		return nil, nil, err
 	}
-	if w := sp.st.Workers[name]; w != nil && (!w.Ended || w.Hibernating) {
+	if w := sp.st.Workers[name]; w != nil && (isWorkerOnlineForFollowUp(w) || w.Hibernating) {
 		sp.mu.Unlock()
 		return nil, nil, fmt.Errorf("worker %s already exists", name)
 	}
@@ -750,7 +753,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			sp.mu.Unlock()
 			return nil, nil, err
 		}
-		if w := sp.st.Workers[name]; w != nil && (!w.Ended || w.Hibernating) {
+		if w := sp.st.Workers[name]; w != nil && (isWorkerOnlineForFollowUp(w) || w.Hibernating) {
 			sp.mu.Unlock()
 			return nil, nil, fmt.Errorf("worker %s already exists", name)
 		}
