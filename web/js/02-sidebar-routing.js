@@ -2145,6 +2145,8 @@
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
       if (typeof cancelTfAnim === "function") cancelTfAnim($("#super-thread"));
+      if (typeof cancelAllMobNavAnims === "function") cancelAllMobNavAnims();
+      if (typeof stopMobSegThumbGlide === "function") stopMobSegThumbGlide();
       if (typeof clearPendingTopicSwitch === "function") clearPendingTopicSwitch({ cancel: true });
       gmIn(col, "");
       if (collieMounted || (!col.hidden && superBodyKey)) {
