@@ -524,6 +524,10 @@
     try {
       const mobIco = $("#mob-collie-ico");
       if (mobIco) mobIco.innerHTML = collieAvatarImgHTML();
+      const sheetAv = $("#mob-sheet-av");
+      if (sheetAv) sheetAv.innerHTML = collieAvatarImgHTML();
+      const sheetName = $("#mob-sheet-name");
+      if (sheetName) sheetName.textContent = identityDisplayName();
     } catch {}
     syncNavCollieLabel();
     for (const sel of ["#super-thread"]) {

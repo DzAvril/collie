@@ -22,13 +22,20 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", string(rawHTML)}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, html := pair[0], pair[1]
 		for _, want := range []string{
-			`id="mob-head-left"`,
 			`id="mob-drawer-btn"`,
-			`id="mob-drawer-dot"`,
-			`id="mob-collie-btn"`,
+			`id="mob-dog-ring-wrap"`,
+			`id="mob-dog-ring-fill"`,
 			`id="mob-collie-ico"`,
-			`id="mob-collie-dot"`,
+			`id="mob-drawer-dot"`,
+			`id="mob-drawer-cnt"`,
 			`id="mob-sheet-handle"`,
+			`id="mob-sheet-head-btn"`,
+			`id="mob-sheet-av"`,
+			`id="mob-sheet-name"`,
+			`id="mob-sheet-dot"`,
+			`id="mob-sheet-state"`,
+			`id="mob-sheet-model"`,
+			`id="mob-sheet-ctx"`,
 			`id="mob-drawer-close"`,
 			`id="mob-home-seg"`,
 			`id="mob-seg-today"`,
@@ -40,6 +47,11 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("%s missing required Mobile Today Home markup %q", label, want)
+			}
+		}
+		for _, unwanted := range []string{`id="mob-head-left"`, `id="mob-collie-btn"`, `M4.5 7.5h15M4.5 12h11M4.5 16.5h15`} {
+			if strings.Contains(html, unwanted) {
+				t.Fatalf("%s must not keep redundant hamburger/duplicate mobile trigger %q", label, unwanted)
 			}
 		}
 		if strings.Index(html, `id="td-sec-needs"`) > strings.Index(html, `id="td-sec-recent"`) {
@@ -56,8 +68,10 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		label, css := pair[0], pair[1]
 		for _, want := range []string{
 			"#v-collie.is-mob-home-bar .d-head",
-			"#v-collie.is-mob-home-bar .d-head > .mob-head-left",
-			"#v-collie.is-mob-home-bar .mob-collie-btn",
+			"#v-collie.is-mob-home-bar .d-head > .mob-drawer-btn",
+			".mob-dog-ring-wrap",
+			".mob-dog-ring-fill",
+			".mob-drawer-cnt",
 			"#v-collie.is-mob-home-bar.is-today-view #open-notes-btn { display: none; }",
 			"#v-collie.is-mob-home-bar.is-today-view #super-search-btn { display: inline-grid; }",
 			".mob-seg-tabs",
@@ -68,6 +82,7 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			"--mob-sheet-max-h: min(calc(var(--vh, 100dvh) * 0.88)",
 			"transform: translate3d(0, 100%, 0);",
 			".mob-sheet-handle-pill",
+			".mob-sheet-master",
 			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet)",
 			"@supports (-webkit-touch-callout: none)",
 		} {
@@ -201,8 +216,11 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     "#app", "#v-collie", "#today-pane", "#td-body", "#td-sec-needs", "#td-cnt-needs", "#td-list-needs",
     "#td-sec-recent", "#td-list-recent", "#td-sec-done", "#td-list-done", "#td-sec-timers", "#td-list-timers",
     "#td-empty", "#td-paw-foot", "#td-date-sub", "#td-copy-btn", "#td-quiet", "#td-quiet-btn", "#td-quiet-list",
-    "#mob-head-left", "#mob-drawer-btn", "#mob-drawer-dot", "#mob-collie-btn", "#mob-collie-ico", "#mob-collie-dot",
-    "#mob-sheet-handle", "#mob-drawer-close", "#mob-drawer-scrim", "#mob-home-seg",
+    "#mob-drawer-btn", "#mob-dog-ring-wrap", "#mob-dog-ring-fill", "#mob-collie-ico",
+    "#mob-drawer-dot", "#mob-drawer-cnt",
+    "#mob-sheet-handle", "#mob-sheet-head-btn", "#mob-sheet-av", "#mob-sheet-name",
+    "#mob-sheet-dot", "#mob-sheet-state", "#mob-sheet-eng", "#mob-sheet-model", "#mob-sheet-ctx",
+    "#mob-drawer-close", "#mob-drawer-scrim", "#mob-home-seg",
     "#mob-seg-today", "#mob-seg-chat", "#mob-seg-today-dot", "#mob-seg-chat-dot",
     "#collie-head-btn", "#collie-head-dot", "#collie-head-human", "#collie-head-pop",
     "#open-notes-btn", "#open-today-btn", "#super-search-btn", "#super-input", "#super-thread",
@@ -211,8 +229,9 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     const el = getEl(id);
     if (id.startsWith("#mob-") || id === "#td-sec-needs" || id === "#today-pane") el.hidden = true;
   }
-  getEl("#mob-collie-ico").hidden = false;
-  getEl("#mob-collie-dot").hidden = false;
+  for (const visId of ["#mob-dog-ring-wrap", "#mob-dog-ring-fill", "#mob-collie-ico", "#mob-sheet-av", "#mob-sheet-name", "#mob-sheet-dot", "#mob-sheet-state", "#mob-sheet-model"]) {
+    getEl(visId).hidden = false;
+  }
   getEl("#notes-pane").classList.add("is-hidden");
 
   const docListeners = new Map();
@@ -405,15 +424,16 @@ async function runAll() {
       assert.equal(E.T.getTodayActive(), true, label + ": cold start with Today content lands in Today view");
       assert.equal(E.ctx.location.hash, "#/collie?view=today", label + ": hash set to #/collie?view=today");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), true, label + ": mobile home topbar active");
-      assert.equal(E.getEl("#mob-head-left").hidden, false, label + ": left head slot visible");
-      assert.equal(E.getEl("#mob-drawer-btn").hidden, false, label + ": drawer button visible");
-      assert.equal(E.getEl("#mob-collie-btn").hidden, false, label + ": mobile Collie dog-head button visible");
-      assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#mob-collie-btn"), label + ": popover anchors to #mob-collie-btn on mobile");
+      assert.equal(E.getEl("#mob-drawer-btn").hidden, false, label + ": single dog-head drawer trigger visible");
       E.T.renderCollieHead({ status: "working", alive: true, model: "claude-opus-4-6", context: 32 });
-      assert.ok(E.getEl("#mob-collie-dot").className.includes("working"), label + ": mobile Collie dot mirrors working state");
+      assert.equal(E.getEl("#mob-drawer-btn").classList.contains("has-ctx"), true, label + ": dog-head button activates subtle context ring");
+      assert.equal(E.getEl("#mob-drawer-btn").classList.contains("is-ctx-warn"), false, label + ": 32% context keeps ring calm");
+      assert.ok(E.getEl("#mob-drawer-dot").className.includes("is-thinking"), label + ": dog-head dot shows thinking pulse");
       E.T.renderCollieHead({ status: "idle", alive: true, model: "claude-opus-4-6", context: 84 });
-      assert.equal(E.getEl("#mob-collie-btn").classList.contains("is-warn"), true, label + ": mobile Collie button surfaces context warn state");
-      assert.ok(E.getEl("#mob-collie-dot").className.includes("warn"), label + ": mobile Collie dot mirrors warn state");
+      assert.equal(E.getEl("#mob-drawer-btn").classList.contains("is-ctx-warn"), true, label + ": >=70% context warms dog-head ring");
+      assert.ok(E.getEl("#mob-drawer-dot").className.includes("is-warn"), label + ": >=70% context turns dog-head dot warn");
+      assert.equal(E.getEl("#mob-sheet-ctx").textContent, "· 84%", label + ": bottom sheet master head mirrors context pct");
+      assert.equal(E.getEl("#mob-sheet-ctx").classList.contains("is-warn"), true, label + ": bottom sheet master head highlights high context");
       assert.equal(E.getEl("#mob-home-seg").hidden, false, label + ": segmented Today/Chat capsule visible");
       assert.equal(E.getEl("#mob-seg-today").getAttribute("aria-selected"), "true", label + ": Today tab selected");
       assert.equal(E.getEl("#mob-seg-chat").getAttribute("aria-selected"), "false", label + ": Chat tab unselected");
@@ -575,12 +595,16 @@ async function runAll() {
       E.T.route();
       E.T.setBooted(true);
 
-      assert.equal(E.getEl("#mob-drawer-dot").hidden, false, label + ": drawer button dot lights up when background worker is running");
+      assert.equal(E.getEl("#mob-drawer-dot").hidden, false, label + ": dog-head dot lights up when background worker is running");
+      assert.equal(E.getEl("#mob-drawer-cnt").hidden, false, label + ": running count shows beside dog-head trigger");
+      assert.equal(E.getEl("#mob-drawer-cnt").textContent, "1", label + ": running count equals 1");
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping drawer button opens mobile bottom sheet");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping dog-head button opens mobile bottom sheet");
       assert.equal(E.getEl("#app").classList.contains("mob-drawer-open"), true, label + ": #app gets .mob-drawer-open");
       assert.equal(E.getEl(".main").inert, true, label + ": .main becomes inert while sheet is open");
       assert.equal(E.getEl("#mob-sheet-handle").hidden, false, label + ": bottom sheet drag handle revealed");
+      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, false, label + ": bottom sheet master head trigger revealed");
+      assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#mob-sheet-head-btn"), label + ": #collie-head-pop anchors to bottom sheet master head while sheet is open");
       assert.equal(E.getEl("#mob-drawer-close").hidden, false, label + ": sheet close button revealed");
       assert.equal(E.getEl("#side-full").getAttribute("role"), "dialog", label + ": sheet exposes dialog role");
 
@@ -589,11 +613,15 @@ async function runAll() {
       assert.equal(E.T.getMobDrawerOpen(), false, label + ": tapping drag handle closes bottom sheet");
       assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on handle close");
 
-      // Re-open, then Escape closes sheet without exiting Today view.
+      // Re-open, then Escape closes sheet without exiting Today view, and cancels any active drag!
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       assert.equal(E.T.getMobDrawerOpen(), true, label + ": bottom sheet re-opens");
+      let dragCanceled = 0;
+      const origCancel = E.getEl(".side")._cancelSheetDrag;
+      E.getEl(".side")._cancelSheetDrag = () => { dragCanceled++; if (origCancel) origCancel(); };
       E.doc.dispatch("keydown", { key: "Escape" });
       assert.equal(E.T.getMobDrawerOpen(), false, label + ": Escape closes mobile bottom sheet");
+      assert.equal(dragCanceled, 1, label + ": non-drag Escape close cancels active sheet drag to prevent stale inline transform");
       assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on close");
       assert.equal(E.T.getTodayActive(), true, label + ": Escape on open sheet does not exit Today");
 
@@ -609,7 +637,7 @@ async function runAll() {
       E.setWidth(1280);
       assert.equal(E.T.getMobDrawerOpen(), false, label + ": desktop resize closes mobile sheet");
       assert.equal(E.getEl("#mob-sheet-handle").hidden, true, label + ": desktop hides sheet handle");
-      assert.equal(E.getEl("#mob-collie-btn").hidden, true, label + ": desktop hides mobile Collie button");
+      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, true, label + ": desktop hides sheet master head");
       assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#collie-head-btn"), label + ": desktop anchors popover back to #collie-head-btn");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), false, label + ": desktop removes .is-mob-home-bar");
       assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": desktop keeps #open-notes-btn visible");

@@ -527,6 +527,10 @@
     try {
       const mobIco = $("#mob-collie-ico");
       if (mobIco) mobIco.innerHTML = collieAvatarImgHTML();
+      const sheetAv = $("#mob-sheet-av");
+      if (sheetAv) sheetAv.innerHTML = collieAvatarImgHTML();
+      const sheetName = $("#mob-sheet-name");
+      if (sheetName) sheetName.textContent = identityDisplayName();
     } catch {}
     syncNavCollieLabel();
     for (const sel of ["#super-thread"]) {
@@ -12035,13 +12039,14 @@
     const btn = $("#mob-drawer-btn");
     const closeBtn = $("#mob-drawer-close");
     const handleBtn = $("#mob-sheet-handle");
+    const sheetHeadBtn = $("#mob-sheet-head-btn");
     if (!appEl) return;
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
     const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
     if (sideEl) sideEl._pendingDismissMotion = null;
-    if (want || opts.immediate) sideEl?._cancelSheetDrag?.();
+    if (want || !dragMotion) sideEl?._cancelSheetDrag?.();
     clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
@@ -12067,7 +12072,9 @@
       if (typeof syncElVH === "function") syncElVH(sideEl);
       expandMobileEngineeringGroups();
       if (handleBtn) handleBtn.hidden = false;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
+      if (typeof renderCollieHead === "function") renderCollieHead();
       btn?.setAttribute?.("aria-expanded", "true");
       if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
       if (booted && !document.hidden && typeof loadExternal === "function") {
@@ -12087,12 +12094,14 @@
       sf.removeAttribute?.("aria-label");
     }
     btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeCollieHeadPop === "function" && typeof isCollieHeadPopOpen === "function" && isCollieHeadPopOpen()) closeCollieHeadPop();
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
     const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
     const hideChrome = () => {
       if (mobDrawerOpen) return;
       if (handleBtn) handleBtn.hidden = true;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = true;
       if (closeBtn) closeBtn.hidden = true;
     };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
@@ -12122,18 +12131,26 @@
     }
   }
 
-  function computeMobileDrawerDotState() {
+  function computeMobileDrawerState(routerOverride = null) {
     const intErr = Math.max(0, Number(sup?.integrations_summary?.error) || 0) + Math.max(0, Number(sup?.plugins_summary?.error) || 0);
     const peerPending = Math.max(0, Number(sup?.peers_summary?.pending_incoming) || 0);
-    if (intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0) return "warn";
-    let hasRunning = false;
+    const r = routerOverride || sup?.router || {};
+    const rSt = String(r.status || "");
+    const rPct = Math.max(0, Math.min(100, Math.round(Number(r.context) || 0)));
+    const nudgePct = typeof chpNudgePct === "function" ? chpNudgePct() : 70;
+    const rWarn = !!(r.alive && rPct >= nudgePct)
+      || rSt === "blocked" || rSt === "failed"
+      || ((rSt === "working" || rSt === "waiting") && (r.health === "stuck" || r.health === "slow"));
+    const rThinking = !!r.handover || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
+    let hasAlert = intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0 || rWarn;
+    let runningCount = 0;
     const agents = Array.isArray(state?.agents) ? state.agents : [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a || a.ended || a.name === ROUTER) continue;
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
-      if (st === "blocked" || st === "error") return "warn";
-      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") hasRunning = true;
+      if (st === "blocked" || st === "error") hasAlert = true;
+      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") runningCount++;
     }
     const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
     const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
@@ -12141,10 +12158,15 @@
       const e = extList[i];
       if (!e || !e.live) continue;
       if (filter && filter.isCollieExternal(e)) continue;
-      if (e.status === "blocked") return "warn";
-      if (e.status !== "idle" && e.status !== "unknown") hasRunning = true;
+      if (e.status === "blocked") hasAlert = true;
+      if (e.status !== "idle" && e.status !== "unknown") runningCount++;
     }
-    return hasRunning ? "ok" : "";
+    let dotKind = "idle";
+    if (hasAlert) dotKind = "warn";
+    else if (runningCount > 0) dotKind = "ok";
+    else if (rThinking) dotKind = "thinking";
+    else if (r.alive && !sup?.paused) dotKind = "ok";
+    return { dotKind, runningCount, hasAlert };
   }
 
   function wireMobileHomeTopbarEvents() {
@@ -12225,13 +12247,12 @@
     });
   }
 
-  function syncMobileHomeTopbar() {
+  function syncMobileHomeTopbar(routerOverride = null) {
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
-    const headLeft = $("#mob-head-left");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
-    const collieBtn = $("#mob-collie-btn");
+    const drawerCnt = $("#mob-drawer-cnt");
     const segEl = $("#mob-home-seg");
     const tabToday = $("#mob-seg-today");
     const tabChat = $("#mob-seg-chat");
@@ -12242,7 +12263,9 @@
     const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
     const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
-    const drawerDotKind = showHomeBar ? computeMobileDrawerDotState() : "";
+    const drawerState = showHomeBar ? computeMobileDrawerState(routerOverride) : { dotKind: "", runningCount: 0, hasAlert: false };
+    const drawerDotKind = drawerState.dotKind;
+    const drawerRunN = drawerState.runningCount;
     let todayDotKind = "";
     let chatDotOn = false;
     if (showHomeBar) {
@@ -12256,21 +12279,29 @@
       }
     }
     const lang = curLang();
-    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) return;
     _mobHomeBarSig = sig;
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
-    if (headLeft) headLeft.hidden = !showHomeBar;
     if (drawerBtn) {
       drawerBtn.hidden = !showHomeBar;
       drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
-    }
-    if (collieBtn) {
-      collieBtn.hidden = !showHomeBar;
+      if (showHomeBar) {
+        const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
+        const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
+        const fullLbl = baseLbl + suffix;
+        if (drawerBtn.title !== fullLbl) drawerBtn.title = fullLbl;
+        if (drawerBtn.getAttribute("aria-label") !== fullLbl) drawerBtn.setAttribute("aria-label", fullLbl);
+      }
     }
     if (drawerDot) {
       drawerDot.hidden = !showHomeBar || !drawerDotKind;
       drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+    }
+    if (drawerCnt) {
+      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
+      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
+      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
     }
     if (segEl) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {
@@ -12463,18 +12494,21 @@
 
   const chpPopEl = () => $("#collie-head-pop");
   const chpBtnEl = () => $("#collie-head-btn");
-  const chpMobBtnEl = () => $("#mob-collie-btn");
+  const chpSheetBtnEl = () => $("#mob-sheet-head-btn");
+  const MOB_DOG_RING_C = 2 * Math.PI * 15.25;
+  function chpNudgePct() { return CHP_NUDGE_PCT; }
+  function isCollieHeadPopOpen() { return !!chpOpen; }
   function chpAnchorBtnEl() {
-    const mobBtn = chpMobBtnEl();
-    if (mobBtn && !mobBtn.hidden && narrow() && $("#v-collie")?.classList?.contains?.("is-mob-home-bar")) {
-      return mobBtn;
+    const sheetBtn = chpSheetBtnEl();
+    if (sheetBtn && !sheetBtn.hidden && narrow() && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+      return sheetBtn;
     }
     return chpBtnEl();
   }
   function syncChpExpanded(open) {
     const val = open ? "true" : "false";
     chpBtnEl()?.setAttribute?.("aria-expanded", val);
-    chpMobBtnEl()?.setAttribute?.("aria-expanded", val);
+    chpSheetBtnEl()?.setAttribute?.("aria-expanded", val);
   }
   const chpClampPct = (v) => { const n = Number(v) || 0; return Math.max(0, Math.min(100, Math.round(n))); };
   function chpCompactTokens(n) {
@@ -12967,7 +13001,8 @@
     const effortText = effortLabel && !effortInLabel ? `· ${effortLabel}` : "";
     const dotCls = st.warn ? "warn" : st.dot;
     const queuedSw = !(r.handover || chpOptimisticHandover) ? chpQueuedSwitch(r) : null;
-    const sig = [curLang(), dotCls, barText, engHtml, engName, modelText, rawModelId, effortText, chpQueuedSwitchSig(queuedSw), st.active ? 1 : 0, st.warn ? 1 : 0, st.pct, chpOpen ? 1 : 0].join("|");
+    const idName = identityDisplayName();
+    const sig = [curLang(), idName, dotCls, barText, engHtml, engName, modelText, rawModelId, effortText, chpQueuedSwitchSig(queuedSw), st.active ? 1 : 0, st.warn ? 1 : 0, st.pct, chpOpen ? 1 : 0].join("|");
     if (sig !== chpSig) {
       chpSig = sig;
       dot.className = "dot sm " + dotCls;
@@ -12999,20 +13034,54 @@
         ringFill.style.setProperty("stroke-dashoffset", (CHP_RING_C * (1 - st.pct / 100)).toFixed(2));
       }
       if (ringSvg) ringSvg.classList.toggle("is-warn", !!st.warn);
-      const mobBtn = chpMobBtnEl(), mobDot = $("#mob-collie-dot");
-      if (mobDot) mobDot.className = "dot sm mob-collie-dot " + dotCls;
-      if (mobBtn) {
-        mobBtn.classList.toggle("is-warn", !!st.warn);
-        const parts = [identityDisplayName()];
-        if (st.human) parts.push(st.human);
-        if (modelText) parts.push(modelText);
-        if (st.warn && st.pct) parts.push(`${st.pct}%`);
-        const mobTip = parts.join(" · ");
-        if (mobTip) {
-          mobBtn.title = mobTip;
-          mobBtn.setAttribute("aria-label", `${mobTip} · ${tx("collie.head.popTitle", "切换模型、引擎与查看上下文")}`);
+      const mobDrawerBtn = $("#mob-drawer-btn");
+      const mobRingFill = $("#mob-dog-ring-fill");
+      const hasCtxRing = !!(r.alive && st.pct > 0);
+      if (mobDrawerBtn) {
+        mobDrawerBtn.classList.toggle("has-ctx", hasCtxRing);
+        mobDrawerBtn.classList.toggle("is-ctx-warn", !!st.warn);
+      }
+      if (mobRingFill?.style?.setProperty) {
+        mobRingFill.style.setProperty("stroke-dasharray", MOB_DOG_RING_C.toFixed(2));
+        mobRingFill.style.setProperty("stroke-dashoffset", (MOB_DOG_RING_C * (1 - (hasCtxRing ? st.pct : 0) / 100)).toFixed(2));
+      }
+      const sheetBtn = chpSheetBtnEl();
+      const sheetName = $("#mob-sheet-name");
+      const sheetDot = $("#mob-sheet-dot");
+      const sheetState = $("#mob-sheet-state");
+      const sheetEng = $("#mob-sheet-eng");
+      const sheetModel = $("#mob-sheet-model");
+      const sheetCtx = $("#mob-sheet-ctx");
+      if (sheetName && sheetName.textContent !== idName) sheetName.textContent = idName;
+      if (sheetDot) sheetDot.className = "dot sm msm-dot " + dotCls;
+      if (sheetState) sheetState.textContent = st.human || "";
+      if (sheetEng) {
+        if (engHtml) {
+          if (sheetEng.innerHTML !== engHtml) sheetEng.innerHTML = engHtml;
+          sheetEng.hidden = false;
+        } else {
+          sheetEng.hidden = true;
         }
       }
+      const subModel = modelText ? (effortText ? `${modelText} ${effortText}` : modelText) : tx("collie.head.popTitle", "切换模型、引擎与查看上下文");
+      if (sheetModel) sheetModel.textContent = subModel;
+      if (sheetCtx) {
+        sheetCtx.hidden = !hasCtxRing;
+        sheetCtx.textContent = hasCtxRing ? `· ${st.pct}%` : "";
+        sheetCtx.classList.toggle("is-warn", !!st.warn);
+      }
+      if (sheetBtn) {
+        const parts = [idName];
+        if (st.human) parts.push(st.human);
+        if (modelText) parts.push(modelText);
+        if (hasCtxRing) parts.push(`${st.pct}%`);
+        const tip = parts.join(" · ");
+        if (tip) {
+          sheetBtn.title = tip;
+          sheetBtn.setAttribute("aria-label", `${tip} · ${tx("collie.head.popTitle", "切换模型、引擎与查看上下文")}`);
+        }
+      }
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(r);
     }
     syncCollieHeadTasksTrigger();
     syncChpExpanded(chpOpen);
@@ -13594,9 +13663,24 @@
     const pop = chpPopEl(), btn = chpAnchorBtnEl();
     if (!pop || !btn || !btn.getBoundingClientRect) return;
     const vw = window.innerWidth || document.documentElement?.clientWidth || 1024;
+    const isSheetAnchor = btn === chpSheetBtnEl();
+    pop.classList.add("is-js-pos");
+    if (isSheetAnchor) {
+      anchorPopover(pop, btn, {
+        fixed: true,
+        align: "start",
+        gap: 8,
+        margin: 12,
+        fallbackVW: 390,
+        fallbackVH: 844,
+        width: Math.min(366, Math.max(260, vw - 24)),
+        maxHeight: { preferBelow: 340, min: 220, max: 520 },
+        aboveMode: "bottom",
+      });
+      return;
+    }
     const estW = vw <= 430 ? Math.max(0, vw - 24) : Math.min(336, Math.max(0, vw - 24));
     const estH = vw <= 430 ? 520 : 540;
-    pop.classList.add("is-js-pos");
     anchorPopover(pop, btn, {
       fixed: true,
       align: "start",
@@ -13618,7 +13702,8 @@
     if (!chpOpen || !pop) return;
     const vw = window.innerWidth || 0;
     const vh = window.innerHeight || 0;
-    if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+    const isSheetAnchor = chpAnchorBtnEl() === chpSheetBtnEl();
+    if (isSheetAnchor || pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
       positionChpPopJS();
       return;
     }
@@ -14383,7 +14468,6 @@
       chpLastReposW = window.innerWidth || 0;
       resetChpPopPos(pop);
       syncChpExpanded(true);
-      try { if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true }); } catch {}
       try { closeCollieMenus(); } catch {}
       try { if (superSearchOpen && typeof closeSuperSearchFn === "function") closeSuperSearchFn(false); } catch {}
       chpHydrateFromCache(chpCurrentKind());
@@ -14391,7 +14475,8 @@
       renderCollieHead();
       renderCollieHeadPop();
       const vw = window.innerWidth || 0;
-      if (pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
+      const isSheetAnchor = chpAnchorBtnEl() === chpSheetBtnEl();
+      if (isSheetAnchor || pop.classList.contains("chp-fallback-open") || !supportsChpNativeAnchor() || (vw > 0 && vw <= 430)) {
         positionChpPopJS();
       }
       const openedChecked = chpResolvedCheckedModel(sup.router);
@@ -14474,10 +14559,10 @@
         openPop();
       };
       btn.addEventListener("click", toggleFallbackPop);
-      chpMobBtnEl()?.addEventListener("click", toggleFallbackPop);
+      chpSheetBtnEl()?.addEventListener("click", toggleFallbackPop);
       document.addEventListener("click", (e) => {
         if (!chpOpen || !e.target || !e.target.closest) return;
-        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn") || e.target.closest("#mob-collie-btn")) return;
+        if (e.target.closest("#collie-head-pop") || e.target.closest("#collie-head-btn") || e.target.closest("#mob-sheet-head-btn")) return;
         closeCollieHeadPop();
       });
       document.addEventListener("keydown", (e) => {
@@ -55894,8 +55979,8 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (sideOverlayOpen || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
-      if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
+      const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
+      if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
         setMobileDrawerOpen(false, { restoreFocus: true });

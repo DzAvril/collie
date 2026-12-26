@@ -742,13 +742,14 @@
     const btn = $("#mob-drawer-btn");
     const closeBtn = $("#mob-drawer-close");
     const handleBtn = $("#mob-sheet-handle");
+    const sheetHeadBtn = $("#mob-sheet-head-btn");
     if (!appEl) return;
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
     const dragMotion = !want && sideEl?._pendingDismissMotion ? sideEl._pendingDismissMotion : null;
     if (sideEl) sideEl._pendingDismissMotion = null;
-    if (want || opts.immediate) sideEl?._cancelSheetDrag?.();
+    if (want || !dragMotion) sideEl?._cancelSheetDrag?.();
     clearMobileDrawerMotion(appEl, sideEl, scrimEl);
     mobDrawerOpen = want;
     if (want) {
@@ -774,7 +775,9 @@
       if (typeof syncElVH === "function") syncElVH(sideEl);
       expandMobileEngineeringGroups();
       if (handleBtn) handleBtn.hidden = false;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
+      if (typeof renderCollieHead === "function") renderCollieHead();
       btn?.setAttribute?.("aria-expanded", "true");
       if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
       if (booted && !document.hidden && typeof loadExternal === "function") {
@@ -794,12 +797,14 @@
       sf.removeAttribute?.("aria-label");
     }
     btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeCollieHeadPop === "function" && typeof isCollieHeadPopOpen === "function" && isCollieHeadPopOpen()) closeCollieHeadPop();
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
     const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
     const hideChrome = () => {
       if (mobDrawerOpen) return;
       if (handleBtn) handleBtn.hidden = true;
+      if (sheetHeadBtn) sheetHeadBtn.hidden = true;
       if (closeBtn) closeBtn.hidden = true;
     };
     if (wasOpen && !opts.immediate && narrow() && !reduced) {
@@ -829,18 +834,26 @@
     }
   }
 
-  function computeMobileDrawerDotState() {
+  function computeMobileDrawerState(routerOverride = null) {
     const intErr = Math.max(0, Number(sup?.integrations_summary?.error) || 0) + Math.max(0, Number(sup?.plugins_summary?.error) || 0);
     const peerPending = Math.max(0, Number(sup?.peers_summary?.pending_incoming) || 0);
-    if (intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0) return "warn";
-    let hasRunning = false;
+    const r = routerOverride || sup?.router || {};
+    const rSt = String(r.status || "");
+    const rPct = Math.max(0, Math.min(100, Math.round(Number(r.context) || 0)));
+    const nudgePct = typeof chpNudgePct === "function" ? chpNudgePct() : 70;
+    const rWarn = !!(r.alive && rPct >= nudgePct)
+      || rSt === "blocked" || rSt === "failed"
+      || ((rSt === "working" || rSt === "waiting") && (r.health === "stuck" || r.health === "slow"));
+    const rThinking = !!r.handover || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
+    let hasAlert = intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0 || rWarn;
+    let runningCount = 0;
     const agents = Array.isArray(state?.agents) ? state.agents : [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a || a.ended || a.name === ROUTER) continue;
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
-      if (st === "blocked" || st === "error") return "warn";
-      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") hasRunning = true;
+      if (st === "blocked" || st === "error") hasAlert = true;
+      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") runningCount++;
     }
     const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
     const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
@@ -848,10 +861,15 @@
       const e = extList[i];
       if (!e || !e.live) continue;
       if (filter && filter.isCollieExternal(e)) continue;
-      if (e.status === "blocked") return "warn";
-      if (e.status !== "idle" && e.status !== "unknown") hasRunning = true;
+      if (e.status === "blocked") hasAlert = true;
+      if (e.status !== "idle" && e.status !== "unknown") runningCount++;
     }
-    return hasRunning ? "ok" : "";
+    let dotKind = "idle";
+    if (hasAlert) dotKind = "warn";
+    else if (runningCount > 0) dotKind = "ok";
+    else if (rThinking) dotKind = "thinking";
+    else if (r.alive && !sup?.paused) dotKind = "ok";
+    return { dotKind, runningCount, hasAlert };
   }
 
   function wireMobileHomeTopbarEvents() {
@@ -932,13 +950,12 @@
     });
   }
 
-  function syncMobileHomeTopbar() {
+  function syncMobileHomeTopbar(routerOverride = null) {
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
-    const headLeft = $("#mob-head-left");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
-    const collieBtn = $("#mob-collie-btn");
+    const drawerCnt = $("#mob-drawer-cnt");
     const segEl = $("#mob-home-seg");
     const tabToday = $("#mob-seg-today");
     const tabChat = $("#mob-seg-chat");
@@ -949,7 +966,9 @@
     const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
     const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
-    const drawerDotKind = showHomeBar ? computeMobileDrawerDotState() : "";
+    const drawerState = showHomeBar ? computeMobileDrawerState(routerOverride) : { dotKind: "", runningCount: 0, hasAlert: false };
+    const drawerDotKind = drawerState.dotKind;
+    const drawerRunN = drawerState.runningCount;
     let todayDotKind = "";
     let chatDotOn = false;
     if (showHomeBar) {
@@ -963,21 +982,29 @@
       }
     }
     const lang = curLang();
-    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) return;
     _mobHomeBarSig = sig;
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
-    if (headLeft) headLeft.hidden = !showHomeBar;
     if (drawerBtn) {
       drawerBtn.hidden = !showHomeBar;
       drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
-    }
-    if (collieBtn) {
-      collieBtn.hidden = !showHomeBar;
+      if (showHomeBar) {
+        const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
+        const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
+        const fullLbl = baseLbl + suffix;
+        if (drawerBtn.title !== fullLbl) drawerBtn.title = fullLbl;
+        if (drawerBtn.getAttribute("aria-label") !== fullLbl) drawerBtn.setAttribute("aria-label", fullLbl);
+      }
     }
     if (drawerDot) {
       drawerDot.hidden = !showHomeBar || !drawerDotKind;
       drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+    }
+    if (drawerCnt) {
+      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
+      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
+      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
     }
     if (segEl) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {
