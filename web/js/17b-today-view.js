@@ -88,7 +88,7 @@
   var todayQuietMoreBtn = $("#td-quiet-more");
   var todayQuietCollapseBtn = $("#td-quiet-collapse");
   var todayPawFootEl = $("#td-paw-foot");
-  var todayAskFootEl = $("#td-ask-foot");
+  var todayAskSummaryBtn = $("#td-ask-summary-btn");
   var todayAskSummaryLbl = $("#td-ask-summary-lbl");
   var todayMobBarEl = $("#today-mob-bar");
   var todayMobTxtEl = $("#today-mob-txt");
@@ -1255,7 +1255,7 @@
         todayPawFootEl.innerHTML = "";
       }
     }
-    if (todayAskFootEl) todayAskFootEl.hidden = !hasDayActivity;
+    if (todayAskSummaryBtn) todayAskSummaryBtn.hidden = !hasDayActivity;
     if (todayAskSummaryLbl && hasDayActivity) {
       const askLbl = tx("today.askSummary");
       if (todayAskSummaryLbl.textContent !== askLbl) todayAskSummaryLbl.textContent = askLbl;
@@ -1606,7 +1606,7 @@
       if (todayCollapseTimers) todayCollapseTimers.hidden = true;
       syncTodayQuiet([]);
       if (todayPawFootEl) todayPawFootEl.hidden = true;
-      if (todayAskFootEl) todayAskFootEl.hidden = true;
+      if (todayAskSummaryBtn) todayAskSummaryBtn.hidden = true;
       if (todayEmptyEl) {
         todayEmptyEl.hidden = false;
         todayEmptyEl.innerHTML = `<p class="td-empty-txt">${esc(errText)}</p><button type="button" class="td-empty-act" data-td-retry="1">${esc(tx("today.retry"))}</button>`;
@@ -1793,7 +1793,7 @@
         if (todayCollapseTimers) todayCollapseTimers.hidden = true;
         syncTodayQuiet([]);
         if (todayPawFootEl) todayPawFootEl.hidden = true;
-        if (todayAskFootEl) todayAskFootEl.hidden = true;
+        if (todayAskSummaryBtn) todayAskSummaryBtn.hidden = true;
         if (todayEmptyEl) todayEmptyEl.hidden = true;
         setTodayLoadingSkeleton(true);
       }

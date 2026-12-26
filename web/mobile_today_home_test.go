@@ -253,7 +253,7 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
   for (const id of [
     "#app", "#v-collie", "#today-pane", "#td-body", "#td-sec-needs", "#td-cnt-needs", "#td-list-needs",
     "#td-sec-recent", "#td-list-recent", "#td-sec-done", "#td-list-done", "#td-sec-timers", "#td-list-timers",
-    "#td-empty", "#td-paw-foot", "#td-ask-foot", "#td-ask-summary-lbl", "#td-date-sub", "#td-recent-attn-filter", "#td-quiet", "#td-quiet-btn", "#td-quiet-list",
+    "#td-empty", "#td-paw-foot", "#td-ask-summary-btn", "#td-ask-summary-lbl", "#td-date-sub", "#td-recent-attn-filter", "#td-quiet", "#td-quiet-btn", "#td-quiet-list",
     "#mob-drawer-btn", "#mob-dog-ring-wrap", "#mob-dog-ring-fill", "#mob-collie-ico",
     "#mob-drawer-dot", "#mob-drawer-cnt",
     "#mob-sheet-handle", "#mob-sheet-head-btn", "#mob-sheet-back", "#mob-sheet-subtitle",
