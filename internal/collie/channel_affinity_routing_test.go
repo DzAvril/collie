@@ -21,12 +21,12 @@ type mockAffinityAdapter struct {
 	canNotice      atomic.Bool
 	stopTypingHits atomic.Int32
 
-	mu            sync.Mutex
-	replies       []string
-	notices       []string
-	replyCh       chan string
-	noticeCh      chan string
-	onSendReply   func(ctx context.Context, e *Entry) error
+	mu          sync.Mutex
+	replies     []string
+	notices     []string
+	replyCh     chan string
+	noticeCh    chan string
+	onSendReply func(ctx context.Context, e *Entry) error
 }
 
 func newMockAffinityAdapter(kind string, syncHub bool) *mockAffinityAdapter {

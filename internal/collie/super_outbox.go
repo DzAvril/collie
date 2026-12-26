@@ -49,14 +49,14 @@ func (sp *Super) queueNotifyWithOriginLocked(role, text, tone string, re *Quote,
 // A notice is one thing to tell you: what Collie said (and what about), or
 // what needs you.
 type notice struct {
-	tone, text      string
-	topic           string
-	workerLabel     string
-	re              *Quote
-	options         []string
-	check           bool
-	entryID         string
-	instant         instantNoticeState
+	tone, text  string
+	topic       string
+	workerLabel string
+	re          *Quote
+	options     []string
+	check       bool
+	entryID     string
+	instant     instantNoticeState
 	// instantSentKinds records which integration channel kinds already delivered
 	// this notice via sendInstantReply so batched SendNotices skips them without
 	// suppressing other channels on an unpinned broadcast.

@@ -60,7 +60,7 @@ func TestWebTopbarInlineRenameUX(t *testing.T) {
 		if coarseIdx := strings.Index(src, ".tsb-rename-form { height: 32px; padding-inline: 12px; }"); coarseIdx < 0 {
 			t.Fatalf("%s missing coarse-pointer .tsb-rename-form block", label)
 		} else {
-			coarseBlock := src[coarseIdx : min(len(src), coarseIdx+300)]
+			coarseBlock := src[coarseIdx:min(len(src), coarseIdx+300)]
 			if !strings.Contains(coarseBlock, ".tsb-rename-form .tsb-title-input { font-size: 16px; line-height: 1.3; }") {
 				t.Fatalf("%s @media (pointer: coarse) must enforce 16px on .tsb-rename-form .tsb-title-input to prevent tablet/iPad focus zoom", label)
 			}
@@ -68,7 +68,7 @@ func TestWebTopbarInlineRenameUX(t *testing.T) {
 		if fcIdx := strings.Index(src, ".tsb-rename-form { border-color: ButtonBorder; background: Field; }"); fcIdx < 0 {
 			t.Fatalf("%s missing forced-colors .tsb-rename-form block", label)
 		} else {
-			fcBlock := src[fcIdx : min(len(src), fcIdx+250)]
+			fcBlock := src[fcIdx:min(len(src), fcIdx+250)]
 			if strings.Contains(fcBlock, "outline-offset: 1px") || !strings.Contains(fcBlock, "outline-offset: -2px") {
 				t.Fatalf("%s @media (forced-colors: active) must use inward outline-offset: -2px (not clipped outward 1px), got:\n%s", label, fcBlock)
 			}

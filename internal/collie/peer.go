@@ -502,9 +502,9 @@ type PeerManager struct {
 	// allowLoopbackInvite is a TEST-ONLY escape hatch: httptest hubs listen on
 	// 127.0.0.1, so their E2E pairing cards must keep loopback addrs. Production
 	// never sets it, and cards whose only addresses are loopback are refused.
-	allowLoopbackInvite bool
-	invites             map[string]*peerInviteRecord
-	pendingTokens       map[string]peerPendingToken // sha256(tok) -> pending handshake token
+	allowLoopbackInvite    bool
+	invites                map[string]*peerInviteRecord
+	pendingTokens          map[string]peerPendingToken // sha256(tok) -> pending handshake token
 	peerBuckets            map[string]*tokenBucket
 	autoSendLimiters       map[string]*peerAutoSendLimiter
 	circleAutoSendLimiters map[string]*peerAutoSendLimiter
@@ -514,22 +514,22 @@ type PeerManager struct {
 	circlesMu              sync.Mutex
 	autoSendWindow         time.Duration
 	autoSendMax            int
-	globalBucket        *tokenBucket
-	pairAcceptBucket    *tokenBucket
-	peerRatePerMin      float64
-	peerBurst           float64
-	foldWindow          time.Duration
-	nowFn               func() time.Time
-	pollWaiters         map[string]*pollWaiter
-	lastPollAt          map[string]time.Time
-	lastPollDBSync      map[string]time.Time
-	clientPollOnline    map[string]bool
-	pollers             map[string]*peerPoller
-	pollerCtx           context.Context
-	pollerCancel        context.CancelFunc
-	pollerWG            sync.WaitGroup
-	started             bool
-	stopped             bool
+	globalBucket           *tokenBucket
+	pairAcceptBucket       *tokenBucket
+	peerRatePerMin         float64
+	peerBurst              float64
+	foldWindow             time.Duration
+	nowFn                  func() time.Time
+	pollWaiters            map[string]*pollWaiter
+	lastPollAt             map[string]time.Time
+	lastPollDBSync         map[string]time.Time
+	clientPollOnline       map[string]bool
+	pollers                map[string]*peerPoller
+	pollerCtx              context.Context
+	pollerCancel           context.CancelFunc
+	pollerWG               sync.WaitGroup
+	started                bool
+	stopped                bool
 	pollWaitSec            int
 	pollOnlineWindow       time.Duration
 	pollRetry429           time.Duration

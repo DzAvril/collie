@@ -53,8 +53,8 @@ func pairDirectForRootcauseTest(t *testing.T, hubA, hubB *testPeerHub) (peerBOnA
 	return peerBOnA, peerAOnB
 }
 
-// 1) AuthenticateContext uses roDB and returns 503 (never 401) on transient DB / context errors,
-//    while emitting X-Collie-Auth + X-Collie-Hub-ID on genuine 401/403 auth rejections.
+//  1. AuthenticateContext uses roDB and returns 503 (never 401) on transient DB / context errors,
+//     while emitting X-Collie-Auth + X-Collie-Hub-ID on genuine 401/403 auth rejections.
 func TestPeerAuthRODBTransientErrorReturns503AndHeaders(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -164,8 +164,8 @@ func TestPeerAuthRODBTransientErrorReturns503AndHeaders(t *testing.T) {
 	}
 }
 
-// 2) Mismatched X-Collie-Hub-ID or non-Collie proxy/gateway 401 falls back to remaining p.Addrs
-//    and never degrades credentials; legacy headerless Collie JSON 401 still participates in 3-strike backoff.
+//  2. Mismatched X-Collie-Hub-ID or non-Collie proxy/gateway 401 falls back to remaining p.Addrs
+//     and never degrades credentials; legacy headerless Collie JSON 401 still participates in 3-strike backoff.
 func TestPeer401AntiSpoofMultiAddrFallbackAndLegacyCompat(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -267,8 +267,8 @@ func TestPeer401AntiSpoofMultiAddrFallbackAndLegacyCompat(t *testing.T) {
 	}
 }
 
-// 3) 3-strike backed-off 401 -> auth_failed (preserving keys), min-gap burst protection,
-//    broadcast_401 tracking, and automatic self-healing via inbound request, ping, and pull_client slow-probe.
+//  3. 3-strike backed-off 401 -> auth_failed (preserving keys), min-gap burst protection,
+//     broadcast_401 tracking, and automatic self-healing via inbound request, ping, and pull_client slow-probe.
 func TestPeerAuthFailedSelfHealingViaInboundPingAndPull(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -502,8 +502,8 @@ func TestPeerExplicitRevokeAnd403BlockedStillWipeKeys(t *testing.T) {
 	}
 }
 
-// 5) One-sided failure re-pair (both directions + pull mode) never hits 409 Conflict
-//    and preserves local name, note, mode, auto_approve_send, and Pal Circle membership!
+//  5. One-sided failure re-pair (both directions + pull mode) never hits 409 Conflict
+//     and preserves local name, note, mode, auto_approve_send, and Pal Circle membership!
 func TestPeerOneSidedRepairNo409PreservesNoteModeAutoApproveAndCircles(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -745,10 +745,10 @@ func TestPeerPullClientMultiAddrSkipsMismatch401(t *testing.T) {
 	})
 }
 
-// 8) R1 Blocker #1: AcceptPair for an existing online peer (active / paused / pull_server)
-//    stages into peer_pending_repairs WITHOUT modifying live status, inbound_hash, addrs,
-//    outbound_token, outbox, or Pal Circles before Approve; RejectPeer discards ONLY the
-//    staged renewal and never deletes the online peer or prunes its circles.
+//  8. R1 Blocker #1: AcceptPair for an existing online peer (active / paused / pull_server)
+//     stages into peer_pending_repairs WITHOUT modifying live status, inbound_hash, addrs,
+//     outbound_token, outbox, or Pal Circles before Approve; RejectPeer discards ONLY the
+//     staged renewal and never deletes the online peer or prunes its circles.
 func TestPeerStagedRepairNonDestructiveBeforeApproveAndSafeReject(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -1061,9 +1061,9 @@ func TestPeerStagedRepairNonDestructiveBeforeApproveAndSafeReject(t *testing.T) 
 	})
 }
 
-// 9) R1 Blocker #2: recordInferredAuth401 & self-heal paths MUST strictly never
-//    degrade `paused` or `pending_outgoing` (or `pending_incoming`/`blocked`) into
-//    `auth_failed`, preventing silent bypass of pause or approval gates.
+//  9. R1 Blocker #2: recordInferredAuth401 & self-heal paths MUST strictly never
+//     degrade `paused` or `pending_outgoing` (or `pending_incoming`/`blocked`) into
+//     `auth_failed`, preventing silent bypass of pause or approval gates.
 func TestPeerInferred401StrictStateMachineNoPausedOrPendingBypass(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)
@@ -1193,8 +1193,8 @@ func TestPeerInferred401StrictStateMachineNoPausedOrPendingBypass(t *testing.T) 
 }
 
 // 10) R1 Medium findings:
-//     - classifyPeer401 tightens headerless legacy JSON 401 fallback to exact 1-key object (len(obj)==1).
-//     - HandlePoll heals auth_failed peers instead of falling into default 401 peer_revoked.
+//   - classifyPeer401 tightens headerless legacy JSON 401 fallback to exact 1-key object (len(obj)==1).
+//   - HandlePoll heals auth_failed peers instead of falling into default 401 peer_revoked.
 func TestPeerClassify401StrictSingleKeyAndHandlePollAuthFailedHeal(t *testing.T) {
 	t.Parallel()
 	disableAuthDelaysForTest(t)

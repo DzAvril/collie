@@ -195,7 +195,7 @@ func newPeerBroadcastID() string {
 // deterministicBroadcastMsgID derives a stable per-recipient msg_id so
 // retries and network jitter reuse existing receiver-side idempotency.
 func deterministicBroadcastMsgID(broadcastID, hubID string) string {
-	return "pm_" + sha256HexString(strings.TrimSpace(broadcastID)+":"+strings.TrimSpace(hubID))[:20]
+	return "pm_" + sha256HexString(strings.TrimSpace(broadcastID) + ":" + strings.TrimSpace(hubID))[:20]
 }
 
 // CanonicalPeerBroadcastPayload produces an unambiguous structured JSON array
@@ -1665,18 +1665,18 @@ func (pm *PeerManager) SendToCircle(ctx context.Context, circleID string, req Pe
 			errs = append(errs, fmt.Sprintf("%s(%s)", r.PeerName, orStr(r.Error, "发送失败")))
 		}
 		return PeerCircleSendResult{
-			OK:             false,
-			BroadcastID:    broadcastID,
-			CircleID:       circle.ID,
-			CircleName:     circle.Name,
-			TopicID:        topicID,
-			Kind:           kind,
-			Subject:        subject,
-			PayloadSHA256:  payloadSHA,
-			FailedCount:    failed,
-			SkippedCount:   len(skipped),
-			Recipients:     results,
-			Skipped:        skipped,
+			OK:            false,
+			BroadcastID:   broadcastID,
+			CircleID:      circle.ID,
+			CircleName:    circle.Name,
+			TopicID:       topicID,
+			Kind:          kind,
+			Subject:       subject,
+			PayloadSHA256: payloadSHA,
+			FailedCount:   failed,
+			SkippedCount:  len(skipped),
+			Recipients:    results,
+			Skipped:       skipped,
 		}, http.StatusBadGateway, fmt.Errorf("狗友圈「%s」广播全部失败（已释放审批令牌，可排查后重试）：%s", circle.Name, strings.Join(errs, "；"))
 	}
 

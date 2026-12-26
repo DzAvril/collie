@@ -49,7 +49,7 @@ func (sp *Super) stageHumanWriteLocked() *Super {
 		Triggers: sp.st.Triggers,
 		Entries:  make([]*Entry, len(sp.st.Entries), len(sp.st.Entries)+1),
 		Threads:  maps.Clone(sp.st.Threads), Workers: sp.st.Workers,
-		Timers:   make([]*Timer, len(sp.st.Timers)),
+		Timers: make([]*Timer, len(sp.st.Timers)),
 		Pinned: sp.st.Pinned, ClosedTopics: maps.Clone(sp.st.ClosedTopics), PendingIDs: slices.Clone(sp.st.PendingIDs),
 		Dismissed: maps.Clone(sp.st.Dismissed), LastReadEntryID: sp.st.LastReadEntryID,
 		TopicReadFloor: sp.st.TopicReadFloor, TopicReadCursors: maps.Clone(sp.st.TopicReadCursors),

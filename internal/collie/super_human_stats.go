@@ -239,7 +239,7 @@ func isExternalHumanMeta(m humanInputRowMeta) bool {
 //   - local_text: role=="user" without external origin metadata
 //   - external:   role=="user" carrying external channel/source/quote/thread metadata
 //   - card_pick:  role=="collie" with pick.state=="picked" (counted at pick.at,
-//                 falling back to entry.at when pick.at is zero)
+//     falling back to entry.at when pick.at is zero)
 //
 // System/timer/worker/peer events (role=="event"), ordinary assistant replies,
 // and non-pick card states (custom/dismissed/superseded/receded) return
@@ -485,13 +485,13 @@ func queryHumanInputEntryRows(ctx context.Context, db *sql.DB, windowStart, wind
 
 	for rows.Next() {
 		var (
-			id, thread, rawAt, role       string
-			ch, jsonSL, jsonSU            string
-			colSL, colSU                  string
-			reEntry, reWorker             string
-			reExcerpt, reHasText          int
-			pickState, rawPickAt          string
-			rowAtUnix                     int64
+			id, thread, rawAt, role string
+			ch, jsonSL, jsonSU      string
+			colSL, colSU            string
+			reEntry, reWorker       string
+			reExcerpt, reHasText    int
+			pickState, rawPickAt    string
+			rowAtUnix               int64
 		)
 		if err := rows.Scan(
 			&id, &rowAtUnix, &thread,
