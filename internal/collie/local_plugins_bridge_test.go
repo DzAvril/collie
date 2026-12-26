@@ -121,4 +121,97 @@ func TestLocalPluginBridgeInheritsTopLevelIcon(t *testing.T) {
 	if defaulted.Icon != "cpu" {
 		t.Fatalf("defaulted spec.Icon = %q, want %q", defaulted.Icon, "cpu")
 	}
+
+	// 5. Explicit built-in brand icons at top level are preserved (not reset to "cpu").
+	for _, tc := range []struct {
+		id   string
+		icon string
+	}{
+		{"claude-custom", "claude"},
+		{"codex-custom", "codex"},
+		{"openai-custom", "openai"},
+		{"agy-custom", "antigravity"},
+		{"cursor-custom", "cursor-agent"},
+		{"omp-custom", "oh-my-pi"},
+	} {
+		spec := writeBridge(tc.id, `{
+			"schema_version": 2,
+			"id": "`+tc.id+`",
+			"name": "`+tc.id+`",
+			"version": "1.0.0",
+			"description": "Bridge plugin declaring a brand icon.",
+			"kind": "bridge",
+			"icon": "`+tc.icon+`",
+			"agent": {
+				"id": "`+tc.id+`",
+				"label": "`+tc.id+`",
+				"command": "echo"
+			}
+		}`, nil)
+		if spec.Icon != tc.icon {
+			t.Fatalf("%s spec.Icon = %q, want %q", tc.id, spec.Icon, tc.icon)
+		}
+	}
+
+	// 6. Unknown top-level icon still falls back to bridge default icon ("cpu").
+	unknown := writeBridge("demo-unknown-icon", `{
+		"schema_version": 2,
+		"id": "demo-unknown-icon",
+		"name": "Demo Unknown Icon",
+		"version": "1.0.0",
+		"description": "Bridge plugin with unknown icon token.",
+		"kind": "bridge",
+		"icon": "not-a-real-icon",
+		"agent": {
+			"id": "demo-unknown-icon",
+			"label": "Demo Unknown Icon",
+			"command": "echo"
+		}
+	}`, nil)
+	if unknown.Icon != "cpu" {
+		t.Fatalf("unknown icon spec.Icon = %q, want %q", unknown.Icon, "cpu")
+	}
+
+	// 7. LocalPluginView exposes agent sub-spec icon override and detect_as for bridge plugins.
+	viewDir := filepath.Join(pluginsDir, "alt-bridge")
+	if err := os.MkdirAll(viewDir, 0o700); err != nil {
+		t.Fatalf("mkdir alt-bridge: %v", err)
+	}
+	viewMF := `{
+		"schema_version": 2,
+		"id": "alt-bridge",
+		"name": "Alt Bridge",
+		"version": "1.0.0",
+		"description": "Bridge plugin with sub-spec detect_as and icon.",
+		"kind": "bridge",
+		"icon": "terminal",
+		"agent": {
+			"id": "alt-bridge",
+			"label": "Alt Bridge",
+			"icon": "codex",
+			"detect_as": "codex",
+			"command": "echo"
+		}
+	}`
+	mfPath := filepath.Join(viewDir, "plugin.json")
+	if err := os.WriteFile(mfPath, []byte(viewMF), 0o600); err != nil {
+		t.Fatalf("write alt-bridge manifest: %v", err)
+	}
+	mf, permErr, err := loadLocalPluginManifestFile(mfPath, "alt-bridge")
+	if err != nil || permErr != "" {
+		t.Fatalf("load alt-bridge manifest: permErr=%q err=%v", permErr, err)
+	}
+	view := mgr.buildView(&discoveredLocalPlugin{
+		id:           "alt-bridge",
+		dir:          viewDir,
+		resolvedDir:  viewDir,
+		manifestPath: mfPath,
+		manifest:     mf,
+	}, cachedPluginProbe{state: "connected"})
+	if view.Icon != "codex" {
+		t.Fatalf("view.Icon = %q, want %q", view.Icon, "codex")
+	}
+	if view.DetectAs != "codex" {
+		t.Fatalf("view.DetectAs = %q, want %q", view.DetectAs, "codex")
+	}
 }

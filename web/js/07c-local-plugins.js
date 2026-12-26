@@ -20,6 +20,17 @@
   function pluginIconSVG(p, iconOverride = "") {
     const raw = String(iconOverride || p?.icon || "").trim().toLowerCase();
     const key = raw === "git" ? "gitforge" : raw;
+    if (typeof inferBrandGlyphKey === "function" && typeof engineGlyph === "function") {
+      const explicitBrand = inferBrandGlyphKey(raw);
+      if (explicitBrand) return engineGlyph(explicitBrand);
+      if (raw === "code" || raw === "spark") return engineGlyph(raw);
+      if (raw === "bot" || raw === "agent") return engineGlyph("agent");
+      if (!iconOverride && p?.kind === "bridge" && (!raw || raw === "terminal" || raw === "shell" || raw === "cpu" || raw === "plug")) {
+        const inferred = inferBrandGlyphKey(p?.detect_as) || inferBrandGlyphKey(p?.id);
+        if (inferred) return engineGlyph(inferred);
+      }
+      if (raw === "shell") return engineGlyph("shell");
+    }
     return (key && INT_ICONS[key]) || (p?.kind === "provider" ? INT_ICONS.gitforge : p?.kind === "bridge" ? INT_ICONS.cpu : INT_ICONS.plug);
   }
   function pluginIsEnabledForPage(p) {
@@ -81,7 +92,7 @@
     if (!href) return null;
     const name = String(sb?.title || p.name || p.id || "").trim();
     if (!name) return null;
-    const icon = String(sb?.icon || p.icon || "").trim();
+    const icon = String(sb?.icon || "").trim();
     return { id: String(p.id || name), name, href, icon, kind: p.kind || "service", p };
   }
   function sidePluginsGlyphSVG() {
@@ -119,7 +130,7 @@
         id: it.id,
         name: p.name || it.name,
         kind: it.kind || "service",
-        icon: it.icon || "",
+        icon: p.icon || "",
         state: p.state || "connected",
         enabled: p.enabled !== false,
         sidebar: {
@@ -129,6 +140,7 @@
           icon: it.icon || "",
         },
       };
+      if (p.detect_as) out.detect_as = p.detect_as;
       if (p.readonly) out.readonly = true;
       if (p.capabilities && typeof p.capabilities === "object") {
         const caps = {};

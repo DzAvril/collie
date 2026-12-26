@@ -713,11 +713,56 @@
     collie: `<img src="${esc(COLLIE_ICON_SRC)}" alt="" style="width:20px;height:20px">`,
   };
   const KIND_GLYPH_ALIAS = { antigravity: "agy", "gemini-cli": "gemini", "open-code": "opencode", "cursor-agent": "cursor", "oh-my-pi": "omp", openai: "codex" };
+  const BRAND_GLYPH_KEYS = new Set(["claude", "codex", "windows-codex", "agy", "gemini", "opencode", "doubao", "cursor", "pi", "omp"]);
+  const GENERIC_PLUGIN_ICONS = new Set(["", "terminal", "shell", "cpu", "plug"]);
+  const BRAND_TOKEN_PATTERNS = [
+    ["windows-codex", /(?:^|[-_./:\s])windows-codex(?:$|[-_./:\s])/],
+    ["gemini-cli", /(?:^|[-_./:\s])gemini-cli(?:$|[-_./:\s])/],
+    ["open-code", /(?:^|[-_./:\s])open-code(?:$|[-_./:\s])/],
+    ["cursor-agent", /(?:^|[-_./:\s])cursor-agent(?:$|[-_./:\s])/],
+    ["oh-my-pi", /(?:^|[-_./:\s])oh-my-pi(?:$|[-_./:\s])/],
+    ["antigravity", /(?:^|[-_./:\s])antigravity(?:$|[-_./:\s])/],
+    ["claude", /(?:^|[-_./:\s])claude(?:$|[-_./:\s])/],
+    ["codex", /(?:^|[-_./:\s])codex(?:$|[-_./:\s])/],
+    ["agy", /(?:^|[-_./:\s])agy(?:$|[-_./:\s])/],
+    ["gemini", /(?:^|[-_./:\s])gemini(?:$|[-_./:\s])/],
+    ["opencode", /(?:^|[-_./:\s])opencode(?:$|[-_./:\s])/],
+    ["doubao", /(?:^|[-_./:\s])doubao(?:$|[-_./:\s])/],
+    ["cursor", /(?:^|[-_./:\s])cursor(?:$|[-_./:\s])/],
+    ["omp", /(?:^|[-_./:\s])omp(?:$|[-_./:\s])/],
+    ["pi", /(?:^|[-_./:\s])pi(?:$|[-_./:\s])/],
+  ];
+  function inferBrandGlyphKey(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (!s) return "";
+    const exact = KIND_GLYPH_ALIAS[s] || s;
+    if (BRAND_GLYPH_KEYS.has(exact)) return exact;
+    for (const [tok, re] of BRAND_TOKEN_PATTERNS) {
+      if (re.test(s)) return KIND_GLYPH_ALIAS[tok] || tok;
+    }
+    return "";
+  }
+  function resolvePluginGlyphKey(p) {
+    const rawIc = String(p?.icon || "").trim().toLowerCase();
+    const mappedIc = KIND_GLYPH_ALIAS[rawIc] || rawIc;
+    if (BRAND_GLYPH_KEYS.has(mappedIc)) return mappedIc;
+    if (!GENERIC_PLUGIN_ICONS.has(rawIc)) {
+      if (mappedIc === "code" || mappedIc === "spark") return mappedIc;
+      if (mappedIc === "bot" || mappedIc === "agent") return "agent";
+      return "plugin";
+    }
+    const inferred = inferBrandGlyphKey(p?.detect_as) || inferBrandGlyphKey(p?.id);
+    if (inferred) return inferred;
+    if (rawIc === "terminal" || rawIc === "shell") return "shell";
+    return "plugin";
+  }
   function engineGlyph(kind) {
     const raw = String(kind || "").trim().toLowerCase();
     const k = KIND_GLYPH_ALIAS[raw] || raw;
     if (k && GLYPHS[k]) return GLYPHS[k];
     if (raw && pluginById.has(raw)) return pluginGlyph(pluginById.get(raw));
+    const inferred = inferBrandGlyphKey(raw);
+    if (inferred && GLYPHS[inferred]) return GLYPHS[inferred];
     return GLYPHS.agent;
   }
   const KIND_LABEL = { claude: "claude", codex: "codex", "windows-codex": "windows-codex", agy: "antigravity", antigravity: "antigravity", gemini: "gemini", "gemini-cli": "gemini", opencode: "opencode", "open-code": "opencode", doubao: "doubao", cursor: "cursor", pi: "pi", omp: "omp", "oh-my-pi": "omp" };
@@ -1170,19 +1215,11 @@
   const pluginById = new Map();
   const pluginInFlight = new Map();
   function pluginGlyph(p) {
-    const ic = String(p?.icon || "").toLowerCase();
-    if (ic === "code") return GLYPHS.code;
-    if (ic === "terminal" || ic === "shell") return GLYPHS.shell;
-    if (ic === "spark") return GLYPHS.spark;
-    if (ic === "bot" || ic === "agent") return GLYPHS.agent;
-    return GLYPHS.plugin;
+    const k = resolvePluginGlyphKey(p);
+    return GLYPHS[k] || GLYPHS.plugin;
   }
   function pluginGlyphKey(p) {
-    const ic = String(p?.icon || "").toLowerCase();
-    if (ic === "code" || ic === "spark" || ic === "shell") return ic;
-    if (ic === "terminal") return "shell";
-    if (ic === "bot" || ic === "agent") return "agent";
-    return "plugin";
+    return resolvePluginGlyphKey(p);
   }
   function standalonePluginsFor(machine = "") {
     const rec = pluginCatalogByMachine.get(machine || "");
@@ -12767,7 +12804,7 @@
     for (const k of kinds) {
       const raw = String(k || "").trim().toLowerCase();
       const alias = KIND_GLYPH_ALIAS[raw] || raw;
-      if ((alias && GLYPHS[alias]) || (raw && pluginById.has(raw))) return k;
+      if ((alias && GLYPHS[alias]) || (raw && pluginById.has(raw)) || inferBrandGlyphKey(raw)) return k;
     }
     return kinds[0];
   }
@@ -35416,6 +35453,17 @@
   function pluginIconSVG(p, iconOverride = "") {
     const raw = String(iconOverride || p?.icon || "").trim().toLowerCase();
     const key = raw === "git" ? "gitforge" : raw;
+    if (typeof inferBrandGlyphKey === "function" && typeof engineGlyph === "function") {
+      const explicitBrand = inferBrandGlyphKey(raw);
+      if (explicitBrand) return engineGlyph(explicitBrand);
+      if (raw === "code" || raw === "spark") return engineGlyph(raw);
+      if (raw === "bot" || raw === "agent") return engineGlyph("agent");
+      if (!iconOverride && p?.kind === "bridge" && (!raw || raw === "terminal" || raw === "shell" || raw === "cpu" || raw === "plug")) {
+        const inferred = inferBrandGlyphKey(p?.detect_as) || inferBrandGlyphKey(p?.id);
+        if (inferred) return engineGlyph(inferred);
+      }
+      if (raw === "shell") return engineGlyph("shell");
+    }
     return (key && INT_ICONS[key]) || (p?.kind === "provider" ? INT_ICONS.gitforge : p?.kind === "bridge" ? INT_ICONS.cpu : INT_ICONS.plug);
   }
   function pluginIsEnabledForPage(p) {
@@ -35477,7 +35525,7 @@
     if (!href) return null;
     const name = String(sb?.title || p.name || p.id || "").trim();
     if (!name) return null;
-    const icon = String(sb?.icon || p.icon || "").trim();
+    const icon = String(sb?.icon || "").trim();
     return { id: String(p.id || name), name, href, icon, kind: p.kind || "service", p };
   }
   function sidePluginsGlyphSVG() {
@@ -35515,7 +35563,7 @@
         id: it.id,
         name: p.name || it.name,
         kind: it.kind || "service",
-        icon: it.icon || "",
+        icon: p.icon || "",
         state: p.state || "connected",
         enabled: p.enabled !== false,
         sidebar: {
@@ -35525,6 +35573,7 @@
           icon: it.icon || "",
         },
       };
+      if (p.detect_as) out.detect_as = p.detect_as;
       if (p.readonly) out.readonly = true;
       if (p.capabilities && typeof p.capabilities === "object") {
         const caps = {};
@@ -71759,6 +71808,7 @@
       if ((rec?.plugins || []).length) {
         renderSide();
         renderTarget();
+        renderCollieHead();
       }
     }).catch(() => {});
     const stateP = api("/api/state", { etagKey: "state", timeout: 12000 }).then((v) => {
@@ -72223,6 +72273,7 @@
         patchSettingsPluginsInPlace, PEER_INVITE_V1_PREFIX, PEER_INVITE_V2_PREFIX, peerAvatarImgHTML,
         PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
         pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG,
+        inferBrandGlyphKey, resolvePluginGlyphKey,
         pluginLabelOf, pluginOpenWebHref, pluginStateLabel,
         prefersReducedMotion, prefs, processAvatarFile, RECOMMENDED_ROUTINE_DEFAULTS, RECOMMENDED_ROUTINE_TOTAL,
         recommendedBaseSnapshot, recommendedRoutinesFrom, releasePopoverClosePin, remote,

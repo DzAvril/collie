@@ -1985,6 +1985,11 @@ img.av-bitmap { object-fit: cover; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.side.is-plan-a .nav-plugin-link .nav-ico-lite svg.eng-fill,
+.side.is-plan-a .nav-plugin-trigger .nav-ico-lite svg.eng-fill {
+  fill: currentColor;
+  stroke: none;
+}
 .side.is-plan-a .nav-plugin-link .name,
 .side.is-plan-a .nav-plugin-trigger .name {
   display: block;
@@ -2177,6 +2182,10 @@ img.av-bitmap { object-fit: cover; }
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.spp-ico svg.eng-fill {
+  fill: currentColor;
+  stroke: none;
 }
 .spp-item:hover .spp-ico,
 .spp-item:focus-visible .spp-ico {

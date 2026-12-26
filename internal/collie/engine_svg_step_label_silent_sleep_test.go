@@ -12,6 +12,7 @@ func TestEngineBrandSVGGlyphsAndUnifiedHelper(t *testing.T) {
 	script := `
 const fs = require("fs");
 const path = require("path");
+const root = path.resolve(".");
 const vm = require("vm");
 const assert = require("assert");
 const { readWebAppJS, readWebAppCSS } = require(path.resolve("scripts/web-bundle.cjs"));
@@ -123,6 +124,83 @@ env.pluginById.set("my-cli", { id: "my-cli", icon: "spark" });
 assert.equal(env.engineGlyph("my-cli"), env.GLYPHS.spark, "registered plugin resolves custom icon");
 env.pluginById.set("plain-cli", { id: "plain-cli", icon: "" });
 assert.equal(env.engineGlyph("plain-cli"), env.GLYPHS.plugin, "plugin without icon resolves plugin glyph");
+env.pluginById.set("plain-term", { id: "plain-term", icon: "terminal" });
+assert.equal(env.engineGlyph("plain-term"), env.GLYPHS.shell, "generic plugin with terminal icon keeps shell glyph");
+
+// Explicit brand icon on plugin overrides generic fallback
+env.pluginById.set("custom-wrapper-a", { id: "custom-wrapper-a", icon: "claude" });
+assert.equal(env.engineGlyph("custom-wrapper-a"), env.GLYPHS.claude, "explicit claude icon on plugin");
+env.pluginById.set("custom-wrapper-b", { id: "custom-wrapper-b", icon: "codex" });
+assert.equal(env.engineGlyph("custom-wrapper-b"), env.GLYPHS.codex, "explicit codex icon on plugin");
+env.pluginById.set("custom-wrapper-c", { id: "custom-wrapper-c", icon: "antigravity" });
+assert.equal(env.engineGlyph("custom-wrapper-c"), env.GLYPHS.agy, "explicit antigravity alias icon on plugin");
+
+// Explicit non-generic custom icon still takes precedence over ID inference
+env.pluginById.set("claude-spark", { id: "claude-spark", icon: "spark" });
+assert.equal(env.engineGlyph("claude-spark"), env.GLYPHS.spark, "explicit spark icon wins over name inference");
+env.pluginById.set("claude-chat", { id: "claude-chat", icon: "chat" });
+assert.equal(env.engineGlyph("claude-chat"), env.GLYPHS.plugin, "explicit UI icon (chat) is not overridden by brand name inference");
+
+// Generic icon (terminal/cpu/empty) falls back to detect_as then word-boundary ID inference
+env.pluginById.set("alt-runner", { id: "alt-runner", icon: "terminal", detect_as: "codex" });
+assert.equal(env.engineGlyph("alt-runner"), env.GLYPHS.codex, "detect_as resolves brand icon over generic terminal icon");
+env.pluginById.set("claude-custom", { id: "claude-custom", icon: "terminal" });
+assert.equal(env.engineGlyph("claude-custom"), env.GLYPHS.claude, "claude-custom with terminal icon infers claude glyph");
+env.pluginById.set("codex-custom", { id: "codex-custom", icon: "cpu" });
+assert.equal(env.engineGlyph("codex-custom"), env.GLYPHS.codex, "codex-custom with cpu icon infers codex glyph");
+
+// Cold-start (before pluginById loads) word-boundary inference
+assert.equal(env.engineGlyph("custom-claude"), env.GLYPHS.claude, "custom-claude cold-start infers claude");
+assert.equal(env.engineGlyph("custom-codex"), env.GLYPHS.codex, "custom-codex cold-start infers codex");
+assert.equal(env.engineGlyph("windows-codex-custom"), env.GLYPHS["windows-codex"], "windows-codex-custom infers windows-codex");
+assert.equal(env.engineGlyph("my_gemini_cli"), env.GLYPHS.gemini, "my_gemini_cli infers gemini");
+
+// Non-boundary / false-positive names must NOT match brand icons
+for (const neg of ["myclaudex", "codexample", "my-api-cli", "pipeline-bot"]) {
+  assert.equal(env.engineGlyph(neg), env.GLYPHS.agent, neg + " must not false-match a brand icon");
+}
+
+// pluginIconSVG handles brand icons, spark/code/agent/bot/shell, detect_as inference, and preserves explicit UI icons
+const pIconStart = appSrc.indexOf("function pluginIconSVG(");
+const pIconEnd = appSrc.indexOf("function pluginIsEnabledForPage(", pIconStart);
+assert.ok(pIconStart > 0 && pIconEnd > pIconStart, "pluginIconSVG slice found");
+const pEnv = vm.runInNewContext(
+  "(function(esc, COLLIE_ICON_SRC, INT_ICONS){\n" +
+    appSrc.slice(glyphStart, glyphEnd) + "\n" +
+    appSrc.slice(pIconStart, pIconEnd) + "\n" +
+    "return { GLYPHS, engineGlyph, pluginIconSVG, inferBrandGlyphKey, resolvePluginGlyphKey };\n" +
+  "})"
+)(esc, "/icon.svg", { gitforge: "<git/>", plug: "<plug/>", cpu: "<cpu/>", terminal: "<term/>", chat: "<chat/>" });
+assert.equal(pEnv.pluginIconSVG({ id: "claude-spark", kind: "bridge", icon: "spark" }), pEnv.GLYPHS.spark, "pluginIconSVG renders spark glyph instead of cpu");
+assert.equal(pEnv.pluginIconSVG({ id: "my-code", kind: "bridge", icon: "code" }), pEnv.GLYPHS.code, "pluginIconSVG renders code glyph");
+assert.equal(pEnv.pluginIconSVG({ id: "my-bot", kind: "bridge", icon: "bot" }), pEnv.GLYPHS.agent, "pluginIconSVG renders agent glyph for bot");
+assert.equal(pEnv.pluginIconSVG({ id: "claude-custom", kind: "bridge", icon: "terminal" }), pEnv.GLYPHS.claude, "pluginIconSVG infers claude for bridge with terminal icon");
+assert.equal(pEnv.pluginIconSVG({ id: "alt-runner", kind: "bridge", icon: "cpu", detect_as: "codex" }), pEnv.GLYPHS.codex, "pluginIconSVG infers codex from detect_as");
+assert.equal(pEnv.pluginIconSVG({ id: "claude-chat", kind: "bridge", icon: "chat" }), "<chat/>", "pluginIconSVG preserves explicit UI icon chat");
+assert.equal(pEnv.pluginIconSVG({ id: "claude-custom", kind: "bridge", icon: "terminal" }, "terminal"), "<term/>", "explicit iconOverride wins over inference");
+
+// Sidebar entry passes empty iconOverride when sidebar.icon is omitted so inference runs
+assert.ok(appSrc.includes('const icon = String(sb?.icon || "").trim();'), "pluginSidebarEntry must not mask inference with p.icon");
+
+// app-panels bridge exports inferBrandGlyphKey & resolvePluginGlyphKey, and removes hardcoded plugin glyph fallback
+assert.ok(appSrc.includes("inferBrandGlyphKey, resolvePluginGlyphKey,"), "boot exports inferBrandGlyphKey and resolvePluginGlyphKey to panels bridge");
+const panelsBridgeSrc = fs.readFileSync(path.join(root, "web/js/07p-panels-bridge.js"), "utf8");
+assert.ok(panelsBridgeSrc.includes("inferBrandGlyphKey, resolvePluginGlyphKey,"), "07p-panels-bridge destructures inferBrandGlyphKey and resolvePluginGlyphKey");
+const settingsSrc = fs.readFileSync(path.join(root, "web/js/10-inbox-timers-settings.js"), "utf8");
+assert.ok(!settingsSrc.includes('data-glyph="plugin"'), "settingsWorkerKindOptsHTML must not hardcode data-glyph=plugin");
+
+// Cold-start header race fixes
+assert.ok(appSrc.includes("|| inferBrandGlyphKey(raw)) return k;"), "chpHeadEngineKind uses inferBrandGlyphKey");
+assert.ok(appSrc.includes("renderSide();\n        renderTarget();\n        renderCollieHead();"), "loadAgentPlugins settle re-renders topbar header");
+
+// CSS eng-fill cascade overrides fill:none/stroke:currentColor inside plugin cards and sidebar links
+const intCss = fs.readFileSync(path.join(root, "web/css/04-integrations-peers.css"), "utf8");
+assert.ok(intCss.includes(".int-logo svg.eng-fill { fill: currentColor; stroke: none; }"), "04-integrations-peers.css protects .int-logo svg.eng-fill");
+const hdrCss = fs.readFileSync(path.join(root, "web/css/07-header-onboarding-sidebar.css"), "utf8");
+assert.ok(hdrCss.includes(".nav-ico-lite svg.eng-fill"), "07-header-onboarding-sidebar.css protects .nav-ico-lite svg.eng-fill");
+assert.ok(hdrCss.includes(".spp-ico svg.eng-fill"), "07-header-onboarding-sidebar.css protects .spp-ico svg.eng-fill");
+const tokCss = fs.readFileSync(path.join(root, "web/css/00-tokens-layout.css"), "utf8");
+assert.ok(tokCss.includes(".sr-btn svg.eng-fill { fill: currentColor; stroke: none; }"), "00-tokens-layout.css protects .sr-btn svg.eng-fill");
 
 // Header engine dropdown & single-engine static pill embed icons cleanly
 const ddHtml = env.chpEngineDropdownHtml({
@@ -188,6 +266,7 @@ func TestSilentAutoHibernationFrontendAndQuoteFilter(t *testing.T) {
 	script := `
 const fs = require("fs");
 const path = require("path");
+const root = path.resolve(".");
 const vm = require("vm");
 const assert = require("assert");
 const { readWebAppJS } = require(path.resolve("scripts/web-bundle.cjs"));

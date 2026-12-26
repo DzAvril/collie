@@ -29,6 +29,7 @@
     patchSettingsPluginsInPlace, PEER_INVITE_V1_PREFIX, PEER_INVITE_V2_PREFIX, peerAvatarImgHTML,
     PI_THINKING_SUFFIX_RE, ping, pinPopoverForClose, plgSig, pluginCanOpenWeb,
     pluginCatalogByMachine, pluginCleanSummary, pluginGlyphKey, pluginIconSVG,
+    inferBrandGlyphKey, resolvePluginGlyphKey,
     pluginLabelOf, pluginOpenWebHref, pluginStateLabel,
     prefersReducedMotion, prefs, processAvatarFile, RECOMMENDED_ROUTINE_DEFAULTS, RECOMMENDED_ROUTINE_TOTAL,
     recommendedBaseSnapshot, recommendedRoutinesFrom, releasePopoverClosePin, remote,

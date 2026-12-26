@@ -1601,7 +1601,8 @@
     if (k === "antigravity") return "agy";
     if (k === "claude" || k === "codex" || k === "cursor" || k === "pi" || k === "omp") return k;
     const p = standalonePluginsFor("").find((x) => x.id === k);
-    return p ? pluginGlyphKey(p) : "plugin";
+    if (p) return pluginGlyphKey(p);
+    return typeof inferBrandGlyphKey === "function" ? (inferBrandGlyphKey(k) || "plugin") : "plugin";
   }
   function formatRouterFallbackLabel(kind, model) {
     const k = normRouterFallbackKind(kind);
@@ -2230,7 +2231,8 @@
       out.push(`<option value="${esc(p.id)}" data-glyph="${esc(pluginGlyphKey(p))}" ${cur === p.id ? "selected" : ""}>${esc(p.label || p.id)}</option>`);
     }
     if (cur && !builtins.some(([k]) => k === cur) && !plugins.some((p) => p.id === cur)) {
-      out.push(`<option value="${esc(cur)}" data-glyph="plugin" selected>${esc(pluginLabelOf(cur))}</option>`);
+      const fbGlyph = typeof inferBrandGlyphKey === "function" ? (inferBrandGlyphKey(cur) || "plugin") : "plugin";
+      out.push(`<option value="${esc(cur)}" data-glyph="${esc(fbGlyph)}" selected>${esc(pluginLabelOf(cur))}</option>`);
     }
     return out.join("");
   }
