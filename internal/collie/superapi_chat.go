@@ -2,6 +2,7 @@ package collie
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -459,9 +460,122 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+func (s *Server) validateReplyCallerPane(ctx context.Context, callerPane string) (int, string, string) {
+	callerPane = strings.TrimSpace(callerPane)
+	if callerPane == "" || s == nil || s.sup == nil {
+		return 0, "", ""
+	}
+	sp := s.sup
+	localCaller := isHubLocalPane(callerPane)
+
+	sp.mu.Lock()
+	var canonPane string
+	if c := sp.routerCanonicalLocked(); c != nil {
+		canonPane = strings.TrimSpace(c.PaneID)
+	}
+	turnPane := strings.TrimSpace(sp.routerTurnPane)
+	workingPane := strings.TrimSpace(sp.routerWorkingPane)
+	var handoverPane string
+	if sp.handover != nil {
+		handoverPane = strings.TrimSpace(sp.handover.pane)
+	}
+	dreaming := sp.dream != nil
+	var activeWorkerName, endedWorkerName string
+	if sp.st != nil {
+		for _, w := range sp.st.Workers {
+			if w == nil || strings.TrimSpace(w.PaneID) != callerPane {
+				continue
+			}
+			if !w.Ended {
+				activeWorkerName = w.Name
+				break
+			}
+			if endedWorkerName == "" {
+				endedWorkerName = w.Name
+			}
+		}
+	}
+	sp.mu.Unlock()
+
+	var herdrName string
+	if s.herdr != nil {
+		herdrName = strings.TrimSpace(s.herdr.namedFor(callerPane))
+	}
+
+	// Any active worker pane (hub-local or paired-machine) is strictly forbidden
+	// from calling `collie reply`, even before canonical router state is known.
+	if activeWorkerName != "" {
+		return http.StatusForbidden, "reply_pane_forbidden",
+			fmt.Sprintf("worker %q (pane %s) cannot call `collie reply`; use `collie report` instead", activeWorkerName, callerPane)
+	}
+
+	// Hub-local panes matching the canonical router, active router turn/handover
+	// tracking, or the uniquely remembered managed router name (including
+	// temporary `collie-next-<n>` during overlapped restart) are allowed.
+	if localCaller {
+		if (canonPane != "" && callerPane == canonPane) ||
+			(turnPane != "" && callerPane == turnPane) ||
+			(workingPane != "" && callerPane == workingPane) ||
+			(handoverPane != "" && callerPane == handoverPane) ||
+			isManagedRouterName(herdrName) {
+			return 0, "", ""
+		}
+		// Defer to the dedicated 409 dream guard when the dream pane calls reply
+		// during an active dream session.
+		if herdrName == dreamName && dreaming {
+			return 0, "", ""
+		}
+	}
+
+	// Remembered non-router agent pane in Herdr (e.g. worker or stale dream pane).
+	if herdrName != "" && !isManagedRouterName(herdrName) {
+		return http.StatusForbidden, "reply_pane_forbidden",
+			fmt.Sprintf("pane %s (%s) cannot call `collie reply`; workers must use `collie report` instead", callerPane, herdrName)
+	}
+
+	// Ended worker pane that has not been reclaimed as the active router above.
+	if endedWorkerName != "" {
+		return http.StatusForbidden, "reply_pane_forbidden",
+			fmt.Sprintf("worker %q (pane %s) cannot call `collie reply`; use `collie report` instead", endedWorkerName, callerPane)
+	}
+
+	// Empty canonical pane boundary (e.g. cold Hub startup before the first
+	// router tick populates canonical state): allow non-worker panes so the
+	// main router is never falsely rejected on startup.
+	if canonPane == "" {
+		return 0, "", ""
+	}
+
+	// Restart/recovery boundary: if Herdr restored the main router under a new
+	// local pane ID before the background loop updates canonical state, confirm
+	// via Herdr whether callerPane is a live, non-ended managed router pane.
+	if localCaller && s.herdr != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		var info struct {
+			Agent Agent `json:"agent"`
+		}
+		err := s.herdr.Call(probeCtx, "agent.get", map[string]any{"target": callerPane}, &info)
+		cancel()
+		if err == nil && isManagedRouterName(strings.TrimSpace(deref(info.Agent.Name))) {
+			kind := deref(info.Agent.Agent)
+			sess := ""
+			if info.Agent.Session != nil {
+				sess = strings.TrimSpace(info.Agent.Session.Value)
+			}
+			if !sp.isEndedRouterSession(kind, sess) {
+				return 0, "", ""
+			}
+		}
+	}
+
+	return http.StatusForbidden, "reply_pane_forbidden",
+		fmt.Sprintf("pane %s is not the active Collie router pane; workers must use `collie report` instead of `collie reply`", callerPane)
+}
+
 func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text                  string   `json:"text"`
+		Pane                  string   `json:"pane"`
 		Thread                string   `json:"thread"`
 		Re                    string   `json:"re"`
 		Worker                string   `json:"worker"`
@@ -485,6 +599,18 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decode(w, r, &body) {
 		return
+	}
+	callerPane := strings.TrimSpace(body.Pane)
+	if callerPane != "" {
+		if _, d := s.identity(r); d != nil && d.Kind == "machine" && d.ID != "" {
+			if local, _ := split(callerPane); local != "" {
+				callerPane = join(local, d.ID)
+			}
+		}
+		if code, errCode, errMsg := s.validateReplyCallerPane(r.Context(), callerPane); code != 0 {
+			writeJSON(w, code, map[string]any{"code": errCode, "error": errMsg})
+			return
+		}
 	}
 	if strings.TrimSpace(body.Text) == "" {
 		writeJSON(w, 400, map[string]any{"error": "empty reply"})

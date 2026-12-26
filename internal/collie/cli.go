@@ -612,6 +612,9 @@ func cliReply(args []string) error {
 	if err != nil {
 		return err
 	}
+	if pane := strings.TrimSpace(os.Getenv("HERDR_PANE_ID")); pane != "" {
+		body["pane"] = pane
+	}
 	if warn != "" {
 		fmt.Println("warning:", warn)
 	}

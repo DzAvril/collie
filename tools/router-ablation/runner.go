@@ -1024,6 +1024,30 @@ type CmdBackend struct {
 	Timeout time.Duration
 }
 
+// buildIsolatedCmdEnv strips all inherited HERDR_* and COLLIE_* environment
+// variables so ablation/evaluation child processes can never inherit a live
+// Collie pane or Hub target, then binds COLLIE_HOME to an isolated empty temp
+// directory alongside the ablation prompt file paths.
+func buildIsolatedCmdEnv(baseEnv []string, collieHome, sysFile, promptFile string) []string {
+	out := make([]string, 0, len(baseEnv)+3)
+	for _, kv := range baseEnv {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if strings.HasPrefix(upper, "HERDR_") || strings.HasPrefix(upper, "COLLIE_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out,
+		"COLLIE_HOME="+collieHome,
+		"COLLIE_ABLATION_SYSTEM_FILE="+sysFile,
+		"COLLIE_ABLATION_PROMPT_FILE="+promptFile,
+	)
+}
+
 func (b *CmdBackend) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
 	if strings.TrimSpace(b.Command) == "" {
 		return "", fmt.Errorf("cmd provider requires non-empty --cmd")
@@ -1047,16 +1071,19 @@ func (b *CmdBackend) Complete(ctx context.Context, systemPrompt, userPrompt stri
 	}
 	defer os.Remove(promptFile)
 
+	isoHome, err := os.MkdirTemp("", "collie-ablation-home-*")
+	if err != nil {
+		return "", fmt.Errorf("create isolated COLLIE_HOME: %w", err)
+	}
+	defer os.RemoveAll(isoHome)
+
 	cmdStr := b.Command
 	usesFiles := strings.Contains(cmdStr, "{system_file}") || strings.Contains(cmdStr, "{prompt_file}")
 	cmdStr = strings.ReplaceAll(cmdStr, "{system_file}", shellQuote(sysFile))
 	cmdStr = strings.ReplaceAll(cmdStr, "{prompt_file}", shellQuote(promptFile))
 
 	cmd := exec.CommandContext(runCtx, "/bin/sh", "-c", cmdStr)
-	cmd.Env = append(os.Environ(),
-		"COLLIE_ABLATION_SYSTEM_FILE="+sysFile,
-		"COLLIE_ABLATION_PROMPT_FILE="+promptFile,
-	)
+	cmd.Env = buildIsolatedCmdEnv(os.Environ(), isoHome, sysFile, promptFile)
 	if !usesFiles {
 		combined := "=== SYSTEM INSTRUCTIONS ===\n" + systemPrompt + "\n\n=== USER INPUT ===\n" + userPrompt
 		cmd.Stdin = strings.NewReader(combined)
