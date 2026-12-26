@@ -46,11 +46,13 @@ func TestNotebookTodosSectionContractsAndRuntime(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", htmlSrc}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, src := pair[0], pair[1]
 		refIdx := strings.Index(src, `id="np-ref"`)
-		otIdx := strings.Index(src, `id="np-sec-other-topics"`)
 		todoIdx := strings.Index(src, `id="np-sec-todos"`)
 		planIdx := strings.Index(src, `id="np-sec-plans"`)
-		if refIdx < 0 || otIdx <= refIdx || todoIdx <= otIdx || planIdx <= todoIdx {
-			t.Fatalf("%s must place #np-sec-todos inside #np-ref after #np-sec-other-topics and before #np-sec-plans", label)
+		if refIdx < 0 || todoIdx <= refIdx || planIdx <= todoIdx {
+			t.Fatalf("%s must place #np-sec-todos inside #np-ref and before #np-sec-plans", label)
+		}
+		if strings.Contains(src, `id="np-sec-other-topics"`) {
+			t.Fatalf("%s must not contain removed #np-sec-other-topics", label)
 		}
 		secSlice := src[todoIdx:planIdx]
 		for _, want := range []string{

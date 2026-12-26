@@ -6211,8 +6211,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .topic-crumb.is-today-active .tc-today-item.is-selected { height: 34px; }
 }
 
-#v-collie.is-today-view #super-jump,
-#v-collie.is-today-view #open-notes-btn { display: none; }
+#v-collie.is-today-view #super-jump { display: none; }
 #v-collie.is-today-view #open-today-btn { display: none; }
 #app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working) {
   position: absolute;

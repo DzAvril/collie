@@ -3923,7 +3923,21 @@
           return keep(`<a href="${u}" target="_blank" rel="noopener noreferrer">${applyInlineStyle(l)}</a>`);
         })
         .replace(/(?<!!)\[([^\]\n]{1,64})\]\(#(e\d+)\)/g, (full, labelEsc, eid) => {
-          if (labelEsc.includes("\u0001")) return full;
+          if (labelEsc.includes("\u0001")) {
+            let safe = true;
+            const expandedHtml = labelEsc.replace(/\u0001(\d+)\u0001/g, (_, n) => {
+              const v = stash[+n] || "";
+              if (/^<code>[^<]*<\/code>$/.test(v)) return v;
+              safe = false;
+              return "";
+            });
+            if (!safe) return full;
+            const labelRaw = unesc(expandedHtml.replace(/<\/?code>/g, "")).trim();
+            if (!labelRaw || labelRaw.length > 40) return full;
+            const { tip, aria, isPending } = buildCitePillMeta(labelRaw, eid);
+            const dot = isPending ? `<span class="cite-pending-dot" aria-hidden="true"></span>` : "";
+            return keep(`<a class="cite-pill" href="#${esc(eid)}" data-goto="${esc(eid)}" title="${esc(tip)}" aria-label="${esc(aria)}">${ICON_CITE_ARROW}<span class="cite-lbl">${expandedHtml}</span>${dot}</a>`);
+          }
           const labelRaw = unesc(labelEsc).trim();
           if (!labelRaw || labelRaw.length > 40) return full;
           return keep(renderInlineCitePill(labelRaw, eid));

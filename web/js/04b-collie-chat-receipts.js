@@ -1835,6 +1835,22 @@
       const next = Array.isArray(allEntries) && idx >= 0
         ? getEntryGraph(allEntries).replyByTarget.get(e.id)
         : null;
+      if (e.pick.state === "superseded" && next && next.role === "user") {
+        const byEntry = e.pick.by && Array.isArray(allEntries) ? allEntries.find((x) => x && x.id === e.pick.by) : null;
+        const byHasOpts = !!(byEntry && Array.isArray(byEntry.options) && byEntry.options.length > 0);
+        if (!byHasOpts || next.in_place) {
+          const txt = threadEntryPlainText(next).trim();
+          const matchedOpt = (e.options || []).some((o) => o === txt);
+          return {
+            state: matchedOpt ? "picked" : "custom",
+            text: txt,
+            replyText: next.text || "",
+            at: next.at || e.pick.at || "",
+            sending: false,
+            inPlace: !!next.in_place,
+          };
+        }
+      }
       if (!inPlace && e.pick.state === "custom" && next?.in_place) inPlace = true;
       return {
         state: e.pick.state,
@@ -2156,7 +2172,13 @@
         const isSuperseded = res.state === "superseded";
         const isCustom = res.state === "custom";
         const isInPlaceCustom = isCustom && !!res.inPlace;
-        const lbl = isSuperseded ? tx("collie.receiptSuperseded", "已被新选项顶替")
+        const supersededById = isSuperseded && e.pick && e.pick.by ? e.pick.by : "";
+        const supersededByEntry = supersededById && Array.isArray(allEntries)
+          ? allEntries.find((x) => x && x.id === supersededById)
+          : null;
+        const supersededByNonOpts = !!(supersededByEntry && !(Array.isArray(supersededByEntry.options) && supersededByEntry.options.length > 0));
+        const lbl = isSuperseded
+          ? (supersededByNonOpts ? tx("collie.receiptUpdated", "已由后续消息更新") : tx("collie.receiptSuperseded", "已被新选项顶替"))
           : isDismissed ? tx("collie.receiptDismissed", "已划掉")
           : isInPlaceCustom ? "" : isCustom ? tx("collie.receiptReplied", "已文字回复") : tx("collie.receiptPicked", "已选：");
         const rrMedia = isInPlaceCustom ? extractReceiptMedia(res) : null;
@@ -2183,8 +2205,8 @@
           : "";
         const lblHtml = lbl ? `<span class="rr-lbl">${esc(lbl)}</span>` : "";
         const valHtml = val ? `<span class="rr-val">${esc(val)}</span>` : "";
-        const gotoHtml = isSuperseded && e.pick && e.pick.by
-          ? `<button type="button" class="rr-goto-new" data-superseded-goto="${esc(e.pick.by)}">${esc(tx("collie.receiptGotoNew", "查看新提问"))}<span class="rr-goto-arrow" aria-hidden="true">${ICON_RE_CHEV}</span></button>`
+        const gotoHtml = supersededById
+          ? `<button type="button" class="rr-goto-new" data-superseded-goto="${esc(supersededById)}">${esc(supersededByNonOpts ? tx("collie.receiptGotoUpdate", "查看后续") : tx("collie.receiptGotoNew", "查看新提问"))}<span class="rr-goto-arrow" aria-hidden="true">${ICON_RE_CHEV}</span></button>`
           : "";
         const settleRequested = !isDismissed && !isSuperseded && justSettledDecisions.has(e.id);
         const justSettled = settleRequested && !receiptAnimSeen.has(e.id);

@@ -247,12 +247,11 @@
 .notepane.is-expanded .np-sec-primary .np-fold,
 .np-wb-sec.is-wb-open .np-fold,
 .np-ref-sec.is-ref-open .np-fold,
-.np-other-topics-sec.is-other-open .np-fold,
 .np-adhoc-row.is-open > .np-adhoc-body {
   grid-template-rows: 1fr;
   pointer-events: auto;
 }
-:is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open, .np-other-topics-sec.is-other-open) .np-fold > .np-fold-inner,
+:is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner,
 .np-adhoc-row.is-open > .np-adhoc-body > .np-adhoc-body-inner {
   opacity: 1;
 }
@@ -261,13 +260,13 @@
   .np-adhoc-body > .np-adhoc-body-inner {
     transition: opacity 160ms var(--np-ease-close);
   }
-  :is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open, .np-other-topics-sec.is-other-open) .np-fold > .np-fold-inner,
+  :is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner,
   .np-adhoc-row.is-open > .np-adhoc-body > .np-adhoc-body-inner {
     transition: opacity 210ms var(--np-ease-fade) var(--stagger, 36ms);
   }
   @starting-style {
     .np-more-pill:not([hidden]),
-    :is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open, .np-other-topics-sec.is-other-open) .np-fold > .np-fold-inner,
+    :is(.notepane.is-expanded .np-sec-primary, .np-wb-sec.is-wb-open, .np-ref-sec.is-ref-open) .np-fold > .np-fold-inner,
     .np-adhoc-row.is-open > .np-adhoc-body > .np-adhoc-body-inner,
     .np-th-sec-inactive.is-open .np-th-inactive-body-inner {
       opacity: 0;
@@ -309,23 +308,20 @@
 .np-sec-count, .np-wb-cnt { font-size: 10px; font-weight: 400; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--fg-3); opacity: .72; white-space: nowrap; }
 .np-sec-count:empty, .np-wb-cnt:empty,
 .np-ref-sec:not(.is-folded) .np-sec-count { display: none; }
-.np-other-topics-sec.np-ref-sec:not(.is-folded) .np-sec-count { display: inline; }
 .np-sec-acts {
   display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: nowrap; gap: 5px;
   flex: 0 0 auto; min-width: 0; margin-inline-start: auto;
 }
 .np-sec-acts:not(:has(> :not([hidden]))),
 .notepane.is-expanded .np-sec-acts { display: none; }
-.np-more-pill,
-.np-other-more-btn {
+.np-more-pill {
   flex: none; border: 0; border-radius: 999px; padding: 1px 6px;
   background: var(--bg-2); color: var(--fg-3); font-size: 10.5px; font-weight: 500;
   font-variant-numeric: tabular-nums; line-height: 1.45; white-space: nowrap; cursor: pointer;
   opacity: 1;
   transition: opacity 150ms ease, background .12s, color .12s;
 }
-.np-more-pill:hover,
-.np-other-more-btn:hover { background: var(--bg-3); color: var(--fg); }
+.np-more-pill:hover { background: var(--bg-3); color: var(--fg); }
 .notepane.is-expanded .np-more-pill { opacity: 0; pointer-events: none; }
 
 .np-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
@@ -711,8 +707,8 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-chat-col: var(--drawer-col-cap);
     --notes-chat-comp: var(--drawer-comp-w);
   }
-  #v-collie :is(#super-thread, #super-working, #super-composer),
-  #v-collie #today-pane {
+  #v-collie :is(#super-thread, #super-working, #super-composer, #today-pane),
+  #v-collie.has-notes:not(.notes-left) .topic-crumb {
     --side-w: clamp(268px, calc(108px + 16vw), 300px);
     --notes-canvas: calc(100vw - var(--side-w));
     --notes-free: calc((var(--notes-canvas) - var(--col)) / 2);
@@ -723,19 +719,23 @@ html.is-idle .np-skel-bar { animation: none; }
     --notes-shift: calc(-1 * var(--notes-shift-abs));
   }
   @supports (width: round(nearest, 1px, 1px)) {
-    #v-collie :is(#super-thread, #super-working, #super-composer) {
+    #v-collie :is(#super-thread, #super-working, #super-composer, #today-pane),
+    #v-collie.has-notes:not(.notes-left) .topic-crumb {
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
   .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
-  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer),
-  .app.side-collapsed:not(.is-side-closing) #v-collie #today-pane {
+  .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer, #today-pane),
+  .app.side-collapsed:not(.is-side-closing) #v-collie.has-notes:not(.notes-left) .topic-crumb {
     --side-w: 54px;
+  }
+  #v-collie.has-notes:not(.notes-left) .topic-crumb {
+    --tc-s: var(--notes-shift);
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
   .app:not(.has-drawer) #v-collie #super-working,
-  .app:not(.has-drawer) #v-collie:not(.is-today-view) #today-pane {
+  .app:not(.has-drawer) #v-collie #today-pane {
     padding-right: max(20px, calc((100% - var(--col)) / 2), calc(var(--notes-safe-right) - var(--notes-shift-abs)));
   }
   .app:not(.has-drawer) #v-collie #super-composer {
@@ -837,22 +837,19 @@ html.is-idle .np-skel-bar { animation: none; }
     }
     .notepane.is-expanded .np-sec-primary .np-fold,
     .notepane .np-wb-sec.is-wb-open .np-fold,
-    .notepane .np-ref-sec.is-ref-open .np-fold,
-    .notepane .np-other-topics-sec.is-other-open .np-fold {
+    .notepane .np-ref-sec.is-ref-open .np-fold {
       content-visibility: auto;
       contain-intrinsic-size: auto none auto 20px;
     }
     .notepane.is-expanded .np-sec-primary .np-fold.np-fold-more,
     .notepane .np-wb-sec.is-wb-open .np-fold.np-fold-more,
     .notepane .np-ref-sec.is-ref-open .np-fold.np-fold-more,
-    .notepane .np-other-topics-sec.is-other-open .np-fold.np-fold-more,
     .notepane .np-adhoc-row.is-open > .np-adhoc-body,
     .notepane .np-th-sec-inactive.is-open .np-th-inactive-body {
       content-visibility: auto;
       contain-intrinsic-size: auto none auto 120px;
     }
     .notepane.is-expanded .np-fold-more .th-card,
-    .notepane .np-other-topics-sec.is-other-open .np-fold-more .th-card,
     .notepane .np-th-sec-inactive.is-open .th-card,
     .notepane .np-ref-sec.is-ref-open .np-fold-more > .np-fold-inner > .np-list > li {
       content-visibility: auto;
@@ -1130,22 +1127,10 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .np-wb-cnt { font-size: 11px; }
   .notepane #np-exp-btn,
   .notepane .np-more-pill { display: none !important; }
-  .notepane .np-other-more-btn:not([hidden]) {
-    display: inline-flex; align-items: center;
-    padding: 2px 7px; font-size: 11px; min-block-size: 24px;
-  }
   .notepane .np-fold,
   .notepane.is-expanded .np-fold { display: block; grid-template-rows: none; pointer-events: auto; transition: none !important; }
   .notepane .np-fold > .np-fold-inner,
   .notepane.is-expanded .np-fold > .np-fold-inner { display: block; opacity: 1; transform: none; transition: none !important; }
-  .notepane .np-other-topics-sec:not(.is-other-open) .np-fold,
-  .notepane.is-expanded .np-other-topics-sec:not(.is-other-open) .np-fold {
-    display: grid; grid-template-rows: 0fr; pointer-events: none;
-  }
-  .notepane .np-other-topics-sec:not(.is-other-open) .np-fold > .np-fold-inner,
-  .notepane.is-expanded .np-other-topics-sec:not(.is-other-open) .np-fold > .np-fold-inner {
-    opacity: 0;
-  }
 }
 @media (hover: none), (pointer: coarse) {
   /* Touch / non-hover devices: keep only pinned rows' solid pin interactive beside the title (unpinned rows stay clean; pin via active header capsule). */

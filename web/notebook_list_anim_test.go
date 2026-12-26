@@ -997,14 +997,11 @@ async function runSuite(label, appSrc) {
   assert.equal(revivedCard, origHistCard, label + ": P1-3 inactive card e9 reused into active list");
   assert.equal(revivedCard.querySelector(".th-pop-dot"), origHistDot, label + ": P1-3 .th-pop-dot preserved across inactive -> active move");
 
-  // ── 6. P1-2 Topic-mode two-zone split + Focused .th-wk-list > li FLIP & .th-wk-dot preservation ──
+  // ── 6. P1-2 Topic-mode in-place focus (no split) + Focused .th-wk-list > li FLIP & .th-wk-dot preservation ──
   T.stopTrans();
   T.enterTopic("e1", "e11");
-  assert.equal(dom.thPopList.querySelectorAll(".th-card").length, 1, label + ": topic mode keeps ONLY focused topic card in upper thPopList");
-  assert.ok(dom.npOtherTopicsList.querySelectorAll(".th-card").length >= 4, label + ": topic mode moves remaining active & history topics into lower npOtherTopicsList");
-  const otherSeps = dom.npOtherTopicsList.querySelectorAll(".np-th-calm-sep");
-  assert.equal(otherSeps.length, 1, label + ": lower other-topics list keeps calm separator");
-  assert.equal(otherSeps[0].getAttribute("data-sep"), "calm", label + ": lower calm separator has data-sep=calm");
+  assert.ok(dom.thPopList.querySelectorAll(".th-card").length >= 4, label + ": topic mode keeps all topics in place in thPopList without splitting");
+  assert.equal(dom.thPopList.querySelectorAll(".th-card.is-topic-focused").length, 1, label + ": topic mode highlights focused card in place");
   const wkList = dom.thPopList.querySelector(".th-wk-list");
   const wkLi1 = wkList.children[0], wkLi2 = wkList.children[1];
   const wkDot1 = wkLi1.querySelector(".th-wk-dot");

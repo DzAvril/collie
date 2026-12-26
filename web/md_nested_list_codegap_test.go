@@ -577,6 +577,22 @@ const bt3 = "\x60\x60\x60";
   assert.ok(htmlRichInList.includes('<li>Card:<section class="rv-card rv-html-card'), "html-card stays inside child <li>");
   assert.ok(htmlRichInList.includes('<li>Details:<details class="md-fold"><summary>More</summary><div class="md-fold-body"><ul><li>Inner detail</li></ul></div></details></li>'), "indented details stays inside child <li>");
   assert.ok(htmlRichInList.includes('<li>Cite:<br>See <a class="cite-pill" href="#e42"'), "cite pill renders cleanly inside list continuation");
+
+  // Inline code inside GFM links (both #e<id> cite pills and external http/https URLs)
+  const btLink = "\x60";
+  const htmlCodeCite = mdRender("[" + btLink + "e99797" + btLink + "](#e99797)");
+  assert.ok(htmlCodeCite.includes('<a class="cite-pill" href="#e99797" data-goto="e99797"'), "inline code cite pill renders clickable <a>: " + htmlCodeCite);
+  assert.ok(htmlCodeCite.includes('<span class="cite-lbl"><code>e99797</code></span>'), "inline code cite pill preserves <code> label: " + htmlCodeCite);
+  assert.ok(!htmlCodeCite.includes("](#e99797)"), "inline code cite pill must not leak raw markdown: " + htmlCodeCite);
+
+  const htmlCodeMixed = mdRender("[see " + btLink + "e99797" + btLink + "](#e99797)");
+  assert.ok(htmlCodeMixed.includes('<span class="cite-lbl">see <code>e99797</code></span>'), "mixed text + inline code cite pill renders cleanly: " + htmlCodeMixed);
+
+  const htmlCodeUrl = mdRender("[" + btLink + "foo" + btLink + "](https://example.com)");
+  assert.ok(htmlCodeUrl.includes('<a href="https://example.com" target="_blank" rel="noopener noreferrer"><code>foo</code></a>'), "inline code inside https link renders clickable <a><code>: " + htmlCodeUrl);
+
+  const htmlCodeXss = mdRender("[" + btLink + "<img src=x onerror=alert(1)>" + btLink + "](#e99797)");
+  assert.ok(!htmlCodeXss.includes("<img"), "inline code inside cite pill must stay XSS-escaped: " + htmlCodeXss);
 }
 
 console.log("ALL_MD_NESTED_LIST_CODEGAP_OK");

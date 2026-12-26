@@ -46,7 +46,7 @@ func TestWebNotebookExpandMemory(t *testing.T) {
 	nbInitLine := extractLine(t, nbSrc, `let threadsExpanded = store.get("notesExpanded"`)
 	nbVarLine := extractLine(t, nbSrc, `var notesExpanded = threadsExpanded`)
 	fnStart := strings.Index(nbSrc, "function setNotesExpanded(next) {")
-	fnEnd := strings.Index(nbSrc, "function toggleNotebookRefFold(key) {")
+	fnEnd := strings.Index(nbSrc, "const runNbSecToggle =")
 	if fnStart < 0 || fnEnd <= fnStart {
 		t.Fatalf("could not locate setNotesExpanded in 16-notebook.js")
 	}

@@ -136,8 +136,9 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 		for _, want := range []string{
 			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
 			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
-			"#v-collie.is-today-view #open-notes-btn { display: none; }",
+			"#v-collie.is-today-view #super-jump { display: none; }",
 			"#v-collie.is-today-view #open-today-btn { display: none; }",
+			"#v-collie.has-notes:not(.notes-left) .topic-crumb",
 			".head-text-btn.today-head-btn { display: none; }",
 			".head-text-btn.today-head-btn:not([hidden]) { display: inline-flex; }",
 			".th-head-dot.today-head-dot {",
@@ -178,7 +179,6 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			}
 		}
 		for _, forbiddenRule := range []string{
-			"#v-collie.has-notes:not(.notes-left) .topic-crumb",
 			".app:not(.has-drawer) #v-collie:not(.is-today-view) #super-composer",
 			"#v-collie.no-notes-anim .today-pane",
 			"#v-collie.no-notes-anim .topic-crumb",
@@ -232,6 +232,17 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 	}
 
 	// 2. Runtime VM verification: switch zero-jump, empty section hide, click-to-topic, copy brief, yesterday nav, mobile bar
+	// Today mode keeps the notebook open and hides duplicate global files/timers sections
+	for _, pair := range [][2]string{{"web/app.js", appJS}, {"docs/demo/app.js", string(demoJSBytes)}} {
+		label, src := pair[0], pair[1]
+		if !strings.Contains(src, "const hideGlobalFilesTimers = topicMode || todayMode;") {
+			t.Fatalf("%s missing Today-mode hide for #np-sec-files/#np-sec-timers", label)
+		}
+		if !strings.Contains(src, "function isTodaySuppressingNotebook(opts = null) {\n    return !!opts?.suppressForToday;\n  }") {
+			t.Fatalf("%s must not suppress notebook visibility when entering Today view", label)
+		}
+	}
+
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
@@ -1121,32 +1132,31 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   tcTodayBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true);
-  assert.equal(T.getState().notesOpen, false, "Today view must auto-hide Notebook");
-  assert.equal(notesPaneEl.classList.contains("is-hidden"), true, "#notes-pane must carry is-hidden in Today view");
-  assert.equal(vCollie.classList.contains("has-notes"), false, "#v-collie must release has-notes shift so Today view centers");
-  assert.equal(openNotesBtnEl.hidden, true, "#open-notes-btn must be hidden in Today view");
-  assert.equal(T.getState().sidePanePref, "threads", "auto-hiding Notebook must NOT mutate persisted sidePanePref");
+  assert.equal(T.getState().notesOpen, true, "Today view keeps Notebook open per user preference");
+  assert.equal(notesPaneEl.classList.contains("is-hidden"), false, "#notes-pane stays visible in Today view");
+  assert.equal(vCollie.classList.contains("has-notes"), true, "#v-collie keeps has-notes shift so Main/Today/Topic share exact 0px center");
+  assert.equal(T.getState().sidePanePref, "threads", "entering Today view must NOT mutate persisted sidePanePref");
   assert.notEqual(lsMap.get("collie.sidePane"), JSON.stringify("none"), "localStorage sidePane must NOT be overwritten to none");
 
-  // Returning to Main restores Notebook open
+  // Returning to Main keeps Notebook open
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
-  assert.equal(T.getState().notesOpen, true, "returning to Main must restore user's open Notebook");
+  assert.equal(T.getState().notesOpen, true, "returning to Main keeps user's open Notebook");
   assert.equal(notesPaneEl.classList.contains("is-hidden"), false);
   assert.equal(vCollie.classList.contains("has-notes"), true);
   assert.equal(openNotesBtnEl.hidden, false);
 
-  // Entering a Topic from Today also restores Notebook open
+  // Entering a Topic from Today also keeps Notebook open
   tcTodayBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
-  assert.equal(T.getState().notesOpen, false);
+  assert.equal(T.getState().notesOpen, true);
   T.openRow(todayPayload.recent[0]);
   assert.equal(T.getState().todayViewActive, false);
   assert.equal(T.getState().activeThreadRoot, "e10");
-  assert.equal(T.getState().notesOpen, true, "entering a Topic from Today must restore user's open Notebook");
+  assert.equal(T.getState().notesOpen, true, "entering a Topic from Today keeps user's open Notebook");
   assert.equal(notesPaneEl.classList.contains("is-hidden"), false);
 
-  // When user explicitly closed Notebook ("none"), returning from Today keeps Notebook closed
+  // When user explicitly closed Notebook ("none"), Today and returning to Main keep Notebook closed
   tcMainBtn.dispatchEvent({ type: "click" });
   T.setNotesPref("none");
   assert.equal(T.getState().notesOpen, false);
@@ -1154,7 +1164,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(openNotesBtnEl.hidden, false);
   tcTodayBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
-  assert.equal(openNotesBtnEl.hidden, true);
+  assert.equal(T.getState().notesOpen, false, "user-closed Notebook stays closed in Today view");
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().notesOpen, false, "user-closed Notebook must stay closed after leaving Today");
   assert.equal(notesPaneEl.classList.contains("is-hidden"), true);
@@ -1196,68 +1206,39 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   serverTzAheadMode = false;
   T.clearTodayCache();
 
-  // 14. P2-4b: Opening right file drawer in Today view + collapsing sidebar must NOT recall phantom left-docked Notebook or pollute drawerLeftSlot
+  // 14. Today view shares unified Notebook behavior with Main/Topic views
   T.setNotesPref("threads");
   T.setDrawerSlot("sidebar");
   appEl.classList.add("has-file", "has-drawer");
   assert.equal(T.getState().todayViewActive, true);
-  assert.equal(T.canRecallLeftNotes(), false, "_canRecallLeftNotes must be false while Today view is active");
-  assert.equal(T.recallLeftNotes(), false, "_onSideCollapseRecallNotebook must no-op while Today view is active");
-  assert.equal(T.getState().drawerLeftSlot, "sidebar", "sidebar collapse in Today view must NOT mutate drawerLeftSlot to notes");
-  assert.equal(T.getState().notesOpen, false, "Notebook must remain hidden after sidebar collapse in Today view");
+  assert.equal(T.canRecallLeftNotes(), true, "_canRecallLeftNotes stays enabled in Today view when user keeps Notebook open");
   T.exitTodayView({ immediate: true });
-  assert.equal(T.canRecallLeftNotes(), true, "_canRecallLeftNotes resumes true after leaving Today view");
+  assert.equal(T.canRecallLeftNotes(), true, "_canRecallLeftNotes remains true after leaving Today view");
   appEl.classList.remove("has-file", "has-drawer");
 
-  // 15. P1-3: Boot/refresh on #/collie?view=today (both cachePreAuth snapCache AND cold boot) must NEVER flash Notebook or fire redundant /api/super/notebook
-  let notebookFlashCount = 0;
-  const origRemove = notesPaneEl.classList.remove;
-  const origToggle = notesPaneEl.classList.toggle;
-  notesPaneEl.classList.remove = (...cs) => {
-    if (cs.includes("is-hidden")) notebookFlashCount++;
-    return origRemove(...cs);
-  };
-  notesPaneEl.classList.toggle = (c, f) => {
-    if (c === "is-hidden" && f === false) notebookFlashCount++;
-    return origToggle(c, f);
-  };
-
-  // 15a. snapCache pre-auth boot on #/collie?view=today
+  // 15. Boot/refresh on #/collie?view=today respects user's Notebook preference (zero forced hide)
   T.setNotesPref("threads");
   T.resetForBootSim();
-  notebookFlashCount = 0;
   apiCalls.length = 0;
   T.setGates(false, true);
   loc.hash = "#/collie?view=today";
   T.route();
-  assert.equal(notebookFlashCount, 0, "snapCache pre-auth route() to #/collie?view=today must NEVER flash #notes-pane visible");
-  assert.equal(vCollie.classList.contains("has-notes"), false, "snapCache pre-auth route() must NEVER add .has-notes shift");
-  assert.equal(openNotesBtnEl.hidden, true, "snapCache pre-auth route() must hide #open-notes-btn from frame 0");
   assert.ok(T.getState().pendingOpenToday, "snapCache pre-auth route() queues pendingOpenToday");
   assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 0, "snapCache pre-auth boot must NOT fetch /api/super/notebook");
 
-  // 15b. Cold non-cached boot on #/collie?view=today -> zero flash, zero /api/super/notebook fetch until leaving Today
   T.resetForBootSim();
-  notebookFlashCount = 0;
   apiCalls.length = 0;
   T.setGates(false, false);
   loc.hash = "#/collie?view=today";
   T.route();
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true, "cold boot on #/collie?view=today enters Today view directly");
-  assert.equal(notebookFlashCount, 0, "cold boot to #/collie?view=today must NEVER flash #notes-pane visible");
-  assert.equal(vCollie.classList.contains("has-notes"), false);
-  assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 0, "cold boot to #/collie?view=today must NOT fire redundant /api/super/notebook");
+  assert.equal(T.getState().notesOpen, true, "cold boot on #/collie?view=today keeps Notebook open per user preference");
 
-  // Leaving Today to Main restores Notebook AND hydrates /api/super/notebook seamlessly
   tcMainBtn.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, false);
-  assert.equal(T.getState().notesOpen, true, "leaving direct-boot Today view restores user Notebook");
-  assert.equal(apiCalls.filter((u) => u === "/api/super/notebook").length, 1, "leaving direct-boot Today view hydrates /api/super/notebook once");
-
-  notesPaneEl.classList.remove = origRemove;
-  notesPaneEl.classList.toggle = origToggle;
+  assert.equal(T.getState().notesOpen, true, "leaving direct-boot Today view keeps user Notebook open");
 
   // 16. Quiet fold (N===0 hidden/zero-placeholder vs N>0 single-line collapsed -> expand) + bilingual error_kind localization
   tcTodayBtn.dispatchEvent({ type: "click" });
@@ -1459,7 +1440,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   await new Promise((r) => setImmediate(r));
   assert.equal(T.getState().todayViewActive, true);
   assert.equal(T.getState().activeThreadRoot, null);
-  assert.equal(menuCalls, 0, "Topic -> Today must skip synchronous renderCollieThreadsMenu via forToday: true");
+  assert.equal(menuCalls, 1, "Topic -> Today refreshes visible Notebook threads once to clear focused topic highlight");
   assert.equal(stageCalls, 1, "Topic -> Today must run syncTopicStageUI only once (skipping exitTopicFilter redundant pass)");
   assert.equal(sideItemThBtn.classList.contains("active"), false, "Topic -> Today must clear sidebar .item-th-btn.active highlight");
   assert.equal(sideItemThBtn.getAttribute("aria-expanded"), "false", "Topic -> Today must reset sidebar .item-th-btn aria-expanded");

@@ -213,9 +213,9 @@
     let shownActive = [...activeRows.filter((r) => r.isPinned), ...activeRows.filter((r) => !r.isPinned).slice(0, 20)];
     let shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
     const focusedRow = curRoot ? (allRows.find((r) => r.th.rootId === curRoot) || (curKey ? allRows.find((r) => r.th.topicKey === curKey) : null)) : null;
-    if (focusedRow) {
-      shownActive = [focusedRow, ...shownActive.filter((r) => r !== focusedRow)];
-      shownInactive = shownInactive.filter((r) => r !== focusedRow);
+    if (focusedRow && !shownActive.includes(focusedRow) && !shownInactive.includes(focusedRow)) {
+      if (isActiveOpen(focusedRow)) shownActive = [...shownActive, focusedRow];
+      else shownInactive = [...shownInactive, focusedRow];
     }
     return { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, routerHealthKey, nextExpireAt };
   }
@@ -428,7 +428,7 @@
         return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
       }).join(",")).join(";"),
       endedWkSig,
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, topicModeNow && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
@@ -437,7 +437,7 @@
     const { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, nextExpireAt } = nbData;
     _nextTopicRecentExpireAt = nextExpireAt;
     const hasFocused = !!focusedRow;
-    const splitTopicZones = !!(hasFocused && topicModeNow && typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl);
+    const focusedInInactive = !!(hasFocused && shownInactive.includes(focusedRow));
     const cntEl = $("#np-threads-cnt"), cntTxt = activeRows.length ? String(activeRows.length) : "";
     _nbTopicStuckRows = activeRows.filter((r) => r.hasBlockedWorker).length;
     _nbTopicPendingRows = activeRows.filter((r) => r.pending).length;
@@ -451,7 +451,7 @@
       : null;
     const focusedMeta = focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, splitTopicZones ? 1 : 0, splitTopicZones && expNow ? 1 : 0, splitTopicZones && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, focusedInInactive ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (typeof syncTopicStageUI === "function") syncTopicStageUI(null, nbData); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -459,15 +459,13 @@
       if (nbRenameState.input && nbRenameState.input.isConnected === false) nbRenameState = null;
       else { syncMeta(true); return; }
     }
-    const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
+    const ci = shownActive.findIndex((r) => !r.isPinned && r.tier >= 5), calmSplitIdx = ci > 0 ? ci : -1;
     const exp = expNow;
     const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`;
     const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted?.length ? "0"
       : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
     const hadPrevSig = !!thPopSig;
-    const layoutSig = splitTopicZones
-      ? `T|${focusedRow.th?.rootId || ""}|${focusedWkSig}|${wkExp ? 1 : 0}|${rowLayoutKey(focusedRow)}`
-      : `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${exp && inactiveThreadsOpen ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
+    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${(exp && inactiveThreadsOpen) || focusedInInactive ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
     const layoutChanged = hadPrevSig && layoutSig !== _lastThPopLayoutSig;
     const paneVisible = sidePaneActiveMode === "threads" && notesOpen && !notesPane?.classList?.contains?.("is-hidden");
     const inOuterTrans = !!(_inNotebookTransition || _npTrans || _inNotebookColdReveal || _inNotebookSilentUpdate);
@@ -482,13 +480,8 @@
     thPopList.classList?.toggle?.("is-topic-focused", hasFocused);
     const searchIconSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>';
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
-    const resetOtherTopicsState = () => {
-      if (typeof _npOt !== "undefined") Object.assign(_npOt, { has: false, ex: 0, tot: 0, act: 0, hEx: 0 });
-      if (npOtherTopicsListEl?.innerHTML) npOtherTopicsListEl.innerHTML = "";
-    };
     if (!allRows.length) {
       _npHasExtraThreads = false;
-      resetOtherTopicsState();
       _nbAnimateListUpdate((cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml), { canAnim: false, keepAnims: false });
       _npDomGen++;
       syncNotebookExpanded();
@@ -563,9 +556,9 @@
     };
     const searchHistLabel = tx("notes.searchHistoryTopics");
     const nbFold = (h, ms, cls = "") => `<div class="np-fold np-fold-more${cls}" style="--stagger: ${ms}ms"><div class="np-fold-inner">${h}</div></div>`;
-    const renderActiveFold = (rows, limit, sepIdx, foldPreview, focusSep = false) => {
+    const renderActiveFold = (rows, limit, sepIdx, foldPreview) => {
       const renderSlice = (slice, off) => slice.map((r, i) => {
-        const idx = off + i, sep = focusSep && hasFocused && idx === 1 ? "focus" : (sepIdx > 0 && idx === sepIdx) ? "calm" : "";
+        const idx = off + i, sep = (sepIdx > 0 && idx === sepIdx) ? "calm" : "";
         return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, foldPreview);
       }).join("");
       const extra = rows.slice(limit);
@@ -578,27 +571,7 @@
       return `<div class="np-th-sec-inactive${isSolo ? " is-solo" : ""}${inactOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(tx("notes.historyThreads", "历史话题"))}</span></span><span class="np-sub">${totalCount}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${listRows.map((r) => renderRow(r, false)).join("")}</div>${moreHistHtml}</div></div></div>`;
     };
 
-    if (splitTopicZones) {
-      _npHasExtraThreads = false;
-      const otherActive = shownActive.filter((r) => r !== focusedRow), otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow), otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
-      const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5), { extra: extraOther, html: otherActiveHtml } = renderActiveFold(otherActive, exp ? 3 : 2, otherCalmCi > 0 ? otherCalmCi : -1, false);
-      const hEx = otherActive.length > 0 ? otherShownInactive.length : 0, tot = otherActive.length + otherInactiveAll.length;
-      const syncHist = !!(typeof _npOtherTopicsExpanded !== "undefined" && _npOtherTopicsExpanded && hEx > 0);
-      if (typeof _npOt !== "undefined") _npOt.hist = syncHist;
-      const otherInactiveHtml = otherShownInactive.length
-        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, syncHist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, syncHist, otherShownInactive, otherInactiveAll.length))
-        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
-      Object.assign(_npOt, { has: otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier, tot, act: extraOther.length, hEx, ex: extraOther.length + hEx });
-      if (_npO?.[2]) _npO[2].textContent = tot > 0 ? String(tot) : "";
-      _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });
-      _nbMorphContainer(npOtherTopicsListEl, otherActiveHtml + otherInactiveHtml);
-      _npDomGen++;
-      syncNotebookExpanded();
-      return;
-    }
-
-    resetOtherTopicsState();
-    const { extra: extraActive, html: activeHtml } = renderActiveFold(shownActive, THREADS_COMPACT_ACTIVE, calmSplitIdx, true, true);
+    const { extra: extraActive, html: activeHtml } = renderActiveFold(shownActive, THREADS_COMPACT_ACTIVE, calmSplitIdx, true);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
     if (npThreadsMoreEl && _npHasExtraThreads) {
       npThreadsMoreEl.textContent = extraActive.length ? `+${extraActive.length}` : tx("notes.moreHistory", "+{n} 历史", { n: shownInactive.length });
@@ -607,7 +580,7 @@
         : tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length });
     }
     const activeRowsHtml = activeHtml || `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
-    const inactiveSecHtml = shownInactive.length ? nbFold(buildInactiveInner(shownActive.length === 0), 50, " np-th-inactive-fold") : soloSearchHtml;
+    const inactiveSecHtml = shownInactive.length ? nbFold(buildInactiveInner(shownActive.length === 0, focusedInInactive), 50, " np-th-inactive-fold") : soloSearchHtml;
     _nbAnimateListUpdate(activeRowsHtml + inactiveSecHtml, { canAnim: canListAnim, keepAnims });
     _npDomGen++;
     syncNotebookExpanded();
@@ -630,10 +603,8 @@
       e.preventDefault();
       e.stopPropagation();
       const sec = toggleBtn.closest?.(".np-th-sec-inactive");
-      const inOther = !!(typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && sec && npOtherTopicsListEl.contains?.(sec));
-      const willOpen = !((inOther && typeof _npOt !== "undefined" && _npOt.hist) || inactiveThreadsOpen);
+      const willOpen = !inactiveThreadsOpen;
       const mutate = () => {
-        if (inOther && typeof _npOt !== "undefined" && _npOt.hist && !willOpen) _npOt.hist = false;
         inactiveThreadsOpen = willOpen;
         store.set("notesInactiveThreadsOpen", inactiveThreadsOpen);
         sec?.classList?.toggle("is-open", willOpen);
@@ -674,7 +645,6 @@
     enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(fromMobHomeNotes ? { immediate: true } : {}), ...(coexist ? { focusInput: false } : {}) });
   }
   thPopList?.addEventListener("click", handleNotebookThreadListClick);
-  if (typeof npOtherTopicsListEl !== "undefined") npOtherTopicsListEl?.addEventListener("click", handleNotebookThreadListClick);
 
 
   function escRegex(s) {
@@ -769,7 +739,7 @@
     _topicSliceLRU.delete(key); _topicSliceLRU.set(key, rec);
     return rec;
   }
-  const _nbTopicHosts = () => [thPopList, npOtherTopicsListEl].filter(Boolean);
+  const _nbTopicHosts = () => [thPopList].filter(Boolean);
   var _nbLoadingActive = false;
   function setNbLoading(rootId = "", fallbackTopic = "") {
     if (!rootId && !fallbackTopic && !_nbLoadingActive) return;
@@ -2668,7 +2638,7 @@
     renderCollieThreadsMenu();
     if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") {
       const sel = `.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`;
-      focusNS(thPopList?.querySelector?.(sel) || (typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl?.querySelector?.(sel) : null));
+      focusNS(thPopList?.querySelector?.(sel));
     }
   }
   function startNotesTopicRename(btn, opts = {}) {

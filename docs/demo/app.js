@@ -17098,6 +17098,22 @@
       const next = Array.isArray(allEntries) && idx >= 0
         ? getEntryGraph(allEntries).replyByTarget.get(e.id)
         : null;
+      if (e.pick.state === "superseded" && next && next.role === "user") {
+        const byEntry = e.pick.by && Array.isArray(allEntries) ? allEntries.find((x) => x && x.id === e.pick.by) : null;
+        const byHasOpts = !!(byEntry && Array.isArray(byEntry.options) && byEntry.options.length > 0);
+        if (!byHasOpts || next.in_place) {
+          const txt = threadEntryPlainText(next).trim();
+          const matchedOpt = (e.options || []).some((o) => o === txt);
+          return {
+            state: matchedOpt ? "picked" : "custom",
+            text: txt,
+            replyText: next.text || "",
+            at: next.at || e.pick.at || "",
+            sending: false,
+            inPlace: !!next.in_place,
+          };
+        }
+      }
       if (!inPlace && e.pick.state === "custom" && next?.in_place) inPlace = true;
       return {
         state: e.pick.state,
@@ -17419,7 +17435,13 @@
         const isSuperseded = res.state === "superseded";
         const isCustom = res.state === "custom";
         const isInPlaceCustom = isCustom && !!res.inPlace;
-        const lbl = isSuperseded ? tx("collie.receiptSuperseded", "已被新选项顶替")
+        const supersededById = isSuperseded && e.pick && e.pick.by ? e.pick.by : "";
+        const supersededByEntry = supersededById && Array.isArray(allEntries)
+          ? allEntries.find((x) => x && x.id === supersededById)
+          : null;
+        const supersededByNonOpts = !!(supersededByEntry && !(Array.isArray(supersededByEntry.options) && supersededByEntry.options.length > 0));
+        const lbl = isSuperseded
+          ? (supersededByNonOpts ? tx("collie.receiptUpdated", "已由后续消息更新") : tx("collie.receiptSuperseded", "已被新选项顶替"))
           : isDismissed ? tx("collie.receiptDismissed", "已划掉")
           : isInPlaceCustom ? "" : isCustom ? tx("collie.receiptReplied", "已文字回复") : tx("collie.receiptPicked", "已选：");
         const rrMedia = isInPlaceCustom ? extractReceiptMedia(res) : null;
@@ -17446,8 +17468,8 @@
           : "";
         const lblHtml = lbl ? `<span class="rr-lbl">${esc(lbl)}</span>` : "";
         const valHtml = val ? `<span class="rr-val">${esc(val)}</span>` : "";
-        const gotoHtml = isSuperseded && e.pick && e.pick.by
-          ? `<button type="button" class="rr-goto-new" data-superseded-goto="${esc(e.pick.by)}">${esc(tx("collie.receiptGotoNew", "查看新提问"))}<span class="rr-goto-arrow" aria-hidden="true">${ICON_RE_CHEV}</span></button>`
+        const gotoHtml = supersededById
+          ? `<button type="button" class="rr-goto-new" data-superseded-goto="${esc(supersededById)}">${esc(supersededByNonOpts ? tx("collie.receiptGotoUpdate", "查看后续") : tx("collie.receiptGotoNew", "查看新提问"))}<span class="rr-goto-arrow" aria-hidden="true">${ICON_RE_CHEV}</span></button>`
           : "";
         const settleRequested = !isDismissed && !isSuperseded && justSettledDecisions.has(e.id);
         const justSettled = settleRequested && !receiptAnimSeen.has(e.id);
@@ -55127,8 +55149,6 @@
   const npSecPlansEl = $("#np-sec-plans"), npPlansCountEl = $("#np-plans-count"), npPlansMoreEl = $("#np-plans-more");
   const npPlansListEl = $("#np-plans-list"), npPlansTreeEl = $("#np-plans-tree"), npPlansGroupsEl = $("#np-plans-groups"), npPlansFootEl = $("#np-plans-foot");
   var _npW = { files: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-files" + s)), timers: ["", "-list", "-count", "-more"].map((s) => $("#np-wb-timers" + s)) };
-  var _npO = ["sec-other-topics", "other-topics-list", "other-topics-count", "other-topics-more"].map((k) => $("#np-" + k));
-  var npOtherTopicsListEl = _npO[1];
   const npDateEl = $("#np-date"), npHeadEl = $("#np-head"), npBodyEl = $("#np-body"), npRefEl = $("#np-ref");
   const thPopList = $("#collie-threads-list");
 
@@ -55145,9 +55165,7 @@
   let _npTodosSig = "", _npTodosTotal = 0;
   var notesWbExpanded = new Set();
   var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
-  var _npOtherTopicsFolded = store.get("notesOtherTopicsFolded", false) === true;
-  var _npOtherTopicsExpanded = store.get("notesOtherTopicsExpanded", false) === true;
-  var _npOt = { has: false, hist: false, ex: 0, tot: 0, act: 0, hEx: 0 };
+  var _npWbTimersOpen = store.get("notesWbTimersOpen", false) === true;
   let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
@@ -55528,7 +55546,7 @@
     })() : 0;
     const fromH = wide ? (curLiveH || (notesPane.getBoundingClientRect?.()?.height || 0)) : 0;
     const snapY = (el) => { const r = el && !el.hidden && el.isConnected && el.getBoundingClientRect?.(); return (r && r.height > 0) ? r.top : null; };
-    const refSecs = [_npW.timers[0], npRefEl, _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
+    const refSecs = [npRefEl, npTodosSecEl, npSecPlansEl, _npW.files[0], _npW.timers[0], $("#np-sec-files"), $("#np-sec-timers")].filter(Boolean);
     const beforeY = new Map();
     if (!opts.resetScrollTop || !(npBodyEl && npBodyEl.scrollTop > 1)) {
       for (const s of refSecs) { const y = snapY(s); if (y !== null) beforeY.set(s, y); }
@@ -55591,7 +55609,7 @@
       || _inNotebookColdReveal
       || _inNotebookSilentUpdate
       || (notesPane?._slideSettleAt && notesPane._slideSettleAt > performance.now() + 16)) return null;
-    const b = notesOpen && gmSnap([_npW.timers[0], _npO[0], _npW.files[0], npTodosSecEl, npSecPlansEl, $("#np-sec-files"), $("#np-sec-timers")]);
+    const b = notesOpen && gmSnap([npTodosSecEl, npSecPlansEl, _npW.files[0], _npW.timers[0], $("#np-sec-files"), $("#np-sec-timers")]);
     return () => { if (!b) return; gmFlip(b, npBodyEl, 190); };
   };
   function readNotebookScrollEdge() {
@@ -55643,11 +55661,10 @@
     }
   }
   function syncNotebookRefSections() {
-    const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), shrink = tx("notes.shrink");
+    const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), todayMode = typeof todayViewActive !== "undefined" && !!todayViewActive, shrink = tx("notes.shrink");
     const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
-    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbFilesOpen ? 1 : 0}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
-    const ot = _npOt, otSec = _npO[0], otherSig = `${ot.has ? 1 : 0}:${_npOtherTopicsFolded ? 1 : 0}:${_npOtherTopicsExpanded ? 1 : 0}:${ot.ex}:${ot.tot}:${ot.act}:${ot.hEx}`;
-    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${otherSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
+    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbFilesOpen ? 1 : 0}:${_npWbTimersOpen ? 1 : 0}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
+    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${todayMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
     _lastNpRefSig = refSig;
     nbSetCls(notesPane, "is-topic-mode", topicMode);
@@ -55656,28 +55673,17 @@
       const [sec, , , moreBtn] = _npW[key];
       if (!sec) continue;
       if (!topicMode) { nbSetProp(sec, "hidden", true); continue; }
-      const wbFolded = key === "files" && !_npWbFilesOpen;
+      const wbFolded = key === "files" ? !_npWbFilesOpen : !_npWbTimersOpen;
       const wbOpen = allOpen || notesWbExpanded.has(key), rem = _npWbExtras[key] || 0;
-      if (key === "files") {
-        nbSetCls(sec, "is-folded", wbFolded);
-        nbSetAttr(sec.querySelector?.(`[data-np-wb-fold="files"]`), "aria-expanded", wbFolded ? "false" : "true");
-      }
+      nbSetCls(sec, "is-folded", wbFolded);
+      nbSetAttr(sec.querySelector?.(`[data-np-wb-fold="${key}"]`), "aria-expanded", wbFolded ? "false" : "true");
       nbSetCls(sec, "is-wb-open", wbOpen && !wbFolded);
       syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || wbFolded || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || wbFolded || !wbOpen);
     }
-    const showOther = topicMode && ot.has;
-    if (otSec) {
-      nbSetProp(otSec, "hidden", !showOther);
-      const otherOpen = _npOtherTopicsExpanded && !_npOtherTopicsFolded;
-      nbSetCls(otSec, "is-folded", _npOtherTopicsFolded);
-      nbSetCls(otSec, "is-other-open", otherOpen);
-      nbSetAttr(otSec.querySelector?.("[data-np-other-topics-toggle]"), "aria-expanded", _npOtherTopicsFolded ? "false" : "true");
-      const compactTxt = ot.act > 0 ? `+${ot.ex}` : tx("notes.moreHistory", "+{n} 历史", { n: ot.hEx || ot.ex });
-      syncNbFoldMore(otSec, _npO[3], otherOpen, !showOther || _npOtherTopicsFolded || ot.ex <= 0, otherOpen ? shrink : compactTxt, otherOpen ? tx("notes.collapseOtherTopics") : tx("notes.expandOtherTopics", "", { n: ot.tot }), !showOther || _npOtherTopicsFolded || !otherOpen);
-    }
     const secFilesEl = $("#np-sec-files"), secTimersEl = $("#np-sec-timers");
-    if (secFilesEl) nbSetProp(secFilesEl, "hidden", topicMode);
-    if (secTimersEl) nbSetProp(secTimersEl, "hidden", topicMode);
+    const hideGlobalFilesTimers = topicMode || todayMode;
+    if (secFilesEl) nbSetProp(secFilesEl, "hidden", hideGlobalFilesTimers);
+    if (secTimersEl) nbSetProp(secTimersEl, "hidden", hideGlobalFilesTimers);
     for (const [key, sec, moreBtn, total, titleKey] of [
       ["todos", npTodosSecEl, npTodosMoreEl, _npTodosTotal, "collie.todoCue"],
       ["plans", npSecPlansEl, npPlansMoreEl, plansTotal, "notes.morePlansTitle"],
@@ -55698,7 +55704,11 @@
       const moreTitle = refOpen ? shrink : (key === "todos" ? tx("collie.todoCue") : tx(titleKey, "", { n: total }));
       syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, moreTitle, sec.hidden || folded || !refOpen);
     }
-    if (npRefEl) nbSetProp(npRefEl, "hidden", topicMode && !showOther && !!_npW.files[0]?.hidden && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden);
+    if (npRefEl) {
+      const allRefHidden = hideGlobalFilesTimers && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden
+        && (!topicMode || (!!_npW.files[0]?.hidden && !!_npW.timers[0]?.hidden));
+      nbSetProp(npRefEl, "hidden", allRefHidden);
+    }
     scheduleNotebookScrollEdge();
   }
   function syncNotebookExpanded() {
@@ -55755,14 +55765,9 @@
       if (typeof renderNotebookPins === "function") renderNotebookPins();
       return;
     }
-    if (want) {
-      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = true; store.set("notesOtherTopicsExpanded", true); }
-      if (typeof _npOt !== "undefined") _npOt.hist = _npOt.hEx > 0;
-    } else {
+    if (!want) {
       notesRefExpanded.clear();
       if (typeof notesWbExpanded !== "undefined") notesWbExpanded.clear();
-      if (typeof _npOtherTopicsExpanded !== "undefined") { _npOtherTopicsExpanded = false; store.set("notesOtherTopicsExpanded", false); }
-      if (typeof _npOt !== "undefined") _npOt.hist = false;
     }
     runNotebookTransition(() => {
       if (typeof isNotebookTopicMode === "function" && isNotebookTopicMode() && typeof renderCollieThreadsMenu === "function") {
@@ -55780,24 +55785,13 @@
     runNbSecToggle(() => (open ? notesWbExpanded.add(key) : notesWbExpanded.delete(key)), !open, _npW[key][1]);
   }
   function toggleNbWbFold(key) {
-    if (key !== "files") return;
-    const open = !_npWbFilesOpen;
-    runNbSecToggle(() => { _npWbFilesOpen = open; store.set("notesWbFilesOpen", open); }, !open, open ? $("#np-body-wb-files") : null);
-  }
-  function toggleNbOtFold() {
-    const fold = !_npOtherTopicsFolded;
-    runNbSecToggle(() => { _npOtherTopicsFolded = fold; store.set("notesOtherTopicsFolded", fold); }, fold, fold ? null : $("#np-body-other-topics"));
-  }
-  function toggleNbOtExp() {
-    const open = !_npOtherTopicsExpanded;
+    if (key !== "files" && key !== "timers") return;
+    const isFiles = key === "files";
+    const open = !(isFiles ? _npWbFilesOpen : _npWbTimersOpen);
     runNbSecToggle(() => {
-      _npOtherTopicsFolded = false;
-      _npOtherTopicsExpanded = open;
-      store.set("notesOtherTopicsFolded", false);
-      store.set("notesOtherTopicsExpanded", open);
-      _npOt.hist = open && _npOt.hEx > 0;
-      if (typeof renderCollieThreadsMenu === "function" && _npOt.hEx > 0) { invalidateCollieThreadsMenu(); renderCollieThreadsMenu(); }
-    }, !open, open ? npOtherTopicsListEl : null);
+      if (isFiles) { _npWbFilesOpen = open; store.set("notesWbFilesOpen", open); }
+      else { _npWbTimersOpen = open; store.set("notesWbTimersOpen", open); }
+    }, !open, open ? $(`#np-body-wb-${key}`) : null);
   }
   function toggleNotebookRefFold(key) {
     if (key === "todos" || !NOTES_REF_KEYS.includes(key)) return;
@@ -56194,9 +56188,7 @@
     for (const el of [notesPane, notesScrim]) { if (el) { el.classList?.remove?.("is-drag-dismissing"); clearSheetDismissMotion(el); } }
   }
   function isTodaySuppressingNotebook(opts = null) {
-    return !!(opts?.suppressForToday
-      || (typeof todayViewActive !== "undefined" && todayViewActive)
-      || (typeof pendingOpenToday !== "undefined" && pendingOpenToday));
+    return !!opts?.suppressForToday;
   }
   function syncNotebookVisibility(opts = {}) {
     const col = $("#v-collie");
@@ -56728,8 +56720,6 @@
     if (wbFoldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWbFold(wbFoldBtn.dataset.npWbFold); return; }
     const wbMoreBtn = ev.target.closest("[data-np-wb-more]");
     if (wbMoreBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWb(wbMoreBtn.dataset.npWbMore); return; }
-    if (ev.target.closest("[data-np-other-topics-toggle]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtFold(); return; }
-    if (ev.target.closest("[data-np-other-topics-more]")) { ev.preventDefault(); ev.stopPropagation(); toggleNbOtExp(); return; }
     const foldBtn = ev.target.closest("[data-np-fold]");
     if (foldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNotebookRefFold(foldBtn.dataset.npFold); return; }
     const refMoreBtn = ev.target.closest("[data-np-ref-more]");
@@ -57198,9 +57188,9 @@
     let shownActive = [...activeRows.filter((r) => r.isPinned), ...activeRows.filter((r) => !r.isPinned).slice(0, 20)];
     let shownInactive = inactiveRows.slice(0, Math.max(0, 30 - Math.min(20, shownActive.length)));
     const focusedRow = curRoot ? (allRows.find((r) => r.th.rootId === curRoot) || (curKey ? allRows.find((r) => r.th.topicKey === curKey) : null)) : null;
-    if (focusedRow) {
-      shownActive = [focusedRow, ...shownActive.filter((r) => r !== focusedRow)];
-      shownInactive = shownInactive.filter((r) => r !== focusedRow);
+    if (focusedRow && !shownActive.includes(focusedRow) && !shownInactive.includes(focusedRow)) {
+      if (isActiveOpen(focusedRow)) shownActive = [...shownActive, focusedRow];
+      else shownInactive = [...shownInactive, focusedRow];
     }
     return { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, routerHealthKey, nextExpireAt };
   }
@@ -57413,7 +57403,7 @@
         return `${n}:${w?.label || a?.label || ""}:${a ? effectiveAgentStatus(a) : (w ? workerStatus(w) : "")}:${td ? `${td.step || 0}/${td.done || 0}/${td.total || 0}` : ""}:${wkCreatedMs(w, a)}`;
       }).join(",")).join(";"),
       endedWkSig,
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, topicModeNow && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
@@ -57422,7 +57412,7 @@
     const { allRows, activeRows, inactiveRows, shownActive, shownInactive, focusedRow, nextExpireAt } = nbData;
     _nextTopicRecentExpireAt = nextExpireAt;
     const hasFocused = !!focusedRow;
-    const splitTopicZones = !!(hasFocused && topicModeNow && typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl);
+    const focusedInInactive = !!(hasFocused && shownInactive.includes(focusedRow));
     const cntEl = $("#np-threads-cnt"), cntTxt = activeRows.length ? String(activeRows.length) : "";
     _nbTopicStuckRows = activeRows.filter((r) => r.hasBlockedWorker).length;
     _nbTopicPendingRows = activeRows.filter((r) => r.pending).length;
@@ -57436,7 +57426,7 @@
       : null;
     const focusedMeta = focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, splitTopicZones ? 1 : 0, splitTopicZones && expNow ? 1 : 0, splitTopicZones && typeof _npOt !== "undefined" && _npOt.hist ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, focusedInInactive ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (typeof syncTopicStageUI === "function") syncTopicStageUI(null, nbData); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -57444,15 +57434,13 @@
       if (nbRenameState.input && nbRenameState.input.isConnected === false) nbRenameState = null;
       else { syncMeta(true); return; }
     }
-    const cStart = hasFocused ? 1 : 0, ci = shownActive.findIndex((r, i) => i >= cStart && !r.isPinned && r.tier >= 5), calmSplitIdx = ci > cStart ? ci : -1;
+    const ci = shownActive.findIndex((r) => !r.isPinned && r.tier >= 5), calmSplitIdx = ci > 0 ? ci : -1;
     const exp = expNow;
     const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`;
     const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted?.length ? "0"
       : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
     const hadPrevSig = !!thPopSig;
-    const layoutSig = splitTopicZones
-      ? `T|${focusedRow.th?.rootId || ""}|${focusedWkSig}|${wkExp ? 1 : 0}|${rowLayoutKey(focusedRow)}`
-      : `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${exp && inactiveThreadsOpen ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
+    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${(exp && inactiveThreadsOpen) || focusedInInactive ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
     const layoutChanged = hadPrevSig && layoutSig !== _lastThPopLayoutSig;
     const paneVisible = sidePaneActiveMode === "threads" && notesOpen && !notesPane?.classList?.contains?.("is-hidden");
     const inOuterTrans = !!(_inNotebookTransition || _npTrans || _inNotebookColdReveal || _inNotebookSilentUpdate);
@@ -57467,13 +57455,8 @@
     thPopList.classList?.toggle?.("is-topic-focused", hasFocused);
     const searchIconSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.2 4.2"/></svg>';
     const soloSearchHtml = sup.earlier ? `<div class="np-fold np-fold-more" style="--stagger: 50ms"><div class="np-fold-inner"><button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button></div></div>` : "";
-    const resetOtherTopicsState = () => {
-      if (typeof _npOt !== "undefined") Object.assign(_npOt, { has: false, ex: 0, tot: 0, act: 0, hEx: 0 });
-      if (npOtherTopicsListEl?.innerHTML) npOtherTopicsListEl.innerHTML = "";
-    };
     if (!allRows.length) {
       _npHasExtraThreads = false;
-      resetOtherTopicsState();
       _nbAnimateListUpdate((cold ? '<div class="np-skel-row" aria-hidden="true"><span class="np-skel-bar" style="--skel-w:74%"></span></div>' : `<div class="np-empty" role="status">${esc(tx("notes.emptyThreads"))}</div>`) + (cold ? "" : soloSearchHtml), { canAnim: false, keepAnims: false });
       _npDomGen++;
       syncNotebookExpanded();
@@ -57548,9 +57531,9 @@
     };
     const searchHistLabel = tx("notes.searchHistoryTopics");
     const nbFold = (h, ms, cls = "") => `<div class="np-fold np-fold-more${cls}" style="--stagger: ${ms}ms"><div class="np-fold-inner">${h}</div></div>`;
-    const renderActiveFold = (rows, limit, sepIdx, foldPreview, focusSep = false) => {
+    const renderActiveFold = (rows, limit, sepIdx, foldPreview) => {
       const renderSlice = (slice, off) => slice.map((r, i) => {
-        const idx = off + i, sep = focusSep && hasFocused && idx === 1 ? "focus" : (sepIdx > 0 && idx === sepIdx) ? "calm" : "";
+        const idx = off + i, sep = (sepIdx > 0 && idx === sepIdx) ? "calm" : "";
         return (sep ? `<div class="np-th-calm-sep" data-sep="${sep}" role="separator" aria-hidden="true"></div>` : "") + renderRow(r, foldPreview);
       }).join("");
       const extra = rows.slice(limit);
@@ -57563,27 +57546,7 @@
       return `<div class="np-th-sec-inactive${isSolo ? " is-solo" : ""}${inactOpen ? " is-open" : ""}"><div class="np-th-subhead"><button type="button" class="np-th-inactive-toggle" data-th-inactive-toggle aria-expanded="${inactOpen ? "true" : "false"}" aria-controls="np-th-inactive-list"><span class="np-th-inactive-label"><svg class="np-th-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg><span class="np-sec-title" id="np-h-th-inactive">${esc(tx("notes.historyThreads", "历史话题"))}</span></span><span class="np-sub">${totalCount}</span></button><button type="button" class="np-th-search-btn" data-th-search title="${esc(searchHistLabel)}" aria-label="${esc(searchHistLabel)}">${searchIconSvg}</button></div><div class="np-th-inactive-body" id="np-th-inactive-list"${inactOpen ? "" : ' aria-hidden="true" inert'}><div class="np-th-inactive-body-inner"><div class="np-th-sublist">${listRows.map((r) => renderRow(r, false)).join("")}</div>${moreHistHtml}</div></div></div>`;
     };
 
-    if (splitTopicZones) {
-      _npHasExtraThreads = false;
-      const otherActive = shownActive.filter((r) => r !== focusedRow), otherInactiveAll = inactiveRows.filter((r) => r !== focusedRow), otherShownInactive = shownInactive.filter((r) => r !== focusedRow);
-      const otherCalmCi = otherActive.findIndex((r) => !r.isPinned && r.tier >= 5), { extra: extraOther, html: otherActiveHtml } = renderActiveFold(otherActive, exp ? 3 : 2, otherCalmCi > 0 ? otherCalmCi : -1, false);
-      const hEx = otherActive.length > 0 ? otherShownInactive.length : 0, tot = otherActive.length + otherInactiveAll.length;
-      const syncHist = !!(typeof _npOtherTopicsExpanded !== "undefined" && _npOtherTopicsExpanded && hEx > 0);
-      if (typeof _npOt !== "undefined") _npOt.hist = syncHist;
-      const otherInactiveHtml = otherShownInactive.length
-        ? (otherActive.length > 0 ? nbFold(buildInactiveInner(false, syncHist, otherShownInactive, otherInactiveAll.length), 50, " np-th-inactive-fold") : buildInactiveInner(true, syncHist, otherShownInactive, otherInactiveAll.length))
-        : (otherActive.length > 0 ? soloSearchHtml : (sup.earlier ? `<button type="button" class="np-th-search-more is-solo" data-th-search>${searchIconSvg}<span>${esc(tx("notes.searchHistoryTopicsEllipsis"))}</span></button>` : ""));
-      Object.assign(_npOt, { has: otherActive.length > 0 || otherShownInactive.length > 0 || !!sup.earlier, tot, act: extraOther.length, hEx, ex: extraOther.length + hEx });
-      if (_npO?.[2]) _npO[2].textContent = tot > 0 ? String(tot) : "";
-      _nbAnimateListUpdate(renderRow(focusedRow, true), { canAnim: canListAnim, keepAnims });
-      _nbMorphContainer(npOtherTopicsListEl, otherActiveHtml + otherInactiveHtml);
-      _npDomGen++;
-      syncNotebookExpanded();
-      return;
-    }
-
-    resetOtherTopicsState();
-    const { extra: extraActive, html: activeHtml } = renderActiveFold(shownActive, THREADS_COMPACT_ACTIVE, calmSplitIdx, true, true);
+    const { extra: extraActive, html: activeHtml } = renderActiveFold(shownActive, THREADS_COMPACT_ACTIVE, calmSplitIdx, true);
     _npHasExtraThreads = extraActive.length + shownInactive.length > 0;
     if (npThreadsMoreEl && _npHasExtraThreads) {
       npThreadsMoreEl.textContent = extraActive.length ? `+${extraActive.length}` : tx("notes.moreHistory", "+{n} 历史", { n: shownInactive.length });
@@ -57592,7 +57555,7 @@
         : tx("notes.moreThreadsAllTitle", "", { all: allRows.length, hist: inactiveRows.length });
     }
     const activeRowsHtml = activeHtml || `<div class="np-empty" role="status">${esc(tx("notes.emptyActiveThreads", "暂无活跃话题"))}</div>`;
-    const inactiveSecHtml = shownInactive.length ? nbFold(buildInactiveInner(shownActive.length === 0), 50, " np-th-inactive-fold") : soloSearchHtml;
+    const inactiveSecHtml = shownInactive.length ? nbFold(buildInactiveInner(shownActive.length === 0, focusedInInactive), 50, " np-th-inactive-fold") : soloSearchHtml;
     _nbAnimateListUpdate(activeRowsHtml + inactiveSecHtml, { canAnim: canListAnim, keepAnims });
     _npDomGen++;
     syncNotebookExpanded();
@@ -57615,10 +57578,8 @@
       e.preventDefault();
       e.stopPropagation();
       const sec = toggleBtn.closest?.(".np-th-sec-inactive");
-      const inOther = !!(typeof npOtherTopicsListEl !== "undefined" && npOtherTopicsListEl && sec && npOtherTopicsListEl.contains?.(sec));
-      const willOpen = !((inOther && typeof _npOt !== "undefined" && _npOt.hist) || inactiveThreadsOpen);
+      const willOpen = !inactiveThreadsOpen;
       const mutate = () => {
-        if (inOther && typeof _npOt !== "undefined" && _npOt.hist && !willOpen) _npOt.hist = false;
         inactiveThreadsOpen = willOpen;
         store.set("notesInactiveThreadsOpen", inactiveThreadsOpen);
         sec?.classList?.toggle("is-open", willOpen);
@@ -57659,7 +57620,6 @@
     enterTopicFilter(rootId, "", latestId, { defaultBottom: true, ...(rowTopic ? { fallbackTopic: rowTopic } : {}), ...(fromMobHomeNotes ? { immediate: true } : {}), ...(coexist ? { focusInput: false } : {}) });
   }
   thPopList?.addEventListener("click", handleNotebookThreadListClick);
-  if (typeof npOtherTopicsListEl !== "undefined") npOtherTopicsListEl?.addEventListener("click", handleNotebookThreadListClick);
 
 
   function escRegex(s) {
@@ -57754,7 +57714,7 @@
     _topicSliceLRU.delete(key); _topicSliceLRU.set(key, rec);
     return rec;
   }
-  const _nbTopicHosts = () => [thPopList, npOtherTopicsListEl].filter(Boolean);
+  const _nbTopicHosts = () => [thPopList].filter(Boolean);
   var _nbLoadingActive = false;
   function setNbLoading(rootId = "", fallbackTopic = "") {
     if (!rootId && !fallbackTopic && !_nbLoadingActive) return;
@@ -59653,7 +59613,7 @@
     renderCollieThreadsMenu();
     if (opts.restoreFocus && st.rootId && typeof CSS?.escape === "function") {
       const sel = `.th-pop-item[data-th-pick="${CSS.escape(st.rootId)}"]`;
-      focusNS(thPopList?.querySelector?.(sel) || (typeof npOtherTopicsListEl !== "undefined" ? npOtherTopicsListEl?.querySelector?.(sel) : null));
+      focusNS(thPopList?.querySelector?.(sel));
     }
   }
   function startNotesTopicRename(btn, opts = {}) {
@@ -61006,6 +60966,7 @@
     const vCollieEl = $("#v-collie");
     if (!wasActive) armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     setTodayMainHidden(true);
     vCollieEl?.classList?.add?.("is-today-view");
     todayPaneEl.hidden = false;
@@ -61049,6 +61010,7 @@
     const vCollieEl = $("#v-collie");
     armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
@@ -65447,7 +65409,21 @@
           return keep(`<a href="${u}" target="_blank" rel="noopener noreferrer">${applyInlineStyle(l)}</a>`);
         })
         .replace(/(?<!!)\[([^\]\n]{1,64})\]\(#(e\d+)\)/g, (full, labelEsc, eid) => {
-          if (labelEsc.includes("\u0001")) return full;
+          if (labelEsc.includes("\u0001")) {
+            let safe = true;
+            const expandedHtml = labelEsc.replace(/\u0001(\d+)\u0001/g, (_, n) => {
+              const v = stash[+n] || "";
+              if (/^<code>[^<]*<\/code>$/.test(v)) return v;
+              safe = false;
+              return "";
+            });
+            if (!safe) return full;
+            const labelRaw = unesc(expandedHtml.replace(/<\/?code>/g, "")).trim();
+            if (!labelRaw || labelRaw.length > 40) return full;
+            const { tip, aria, isPending } = buildCitePillMeta(labelRaw, eid);
+            const dot = isPending ? `<span class="cite-pending-dot" aria-hidden="true"></span>` : "";
+            return keep(`<a class="cite-pill" href="#${esc(eid)}" data-goto="${esc(eid)}" title="${esc(tip)}" aria-label="${esc(aria)}">${ICON_CITE_ARROW}<span class="cite-lbl">${expandedHtml}</span>${dot}</a>`);
+          }
           const labelRaw = unesc(labelEsc).trim();
           if (!labelRaw || labelRaw.length > 40) return full;
           return keep(renderInlineCitePill(labelRaw, eid));

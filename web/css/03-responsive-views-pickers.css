@@ -3504,12 +3504,10 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   width: 2px; border-radius: 2px; background: var(--fg); opacity: .78;
   pointer-events: none;
 }
-.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title,
-.np-th-list.is-other-topics .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title {
+.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-pop-item:not(.is-stuck):not(.is-pending-opt):not(.is-unread) .th-pop-title {
   color: var(--fg-2);
 }
-.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-row-wrap:hover .th-pop-title,
-.np-th-list.is-other-topics .th-row-wrap:hover .th-pop-title {
+.np-th-list.is-topic-focused .th-card:not(.is-topic-focused) .th-row-wrap:hover .th-pop-title {
   color: var(--fg);
 }
 @media (hover: hover) {

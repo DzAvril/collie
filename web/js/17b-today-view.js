@@ -946,6 +946,7 @@
     const vCollieEl = $("#v-collie");
     if (!wasActive) armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     setTodayMainHidden(true);
     vCollieEl?.classList?.add?.("is-today-view");
     todayPaneEl.hidden = false;
@@ -989,6 +990,7 @@
     const vCollieEl = $("#v-collie");
     armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {

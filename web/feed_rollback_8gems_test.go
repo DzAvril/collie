@@ -875,6 +875,26 @@ function mkEntry(id, role, text, extra = {}) {
     const supHtml = E.T.replyOptsMarkup(supEntry, 0, [supEntry], new Set());
     assert.ok(supHtml.includes('class="rr-goto-arrow"') && supHtml.includes("<svg") && !supHtml.includes(">→<"),
       "gem 4: superseded 查看新提问 uses lightweight SVG › instead of →");
+    assert.ok(supHtml.includes("已被新选项顶替") && supHtml.includes("查看新提问"),
+      "superseded with unknown target keeps option-specific copy");
+
+    // Superseded by a non-option message (plain progress update) uses accurate copy
+    const nonOptBy = mkEntry("d2", "collie", "已开工处理", {});
+    const supNonOptHtml = E.T.replyOptsMarkup(supEntry, 0, [supEntry, nonOptBy], new Set());
+    assert.ok(supNonOptHtml.includes("已由后续消息更新") && supNonOptHtml.includes("查看后续"),
+      "superseded by non-option message uses updated-by-later-message copy");
+    assert.ok(!supNonOptHtml.includes("已被新选项顶替") && !supNonOptHtml.includes("查看新提问"),
+      "superseded by non-option message must not claim a newer option prompt");
+
+    // Superseded card that ALSO has a real user reply renders ONLY the replied state (zero overlap)
+    const userCustomReply = mkEntry("u1", "user", "顺手修掉叠加态渲染", {
+      re: { entry: "d1" },
+    });
+    const supRepliedHtml = E.T.replyOptsMarkup(supEntry, 0, [supEntry, userCustomReply, nonOptBy], new Set());
+    assert.ok(!supRepliedHtml.includes("is-superseded") && !supRepliedHtml.includes("data-superseded-goto"),
+      "superseded card with real user reply must NOT stack superseded banner on top");
+    assert.ok(supRepliedHtml.includes("is-replied") || supRepliedHtml.includes("已文字回复"),
+      "superseded card with real user custom reply renders user replied state");
   }
 
   console.log("ALL_FEED_ROLLBACK_8GEMS_TESTS_OK");
