@@ -302,21 +302,64 @@ func parseEntryTimestamp(rawRFC3339 string, fallbackUnix int64) time.Time {
 	return time.Time{}
 }
 
+// localDayStart returns the earliest instant whose calendar date in loc is at
+// least (year, month, day). On normal days this is 00:00:00 in loc; on
+// midnight spring-forward transitions (e.g. America/Havana, America/Santiago)
+// where 00:00 does not exist, Go's time.Date rolls back into the previous day,
+// so this locates the exact first instant of the target date (e.g. 01:00:00).
+func localDayStart(year int, month time.Month, day int, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.Local
+	}
+	target := time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	isOnOrAfterTarget := func(t time.Time) bool {
+		ty, tm, td := t.In(loc).Date()
+		return !time.Date(ty, tm, td, 0, 0, 0, 0, time.UTC).Before(target)
+	}
+
+	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	if isOnOrAfterTarget(t) && !isOnOrAfterTarget(t.Add(-time.Second)) {
+		return t
+	}
+
+	lo := t
+	for isOnOrAfterTarget(lo) {
+		lo = lo.Add(-time.Hour)
+	}
+	hi := t
+	for !isOnOrAfterTarget(hi) {
+		hi = hi.Add(time.Hour)
+	}
+	loSec, hiSec := lo.Unix(), hi.Unix()
+	for loSec+1 < hiSec {
+		mid := loSec + (hiSec-loSec)/2
+		if isOnOrAfterTarget(time.Unix(mid, 0).In(loc)) {
+			hiSec = mid
+		} else {
+			loSec = mid
+		}
+	}
+	return time.Unix(hiSec, 0).In(loc)
+}
+
 func (sp *Super) buildHumanInputStats(ctx context.Context, now time.Time, days int, loc *time.Location) (humanInputStatsView, error) {
 	if loc == nil {
 		loc = time.Local
 	}
-	nowInLoc := now.In(loc)
-	todayStart := time.Date(nowInLoc.Year(), nowInLoc.Month(), nowInLoc.Day(), 0, 0, 0, 0, loc)
-	windowStart := todayStart.AddDate(0, 0, -(days - 1))
-	windowEnd := todayStart.AddDate(0, 0, 1)
+	y, m, d := now.In(loc).Date()
+	todayCal := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	startCal := todayCal.AddDate(0, 0, -(days - 1))
+	endCal := todayCal.AddDate(0, 0, 1)
+
+	windowStart := localDayStart(startCal.Year(), startCal.Month(), startCal.Day(), loc)
+	windowEnd := localDayStart(endCal.Year(), endCal.Month(), endCal.Day(), loc)
 
 	daily := make([]humanInputDayCount, days)
 	dayIndex := make(map[string]int, days)
 	for i := 0; i < days; i++ {
-		d := windowStart.AddDate(0, 0, i).Format("2006-01-02")
-		daily[i] = humanInputDayCount{Date: d}
-		dayIndex[d] = i
+		ds := startCal.AddDate(0, 0, i).Format("2006-01-02")
+		daily[i] = humanInputDayCount{Date: ds}
+		dayIndex[ds] = i
 	}
 
 	view := humanInputStatsView{
@@ -416,7 +459,7 @@ const humanInputStatsSQL = `SELECT id, at, thread,
 	COALESCE(CAST(json_extract(data, '$.re.entry') AS TEXT), ''),
 	COALESCE(CAST(json_extract(data, '$.re.worker') AS TEXT), ''),
 	CASE WHEN COALESCE(json_extract(data, '$.re.excerpt'), 0) != 0 THEN 1 ELSE 0 END,
-	CASE WHEN trim(COALESCE(CAST(json_extract(data, '$.re.text') AS TEXT), '')) != '' THEN 1 ELSE 0 END,
+	CASE WHEN trim(COALESCE(CAST(json_extract(data, '$.re.text') AS TEXT), ''), char(9,10,13,32)) != '' THEN 1 ELSE 0 END,
 	COALESCE(CAST(json_extract(data, '$.pick.state') AS TEXT), ''),
 	COALESCE(CAST(json_extract(data, '$.pick.at') AS TEXT), '')
 FROM entries
@@ -461,13 +504,13 @@ func queryHumanInputEntryRows(ctx context.Context, db *sql.DB, windowStart, wind
 		); err != nil {
 			return err
 		}
-		sl := cleanSourceLabel(jsonSL)
-		if sl == "" {
-			sl = cleanSourceLabel(colSL)
+		sl := jsonSL
+		if strings.TrimSpace(sl) == "" {
+			sl = colSL
 		}
-		su := cleanSourceURL(jsonSU)
-		if su == "" {
-			su = cleanSourceURL(colSU)
+		su := jsonSU
+		if strings.TrimSpace(su) == "" {
+			su = colSU
 		}
 		extStructQuot := reEntry == "" && reWorker == "" && reExcerpt == 0 && reHasText != 0
 		into(humanInputRowMeta{

@@ -547,3 +547,132 @@ func TestHumanInputStatsQueryUsesEntriesAtIndex(t *testing.T) {
 		t.Fatalf("expected query plan to use entries_at index, got: %s", joined)
 	}
 }
+
+func TestHumanInputStatsMidnightSpringForwardDST(t *testing.T) {
+	t.Parallel()
+	havana, err := time.LoadLocation("America/Havana")
+	if err != nil {
+		t.Skipf("America/Havana timezone data unavailable: %v", err)
+	}
+
+	// Verify localDayStart lands on the exact first instant of 2026-03-08
+	// (01:00:00 -04:00, since 00:00 does not exist on Cuba's spring-forward day).
+	mar8Start := localDayStart(2026, time.March, 8, havana)
+	if got := mar8Start.In(havana).Format("2006-01-02 15:04:05 -0700"); got != "2026-03-08 01:00:00 -0400" {
+		t.Fatalf("localDayStart(2026-03-08, America/Havana) = %q, want 2026-03-08 01:00:00 -0400", got)
+	}
+	if prev := mar8Start.Add(-time.Second).In(havana).Format("2006-01-02 15:04:05 -0700"); prev != "2026-03-07 23:59:59 -0500" {
+		t.Fatalf("instant before localDayStart = %q, want 2026-03-07 23:59:59 -0500", prev)
+	}
+
+	sp, _, call := newPendingTestEnv(t)
+
+	// Persist entries across 2026-03-06 .. 2026-03-09 in SQLite and clear RAM so
+	// both SQLite time-range bounds (windowStart.Unix()/windowEnd.Unix()) and
+	// Go calendar bucketing are exercised end-to-end.
+	// - 2026-03-07 23:30 -05:00 == 2026-03-08T04:30:00Z (last hour before midnight jump)
+	// - 2026-03-08 01:15 -04:00 == 2026-03-08T05:15:00Z (first hour of spring-forward day)
+	// - 2026-03-08 15:00 -04:00 == 2026-03-08T19:00:00Z (card_pick on spring-forward day)
+	// - 2026-03-09 09:00 -04:00 == 2026-03-09T13:00:00Z
+	mar7Late := time.Date(2026, time.March, 8, 4, 30, 0, 0, time.UTC)
+	mar8Early := time.Date(2026, time.March, 8, 5, 15, 0, 0, time.UTC)
+	mar8Afternoon := time.Date(2026, time.March, 8, 19, 0, 0, 0, time.UTC)
+	mar9Morning := time.Date(2026, time.March, 9, 13, 0, 0, 0, time.UTC)
+
+	sp.mu.Lock()
+	sp.st.Seq = 10
+	sp.st.Entries = append(sp.st.Entries,
+		// Also verify SQLite trim(..., char(9,10,13,32)) does not treat tab/newline-only
+		// re.text as an external structured quote: stays local_text on 2026-03-07.
+		&Entry{
+			ID: "e1", Role: "user", Thread: mainThread, Text: "late mar7 message",
+			Re: &Quote{Who: "User", Text: "\t\r\n "},
+			At: mar7Late,
+		},
+		&Entry{ID: "e2", Role: "user", Thread: mainThread, Text: "early mar8 message", At: mar8Early},
+		&Entry{
+			ID: "e3", Role: "collie", Thread: mainThread, Text: "Choose?",
+			Options: []string{"Go", "Wait"}, At: mar7Late.Add(-2 * time.Hour),
+			Pick: &DecisionPick{State: "picked", Text: "Go", At: mar8Afternoon},
+		},
+		&Entry{ID: "e4", Role: "user", Thread: mainThread, Text: "mar9 external", Channel: "bridge", At: mar9Morning},
+	)
+	sp.changedLocked()
+	sp.mu.Unlock()
+	sp.flush()
+
+	// Trim RAM so SQLite handles the entire range query.
+	sp.mu.Lock()
+	sp.st.Entries = nil
+	sp.mu.Unlock()
+
+	queryHavana := func(nowUTC time.Time, path string) humanInputStatsView {
+		t.Helper()
+		sp.mu.Lock()
+		sp.nowFn = func() time.Time { return nowUTC }
+		sp.mu.Unlock()
+		rec := call(http.MethodGet, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var v humanInputStatsView
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatalf("unmarshal %s: %v", path, err)
+		}
+		return v
+	}
+
+	// Case 1: Window spanning spring-forward day (2026-03-06 .. 2026-03-09).
+	vSpan := queryHavana(time.Date(2026, time.March, 9, 16, 0, 0, 0, time.UTC), "/api/stats/human-inputs?days=4&tz=America/Havana")
+	wantSpan := []humanInputDayCount{
+		{Date: "2026-03-06", LocalText: 0, CardPick: 0, External: 0, Total: 0},
+		{Date: "2026-03-07", LocalText: 1, CardPick: 0, External: 0, Total: 1},
+		{Date: "2026-03-08", LocalText: 1, CardPick: 1, External: 0, Total: 2},
+		{Date: "2026-03-09", LocalText: 0, CardPick: 0, External: 1, Total: 1},
+	}
+	if vSpan.From != "2026-03-06" || vSpan.To != "2026-03-09" || len(vSpan.Daily) != len(wantSpan) {
+		t.Fatalf("span header/len mismatch: %+v", vSpan)
+	}
+	for i := range wantSpan {
+		if vSpan.Daily[i] != wantSpan[i] {
+			t.Errorf("span daily[%d] = %+v, want %+v", i, vSpan.Daily[i], wantSpan[i])
+		}
+	}
+
+	// Case 2: today IS the spring-forward day (2026-03-08 18:00 -04:00 == 22:00Z).
+	vTodaySpring := queryHavana(time.Date(2026, time.March, 8, 22, 0, 0, 0, time.UTC), "/api/stats/human-inputs?days=3&tz=America/Havana")
+	if vTodaySpring.From != "2026-03-06" || vTodaySpring.To != "2026-03-08" {
+		t.Fatalf("today=spring-forward shifted range: from=%s to=%s", vTodaySpring.From, vTodaySpring.To)
+	}
+	if vTodaySpring.Daily[1].Date != "2026-03-07" || vTodaySpring.Daily[1].LocalText != 1 ||
+		vTodaySpring.Daily[2].Date != "2026-03-08" || vTodaySpring.Daily[2].LocalText != 1 || vTodaySpring.Daily[2].CardPick != 1 {
+		t.Fatalf("today=spring-forward daily mismatch: %+v", vTodaySpring.Daily)
+	}
+
+	// Case 2b: from == today == spring-forward day (days=1) must exclude 2026-03-07 23:30.
+	vOnlySpring := queryHavana(time.Date(2026, time.March, 8, 22, 0, 0, 0, time.UTC), "/api/stats/human-inputs?days=1&tz=America/Havana")
+	if vOnlySpring.From != "2026-03-08" || vOnlySpring.To != "2026-03-08" ||
+		vOnlySpring.Totals != (humanInputTotals{LocalText: 1, CardPick: 1, External: 0, Total: 2}) {
+		t.Fatalf("days=1 on spring-forward day mismatch: %+v", vOnlySpring)
+	}
+
+	// Case 3: today+1 IS the spring-forward day (now = 2026-03-07 23:45 -05:00 == 2026-03-08T04:45:00Z).
+	// Must include 2026-03-07 23:30 -05:00 (not truncated at 23:00) and exclude 2026-03-08 01:15.
+	vBeforeSpring := queryHavana(time.Date(2026, time.March, 8, 4, 45, 0, 0, time.UTC), "/api/stats/human-inputs?days=2&tz=America/Havana")
+	if vBeforeSpring.From != "2026-03-06" || vBeforeSpring.To != "2026-03-07" {
+		t.Fatalf("today+1=spring-forward range mismatch: %+v", vBeforeSpring)
+	}
+	if vBeforeSpring.Daily[0].Total != 0 ||
+		vBeforeSpring.Daily[1] != (humanInputDayCount{Date: "2026-03-07", LocalText: 1, CardPick: 0, External: 0, Total: 1}) {
+		t.Fatalf("today+1=spring-forward dropped 23:30 or leaked mar8: %+v", vBeforeSpring.Daily)
+	}
+
+	// Case 4: from IS the spring-forward day (now = 2026-03-09 12:00 -04:00, days=2).
+	// Must exclude 2026-03-07 23:30 and count only 2026-03-08 and 2026-03-09.
+	vFromSpring := queryHavana(time.Date(2026, time.March, 9, 16, 0, 0, 0, time.UTC), "/api/stats/human-inputs?days=2&tz=America/Havana")
+	if vFromSpring.From != "2026-03-08" || vFromSpring.To != "2026-03-09" ||
+		vFromSpring.Daily[0] != (humanInputDayCount{Date: "2026-03-08", LocalText: 1, CardPick: 1, External: 0, Total: 2}) ||
+		vFromSpring.Daily[1] != (humanInputDayCount{Date: "2026-03-09", LocalText: 0, CardPick: 0, External: 1, Total: 1}) {
+		t.Fatalf("from=spring-forward mismatch: %+v", vFromSpring)
+	}
+}
