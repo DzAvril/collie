@@ -3,18 +3,35 @@ package collie
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 const collieTestEnvIsolatedFlag = "COLLIE_TEST_ENV_ISOLATED"
 
+// collieTestSubprocessEnvKeys lists ONLY the explicit child-process re-exec
+// helper environment variables used by tests in this package (plus the
+// already-isolated marker set by the parent TestMain). Top-level opt-in test
+// switches such as COLLIE_TEST_WINDOWS_CODEX are intentionally excluded so
+// they can never bypass host environment isolation.
+var collieTestSubprocessEnvKeys = []string{
+	collieTestEnvIsolatedFlag,
+	"COLLIE_TEST_APPROVAL_CLI",
+	"COLLIE_TEST_CLI_NOPROXY_CHILD",
+	"COLLIE_TEST_HUB_LOCK_MODE",
+	"COLLIE_TEST_HUMAN_RECEIPT_DB",
+	"COLLIE_TEST_LISTEN_ADDR",
+	"COLLIE_TEST_MAIN_SUBPROCESS",
+	"COLLIE_TEST_PANE_HELPER",
+	"COLLIE_TEST_PEER_RECEIPT_EXIT_DB",
+	"COLLIE_TEST_QUEUE_SEND_CHILD",
+	"COLLIE_TEST_ROUTER_TURN_DIR",
+}
+
 func isCollieTestSubprocess() bool {
-	if os.Getenv(collieTestEnvIsolatedFlag) == "1" {
-		return true
-	}
-	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "COLLIE_TEST_") {
+	for _, k := range collieTestSubprocessEnvKeys {
+		if strings.TrimSpace(os.Getenv(k)) != "" {
 			return true
 		}
 	}
@@ -22,10 +39,11 @@ func isCollieTestSubprocess() bool {
 }
 
 // isolateTestProcessEnv strips all inherited host COLLIE_* (except COLLIE_TEST_*)
-// and HERDR_* environment variables and binds COLLIE_HOME to a fresh empty temp
-// directory so running bare `go test` inside a live Collie worker or host shell
-// can never connect to the host Hub or live herdr socket (including `~/.collie`
-// fallbacks).
+// and HERDR_* environment variables, binds COLLIE_HOME to a fresh empty temp
+// directory, and pins HERDR_SOCKET_PATH / HERDR_CLIENT_SOCKET_PATH inside that
+// isolated directory so running bare `go test` inside a live Collie worker or
+// host shell can never connect to the host Hub (`~/.collie`) or live herdr
+// socket (`~/.config/herdr/herdr.sock`).
 func isolateTestProcessEnv() func() {
 	if isCollieTestSubprocess() {
 		return func() {}
@@ -41,11 +59,18 @@ func isolateTestProcessEnv() func() {
 	}
 	tmpHome, err := os.MkdirTemp("", "collie-test-home-*")
 	if err != nil {
-		_ = os.Setenv("COLLIE_HOME", "/nonexistent-collie-test-home")
+		fallbackHome := "/nonexistent-collie-test-home"
+		fallbackSock := filepath.Join(fallbackHome, "herdr.sock")
+		_ = os.Setenv("COLLIE_HOME", fallbackHome)
+		_ = os.Setenv("HERDR_SOCKET_PATH", fallbackSock)
+		_ = os.Setenv("HERDR_CLIENT_SOCKET_PATH", fallbackSock)
 		_ = os.Setenv(collieTestEnvIsolatedFlag, "1")
 		return func() {}
 	}
+	isoSock := filepath.Join(tmpHome, "herdr.sock")
 	_ = os.Setenv("COLLIE_HOME", tmpHome)
+	_ = os.Setenv("HERDR_SOCKET_PATH", isoSock)
+	_ = os.Setenv("HERDR_CLIENT_SOCKET_PATH", isoSock)
 	_ = os.Setenv(collieTestEnvIsolatedFlag, "1")
 	return func() {
 		_ = os.RemoveAll(tmpHome)

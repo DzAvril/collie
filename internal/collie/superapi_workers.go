@@ -1117,6 +1117,10 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	q := r.URL.Query()
 	owner := s.isOwnerInteraction(r)
+	if strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(id), "#"), approvalTokenPrefix) && !owner {
+		writeOwnerInteractionRequired(w)
+		return
+	}
 	screenOnly := queryBoolTrue(q.Get("screen"))
 	withScreen := queryBoolTrue(q.Get("with_screen"))
 
@@ -1160,10 +1164,6 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.superShowWorkerScreen(w, r, id)
-		return
-	}
-	if strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(id), "#"), approvalTokenPrefix) && !owner {
-		writeOwnerInteractionRequired(w)
 		return
 	}
 	var screenSrc string

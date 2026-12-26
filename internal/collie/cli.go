@@ -569,13 +569,15 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	} else if *copyOpen {
 		body["copy_open"] = true
 	}
-	if aa := strings.TrimSpace(*approvalAction); aa != "" {
+	aa := strings.TrimSpace(*approvalAction)
+	if aa != "" {
 		if _, ok := normalizeApprovalAction(aa); !ok {
 			return nil, "", fmt.Errorf("invalid --approval-action %q (supported: %s)", aa, supportedApprovalActionsDesc)
 		}
 		body["approval_action"] = aa
 	}
-	if at := strings.TrimSpace(*approvalTarget); at != "" {
+	at := strings.TrimSpace(*approvalTarget)
+	if at != "" {
 		body["approval_target"] = at
 	}
 	apSHA, ok := normalizeApprovalPayloadSHA256(*approvalPayloadSHA256)
@@ -584,6 +586,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	if apSHA != "" {
 		body["approval_payload_sha256"] = apSHA
+	}
+	if aa == "" && (at != "" || apSHA != "" || len(approveOpts) > 0) {
+		return nil, "", fmt.Errorf("--approval-target / --approval-payload-sha256 / --approve-opt require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
 	}
 	var warn string
 	if sg := cleanSuggest(*suggest); sg != "" {

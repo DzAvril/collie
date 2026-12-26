@@ -227,7 +227,7 @@ func normalizeApprovalPayloadSHA256(raw string) (string, bool) {
 func normalizeApprovalAction(raw string) (string, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch s {
-	case "", "any", "external":
+	case "":
 		return approvalActionAny, true
 	case "feishu", "feishu_reply", "feishu-reply":
 		return approvalActionFeishuReply, true
@@ -563,6 +563,12 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 		return approvalScope{}, errors.New("invalid approval_payload_sha256: must be 64 lowercase hex characters")
 	}
 	scope := approvalScope{action: normAction, target: strings.TrimSpace(target), payloadSHA256: normPayload, label: normAction}
+	if scope.action == "" {
+		if scope.target != "" || scope.payloadSHA256 != "" || len(approveOpts) > 0 {
+			return approvalScope{}, fmt.Errorf("approval scope parameters (--approval-target / --approval-payload-sha256 / --approve-opt) require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
+		}
+		return approvalScope{}, nil
+	}
 	if scope.action == approvalActionPeerBroadcast {
 		if !strings.HasPrefix(scope.target, "circle:") || strings.TrimSpace(strings.TrimPrefix(scope.target, "circle:")) == "" {
 			return approvalScope{}, errors.New("peer_broadcast approval scope requires --approval-target circle:<circle_id>")
@@ -571,16 +577,13 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 			return approvalScope{}, errors.New("peer_broadcast approval scope requires --approval-payload-sha256")
 		}
 	}
-	if scope.label == "" && (strings.TrimSpace(action) != "" || scope.target != "" || normPayload != "" || len(approveOpts) > 0) {
-		scope.label = "external"
-	}
-	if scope.label != "" && len(options) == 0 {
+	if len(options) == 0 {
 		return approvalScope{}, errors.New("approval scope requires reply options")
 	}
-	if scope.label != "" && len(options) > 2 && len(approveOpts) == 0 {
+	if len(options) > 2 && len(approveOpts) == 0 {
 		return approvalScope{}, errors.New("approval scope with more than 2 options requires --approve-opt")
 	}
-	if scope.label != "" && len(options) <= 2 && len(approveOpts) == 0 && isDeclineApprovalOption(options[0]) {
+	if len(options) <= 2 && len(approveOpts) == 0 && isDeclineApprovalOption(options[0]) {
 		return approvalScope{}, errors.New("approval scope with non-approving first option requires --approve-opt")
 	}
 	for _, raw := range approveOpts {

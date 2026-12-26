@@ -558,15 +558,48 @@ func isDirectReportNearMs(m *Message, reportMs int64) bool {
 		isCollieReportTool(m)
 }
 
+// isSubstantiveParallelPostReportTool reports whether a sibling tool emitted
+// alongside `collie report` performs a substantive mutation (edit/write) or
+// ended in an error/failed/interrupted/canceled state so the parallel-cleanup
+// skew never swallows real changes or failures.
+func isSubstantiveParallelPostReportTool(m *Message) bool {
+	if m == nil || m.Kind != "tool" {
+		return false
+	}
+	if m.Error {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(m.Status)) {
+	case "error", "failed", "interrupted", "canceled", "cancelled":
+		return true
+	}
+	if m.Diff != "" || m.DiffStat != nil {
+		return true
+	}
+	cat := strings.ToLower(strings.TrimSpace(m.Category))
+	if cat == "" {
+		cat = toolCategory(m.Name, m.Subagent)
+	}
+	switch cat {
+	case "edit", "write", "delete", "move":
+		return true
+	}
+	return false
+}
+
 // isToolStrictlyAfterDirectReport distinguishes a genuine sequential
 // post-report tool call from a same-batch parallel tool call emitted in the
 // same assistant step as `collie report`. Same-batch parallel calls start at
 // reportTool's timestamp (within dispatch jitter) or while reportTool is still
 // executing; long-running or still-running parallel tools are already caught
-// separately by postReportLongToolMs and Status=="running".
+// separately by postReportLongToolMs and Status=="running", while same-batch
+// substantive writes/edits or errored/failed tools still wake Router.
 func isToolStrictlyAfterDirectReport(m, reportTool *Message) bool {
 	if m == nil || reportTool == nil || m.StartedAt <= 0 || reportTool.StartedAt <= 0 {
 		return false
+	}
+	if isSubstantiveParallelPostReportTool(m) {
+		return true
 	}
 	if m.StartedAt <= reportTool.StartedAt+postReportParallelSkewMs {
 		return false

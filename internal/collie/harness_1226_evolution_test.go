@@ -30,7 +30,6 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 			"COLLIE_UI",
 			"COLLIE_NAME",
 			"COLLIE_CUSTOM_HOST_FLAG",
-			"HERDR_SOCKET_PATH",
 			"HERDR_PANE_ID",
 			"HERDR_ENV",
 			"HERDR_TAB_ID",
@@ -41,10 +40,21 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 				t.Fatalf("TestMain failed to scrub host env %s=%q", k, v)
 			}
 		}
+		// Top-level opt-in switch must survive without bypassing host env isolation.
+		if got := os.Getenv("COLLIE_TEST_WINDOWS_CODEX"); got != "1" {
+			t.Fatalf("COLLIE_TEST_WINDOWS_CODEX = %q, want 1 preserved", got)
+		}
 		dirtyHome := os.Getenv("GO_TEST_DIRTY_COLLIE_HOME")
 		gotHome := os.Getenv("COLLIE_HOME")
 		if gotHome == "" || gotHome == dirtyHome {
 			t.Fatalf("COLLIE_HOME = %q, want fresh isolated temp dir distinct from %q", gotHome, dirtyHome)
+		}
+		wantSock := filepath.Join(gotHome, "herdr.sock")
+		if gotSock := os.Getenv("HERDR_SOCKET_PATH"); gotSock != wantSock {
+			t.Fatalf("HERDR_SOCKET_PATH = %q, want isolated %q", gotSock, wantSock)
+		}
+		if gotClientSock := os.Getenv("HERDR_CLIENT_SOCKET_PATH"); gotClientSock != wantSock {
+			t.Fatalf("HERDR_CLIENT_SOCKET_PATH = %q, want isolated %q", gotClientSock, wantSock)
 		}
 		if base, tok, err := cliTarget(); err == nil {
 			t.Fatalf("cliTarget() succeeded against leaked hub (%q, tok=%q), want error", base, tok)
@@ -55,16 +65,25 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 		return
 	}
 
-	// Verify current test process is already isolated.
+	// Verify current test process is already isolated with explicit isolated herdr socket paths.
 	if got := os.Getenv(collieTestEnvIsolatedFlag); got != "1" {
 		t.Fatalf("%s = %q, want 1", collieTestEnvIsolatedFlag, got)
 	}
-	if os.Getenv("COLLIE_HOME") == "" {
+	curHome := os.Getenv("COLLIE_HOME")
+	if curHome == "" {
 		t.Fatal("TestMain must bind COLLIE_HOME to an isolated empty temp dir")
+	}
+	wantCurSock := filepath.Join(curHome, "herdr.sock")
+	if got := os.Getenv("HERDR_SOCKET_PATH"); got != wantCurSock {
+		t.Fatalf("current HERDR_SOCKET_PATH = %q, want %q", got, wantCurSock)
+	}
+	if got := os.Getenv("HERDR_CLIENT_SOCKET_PATH"); got != wantCurSock {
+		t.Fatalf("current HERDR_CLIENT_SOCKET_PATH = %q, want %q", got, wantCurSock)
 	}
 
 	// Simulate running bare `go test` from inside a live Collie worker with a
-	// reachable host Hub in COLLIE_HOME (containing token+addr) and live COLLIE_*/HERDR_* vars.
+	// reachable host Hub in COLLIE_HOME (containing token+addr), live COLLIE_*/HERDR_* vars,
+	// AND a top-level opt-in switch (COLLIE_TEST_WINDOWS_CODEX=1) that must NOT bypass isolation.
 	var hostHubHits atomic.Int32
 	fakeHostHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hostHubHits.Add(1)
@@ -84,7 +103,7 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTestMainIsolatesHostCollieEnv$", "-test.v")
-	env := make([]string, 0, len(os.Environ())+16)
+	env := make([]string, 0, len(os.Environ())+18)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "COLLIE_") || strings.HasPrefix(kv, "HERDR_") {
 			continue
@@ -94,6 +113,7 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 	env = append(env,
 		verifyChildEnv+"=1",
 		"GO_TEST_DIRTY_COLLIE_HOME="+dirtyHubDir,
+		"COLLIE_TEST_WINDOWS_CODEX=1",
 		"COLLIE_HOME="+dirtyHubDir,
 		"COLLIE_SOCKET=/tmp/live-host.sock",
 		"COLLIE_URL="+fakeHostHub.URL,
@@ -102,6 +122,7 @@ func TestTestMainIsolatesHostCollieEnv(t *testing.T) {
 		"COLLIE_ADDR=:7788",
 		"COLLIE_CUSTOM_HOST_FLAG=1",
 		"HERDR_SOCKET_PATH=/tmp/live-herdr.sock",
+		"HERDR_CLIENT_SOCKET_PATH=/tmp/live-herdr-client.sock",
 		"HERDR_PANE_ID=w1:p1",
 	)
 	cmd.Env = env
@@ -203,6 +224,99 @@ func TestHarness1226ApprovalDualTrackAndScopeExposure(t *testing.T) {
 		}
 		if st, _ := hub.sup.approvalStatusForEntry(oldEntry.ID); st.Status != approvalStatusRevoked {
 			t.Fatalf("pre-upgrade pending empty-action token status = %q, want revoked", st.Status)
+		}
+	})
+
+	t.Run("fail-closed on wildcard actions (any/external) and partial approval flags without action", func(t *testing.T) {
+		t.Parallel()
+		hub := newTestPeerHub(t, "apv-fail-closed")
+		goodDigest := testSHA256Hex("partial approval payload")
+
+		badPayloads := []struct {
+			name    string
+			payload map[string]any
+			wantSub string
+		}{
+			{
+				name: "wildcard action any rejected",
+				payload: map[string]any{
+					"text":            "确认发送？",
+					"options":         []string{"确认", "取消"},
+					"approval_action": "any",
+				},
+				wantSub: "invalid approval_action",
+			},
+			{
+				name: "wildcard action external rejected",
+				payload: map[string]any{
+					"text":            "确认发送？",
+					"options":         []string{"确认", "取消"},
+					"approval_action": "external",
+				},
+				wantSub: "invalid approval_action",
+			},
+			{
+				name: "approval_target without approval_action rejected",
+				payload: map[string]any{
+					"text":            "确认发送？",
+					"options":         []string{"确认", "取消"},
+					"approval_target": "room:42",
+				},
+				wantSub: "--approval-action",
+			},
+			{
+				name: "approval_payload_sha256 without approval_action rejected",
+				payload: map[string]any{
+					"text":                    "确认发送？",
+					"options":                 []string{"确认", "取消"},
+					"approval_payload_sha256": goodDigest,
+				},
+				wantSub: "--approval-action",
+			},
+			{
+				name: "approval_options without approval_action rejected",
+				payload: map[string]any{
+					"text":             "确认发送？",
+					"options":          []string{"确认", "取消"},
+					"approval_options": []string{"1"},
+				},
+				wantSub: "--approval-action",
+			},
+		}
+
+		for _, tc := range badPayloads {
+			r, raw := hub.doOwner(http.MethodPost, "/api/super/reply", tc.payload)
+			if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), tc.wantSub) {
+				t.Fatalf("%s: HTTP %d %s, want 400 containing %q", tc.name, r.StatusCode, raw, tc.wantSub)
+			}
+		}
+
+		// Zero entries or tokens may be created for any rejected request.
+		hub.sup.mu.Lock()
+		gotEntries := len(hub.sup.st.Entries)
+		hub.sup.mu.Unlock()
+		if gotEntries != 0 {
+			t.Fatalf("rejected invalid approval replies created %d entries, want 0", gotEntries)
+		}
+		var dbCount int
+		if err := hub.sup.db.QueryRow(`SELECT COUNT(*) FROM approval_tokens`).Scan(&dbCount); err != nil {
+			t.Fatal(err)
+		}
+		if dbCount != 0 {
+			t.Fatalf("rejected invalid approval replies created %d tokens, want 0", dbCount)
+		}
+
+		// CLI parseReply also fails closed before reaching Hub.
+		for _, args := range [][]string{
+			{"--opt", "Send", "--opt", "Cancel", "--approval-action", "any", "Draft"},
+			{"--opt", "Send", "--opt", "Cancel", "--approval-action", "external", "Draft"},
+			{"--opt", "Send", "--opt", "Cancel", "--approval-target", "room:42", "Draft"},
+			{"--opt", "Send", "--opt", "Cancel", "--approval-payload-sha256", goodDigest, "Draft"},
+			{"--opt", "Send", "--opt", "Cancel", "--approve-opt", "1", "Draft"},
+		} {
+			if _, err := parseReply(args, nil, true); err == nil {
+				t.Fatalf("parseReply(%v) succeeded, want error", args)
+			}
 		}
 	})
 
@@ -327,9 +441,18 @@ func TestHarness1226ApprovalDualTrackAndScopeExposure(t *testing.T) {
 		hub.sup.mu.Unlock()
 		checkShowApv("sqlite")
 
-		// Paired machine cannot read apv_* details directly; unknown apv_* returns 404; --context returns 400.
-		if rNodeApv := doJSONReq(t, h, http.MethodGet, "/api/super/show/"+actRec.Token, nil, machineAuth); rNodeApv.Code != http.StatusForbidden || !strings.Contains(rNodeApv.Body.String(), `"code":"owner_required"`) {
-			t.Fatalf("paired machine show apv_* = %d %s, want 403 owner_required", rNodeApv.Code, rNodeApv.Body.String())
+		// Paired machine cannot read apv_* details directly (owner check runs BEFORE ?context= / ?screen= / storage lookup);
+		// unknown apv_* returns 404 for owner and 403 owner_required for paired machine; --context returns 400 for owner.
+		for _, nodePath := range []string{
+			"/api/super/show/" + actRec.Token,
+			"/api/super/show/" + actRec.Token + "?context=1",
+			"/api/super/show/" + actRec.Token + "?context=bad",
+			"/api/super/show/" + actRec.Token + "?same_topic=1",
+			"/api/super/show/apv_00000000000000000000000000000000?context=1",
+		} {
+			if rNodeApv := doJSONReq(t, h, http.MethodGet, nodePath, nil, machineAuth); rNodeApv.Code != http.StatusForbidden || !strings.Contains(rNodeApv.Body.String(), `"code":"owner_required"`) {
+				t.Fatalf("paired machine GET %s = %d %s, want 403 owner_required", nodePath, rNodeApv.Code, rNodeApv.Body.String())
+			}
 		}
 		if rMissing := doJSONReq(t, h, http.MethodGet, "/api/super/show/apv_00000000000000000000000000000000", nil, ownerAuth); rMissing.Code != http.StatusNotFound {
 			t.Fatalf("unknown apv_* = %d, want 404", rMissing.Code)
@@ -660,6 +783,51 @@ func TestHarness1226WaitingDebounceAndParallelPostReport(t *testing.T) {
 					{Kind: "user", Text: "run suite", StartedAt: turnAt.UnixMilli()},
 					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report "starting tests"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
 					{Kind: "tool", Name: "Bash", Category: "command", Input: "go test ./...", Status: "running", StartedAt: t0.UnixMilli(), DurationMs: 0},
+				},
+				want: true,
+			},
+			{
+				name: "parallel sibling edit tool within 250ms skew MUST wake",
+				msgs: []*Message{
+					{Kind: "user", Text: "fix bug", StartedAt: turnAt.UnixMilli()},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report --done "Fixed"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
+					{Kind: "tool", Name: "Edit", Category: "edit", Input: "server.go", StartedAt: t0.UnixMilli(), DurationMs: 50},
+				},
+				want: true,
+			},
+			{
+				name: "parallel sibling Write tool (inferred edit category) within 250ms skew MUST wake",
+				msgs: []*Message{
+					{Kind: "user", Text: "write file", StartedAt: turnAt.UnixMilli()},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report --done "Done"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
+					{Kind: "tool", Name: "Write", Input: "out.go", StartedAt: t0.Add(40 * time.Millisecond).UnixMilli(), DurationMs: 40},
+				},
+				want: true,
+			},
+			{
+				name: "parallel sibling write category tool within 250ms skew MUST wake",
+				msgs: []*Message{
+					{Kind: "user", Text: "write file", StartedAt: turnAt.UnixMilli()},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report --done "Done"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
+					{Kind: "tool", Name: "custom_writer", Category: "write", Input: "out.txt", StartedAt: t0.UnixMilli(), DurationMs: 30},
+				},
+				want: true,
+			},
+			{
+				name: "parallel sibling errored command (Error=true) within 250ms skew MUST wake",
+				msgs: []*Message{
+					{Kind: "user", Text: "cleanup", StartedAt: turnAt.UnixMilli()},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report --done "Done"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: "git status", Error: true, StartedAt: t0.UnixMilli(), DurationMs: 40},
+				},
+				want: true,
+			},
+			{
+				name: "parallel sibling failed command (Status=error) within 250ms skew MUST wake",
+				msgs: []*Message{
+					{Kind: "user", Text: "cleanup", StartedAt: turnAt.UnixMilli()},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: `collie report --done "Done"`, StartedAt: t0.UnixMilli(), DurationMs: 120},
+					{Kind: "tool", Name: "Bash", Category: "command", Input: "rm -f /tmp/x", Status: "error", StartedAt: t0.Add(50 * time.Millisecond).UnixMilli(), DurationMs: 30},
 				},
 				want: true,
 			},

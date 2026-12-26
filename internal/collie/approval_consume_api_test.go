@@ -101,8 +101,8 @@ func TestApprovalActionAndPayloadValidation(t *testing.T) {
 		wantOK bool
 	}{
 		{"", "", true},
-		{"any", "", true},
-		{"external", "", true},
+		{"any", "", false},
+		{"external", "", false},
 		{"feishu_reply", "feishu_reply", true},
 		{"feishu-reply", "feishu_reply", true},
 		{"feishu", "feishu_reply", true},
