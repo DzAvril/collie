@@ -2396,10 +2396,13 @@
         const searchKey = [p.name, p.note, p.bio, p.id].filter(Boolean).join(" ").toLowerCase();
         const isHidden = !!(showFilter && filterNorm && !searchKey.includes(filterNorm));
         if (!isHidden) visiblePicks++;
-        return `<label class="pm-circle-pick${checked ? " is-picked" : ""}" for="${esc(cid)}" data-pick-search="${esc(searchKey)}"${p.note ? ` title="${esc(p.note)}"` : ""}${isHidden ? " hidden" : ""}>
+        const noteText = String(p.note || "").trim();
+        return `<label class="pm-circle-pick${checked ? " is-picked" : ""}" for="${esc(cid)}" data-pick-search="${esc(searchKey)}"${noteText ? ` title="${esc(noteText)}"` : ""}${isHidden ? " hidden" : ""}>
                 <input type="checkbox" id="${esc(cid)}" class="visually-hidden" name="members" value="${esc(p.id)}" ${checked ? "checked" : ""} ${ed.busy ? "disabled" : ""}>
-                <svg class="pm-circle-pick-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>
-                <span class="pm-circle-pick-name">${esc(p.name || p.id)}</span>
+                <span class="pm-circle-pick-box" aria-hidden="true"><svg class="pm-circle-pick-ico" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg></span>
+                <span class="pm-circle-pick-text">
+                  <span class="pm-circle-pick-name">${esc(p.name || p.id)}</span>${noteText ? `<span class="pm-circle-pick-note">${esc(noteText)}</span>` : ""}
+                </span>
               </label>`;
       }).join("");
       const filterHTML = showFilter ? `
@@ -2513,9 +2516,11 @@
       : (selectablePeers.length
         ? `<button type="button" class="pm-text-act" data-circle-new aria-expanded="false">${esc(tx("peer.circleNewBtn", "+ 新建小队"))}</button>`
         : "");
-    return `<section class="pm-circles-sec" aria-label="${esc(tx("peer.circleSection", "汪汪队"))}">
+    const isEmptyStrip = !circles.length && !ed;
+    const secCls = isEmptyStrip ? "pm-circles-sec is-empty" : "pm-circles-sec";
+    return `<section class="${secCls}" aria-label="${esc(tx("peer.circleSection", "汪汪队"))}">
       <div class="pm-sec-eyebrow pm-circles-head">
-        <span class="pm-circles-head-l"><span>${esc(titleText)}</span>${headNote}</span>
+        <span class="pm-circles-head-l"><span class="pm-circles-title">${esc(titleText)}</span>${headNote}</span>
         ${headActionHTML}
       </div>
       ${editorHTML}
@@ -2730,8 +2735,9 @@
       </div>`;
     }).join("");
 
+    const circles = Array.isArray(data.circles) ? data.circles : [];
     const circlesHTML = renderPeerCirclesSection(data, paired, d);
-    const friendsEyebrowHTML = circlesHTML && rowsHTML
+    const friendsEyebrowHTML = circles.length > 0 && rowsHTML
       ? `<div class="pm-sec-eyebrow pm-friends-eyebrow"><span>${esc(tx("peer.friendsSectionCount", "狗友 · {n}", { n: paired.length + outgoing.length }))}</span></div>`
       : "";
 

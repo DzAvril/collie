@@ -211,6 +211,22 @@ assert.equal(
   ""
 );
 
+assert.equal(panelsSrc.includes("const friendsEyebrowHTML = circles.length > 0 && rowsHTML"), true, "friends eyebrow must only render when at least 1 squad exists");
+assert.equal(cssSrc.includes(".pm-circles-sec.is-empty"), true, "CSS must style empty squad guide strip");
+assert.equal(demoCssSrc.includes(".pm-circles-sec.is-empty"), true, "demo CSS must stay in sync with empty squad guide strip");
+const emptyStripHTML = PH.renderPeerCirclesSection(
+  { circles: [] },
+  [
+    { id: "alice", name: "Alice", status: "active" },
+    { id: "bob", name: "Bob", status: "active" },
+  ],
+  { circleEditor: null, confirmDeleteCircleId: "", busyCircleId: "" }
+);
+assert.equal(emptyStripHTML.includes('class="pm-circles-sec is-empty"'), true, "empty squad state must render compact guide strip");
+assert.equal(emptyStripHTML.includes('class="pm-circles-title"'), true);
+assert.equal(emptyStripHTML.includes("一次同步多位狗友"), true);
+assert.equal(emptyStripHTML.includes("+ 新建小队"), true);
+
 // 3c. Renders frameless list with circles, topic badge, member status dots, and actions
 const listHTML = PH.renderPeerCirclesSection(
   {
@@ -234,6 +250,7 @@ const listHTML = PH.renderPeerCirclesSection(
   { circleEditor: null, confirmDeleteCircleId: "", busyCircleId: "" }
 );
 assert.equal(listHTML.includes("pm-circles-sec"), true);
+assert.equal(listHTML.includes("pm-circles-sec is-empty"), false, "non-empty squads section must not carry is-empty class");
 assert.equal(listHTML.includes("汪汪队 · 1"), true);
 assert.equal(listHTML.includes("+ 新建小队"), true);
 assert.equal(listHTML.includes("3 位"), true);
@@ -314,6 +331,10 @@ assert.equal(form18.includes('data-circle-submit '), true);
 assert.equal(form18.includes('data-circle-submit disabled'), false, "submit must enable when name and >=1 member are set");
 assert.equal(form18.includes('value="p1" checked'), true, "hidden picked members must keep checked state");
 assert.equal(form18.includes('data-pick-search="小林的 collie 后端发布值班 p15" title="后端发布值班">'), true, "matching note peer must stay visible");
+assert.equal(form18.includes('pm-circle-pick-box'), true, "picker rows must reserve fixed checkbox slot");
+assert.equal(form18.includes('<span class="pm-circle-pick-note">后端发布值班</span>'), true, "picker rows must display peer note inline");
+assert.equal(cssSrc.includes(".pm-circle-pick:not(.is-picked) .pm-circle-pick-ico { display: none; }"), false, "picker icon must not toggle display:none and cause layout shift");
+assert.equal(cssSrc.includes('.pm-circle-pick > input[type="checkbox"]'), true, "picker checkbox must stay visually hidden even on focus-within");
 
 // 3f. English locale uses Squads / Squad consistently without cartoon trademark
 i18nCtx.CollieI18n.setLang("en", { persist: false });
