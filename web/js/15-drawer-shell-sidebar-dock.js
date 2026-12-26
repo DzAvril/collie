@@ -2912,14 +2912,14 @@
         let sawArea = false;
         for (let depth = 0; cur && depth < 24; depth++) {
           if (typeof cur.scrollTop === "number") {
-            if (cur.scrollTop > 0.5) return null;
+            if (cur.scrollTop > 0.5 || cur.scrollTop < -0.5) return null;
             list.push(cur);
           }
           if (cur === area) { sawArea = true; break; }
           cur = cur.parentElement;
         }
         if (!sawArea && typeof area.scrollTop === "number") {
-          if (area.scrollTop > 0.5) return null;
+          if (area.scrollTop > 0.5 || area.scrollTop < -0.5) return null;
           list.push(area);
         }
         return list;
@@ -2976,10 +2976,12 @@
         const absDx = Math.abs(dx), absDy = Math.abs(dy);
         const now = performance.now();
         if (state === "armed") {
+          if (e.cancelable === false) { rejectTouch(); return; }
           if (dy < -3) { rejectTouch(); return; }
           if (absDx > 5 && absDy <= absDx * AXIS_RATIO) { rejectTouch(); return; }
           for (let i = 0; i < trackedScrollers.length; i++) {
-            if (trackedScrollers[i].scrollTop > 0.5) { rejectTouch(); return; }
+            const st = trackedScrollers[i].scrollTop;
+            if (st > 0.5 || st < -0.5) { rejectTouch(); return; }
           }
           if (dy <= 3) return;
           if (absDy <= absDx * AXIS_RATIO) {
@@ -2990,9 +2992,9 @@
             rejectTouch();
             return;
           }
-          // Never preventDefault before actually entering drag: on iOS Safari WebKit,
-          // calling preventDefault on a 4–11px touchmove jitter suppresses synthetic click.
-          const dragStartDist = tapControl ? 12 : 8;
+          // Delay preventDefault until drag activates so tap jitter (<=8px) still clicks on WebKit,
+          // while keeping tapControl (9px) below iOS UIKit's ~10pt scroll recognition threshold.
+          const dragStartDist = tapControl ? 9 : 8;
           if (dy < dragStartDist) return;
           if (e.cancelable) e.preventDefault();
           if (stopTouchProp) e.stopPropagation();
@@ -3007,6 +3009,7 @@
           scheduleTouchFrame();
           return;
         }
+        if (e.cancelable === false) { resetTouchDrag(true, true); return; }
         if (e.cancelable) e.preventDefault();
         if (stopTouchProp) e.stopPropagation();
         e._collieSheetPullClaimed = true;

@@ -3169,16 +3169,14 @@ img.av-bitmap { object-fit: cover; }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .mob-sheet-ctrl.is-open:not([hidden]) {
     display: flex;
   }
-  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .mob-sheet-ctrl.is-open:not([hidden]):has(#chp-engine-menu) {
-    min-height: min(296px, calc(var(--mob-sheet-max-h) - 220px));
-  }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .mob-sheet-ctrl-clip {
     display: block;
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
     -webkit-overflow-scrolling: touch;
     touch-action: pan-y;
   }
@@ -3197,6 +3195,9 @@ img.av-bitmap { object-fit: cover; }
     flex-direction: column;
     contain: style;
     animation: none;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline:has(#chp-engine-menu) {
+    min-height: 280px;
   }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .chp-pop.is-sheet-inline .pop-sec {
     padding: 9px max(12px, env(safe-area-inset-right, 0px)) 9px max(12px, env(safe-area-inset-left, 0px));
@@ -3272,7 +3273,8 @@ img.av-bitmap { object-fit: cover; }
     min-height: min(140px, calc(var(--vh, 100dvh) * 0.2));
     padding: 4px max(12px, env(safe-area-inset-right, 0px)) 12px max(12px, env(safe-area-inset-left, 0px));
     overflow-y: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
     -webkit-overflow-scrolling: touch;
   }
   body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side #live-group {

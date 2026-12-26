@@ -90,8 +90,9 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			".mob-sheet-master",
 			".mob-sheet-ctrl",
 			".mob-sheet-ctrl.is-open:not([hidden])",
-			".mob-sheet-ctrl.is-open:not([hidden]):has(#chp-engine-menu)",
 			".chp-pop.is-sheet-inline",
+			".chp-pop.is-sheet-inline:has(#chp-engine-menu) {\n    min-height: 280px;",
+			"overscroll-behavior-y: none;",
 			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side.is-ctrl-open .side-scroll {\n    display: none;",
 			"@supports (interpolate-size: allow-keywords)",
 			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet, #nav-quota)",
@@ -103,6 +104,9 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		}
 		if strings.Contains(css, "transition: grid-template-rows 240ms") {
 			t.Fatalf("%s must not animate .mob-sheet-ctrl via grid-template-rows (causes WebKit collapse/scroll clip & sheet slam)", label)
+		}
+		if strings.Contains(css, ".mob-sheet-ctrl.is-open:not([hidden]):has(#chp-engine-menu)") {
+			t.Fatalf("%s must not set fixed min-height on .mob-sheet-ctrl (clips .side-foot on short/landscape/multi-plugin viewports)", label)
 		}
 		if strings.Contains(css, ".mob-drawer-btn.has-ctx") {
 			t.Fatalf("%s must hide outer context ring below 70%% (must not keep .mob-drawer-btn.has-ctx)", label)
@@ -924,7 +928,8 @@ async function runAll() {
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       assert.equal(E.T.getMobDrawerOpen(), true, label + ": sheet opened for touch-dropdown regression");
 
-      // 1) Touch tap jitter (9px downward roll) on interactive <summary> inside .side-scroll must NOT call preventDefault or start drag.
+      // 1) Touch tap jitter (8px downward roll, <9px tapControl slop) on interactive <summary> inside .side-scroll must NOT call preventDefault or start drag;
+      //    at 9px (below iOS UIKit's ~10pt scroll recognition line), deliberate drag claims cleanly before UIScrollView takes over.
       const sideScroll = E.getEl(".side .side-scroll");
       sideScroll.scrollTop = 0;
       const summaryNode = makeEl("live-summary", "SUMMARY");
@@ -933,9 +938,35 @@ async function runAll() {
       summaryNode.closest = (sel) => (sel.includes("summary") ? summaryNode : null);
       const summaryText = { nodeType: 3, parentElement: summaryNode };
       sideScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvTap9 = sideScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 269 }] });
-      assert.equal(mvTap9.defaultPrevented, false, label + ": 9px downward thumb jitter on #live-group > summary must NOT preventDefault");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": 9px thumb jitter on summary must NOT enter sheet drag");
+      const mvTap8 = sideScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 268 }] });
+      assert.equal(mvTap8.defaultPrevented, false, label + ": 8px downward thumb jitter on #live-group > summary must NOT preventDefault");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": 8px thumb jitter on summary must NOT enter sheet drag");
+      sideScroll.dispatch("touchend", { target: summaryText, touches: [] });
+
+      // 1b) Uncancelable touchmove (native UIScrollView already took over) must yield immediately without double-moving.
+      sideScroll.scrollTop = 0;
+      sideScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvUncancelable = sideScroll.dispatch("touchmove", { target: summaryText, cancelable: false, touches: [{ clientX: 160, clientY: 290 }] });
+      assert.equal(mvUncancelable.defaultPrevented, false, label + ": uncancelable touchmove must yield to native scroll");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": uncancelable touchmove must not enter .is-dragging");
+      sideScroll.dispatch("touchend", { target: summaryText, touches: [] });
+
+      // 1c) iOS negative rubber-band overscroll (scrollTop < -0.5) must not arm or enter sheet drag.
+      const negScroller = makeEl("neg-scroller", "DIV");
+      negScroller.nodeType = 1;
+      negScroller.parentElement = sideScroll;
+      Object.defineProperty(negScroller, "scrollTop", { value: -6, writable: true, configurable: true });
+      sideScroll.dispatch("touchstart", { target: negScroller, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvNeg = sideScroll.dispatch("touchmove", { target: negScroller, cancelable: true, touches: [{ clientX: 160, clientY: 320 }] });
+      assert.equal(mvNeg.defaultPrevented, false, label + ": negative iOS overscroll (scrollTop < -0.5) must not hijack touchmove");
+      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": negative iOS overscroll must not enter .is-dragging");
+      sideScroll.dispatch("touchend", { target: negScroller, touches: [] });
+
+      // 1d) Deliberate 9px pull on interactive control enters drag cleanly before UIKit ~10pt scroll line.
+      sideScroll.scrollTop = 0;
+      sideScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
+      const mvPull9 = sideScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 269 }] });
+      assert.equal(mvPull9.defaultPrevented, true, label + ": 9px pull on summary claims drag before iOS ~10pt scroll threshold");
       sideScroll.dispatch("touchend", { target: summaryText, touches: [] });
 
       // 2) Small 5px downward drift on plain scroll content must NOT preventDefault before 8px drag activation.

@@ -3633,21 +3633,22 @@
       const t = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
       criTouchX = e.touches[0].clientX;
       criTouchY = e.touches[0].clientY;
-      criTapControl = !!t?.closest?.("button, a, summary, [role='button']");
+      criTapControl = !!t?.closest?.('button, summary, a, label, [role="button"], [role="option"], [role="radio"]');
       if (t?.closest?.(".collie-top, .d-head, .composer, .side-head")) {
         criGuard = true;
         return;
       }
       criScroller = findVerticalScroller(t);
-      if (criScroller && criScroller.scrollTop <= 0) criGuard = true;
+      if (criScroller && criScroller.scrollTop <= 0 && criScroller.scrollTop >= -0.5) criGuard = true;
     }, { passive: true });
     document.addEventListener("touchmove", (e) => {
       if (!criGuard || !e.touches || e.touches.length !== 1) return;
-      if (criScroller && criScroller.scrollTop > 0) { criGuard = false; return; }
+      if (e.cancelable === false) { criGuard = false; return; }
+      if (criScroller && (criScroller.scrollTop > 0.5 || criScroller.scrollTop < -0.5)) { criGuard = false; return; }
       const dy = e.touches[0].clientY - criTouchY;
       const dx = e.touches[0].clientX - criTouchX;
       if (dy < -2) { criGuard = false; return; }
-      if (dy > (criTapControl ? 10 : 4) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
+      if ((criTapControl ? dy >= 9 : dy > 4) && Math.abs(dy) >= Math.abs(dx) && e.cancelable) {
         e.preventDefault();
       }
     }, { passive: false });
