@@ -520,6 +520,7 @@ func pairedDeviceAllowed(r *http.Request, d *Device) bool {
 	switch r.Pattern {
 	case "GET /api/version", "GET /api/agent-plugins", "POST /api/update",
 		"GET /api/quota", "GET /api/models", "GET /api/identity",
+		"GET /api/stats/human-inputs",
 		"GET /api/ui-prefs", "PATCH /api/ui-prefs",
 		"GET /api/memory/export", "POST /api/memory/import",
 		"POST /api/super/report", "POST /api/super/reply", "POST /api/super/react",
