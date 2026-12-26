@@ -109,7 +109,7 @@ assert.ok(
 
 // Shared mobile drag helper wired to #notes-pane and allows .np-handle
 assert.ok(
-  appSrc.includes('button:not(.sd-handle):not(.np-handle), a') &&
+  appSrc.includes('button:not(.sd-handle):not(.np-handle):not(.mob-sheet-handle), a') &&
     appSrc.includes('bindDrawerSheetDrag(\n    notesPane,\n    notesScrim,\n    [$("#np-handle"), npHeadEl],'),
   "app.js must wire shared bindDrawerSheetDrag to #notes-pane with #np-handle and #np-head"
 );

@@ -128,12 +128,13 @@ assert.ok(app.includes('class="pop-id-engine chp-engine-static"'), "static branc
 assert.ok(app.includes("if (chpEnginePreview) chpCancelEnginePreview();") && app.includes("if (chpQueuedSwitch(sup.router)) chpCancelQueuedEngineSwitch();"), "clicking current engine must cancel preview and queued switch");
 // Async catalog loads are superseded by newer option/cancel actions.
 assert.ok(app.includes("if (chpEnginePreview !== kind) return;"), "stale preview catalog load must not overwrite newer state");
-// Document-level delegation must scope clicks to the live pop and respect disabled.
-assert.ok(app.includes('e.target.closest("[data-engine-menu-toggle]")') && app.includes("pop.contains(engToggle)"), "trigger clicks must be delegated and pop-scoped");
-assert.ok(app.includes('e.target.closest("[data-engine-opt]")') && app.includes("pop.contains(engOpt)"), "option clicks must be delegated and pop-scoped");
+// Document-level delegation must scope clicks to the live host (desktop pop or inline mobile sheet) and respect disabled.
+assert.ok(app.includes("function chpInHost(el)") && app.includes("host.contains(el)"), "chpInHost must scope events to the active host container");
+assert.ok(app.includes('e.target.closest("[data-engine-menu-toggle]")') && app.includes("chpInHost(engToggle)"), "trigger clicks must be delegated and pop-scoped");
+assert.ok(app.includes('e.target.closest("[data-engine-opt]")') && app.includes("chpInHost(engOpt)"), "option clicks must be delegated and pop-scoped");
 assert.ok(app.includes("chpSetEngineMenuOpen(false);") && app.includes('chpChooseEngine(engOpt.dataset.engineOpt || "")'), "choosing a row must close the list then enter the preview/confirm flow");
 assert.ok(app.includes("if (chpEngineMenuKey(e)) return;"), "pop keydown must route dropdown keys first");
-assert.ok(app.includes("queueMicrotask(() => { if (chpOpen) renderCollieHeadPop(); })"), "outside-click menu close must defer its render so the same click can activate an underlying action");
+assert.ok(app.includes("queueMicrotask(() => { if (chpAnyOpen()) renderCollieHeadPop(); })"), "outside-click menu close must defer its render so the same click can activate an underlying action");
 assert.ok(app.includes('e.target.closest("[data-engine-confirm]")') && app.includes("!engConfirm.disabled"), "confirm delegation must respect disabled state");
 assert.ok(app.includes('e.target.closest("[data-engine-cancel]")') && app.includes("!engCancel.disabled"), "cancel delegation must respect disabled state");
 // Focus/scroll preservation across wholesale re-renders covers every new control.
@@ -160,16 +161,16 @@ const breatheBlock = css.slice(breatheIdx, css.indexOf("}\n", breatheIdx) + 1);
 assert.equal(/transform|rotate|scale/.test(breatheBlock), false, "chp-head-dot-breathe must not use transform/rotate/scale");
 assert.match(
   css,
-  /#collie-head-btn \.dot\.sm\.working,\s*#collie-head-btn \.dot\.sm\.starting\s*\{[^}]*width:\s*7px;[^}]*height:\s*7px;[^}]*background:\s*var\(--fg\);[^}]*border-radius:\s*50%;/,
+  /#collie-head-btn \.dot\.sm\.working,\s*#collie-head-btn \.dot\.sm\.starting(?:,\s*#mob-sheet-head-btn \.dot\.sm\.working,\s*#mob-sheet-head-btn \.dot\.sm\.starting)?\s*\{[^}]*width:\s*7px;[^}]*height:\s*7px;[^}]*background:\s*var\(--fg\);[^}]*border-radius:\s*50%;/,
   "header thinking dot must render as a fixed-size monochrome dot",
 );
 assert.match(
   css,
-  /#collie-head-btn \.dot\.sm\.working::after,\s*#collie-head-btn \.dot\.sm\.starting::after\s*\{\s*content:\s*none;\s*animation:\s*none;\s*\}/,
+  /#collie-head-btn \.dot\.sm\.working::after,\s*#collie-head-btn \.dot\.sm\.starting::after(?:,\s*#mob-sheet-head-btn \.dot\.sm\.working::after,\s*#mob-sheet-head-btn \.dot\.sm\.starting::after)?\s*\{\s*content:\s*none;\s*animation:\s*none;\s*\}/,
   "header thinking dot must disable inherited rotating ::after pseudo-element",
 );
 assert.ok(
-  /@media \(prefers-reduced-motion: no-preference\) \{[^@]*#collie-head-btn \.dot\.sm\.working,\s*#collie-head-btn \.dot\.sm\.starting\s*\{\s*animation:\s*chp-head-dot-breathe 1\.6s ease-in-out infinite;\s*\}/.test(css),
+  /@media \(prefers-reduced-motion: no-preference\) \{[^@]*#collie-head-btn \.dot\.sm\.working,\s*#collie-head-btn \.dot\.sm\.starting(?:,\s*#mob-sheet-head-btn \.dot\.sm\.working,\s*#mob-sheet-head-btn \.dot\.sm\.starting)?\s*\{\s*animation:\s*chp-head-dot-breathe 1\.6s ease-in-out infinite;\s*\}/.test(css),
   "header dot pulse must only animate under prefers-reduced-motion: no-preference",
 );
 assert.ok(css.includes(".chp-pop .pop-state-badge .dot.sm.working"), "pop badge must get the same thinking dot treatment");
