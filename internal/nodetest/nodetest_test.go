@@ -122,3 +122,54 @@ func TestGuardWallClockTimeoutExits124(t *testing.T) {
 		t.Fatalf("guard timeout took too long: %v", elapsed)
 	}
 }
+
+func TestGuardSyncInfiniteLoopKilledByWatchdog(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	start := time.Now()
+	out, err := Run(
+		t,
+		Options{
+			Timeout: 10 * time.Second,
+			Env:     []string{"COLLIE_NODE_TEST_TIMEOUT_MS=200"},
+		},
+		"-e",
+		`while (true) {}`,
+	)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatalf("expected watchdog termination for sync infinite loop, got nil (output: %s)", string(out))
+	}
+	if !strings.Contains(string(out), "watchdog killing pid") {
+		t.Fatalf("expected watchdog diagnostic in output, got: %s", string(out))
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("watchdog took too long to kill sync infinite loop: %v", elapsed)
+	}
+}
+
+func TestGuardTimeoutBoundaryValues(t *testing.T) {
+	t.Parallel()
+	LookPath(t)
+
+	for _, raw := range []string{"0", "-5", "0.5", "9999999999"} {
+		t.Run("timeout_"+raw, func(t *testing.T) {
+			out, err := Run(
+				t,
+				Options{
+					Timeout: 10 * time.Second,
+					Env:     []string{"COLLIE_NODE_TEST_TIMEOUT_MS=" + raw},
+				},
+				"-e",
+				`setTimeout(() => console.log("ok"), 40);`,
+			)
+			if err != nil {
+				t.Fatalf("expected boundary timeout %q not to trigger immediate kill, got err=%v out=%s", raw, err, string(out))
+			}
+			if !strings.Contains(string(out), "ok") {
+				t.Fatalf("expected output ok for timeout %q, got %s", raw, string(out))
+			}
+		})
+	}
+}

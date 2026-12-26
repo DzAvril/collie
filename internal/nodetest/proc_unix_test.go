@@ -96,3 +96,25 @@ child.unref();
 	_ = syscall.Kill(childPID, syscall.SIGKILL)
 	t.Fatalf("grandchild node process %d survived deferred process-group kill on normal exit", childPID)
 }
+
+func TestKillProcGroupByPIDGuards(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		pid  int
+	}{
+		{"negative", -42},
+		{"zero", 0},
+		{"init", 1},
+		{"self_pid", os.Getpid()},
+		{"self_pgid", syscall.Getpgrp()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := killProcGroupByPID(tc.pid); err != nil {
+				t.Fatalf("killProcGroupByPID(%d) returned error %v, want nil", tc.pid, err)
+			}
+		})
+	}
+}

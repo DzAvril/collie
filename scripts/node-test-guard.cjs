@@ -29,18 +29,21 @@ if (!globalThis[GUARD_FLAG]) {
   });
 
   // 0. Wall-clock hard timeout failsafe: even if the parent test runner is
-  //    killed with SIGKILL (bypassing deferred process-group cleanup), an
-  //    event-loop-stuck node child self-terminates instead of lingering.
+  //    killed with SIGKILL (bypassing process-group cleanup), an
+  //    event-loop-stuck node child exits(124) via the main-thread timer, and
+  //    a synchronous CPU infinite loop is terminated by an unref'd watchdog
+  //    worker thread via SIGKILL.
   const DEFAULT_TIMEOUT_MS = 60000;
+  const MAX_TIMEOUT_MS = 2147483647; // 2^31 - 1 (Node timer signed int32 max)
   function parseGuardTimeoutMs(raw) {
     if (raw === undefined || raw === null || String(raw).trim() === "") {
       return DEFAULT_TIMEOUT_MS;
     }
     const parsed = Number(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
+    if (!Number.isFinite(parsed) || parsed < 1) {
       return DEFAULT_TIMEOUT_MS;
     }
-    return Math.floor(parsed);
+    return Math.min(Math.floor(parsed), MAX_TIMEOUT_MS);
   }
   const guardTimeoutMs = parseGuardTimeoutMs(process.env.COLLIE_NODE_TEST_TIMEOUT_MS);
   const guardTimer = setTimeout(() => {
@@ -55,6 +58,37 @@ if (!globalThis[GUARD_FLAG]) {
   }, guardTimeoutMs);
   if (typeof guardTimer.unref === "function") {
     guardTimer.unref();
+  }
+
+  try {
+    const { Worker, isMainThread } = require("worker_threads");
+    if (isMainThread) {
+      const watchdogDelayMs = Math.min(guardTimeoutMs + 100, MAX_TIMEOUT_MS);
+      const watchdogCode = `
+const fs = require("fs");
+const { workerData } = require("worker_threads");
+setTimeout(() => {
+  try {
+    fs.writeSync(2, "[node-test-guard] wall-clock timeout exceeded (" + workerData.limitMs + "ms); watchdog killing pid " + process.pid + "\\n");
+  } catch {}
+  try {
+    process.kill(process.pid, "SIGKILL");
+  } catch {
+    process.exit(124);
+  }
+}, workerData.delayMs);
+`;
+      const watchdog = new Worker(watchdogCode, {
+        eval: true,
+        execArgv: [],
+        workerData: { limitMs: guardTimeoutMs, delayMs: watchdogDelayMs },
+      });
+      if (typeof watchdog.unref === "function") {
+        watchdog.unref();
+      }
+    }
+  } catch {
+    // Worker threads unavailable; main-thread timer remains active.
   }
 
   const util = require("util");
