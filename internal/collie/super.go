@@ -85,6 +85,9 @@ type Super struct {
 	integrations  *IntegrationManager
 	feishu        *FeishuAdapter
 	feishuOnboard *feishuOnboarder
+	telegram      *TelegramAdapter
+	wechat        *WeChatAdapter
+	wechatOnboard *wechatOnboarder
 	peers         *PeerManager
 	plugins       *LocalPluginManager
 	autoApprove   *unattendedApprovalAllowlist
@@ -880,7 +883,12 @@ func newSuper(s *Server, dir string) (*Super, error) {
 	sp.integrations = newIntegrationManager(sp, db, sec)
 	sp.feishu = newFeishuAdapter(sp, sp.integrations)
 	sp.feishuOnboard = newFeishuOnboarder(sp, sp.integrations)
+	sp.telegram = newTelegramAdapter(sp, sp.integrations)
+	sp.wechat = newWeChatAdapter(sp, sp.integrations)
+	sp.wechatOnboard = newWeChatOnboarder(sp, sp.integrations)
 	sp.integrations.Register(sp.feishu)
+	sp.integrations.Register(sp.telegram)
+	sp.integrations.Register(sp.wechat)
 	sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, newGitHubProvider()))
 	for _, cliProv := range DiscoverCLIProviders(dir) {
 		sp.integrations.Register(newGitForgeAdapter(sp, sp.integrations, cliProv))
@@ -1479,6 +1487,9 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 			if tp := sp.workerTopicLocked(e.Ref); tp != "" {
 				e.Topic = tp
 			}
+			if e.replyChannel == "" {
+				e.replyChannel = sp.resolveWorkerIMChannelLocked(w, 0)
+			}
 		}
 	}
 	sp.st.Entries = append(sp.st.Entries, e)
@@ -1489,12 +1500,13 @@ func (sp *Super) publishEntryLocked(e *Entry, externalOrigin bool) {
 		sp.trackPendingLocked(e.ID)
 	}
 	if e.Role == "collie" || e.Tone == "blocked" || e.Tone == "error" {
-		ext := externalOrigin || isExternalQuote(e.Re)
+		ext := externalOrigin || isExternalQuote(e.Re) || e.replyChannel != ""
 		if sp.queueNotifyWithOriginLocked(e.Role, e.Text, e.Tone, e.Re, e.Check, ext, e.Options...) {
 			idx := len(sp.notifyBuf) - 1
 			sp.notifyBuf[idx].entryID = e.ID
 			sp.notifyBuf[idx].topic = sp.effectiveEntryTopicDisplayLocked(e)
 			sp.notifyBuf[idx].workerLabel = sp.effectiveEntryWorkerLabelLocked(e)
+			sp.notifyBuf[idx].targetChannel = e.replyChannel
 		}
 	}
 	sp.changedLocked()
@@ -2138,11 +2150,20 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	if re == nil && strings.TrimSpace(reID) == "" && !peerThreadFallback {
 		turnOrigin = sp.replyTurnOriginLocked(thread, tp)
 	}
-	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu, now)
 	peerRef, suppressMention := sp.peerReplyMetaLocked(effReID, re)
 	if peerRef == "" && peerThreadFallback {
 		peerRef = rawThread
 	}
+	var replyChannel string
+	if !peerThreadFallback && peerRef == "" {
+		replyChannel = sp.resolveReplyIMChannelLocked(thread, reID, effReID, firstNonEmpty(strings.TrimSpace(worker), resolvedWorker), turnOrigin, re, now)
+	}
+	if replyChannel != "" && replyChannel != feishuKind {
+		reFromFeishu = false
+	} else if replyChannel == "" && reFromFeishu {
+		replyChannel = feishuKind
+	}
+	externalOrigin := sp.isExternalReplyOriginLocked(thread, turnOrigin, re, effReID, originChain, sm, reFromFeishu || replyChannel != "", now)
 	if sm.Label == "" {
 		if circleLabel := sp.peerBroadcastSourceLabelLocked(effReID, re); circleLabel != "" {
 			sm.Label = circleLabel
@@ -2151,6 +2172,8 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Topic: tp, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
+		feishuOriginChain: originChain,
+		replyChannel:      replyChannel,
 	}
 	if len(opts) > 0 && scope.action != "" {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
@@ -2198,7 +2221,6 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	sp.clearBlockedTriggersLocked()
 	sp.attributeTimerReplyLocked(reID, effReID, e.ID, text, sp.now())
 	sp.attributeDreamSkillsReplyLocked(reID, effReID, e, sp.now())
-	e.feishuOriginChain = originChain
 	e.SourceLabel = sm.Label
 	e.SourceURL = sm.URL
 	e.SourceHandoff = sm.Handoff
@@ -2336,7 +2358,9 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 			sp.notifyBuf[len(sp.notifyBuf)-1].suppressMention = true
 		}
 	}
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
+	instantFeishu := (e.replyChannel == "" || e.replyChannel == feishuKind) && sp.feishu != nil && sp.feishu.ShouldInstantSync(e, reFromFeishu)
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantSyncEntry(e)
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	// Explicit supersession declared via `collie reply --supersedes` runs first
 	// so automatic hooks do not double-process or double-sync the same cards.
@@ -2445,10 +2469,13 @@ func (sp *Super) notifyEventImmediate(thread, text, ref, tone, fallbackBaseURL s
 	}
 	sp.mu.Lock()
 	e := sp.addEntryLocked("event", thread, text, ref, tone)
-	instant := sp.integrations != nil && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantFeishu := sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent("")
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
 	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
 	seenURL := sp.seenURL
 	eCopy := *e
+	eCopy.instantBroadcast = instantOther
 	if cleanTopic(eCopy.Topic) == "" {
 		eCopy.Topic = sp.effectiveEntryTopicDisplayLocked(e)
 	}
