@@ -2604,6 +2604,398 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 	return "", false
 }
 
+const (
+	maxShowContextTurns        = 10
+	showContextMaxBytes        = 24 << 10 // 24 KiB hard cap
+	showContextAnchorMaxBytes  = 16 << 10 // anchor priority cap
+	showContextNeighborDBLimit = 120
+)
+
+func pickContextBeforeTurns(before []*Entry, maxTurns int, anchorIsCollie bool) []*Entry {
+	if len(before) == 0 || maxTurns <= 0 {
+		return nil
+	}
+	var rev []*Entry
+	i := len(before) - 1
+	if anchorIsCollie {
+		attached := 0
+		for i >= 0 && before[i].Role == "user" && attached < recentMessageMaxAttachedUsers {
+			rev = append(rev, before[i])
+			i--
+			attached++
+		}
+	}
+	turns := 0
+	attachedUsers := 0
+	canAttachUser := false
+	for ; i >= 0; i-- {
+		e := before[i]
+		if e.Role == "user" && canAttachUser && attachedUsers < recentMessageMaxAttachedUsers {
+			rev = append(rev, e)
+			attachedUsers++
+			continue
+		}
+		if turns >= maxTurns {
+			break
+		}
+		rev = append(rev, e)
+		turns++
+		if e.Role == "collie" {
+			canAttachUser = true
+			attachedUsers = 0
+		} else {
+			canAttachUser = false
+			attachedUsers = 0
+		}
+	}
+	slices.Reverse(rev)
+	return rev
+}
+
+func pickContextAfterTurns(after []*Entry, maxTurns int, anchorIsUser bool) []*Entry {
+	if len(after) == 0 || maxTurns <= 0 {
+		return nil
+	}
+	var out []*Entry
+	i := 0
+	if anchorIsUser && i < len(after) && after[i].Role == "collie" {
+		out = append(out, after[i])
+		i++
+	}
+	turns := 0
+	for turns < maxTurns && i < len(after) {
+		if after[i].Role == "collie" {
+			out = append(out, after[i])
+			i++
+			turns++
+			continue
+		}
+		// User entry: pair up to recentMessageMaxAttachedUsers consecutive users
+		// with a following Collie reply as a single turn when present.
+		userStart := i
+		userEnd := i + 1
+		for userEnd < len(after) && after[userEnd].Role == "user" && userEnd-userStart < recentMessageMaxAttachedUsers {
+			userEnd++
+		}
+		if userEnd < len(after) && after[userEnd].Role == "collie" {
+			out = append(out, after[userStart:userEnd+1]...)
+			i = userEnd + 1
+		} else {
+			out = append(out, after[i])
+			i++
+		}
+		turns++
+	}
+	return out
+}
+
+func formatShowContextEntry(e *Entry, isAnchor, includeApprovalToken bool, maxBytes int) string {
+	prefix := "    "
+	if isAnchor {
+		prefix = ">>> "
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s[%s] %s  role: %s", prefix, e.ID, e.At.Format(time.RFC3339), e.Role)
+	if tp := cleanTopic(e.Topic); tp != "" {
+		fmt.Fprintf(&b, "  topic: %s", tp)
+	}
+	if lbl := cleanSourceLabel(e.SourceLabel); lbl != "" {
+		fmt.Fprintf(&b, "  via: %s", lbl)
+	}
+	b.WriteByte('\n')
+	if e.Re != nil && (e.Re.Entry != "" || e.Re.Text != "") {
+		if e.Role == "user" && isExternalStructuredQuote(e.Re) {
+			if who := cleanExternalQuoteWho(e.Re.Who); who != "" {
+				fmt.Fprintf(&b, "    quoted (%s): %s\n", who, oneLine(e.Re.Text))
+			} else {
+				fmt.Fprintf(&b, "    quoted: %s\n", oneLine(e.Re.Text))
+			}
+		} else {
+			fmt.Fprintf(&b, "    in_reply_to: %s (%s): %s\n", e.Re.Entry, e.Re.Who, oneLine(e.Re.Text))
+		}
+	}
+	if len(e.Files) > 0 {
+		fmt.Fprintf(&b, "    files: %s\n", strings.Join(e.Files, ", "))
+	}
+	if len(e.Options) > 0 {
+		fmt.Fprintf(&b, "    options: %s\n", strings.Join(e.Options, " | "))
+	}
+	if e.Pick != nil {
+		fmt.Fprintf(&b, "    pick: %s (%s)\n", e.Pick.State, oneLine(e.Pick.Text))
+	}
+	body := strings.ReplaceAll(strings.ReplaceAll(e.Text, "\r\n", "\n"), "\r", "\n")
+	for _, ln := range strings.Split(body, "\n") {
+		if ln == "" {
+			b.WriteByte('\n')
+		} else {
+			b.WriteString("    ")
+			b.WriteString(ln)
+			b.WriteByte('\n')
+		}
+	}
+	rendered := b.String()
+	if !includeApprovalToken {
+		rendered = redactApprovalTokens(rendered)
+	}
+	if maxBytes > 0 && len(rendered) > maxBytes {
+		const truncTail = "\n    … (truncated)\n"
+		if maxBytes <= len(truncTail)+32 {
+			return ""
+		}
+		rendered = clipUTF8Bytes(rendered, maxBytes-len(truncTail))
+		rendered = strings.TrimRight(rendered, "… \t\r\n") + truncTail
+	}
+	return rendered
+}
+
+// showEntryWithContext renders ±ctxTurns surrounding conversation turns around
+// an entry ID (or entry-backed trigger ID) within a hard 24 KiB budget.
+// SQLite range scans execute strictly outside sp.mu via sp.readDB() using the
+// entries_thread index, merged with the unflushed in-memory tail.
+func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includeApprovalToken bool) (out string, badReq string, ok bool) {
+	rawID := strings.TrimSpace(id)
+	cleanID := strings.TrimPrefix(rawID, "#")
+	if rawID == "" {
+		return "", "", false
+	}
+	if ctxTurns < 1 || ctxTurns > maxShowContextTurns {
+		return "", fmt.Sprintf("context must be an integer between 1 and %d", maxShowContextTurns), false
+	}
+
+	var (
+		memTrig  *Trigger
+		memEntry *Entry
+	)
+	sp.mu.Lock()
+	switch {
+	case sp.st.Workers[rawID] != nil:
+		sp.mu.Unlock()
+		return "", fmt.Sprintf("context is only supported for conversation entries and entry-backed triggers (got worker %q)", rawID), false
+	case sp.st.Threads[rawID] != nil:
+		sp.mu.Unlock()
+		return "", fmt.Sprintf("context is only supported for conversation entries and entry-backed triggers (got thread %q)", rawID), false
+	case sp.findTimerLocked(cleanID) != nil:
+		sp.mu.Unlock()
+		return "", fmt.Sprintf("context is only supported for conversation entries and entry-backed triggers (got timer %q)", cleanID), false
+	}
+	if t := sp.st.trigger(cleanID); t != nil {
+		memTrig = cloneTrigger(t)
+	} else if isValidEntryID(cleanID) {
+		if e := sp.findEntryInMemLocked(cleanID); e != nil {
+			memEntry = cloneEntry(e)
+		}
+	}
+	sp.mu.Unlock()
+
+	// SQLite fallback outside sp.mu.
+	if memTrig == nil && memEntry == nil {
+		if isValidEntryID(cleanID) {
+			if e := loadEntryByID(sp.readDB(), cleanID); e != nil {
+				sp.mu.Lock()
+				sp.applyPendingSilentAckLocked(e)
+				sp.mu.Unlock()
+				memEntry = e
+			}
+		} else if isSQLiteTriggerLookupID(cleanID) {
+			memTrig = loadTriggerFromDB(sp.readDB(), cleanID)
+		}
+	}
+
+	if memTrig != nil {
+		eid := strings.TrimSpace(memTrig.Entry)
+		if !isValidEntryID(eid) {
+			return "", fmt.Sprintf("trigger %s has no linked conversation entry for --context", memTrig.ID), false
+		}
+		sp.mu.Lock()
+		if e := sp.findEntryInMemLocked(eid); e != nil {
+			memEntry = cloneEntry(e)
+		}
+		sp.mu.Unlock()
+		if memEntry == nil {
+			if e := loadEntryByID(sp.readDB(), eid); e != nil {
+				sp.mu.Lock()
+				sp.applyPendingSilentAckLocked(e)
+				sp.mu.Unlock()
+				memEntry = e
+			}
+		}
+	}
+
+	if memEntry == nil {
+		return "", "", false
+	}
+	if memEntry.Role != "user" && memEntry.Role != "collie" {
+		return "", fmt.Sprintf("entry %s (role=%s) is not a conversation entry", memEntry.ID, memEntry.Role), false
+	}
+
+	thread := orStr(memEntry.Thread, mainThread)
+	targetN := idNum(memEntry.ID)
+	dbLimit := showContextNeighborDBLimit
+	if sameTopic {
+		dbLimit = 240
+	}
+
+	byID := map[string]*Entry{}
+	if rdb := sp.readDB(); rdb != nil {
+		qBefore, argsBefore := entryHistoryQuery(thread, targetN, dbLimit)
+		if err := loadEntryRowsWithN(rdb, qBefore, func(e *Entry) {
+			if e != nil && e.ID != "" {
+				byID[e.ID] = e
+			}
+		}, argsBefore...); err != nil {
+			log.Printf("show context before %s: %v", memEntry.ID, err)
+		}
+		qAfter, argsAfter := entryHistoryAfterQuery(thread, targetN, dbLimit)
+		if err := loadEntryRowsWithN(rdb, qAfter, func(e *Entry) {
+			if e != nil && e.ID != "" {
+				byID[e.ID] = e
+			}
+		}, argsAfter...); err != nil {
+			log.Printf("show context after %s: %v", memEntry.ID, err)
+		}
+	}
+
+	// Merge unflushed RAM tail for the same thread (RAM wins on duplicates).
+	sp.mu.Lock()
+	for _, e := range byID {
+		sp.applyPendingSilentAckLocked(e)
+	}
+	if sp.st != nil {
+		for _, e := range sp.st.Entries {
+			if e != nil && e.ID != "" && orStr(e.Thread, mainThread) == thread {
+				byID[e.ID] = cloneEntry(e)
+			}
+		}
+	}
+	sp.mu.Unlock()
+	byID[memEntry.ID] = memEntry
+
+	wantTopic := cleanTopic(memEntry.Topic)
+	wantTopicKey := ""
+	if sameTopic && wantTopic != "" {
+		wantTopicKey = normalizeTopicKey(wantTopic)
+	}
+
+	var before, after []*Entry
+	for _, e := range byID {
+		if e == nil || e.ID == memEntry.ID {
+			continue
+		}
+		if !isConversationEntryForMemory(e) {
+			continue
+		}
+		if wantTopicKey != "" && normalizeTopicKey(cleanTopic(e.Topic)) != wantTopicKey {
+			continue
+		}
+		n := idNum(e.ID)
+		if n < targetN {
+			before = append(before, e)
+		} else if n > targetN {
+			after = append(after, e)
+		}
+	}
+	sort.Slice(before, func(i, j int) bool { return idNum(before[i].ID) < idNum(before[j].ID) })
+	sort.Slice(after, func(i, j int) bool { return idNum(after[i].ID) < idNum(after[j].ID) })
+
+	pickedBefore := pickContextBeforeTurns(before, ctxTurns, memEntry.Role == "collie")
+	pickedAfter := pickContextAfterTurns(after, ctxTurns, memEntry.Role == "user")
+
+	var head strings.Builder
+	fmt.Fprintf(&head, "context around entry %s (thread: %s, ±%d turns", memEntry.ID, thread, ctxTurns)
+	if wantTopicKey != "" {
+		fmt.Fprintf(&head, ", same-topic: %s", wantTopic)
+	}
+	if memTrig != nil {
+		fmt.Fprintf(&head, ", via trigger %s", memTrig.ID)
+	}
+	head.WriteString(")\n")
+	if memTrig != nil && includeApprovalToken {
+		if tok := strings.TrimSpace(memTrig.ApprovalToken); tok != "" {
+			fmt.Fprintf(&head, "approval_token: %s\n", tok)
+		}
+	}
+	head.WriteByte('\n')
+
+	const footerReserve = 96
+	anchorBudget := showContextAnchorMaxBytes
+	if maxAvail := showContextMaxBytes - head.Len() - footerReserve; anchorBudget > maxAvail {
+		anchorBudget = maxAvail
+	}
+	anchorBlock := formatShowContextEntry(memEntry, true, includeApprovalToken, anchorBudget)
+
+	type ctxBlock struct {
+		n    int64
+		text string
+	}
+	kept := []ctxBlock{{n: targetN, text: anchorBlock}}
+	used := head.Len() + len(anchorBlock)
+	budget := showContextMaxBytes - footerReserve
+
+	// Expand outward from the anchor (nearest before / nearest after interleaved)
+	// so budget pressure drops farthest context first.
+	bi, ai := len(pickedBefore)-1, 0
+	omittedBefore, omittedAfter := 0, 0
+	beforeDone, afterDone := false, false
+	for (bi >= 0 && !beforeDone) || (ai < len(pickedAfter) && !afterDone) {
+		if bi >= 0 && !beforeDone {
+			rem := budget - used - 1
+			if rem < 256 {
+				omittedBefore += bi + 1
+				beforeDone = true
+			} else {
+				blk := formatShowContextEntry(pickedBefore[bi], false, includeApprovalToken, rem)
+				if blk != "" && used+len(blk)+1 <= budget {
+					kept = append(kept, ctxBlock{n: idNum(pickedBefore[bi].ID), text: blk})
+					used += len(blk) + 1
+					bi--
+				} else {
+					omittedBefore += bi + 1
+					beforeDone = true
+				}
+			}
+		}
+		if ai < len(pickedAfter) && !afterDone {
+			rem := budget - used - 1
+			if rem < 256 {
+				omittedAfter += len(pickedAfter) - ai
+				afterDone = true
+			} else {
+				blk := formatShowContextEntry(pickedAfter[ai], false, includeApprovalToken, rem)
+				if blk != "" && used+len(blk)+1 <= budget {
+					kept = append(kept, ctxBlock{n: idNum(pickedAfter[ai].ID), text: blk})
+					used += len(blk) + 1
+					ai++
+				} else {
+					omittedAfter += len(pickedAfter) - ai
+					afterDone = true
+				}
+			}
+		}
+	}
+
+	sort.Slice(kept, func(i, j int) bool { return kept[i].n < kept[j].n })
+
+	var res strings.Builder
+	res.WriteString(head.String())
+	for i, blk := range kept {
+		if i > 0 {
+			res.WriteByte('\n')
+		}
+		res.WriteString(blk.text)
+	}
+	if omittedBefore > 0 || omittedAfter > 0 {
+		fmt.Fprintf(&res, "\n(truncated to 24 KiB budget; %d earlier, %d later entries omitted)\n", omittedBefore, omittedAfter)
+	}
+	finalOut := res.String()
+	if !includeApprovalToken {
+		finalOut = redactApprovalTokens(finalOut)
+	}
+	if len(finalOut) > showContextMaxBytes {
+		finalOut = clipUTF8Bytes(finalOut, showContextMaxBytes)
+	}
+	return finalOut, "", true
+}
+
 func entryTriggerRefsFromDB(db *sql.DB, entryID string, memMatch, memOther map[string]bool) []string {
 	if entryID == "" {
 		return nil

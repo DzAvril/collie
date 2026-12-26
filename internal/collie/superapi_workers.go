@@ -1033,7 +1033,44 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	q := r.URL.Query()
 	owner := s.isOwnerInteraction(r)
-	if queryBoolTrue(q.Get("screen")) {
+	screenOnly := queryBoolTrue(q.Get("screen"))
+	withScreen := queryBoolTrue(q.Get("with_screen"))
+
+	ctxTurns := 0
+	if rawCtx := strings.TrimSpace(q.Get("context")); rawCtx != "" {
+		n, err := strconv.Atoi(rawCtx)
+		if err != nil || n < 0 || n > maxShowContextTurns {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("context must be an integer between 0 and %d", maxShowContextTurns)})
+			return
+		}
+		ctxTurns = n
+	}
+	sameTopic := queryBoolTrue(q.Get("same_topic"))
+	if sameTopic && ctxTurns == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "same_topic requires context > 0"})
+		return
+	}
+	if ctxTurns > 0 && (screenOnly || withScreen) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "context cannot be combined with screen or with_screen"})
+		return
+	}
+	if ctxTurns > 0 {
+		out, badReq, ok := s.sup.showEntryWithContext(id, ctxTurns, sameTopic, owner)
+		if badReq != "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": badReq})
+			return
+		}
+		if !ok {
+			http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, a thread like chat:main, or a worker name)", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, out)
+		return
+	}
+
+	if screenOnly {
 		if !owner {
 			writeOwnerInteractionRequired(w)
 			return
@@ -1041,7 +1078,6 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 		s.superShowWorkerScreen(w, r, id)
 		return
 	}
-	withScreen := queryBoolTrue(q.Get("with_screen"))
 	var screenSrc string
 	screenLines := -1
 	if withScreen {

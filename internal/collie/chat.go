@@ -72,6 +72,7 @@ type transcript struct {
 	userCount          int      // monotonic total user messages parsed in this transcript
 	turnEndUserCount   int      // userCount at the latest explicit terminal turn-completion event (end_turn / result / task_complete / turn_ended)
 	turnEndClean       bool     // true iff the latest explicit turn-end matched the current turn cleanly with no subsequent tool_use/error
+	sawExplicitTurnEnd bool     // true once any explicit turn-end event (e.g. ACP turn_end/result) was parsed from this log
 	rawAssistantCount  int      // monotonic count of raw assistant/reasoning/tool records parsed
 	lastForegroundRaw  int      // ordinal of the last raw assistant record outside a task notification
 	lastRawAssistantAt int64    // timestamp of lastForegroundRaw

@@ -3095,9 +3095,24 @@ func (sp *Super) loadRouterTranscriptDetailedWithTurnEnd(srv *Server, kind, sess
 	return msgs, userCount, exact, turnEndClean, ok
 }
 
+type routerTranscriptSnapshot struct {
+	msgs               []*Message
+	userCount          int
+	exact              bool
+	format             string
+	turnEndClean       bool
+	sawExplicitTurnEnd bool
+	ok                 bool
+}
+
 func (sp *Super) loadRouterTranscriptDetailedWithFormatAndTurnEnd(srv *Server, kind, sess, pane, routerDir string) ([]*Message, int, bool, string, bool, bool) {
+	snap := sp.loadRouterTranscriptSnapshot(srv, kind, sess, pane, routerDir)
+	return snap.msgs, snap.userCount, snap.exact, snap.format, snap.turnEndClean, snap.ok
+}
+
+func (sp *Super) loadRouterTranscriptSnapshot(srv *Server, kind, sess, pane, routerDir string) routerTranscriptSnapshot {
 	if sp == nil || srv == nil {
-		return nil, 0, false, "", false, false
+		return routerTranscriptSnapshot{}
 	}
 	kind = normalizeRouterLiveKind(kind)
 	path, format := srv.findTranscript(kind, "id", sess, pane, routerDir)
@@ -3105,7 +3120,7 @@ func (sp *Super) loadRouterTranscriptDetailedWithFormatAndTurnEnd(srv *Server, k
 		path, format = srv.findTranscript(kind, "", "", pane, routerDir)
 	}
 	if path == "" {
-		return nil, 0, false, "", false, false
+		return routerTranscriptSnapshot{}
 	}
 	sp.transcriptsMu.Lock()
 	defer sp.transcriptsMu.Unlock()
@@ -3137,7 +3152,15 @@ func (sp *Super) loadRouterTranscriptDetailedWithFormatAndTurnEnd(srv *Server, k
 	exact := (tr.format == "cursor-store" && tr.storeMod != 0) ||
 		(tr.format != "cursor-store" && tr.began == 0 && !tr.partial)
 	turnEndClean := tr.turnEndClean && tr.turnEndUserCount > 0 && tr.turnEndUserCount == tr.userCount
-	return out, tr.userCount, exact, tr.format, turnEndClean, true
+	return routerTranscriptSnapshot{
+		msgs:               out,
+		userCount:          tr.userCount,
+		exact:              exact,
+		format:             tr.format,
+		turnEndClean:       turnEndClean,
+		sawExplicitTurnEnd: tr.sawExplicitTurnEnd,
+		ok:                 true,
+	}
 }
 
 func (sp *Super) readRouterTranscriptSnap(srv *Server, kind, sess, pane, routerDir string) routerTranscriptSnap {

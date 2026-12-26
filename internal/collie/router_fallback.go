@@ -617,7 +617,7 @@ func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, exclu
 	s = stripBracketedBlock(s, sessionStartSlidingStartMarker, sessionStartSlidingEndMarker)
 	s = stripBracketedBlock(s, unflushedSnapshotStartMarker, unflushedSnapshotEndMarker)
 	s = stripBracketedBlock(s, coldSwitchTailStartMarker, coldSwitchTailEndMarker)
-	s = stripBracketedBlock(s, sessionStartHandoffStartMarker, sessionStartHandoffEndMarker)
+	s = stripBracketedBlock(s, sessionStartHandoffStartPrefix, sessionStartHandoffEndMarker)
 	trimmed := strings.TrimSpace(s)
 	if trimmed == "" || strings.HasPrefix(trimmed, "[collie] Handover.") || isSystemRetryPrompt(trimmed) {
 		return ""

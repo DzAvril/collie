@@ -1696,10 +1696,17 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	if hadStream {
 		b.printRaw("\n")
 	}
-	if err != nil && ctx.Err() == nil {
-		msg := err.Error()
-		b.appendLog(acpLogEntry{Type: "error", Text: msg})
-		b.printf("\x1b[31m⚠ Error: %s\x1b[0m\n", msg)
+	if err != nil {
+		if ctx.Err() == nil {
+			msg := err.Error()
+			b.appendLog(acpLogEntry{Type: "error", Text: msg})
+			b.printf("\x1b[31m⚠ Error: %s\x1b[0m\n", msg)
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "error", Error: true})
+		} else {
+			b.appendLog(acpLogEntry{Type: "turn_end", Status: "canceled", Error: true})
+		}
+	} else {
+		b.appendLog(acpLogEntry{Type: "turn_end", Status: "done"})
 	}
 	b.printRaw("\n❯ ")
 	b.reportAgent("idle", "")

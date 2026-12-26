@@ -616,13 +616,16 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 	}
 	rk := firstNonEmpty(kind, h.kind)
 	rs := firstNonEmpty(strings.TrimSpace(sess), strings.TrimSpace(h.session))
-	msgs, userCount, _, trFormat, turnEndClean, ok := sp.loadRouterTranscriptDetailedWithFormatAndTurnEnd(sp.s, rk, rs, pane, sp.routerDir())
-	if !ok || len(msgs) == 0 {
+	snap := sp.loadRouterTranscriptSnapshot(sp.s, rk, rs, pane, sp.routerDir())
+	if !snap.ok || len(snap.msgs) == 0 {
 		return handoverTranscriptState{}
 	}
+	msgs, userCount, trFormat, turnEndClean := snap.msgs, snap.userCount, snap.format, snap.turnEndClean
+	explicitTurnEnd := transcriptFormatHasExplicitTurnEnd(trFormat) ||
+		(strings.EqualFold(strings.TrimSpace(trFormat), "acp") && snap.sawExplicitTurnEnd)
 	st := handoverTranscriptState{
 		hasLog:          true,
-		explicitTurnEnd: transcriptFormatHasExplicitTurnEnd(trFormat),
+		explicitTurnEnd: explicitTurnEnd,
 	}
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -1563,7 +1566,7 @@ func (sp *Super) handoverPrompt(u ctxUsage) string {
 	if mdir := sp.resolvedMemDir(); mdir != "" {
 		memRef = filepath.ToSlash(mdir) + "/"
 	}
-	return fmt.Sprintf(`%s Context is %s; restarting fresh once done. Persist new standing rules/prefs (`+"`instructions.md`"+`), durable notes (`+"`notes/`"+`), and key task state (`+"`tasks/`"+`, ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open); overwrite %shandoff.md (<=3 KB: short-term tradeoffs, worker next steps).%s%s
+	return fmt.Sprintf(`%s Context is %s; restarting fresh. Save standing rules/prefs (`+"`instructions.md`"+`), `+"`notes/`"+`, `+"`tasks/`"+` (ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open); overwrite %shandoff.md (<=3 KB): ## Decided (confirmed/vetoes/limits), ## Open (tentative/blockers), ## Active (tasks/workers).%s%s
 Files only: update and stop; do not reply or touch workers.`, handoverPromptHeader, sizeDesc, memRef, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote

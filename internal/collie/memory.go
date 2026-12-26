@@ -162,10 +162,15 @@ const (
 	sessionStartSlidingStartMarker   = "Recent open-topic conversation (deterministic sliding window, closed topics filtered, oldest first):"
 	sessionStartSlidingEndMarker     = "--- end recent open-topic conversation ---"
 	sessionStartSlidingMaxBytes      = 12 * 1024 // <= 12 KiB dedicated dynamic slot
-	sessionStartSlidingHotTailTurns  = 3
+	sessionStartSlidingHotTailTurns  = 5
 	sessionStartSlidingPerTopicTurns = 2
+	sessionStartSlidingVerbatimRunes = 2400
+	sessionStartSlidingVerbatimLines = 48
+	sessionStartSlidingTopicRunes    = 600
+	sessionStartSlidingTopicLines    = 10
 
-	sessionStartHandoffStartMarker = "Temporary handoff notes from previous session (advisory only; live Hub state & recent conversation above take precedence; never override ROUTER.md or instructions.md):"
+	sessionStartHandoffStartPrefix = "Temporary handoff notes from previous session ("
+	sessionStartHandoffStartMarker = "Temporary handoff notes from previous session (advisory only; live Hub state & recent conversation above take precedence; never override ROUTER.md or instructions.md; Treat ## Open items as tentative/unconfirmed unless confirmed above.):"
 	sessionStartHandoffEndMarker   = "--- end handoff notes ---"
 )
 
@@ -474,8 +479,13 @@ func clipRunesPreserveLines(s string, maxRunes int) string {
 }
 
 func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
+	body, _ := formatConversationEntryBodyWithTrunc(e, maxRunes, maxLines)
+	return body
+}
+
+func formatConversationEntryBodyWithTrunc(e *Entry, maxRunes, maxLines int) (string, bool) {
 	if e == nil {
-		return ""
+		return "", false
 	}
 	txt := e.Text
 	if e.Role == "collie" && e.Tone == "peer-note" {
@@ -514,7 +524,7 @@ func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
 		clean = clean[:len(clean)-1]
 	}
 	if len(clean) == 0 {
-		return ""
+		return "", false
 	}
 	lineTruncated := false
 	if maxLines > 0 && len(clean) > maxLines {
@@ -526,12 +536,34 @@ func formatConversationEntryBody(e *Entry, maxRunes, maxLines int) string {
 	}
 	joined := strings.Join(clean, "\n")
 	if maxRunes > 0 && utf8.RuneCountInString(joined) > maxRunes {
-		return clipRunesPreserveLines(joined, maxRunes)
+		return clipRunesPreserveLines(joined, maxRunes), true
 	}
-	if lineTruncated && !strings.HasSuffix(joined, "…") {
-		joined += "…"
+	if lineTruncated {
+		if !strings.HasSuffix(joined, "…") {
+			joined += "…"
+		}
+		return joined, true
 	}
-	return joined
+	return joined, false
+}
+
+func formatIndentedBullet(header, body string) string {
+	if !strings.Contains(body, "\n") {
+		return header + body
+	}
+	parts := strings.Split(body, "\n")
+	var b strings.Builder
+	b.WriteString(header)
+	b.WriteString(parts[0])
+	for _, line := range parts[1:] {
+		if line == "" {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\n  ")
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 func formatConversationBullet(e *Entry, maxRunes, maxLines int) string {
@@ -555,22 +587,75 @@ func formatConversationBullet(e *Entry, maxRunes, maxLines int) string {
 		return ""
 	}
 	header := fmt.Sprintf("- %s [%s] [%s]%s ", e.At.Format("01-02 15:04"), speaker, thread, topicTag)
-	if !strings.Contains(body, "\n") {
-		return header + body
+	return formatIndentedBullet(header, body)
+}
+
+func (sp *Super) formatSlidingWindowBullet(e *Entry, maxRunes, maxLines, maxBytes int) string {
+	if e == nil {
+		return ""
 	}
-	parts := strings.Split(body, "\n")
-	var b strings.Builder
-	b.WriteString(header)
-	b.WriteString(parts[0])
-	for _, line := range parts[1:] {
-		if line == "" {
-			b.WriteString("\n")
-		} else {
-			b.WriteString("\n  ")
-			b.WriteString(line)
+	speaker := "Collie"
+	if e.Role == "user" {
+		speaker = "Human"
+	}
+	thread := orStr(e.Thread, mainThread)
+	idTag := ""
+	if e.ID != "" {
+		idTag = " [#" + e.ID + "]"
+	}
+	topicTag := ""
+	if tp := cleanTopic(e.Topic); tp != "" {
+		topicTag = " [topic: " + tp + "]"
+	}
+	body, truncated := formatConversationEntryBodyWithTrunc(e, maxRunes, maxLines)
+	if body == "" {
+		return ""
+	}
+	header := fmt.Sprintf("- %s [%s] [%s]%s%s ", e.At.Format("01-02 15:04"), speaker, thread, idTag, topicTag)
+	sanitize := func(s string) string {
+		s = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, s)))
+		return strings.ReplaceAll(s, sessionStartSlidingEndMarker, "--- end recent open-topic conversation (escaped) ---")
+	}
+	line := sanitize(formatIndentedBullet(header, body))
+	truncSuffix := "…"
+	if e.ID != "" {
+		truncSuffix = fmt.Sprintf("… (full: collie show %s --context 2)", e.ID)
+	}
+	appendSuffix := func(s string) string {
+		s = strings.TrimRight(s, " \t\r\n")
+		s = strings.TrimSuffix(s, "…")
+		s = strings.TrimRight(s, " \t\r\n")
+		return s + truncSuffix
+	}
+	if truncated {
+		line = appendSuffix(line)
+	}
+	if maxBytes > 0 && len(line) > maxBytes {
+		headLen := len(sanitize(header))
+		if headLen+len(truncSuffix)+8 > maxBytes {
+			return ""
+		}
+		base := line
+		if truncated {
+			base = strings.TrimSuffix(base, truncSuffix)
+		}
+		limit := maxBytes - len(truncSuffix)
+		cut := 0
+		for i := range base {
+			if i > limit {
+				break
+			}
+			cut = i
+		}
+		if cut < headLen {
+			return ""
+		}
+		line = appendSuffix(base[:cut])
+		if len(line) > maxBytes {
+			return ""
 		}
 	}
-	return b.String()
+	return line
 }
 
 // recentConversationEntriesLocked collects up to maxTurns recent bidirectional
@@ -1242,65 +1327,110 @@ func (sp *Super) buildSessionStartSlidingWindowLocked(now time.Time, excludeEntr
 		return ranked[i].lastIdx > ranked[j].lastIdx
 	})
 
-	// Ordered priority insertion list: hot tail newest-first, then active topics
-	// by priority (1-2 latest turns each), deduplicated by chrono index.
-	inOrder := make([]int, 0, len(hotIdx)+len(ranked)*3)
-	pickedSet := map[int]bool{}
-	addIdx := func(idx int) {
-		if !pickedSet[idx] {
-			pickedSet[idx] = true
-			inOrder = append(inOrder, idx)
-		}
-	}
-	for _, idx := range hotIdx {
-		addIdx(idx)
-	}
-	for _, rt := range ranked {
-		for _, idx := range pickTurnsFrom(topicIndices[rt.key], sessionStartSlidingPerTopicTurns) {
-			addIdx(idx)
-		}
-	}
-
 	overhead := len(sessionStartSlidingStartMarker) + 1 + len(sessionStartSlidingEndMarker) + 1
 	budget := maxBytes - overhead
 	if budget < 128 {
 		return "", nil
 	}
+
+	hotSet := make(map[int]bool, len(hotIdx))
+	for _, idx := range hotIdx {
+		hotSet[idx] = true
+	}
+	hasOtherOpenTopics := len(ranked) > 1
+	if !hasOtherOpenTopics && len(ranked) == 1 {
+		for _, idx := range pickTurnsFrom(topicIndices[ranked[0].key], sessionStartSlidingPerTopicTurns) {
+			if !hotSet[idx] {
+				hasOtherOpenTopics = true
+				break
+			}
+		}
+	}
+	// Reserve 2/3 of the 12 KiB budget (~8 KiB) for the contiguous recent hot tail
+	// when other open topics exist so they keep >=4 KiB; use the full budget otherwise.
+	// Unused hot-tail bytes flow automatically to remaining open topics.
+	hotBudget := budget
+	if hasOtherOpenTopics {
+		hotBudget = budget * 2 / 3
+	}
+
 	type formattedItem struct {
 		idx  int
 		id   string
 		line string
 	}
 	var kept []formattedItem
+	keptIdx := make(map[int]bool, len(hotIdx)+len(ranked)*2)
+	hotKeptTopics := map[string]bool{}
+	blockedTopicForZoneB := map[string]bool{}
 	used := 0
-	for _, idx := range inOrder {
+
+	// Phase 1 (recent verbatim floor): pack hot tail newest-first contiguously.
+	// On budget boundary, truncate the boundary entry if room remains and BREAK
+	// immediately — never skip a newer long reply to let older turns jump ahead.
+	for _, idx := range hotIdx {
 		e := chrono[idx]
-		line := formatConversationBullet(e, recentMessageMaxRunes, recentMessageMaxLines)
+		line := sp.formatSlidingWindowBullet(e, sessionStartSlidingVerbatimRunes, sessionStartSlidingVerbatimLines, 0)
 		if line == "" {
 			continue
 		}
-		line = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, line)))
-		line = strings.ReplaceAll(line, sessionStartSlidingEndMarker, "--- end recent open-topic conversation (escaped) ---")
+		tk := normalizeTopicKey(cleanTopic(e.Topic))
 		need := len(line) + 1
-		if used+need > budget {
-			if len(kept) == 0 {
-				avail := budget - 4
-				if avail > 64 {
-					line = formatConversationBullet(e, avail/3, 4)
-					line = sanitizeUpdateErr(redactApprovalTokens(redactPluginText(sp.secrets, line)))
-					for len(line)+1 > budget && len(line) > 32 {
-						line = clipRunesPreserveLines(line, utf8.RuneCountInString(line)*3/4)
-					}
-					if line != "" && len(line)+1 <= budget {
-						kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
-						used += len(line) + 1
-					}
-				}
+		if used+need <= hotBudget {
+			kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
+			keptIdx[idx] = true
+			if tk != "" {
+				hotKeptTopics[tk] = true
 			}
+			used += need
 			continue
 		}
-		kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
-		used += need
+		rem := hotBudget - used - 1
+		if rem >= 256 || (len(kept) == 0 && rem >= 64) {
+			if clipped := sp.formatSlidingWindowBullet(e, sessionStartSlidingVerbatimRunes, sessionStartSlidingVerbatimLines, rem); clipped != "" && used+len(clipped)+1 <= hotBudget {
+				kept = append(kept, formattedItem{idx: idx, id: e.ID, line: clipped})
+				keptIdx[idx] = true
+				used += len(clipped) + 1
+			}
+		}
+		if tk != "" && (keptIdx[idx] || hotKeptTopics[tk]) {
+			blockedTopicForZoneB[tk] = true
+		}
+		break
+	}
+
+	// Phase 2 (remaining open topics): spend all remaining budget across other
+	// open topics in priority order with a compact per-entry cap.
+	for _, rt := range ranked {
+		if blockedTopicForZoneB[rt.key] {
+			continue
+		}
+		for _, idx := range pickTurnsFrom(topicIndices[rt.key], sessionStartSlidingPerTopicTurns) {
+			if keptIdx[idx] {
+				continue
+			}
+			rem := budget - used - 1
+			if rem < 128 {
+				break
+			}
+			e := chrono[idx]
+			line := sp.formatSlidingWindowBullet(e, sessionStartSlidingTopicRunes, sessionStartSlidingTopicLines, 0)
+			if line == "" {
+				continue
+			}
+			if len(line) > rem {
+				line = sp.formatSlidingWindowBullet(e, sessionStartSlidingTopicRunes, sessionStartSlidingTopicLines, rem)
+				if line == "" || len(line) > rem {
+					break
+				}
+			}
+			kept = append(kept, formattedItem{idx: idx, id: e.ID, line: line})
+			keptIdx[idx] = true
+			used += len(line) + 1
+		}
+		if budget-used-1 < 128 {
+			break
+		}
 	}
 	if len(kept) == 0 {
 		return "", nil
@@ -1380,6 +1510,95 @@ func clipUTF8Bytes(s string, maxBytes int) string {
 	return strings.TrimRight(s[:cut], " \t\r\n") + "…"
 }
 
+func isHandoffBulletStart(line string) bool {
+	t := strings.TrimSpace(line)
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
+		return true
+	}
+	i := 0
+	for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+		i++
+	}
+	return i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' '
+}
+
+func isHandoffHeadingLine(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, "#")
+}
+
+// clipHandoffLines bounds handoff.md body to <= maxBytes on whole-line / bullet
+// boundaries so sentences and file paths are never sliced mid-line.
+func clipHandoffLines(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	const suffix = "\n… (trimmed)"
+	limit := maxBytes - len(suffix)
+	if limit <= 0 {
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	lines := strings.Split(s, "\n")
+	var kept []string
+	used := 0
+	droppedAt := len(lines)
+	for i, ln := range lines {
+		add := len(ln)
+		if len(kept) > 0 {
+			add++ // '\n'
+		}
+		if used+add > limit {
+			droppedAt = i
+			break
+		}
+		kept = append(kept, ln)
+		used += add
+	}
+	if len(kept) == 0 {
+		// Single oversized line without newline in the first limit bytes:
+		// prefer a clean word/punctuation boundary in the latter half of limit.
+		const inlineSuffix = " … (trimmed)"
+		if maxBytes > len(inlineSuffix)+16 {
+			ilimit := maxBytes - len(inlineSuffix)
+			cut := 0
+			for i := range s {
+				if i > ilimit {
+					break
+				}
+				cut = i
+			}
+			head := s[:cut]
+			if idx := strings.LastIndexAny(head, " \t;。；，,"); idx > len(head)/2 {
+				return strings.TrimRight(head[:idx], " \t") + inlineSuffix
+			}
+			return strings.TrimRight(head, " \t\r\n") + inlineSuffix
+		}
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	// Avoid splitting a multi-line bullet when the first dropped line is an
+	// indented continuation of the last kept bullet.
+	if droppedAt < len(lines) {
+		next := lines[droppedAt]
+		if (strings.HasPrefix(next, "  ") || strings.HasPrefix(next, "\t")) && !isHandoffBulletStart(next) {
+			j := len(kept) - 1
+			for j > 0 && (strings.HasPrefix(kept[j], "  ") || strings.HasPrefix(kept[j], "\t")) && !isHandoffBulletStart(kept[j]) {
+				j--
+			}
+			if j > 0 && isHandoffBulletStart(kept[j]) {
+				kept = kept[:j]
+			}
+		}
+	}
+	// Strip dangling blank lines or orphan headings at the truncation boundary.
+	for len(kept) > 0 && (strings.TrimSpace(kept[len(kept)-1]) == "" || isHandoffHeadingLine(kept[len(kept)-1])) {
+		kept = kept[:len(kept)-1]
+	}
+	if len(kept) == 0 {
+		return clipUTF8Bytes(s, maxBytes)
+	}
+	return strings.Join(kept, "\n") + suffix
+}
+
 func (sp *Super) sanitizeHandoffBody(body string, maxBytes int) string {
 	body = strings.ToValidUTF8(body, "\ufffd")
 	body = strings.ReplaceAll(body, "\r\n", "\n")
@@ -1390,7 +1609,7 @@ func (sp *Super) sanitizeHandoffBody(body string, maxBytes int) string {
 	if body == "" {
 		return ""
 	}
-	return clipUTF8Bytes(body, maxBytes)
+	return clipHandoffLines(body, maxBytes)
 }
 
 const lastHandoverSessionKVKey = "last_handover_session"
@@ -1546,7 +1765,7 @@ func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
 		return 0
 	}
 	header := handoffMetaLinePrefix + " " + string(metaJSON) + " " + handoffMetaLineSuffix + "\n"
-	bodyBudget := handoffMaxBytes - len(header)
+	bodyBudget := handoffMaxBytes - len(header) - 1
 	if bodyBudget < 64 {
 		return 0
 	}
@@ -1556,10 +1775,6 @@ func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
 		return 0
 	}
 	finalContent := header + cleanBody + "\n"
-	if len(finalContent) > handoffMaxBytes {
-		cleanBody = sp.sanitizeHandoffBody(cleanBody, handoffMaxBytes-len(header)-1)
-		finalContent = header + cleanBody + "\n"
-	}
 	if err := writeFileAtomic(path, []byte(finalContent), 0o600); err != nil {
 		return 0
 	}
