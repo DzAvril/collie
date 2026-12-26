@@ -421,10 +421,10 @@ func TestShowContextCLIApiDBRamMergeRedactionAndGrounding(t *testing.T) {
 //     settles new ACP bridges immediately (<5s) while protecting tool/streaming gaps and
 //     remaining 100% compatible with legacy pre-upgrade ACP bridges.
 func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
-	t.Parallel()
-
+	// Keep non-parallel (matching acp_bridge_test.go): writing an executable mock
+	// script and calling exec under t.Parallel can trigger Linux ETXTBSY when a
+	// sibling goroutine forks while the write fd is still open.
 	t.Run("handoverPrompt 3 sections, Layer 5 marker, and whole-line safe truncation", func(t *testing.T) {
-		t.Parallel()
 		sp, _, _ := newPendingTestEnv(t)
 		sp.ensureMemory()
 		now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
@@ -508,7 +508,6 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 	})
 
 	t.Run("acpBridge executePrompt emits turn_end on success and error", func(t *testing.T) {
-		t.Parallel()
 		dir := t.TempDir()
 		bin := filepath.Join(dir, "mock-acp")
 		script := `#!/usr/bin/env python3
@@ -578,7 +577,6 @@ for line in sys.stdin:
 	})
 
 	t.Run("adaptive sawExplicitTurnEnd settles new ACP bridge immediately and guards streaming gap", func(t *testing.T) {
-		t.Parallel()
 		home := t.TempDir()
 		now := time.Date(2026, 12, 26, 13, 0, 0, 0, time.UTC)
 		var started atomic.Int32
@@ -667,14 +665,14 @@ for line in sys.stdin:
 //     starvation by a >24 KiB preceding history entry.
 //  5. Layer 3 truncation tail hint respects sp.cliBin() instead of hardcoding "collie".
 func TestReviewFixesBuiltinACPFormatsStopReasonPeerNoteReplyPriorityAndCLIBin(t *testing.T) {
-	t.Parallel()
+	// Keep non-parallel (matching acp_bridge_test.go) so writing executable mock
+	// scripts and execing them never races with sibling fork/exec (Linux ETXTBSY).
 
 	// Fix 1: Built-in ACP bridge kinds (cursor, doubao, omp) protect handover streaming gap >5s
 	// via isACPFormat + sawExplicitTurnEnd, and settle immediately on turn_end{status:"done"}.
 	for _, kind := range []string{"cursor", "doubao", "omp"} {
 		kind := kind
 		t.Run("builtin ACP format "+kind+" guards streaming gap and settles on turn_end", func(t *testing.T) {
-			t.Parallel()
 			home := t.TempDir()
 			now := time.Date(2026, 12, 26, 13, 30, 0, 0, time.UTC)
 			var started atomic.Int32
@@ -761,7 +759,6 @@ func TestReviewFixesBuiltinACPFormatsStopReasonPeerNoteReplyPriorityAndCLIBin(t 
 	// Fix 2: acpBridge.executePrompt validates resRaw.stopReason so cancelled/refusal/error
 	// turns emit Error=true and never mark turnEndClean=true in transcript parsing.
 	t.Run("acpBridge stopReason cancelled refusal error never sets turnEndClean", func(t *testing.T) {
-		t.Parallel()
 		for _, tc := range []struct {
 			name       string
 			stopReason string
@@ -776,7 +773,6 @@ func TestReviewFixesBuiltinACPFormatsStopReasonPeerNoteReplyPriorityAndCLIBin(t 
 		} {
 			tc := tc
 			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
 				dir := t.TempDir()
 				bin := filepath.Join(dir, "mock-acp-stop")
 				sid := "sid-stop-" + tc.name
@@ -851,7 +847,6 @@ for line in sys.stdin:
 	// Fix 3 & 4: show --context emits tone + peer-note untrusted label/stripped markup,
 	// and preserves anchor's direct Collie reply even when preceded by a >24 KiB entry.
 	t.Run("show context tone peer-note guard and direct reply priority over >24KiB history", func(t *testing.T) {
-		t.Parallel()
 		sp, _, _ := newPendingTestEnv(t)
 		now := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
 
@@ -916,7 +911,6 @@ for line in sys.stdin:
 
 	// Fix 5: Layer 3 truncation tail note uses sp.cliBin() instead of hardcoded "collie".
 	t.Run("Layer 3 truncation hint uses sp.cliBin", func(t *testing.T) {
-		t.Parallel()
 		sp, _, _ := newPendingTestEnv(t)
 		sp.bin = "/opt/custom/collie"
 		now := time.Date(2026, 12, 26, 14, 30, 0, 0, time.UTC)
