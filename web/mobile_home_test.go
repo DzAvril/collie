@@ -591,6 +591,48 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": returning to mobile home clears stale unread preview");
     assert.equal(E.getEl("#nav-collie-sub").textContent, "在线", label + ": returning to mobile home restores calm Online subtitle");
   }
+
+  // G) Mobile #nav-collie-sub regression: working/waiting ignores messages and shows status + running count;
+  // idle preview only picks role==="collie" and never leaks role==="event" worker reports.
+  {
+    const E = bootEnv(label, srcPath, { width: 390, withTodayView: false });
+    const agents = [
+      { pane_id: "w1:1", name: "wk-1", label: "Polish UI", kind: "codex", status: "working", is_agent: true, cwd: "/tmp/app", created_at: ago(3) },
+    ];
+    const workers = [{ name: "wk-1", label: "Polish UI", pane_id: "w1:1", kind: "codex", status: "working", ended: false, created_at: ago(3) }];
+    const entriesWithEvent = [
+      { id: "e500", role: "collie", text: "Formal reply ready for review", topic: "UI", at: ago(5) },
+      { id: "e501", role: "event", tone: "done", text: "worker 回报: internal log payload", topic: "UI", at: ago(1) },
+    ];
+
+    // 1) working + active worker: never pull old message or internal event into subtitle.
+    E.T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "working", alive: true }, entries: entriesWithEvent, workers, topics: [], pending: [], todos: [], pinned: [] });
+    E.T.setView(null);
+    E.T.renderSide();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": working state disables preview mode");
+    assert.equal(E.getEl("#nav-collie-sub").textContent, "在想… · 1 个任务在跑", label + ": working state shows status + running worker count");
+
+    // 2) waiting + 0 running workers: shows clean waiting/status text without preview leak.
+    E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "waiting", alive: true }, entries: entriesWithEvent, workers: [], topics: [], pending: [], todos: [], pinned: [] });
+    E.T.renderSide();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": waiting state disables preview mode");
+    assert.ok(!E.getEl("#nav-collie-sub").textContent.includes("worker 回报"), label + ": waiting state never leaks worker report");
+    assert.ok(!E.getEl("#nav-collie-sub").textContent.includes("Formal reply"), label + ": waiting state never pulls old reply");
+
+    // 3) idle with newer role=event (tone=done) after role=collie: skips event and previews formal Collie reply.
+    E.T.setSup({ router: { status: "idle", alive: true }, entries: entriesWithEvent, workers: [], topics: [], pending: [], todos: [], pinned: [] });
+    E.T.renderSide();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), true, label + ": idle shows preview for fresh formal Collie reply");
+    assert.equal(E.getEl("#nav-collie-sub").textContent, "Formal reply ready for review", label + ": idle skips role=event worker report");
+
+    // 4) idle with only role=event (tone=done): falls back cleanly to Online.
+    E.T.setSup({ router: { status: "idle", alive: true }, entries: [entriesWithEvent[1]], workers: [], topics: [], pending: [], todos: [], pinned: [] });
+    E.T.renderSide();
+    assert.equal(E.getEl("#nav-collie-sub").classList.contains("is-preview"), false, label + ": event-only stream does not trigger preview");
+    assert.equal(E.getEl("#nav-collie-sub").textContent, "在线", label + ": event-only stream falls back to Online");
+  }
 }
 
 console.log("OK: Mobile Home v0.5.1 tests passed");

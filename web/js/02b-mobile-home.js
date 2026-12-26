@@ -58,13 +58,18 @@
     if (sup.paused || navErr || st === "blocked" || st === "failed" || st === "starting") {
       return { text: navStText, isPreview: false };
     }
+    if (st === "working" || st === "waiting") {
+      const running = (sup.workers || []).filter((w) => w && !w.ended && (typeof workerBusy === "function" ? workerBusy(w) : false)).length;
+      const suffix = running ? tx("side.runningTasks", "", { n: running }) : "";
+      return { text: (navStText || collieStatus(st)) + suffix, isPreview: false };
+    }
     const entries = Array.isArray(allEntries) ? allEntries : [];
     const now = Date.now();
     const readN = typeof entryIdNum === "function" ? entryIdNum(readCursorId) : 0;
     for (let i = entries.length - 1; i >= 0; i--) {
       const e = entries[i];
       if (!e || (typeof isPendingChatDelete === "function" && isPendingChatDelete(e.id))) continue;
-      if (e.role !== "collie" && !(e.role === "event" && e.tone === "done")) continue;
+      if (e.role !== "collie") continue;
       const eNum = typeof entryIdNum === "function" ? entryIdNum(e.id) : 0;
       const atMs = typeof toValidTs === "function" ? toValidTs(e.at) : (+new Date(e.at || 0) || 0);
       const isUnread = eNum > 0 && readN > 0 && eNum > readN;

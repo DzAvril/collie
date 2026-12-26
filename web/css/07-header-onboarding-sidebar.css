@@ -2368,12 +2368,15 @@ img.av-bitmap { object-fit: cover; }
     padding: 9px 10px;
     border-radius: 10px;
     border: 0;
-    background: var(--st-tint-strong);
+    background: transparent;
     box-shadow: none;
     -webkit-tap-highlight-color: transparent;
   }
+  .side.is-plan-a #nav-collie:hover {
+    background: var(--st-tint);
+  }
   .side.is-plan-a #nav-collie:active {
-    background: color-mix(in srgb, var(--fg) 13%, transparent);
+    background: var(--st-tint-strong);
   }
   .side.is-plan-a #nav-collie .nav-ico {
     width: 28px;
