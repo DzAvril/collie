@@ -81,16 +81,23 @@ const (
 	// long-idle rotation triggers (effectiveMin = max(floor, baseline+30K, baseline*1.5)).
 	routerIdleBaselineMinGrowthTokens = 30000
 
-	// Opportunistic soft-watermark idle pre-rotation thresholds.
-	// Strictly requires >= 5m idle (or longer if the engine/session declares a
-	// longer active prompt-cache TTL) so a warm <5m prompt cache is NEVER
-	// thrown away prematurely, bounded below cold-cache dormancy (<30m above
-	// expiry) so sleeping hosts never burn cold prefills, plus a minimum 15m
-	// cooldown between soft pre-rotations to prevent high-frequency churn.
-	routerSoftRotatePct           = 78
-	routerSoftIdlePreRotateDur    = 5 * time.Minute
-	routerSoftIdlePreRotateMaxDur = 30 * time.Minute
-	routerSoftPreRotateCooldown   = 15 * time.Minute
+	// Opportunistic soft-watermark idle pre-rotation thresholds (two-tier):
+	//   - Tier 1 (>= 78% of capTokens): waits >= max(5m, activeCacheTTL) so a
+	//     warm 5m or 1h prompt cache is never discarded while substantial
+	//     headroom (15-22%) remains.
+	//   - Tier 2 (>= 85% of capTokens): hard rotation is imminent (<= 15% left),
+	//     so a genuine 2m (120s) quiet gap (no running turn, no queued triggers,
+	//     no typing, no human message in the last 2m) pre-rotates silently while
+	//     the 5m prompt cache is still warm, avoiding daytime 97%+ blocking hard
+	//     cuts without interrupting active back-and-forth conversation.
+	// Both tiers stay bounded below dormancy (<30m above expiry) so waking
+	// hosts never burn cold prefills, and share a 15m minimum cooldown.
+	routerSoftRotatePct            = 78
+	routerSoftIdlePreRotateDur     = 5 * time.Minute
+	routerSoftHighRotatePct        = 85
+	routerSoftHighIdlePreRotateDur = 2 * time.Minute
+	routerSoftIdlePreRotateMaxDur  = 30 * time.Minute
+	routerSoftPreRotateCooldown    = 15 * time.Minute
 
 	handoverPromptHeader = "[collie] Handover."
 )
@@ -341,6 +348,42 @@ func effectiveSoftRouterRotateTokensWithCap(u ctxUsage, rotatePct, maxTokens int
 func shouldSoftPreRotateForSizeWithCap(u ctxUsage, rotatePct, maxTokens int) bool {
 	softCap := effectiveSoftRouterRotateTokensWithCap(u, rotatePct, maxTokens)
 	return softCap > 0 && u.Used > 0 && u.Used >= softCap
+}
+
+// effectiveSoftHighRouterRotateTokensWithCap returns the 85% high-watermark
+// imminent-cut threshold below effectiveRouterRotateTokensWithCap, or 0 when
+// automatic rotation is disabled.
+func effectiveSoftHighRouterRotateTokensWithCap(u ctxUsage, rotatePct, maxTokens int) int {
+	capTokens := effectiveRouterRotateTokensWithCap(u, rotatePct, maxTokens)
+	if capTokens <= 0 {
+		return 0
+	}
+	return int((int64(capTokens)*routerSoftHighRotatePct + 99) / 100)
+}
+
+// softPreRotateIdleWindowWithCap resolves the (minIdle, maxIdle) quiet window
+// for opportunistic soft-watermark idle pre-rotation:
+//   - < 78% of capTokens: disabled (ok=false).
+//   - 78%..84.99% (Tier 1): minIdle = max(5m, activeCacheTTL), maxIdle = max(30m, minIdle+25m).
+//   - >= 85% (Tier 2, imminent hard cut): minIdle = 2m, maxIdle = 30m so daytime
+//     quiet seams pre-rotate while the 5m prompt cache is still warm.
+func softPreRotateIdleWindowWithCap(u ctxUsage, rotatePct, maxTokens int, activeCacheTTL time.Duration) (minIdle, maxIdle time.Duration, ok bool) {
+	if !shouldSoftPreRotateForSizeWithCap(u, rotatePct, maxTokens) {
+		return 0, 0, false
+	}
+	highCap := effectiveSoftHighRouterRotateTokensWithCap(u, rotatePct, maxTokens)
+	if highCap > 0 && u.Used >= highCap {
+		return routerSoftHighIdlePreRotateDur, routerSoftIdlePreRotateMaxDur, true
+	}
+	minIdle = routerSoftIdlePreRotateDur
+	if activeCacheTTL > minIdle {
+		minIdle = activeCacheTTL
+	}
+	maxIdle = routerSoftIdlePreRotateMaxDur
+	if minMax := minIdle + 25*time.Minute; minMax > maxIdle {
+		maxIdle = minMax
+	}
+	return minIdle, maxIdle, true
 }
 
 // shouldRotateIdleColdCache reports whether an idle router session has crossed
@@ -601,6 +644,36 @@ func transcriptFormatHasExplicitTurnEnd(format string) bool {
 	}
 }
 
+func findHandoverTurnInMsgs(msgs []*Message, userCount int, h *handover) (int, bool) {
+	if h == nil || len(msgs) == 0 {
+		return -1, false
+	}
+	lastUserIdx := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i] != nil && msgs[i].Kind == "user" {
+			lastUserIdx = i
+			break
+		}
+	}
+	if lastUserIdx < 0 {
+		return -1, false
+	}
+	if h.preUserCnt > 0 {
+		if userCount <= h.preUserCnt {
+			return -1, false
+		}
+		return lastUserIdx, true
+	}
+	u := msgs[lastUserIdx]
+	hasTag := strings.Contains(u.Text, handoverPromptHeader)
+	startedInWin := u.StartedAt > 0 && !h.at.IsZero() && u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli()
+	tagInWin := hasTag && (u.StartedAt == 0 || h.at.IsZero() || u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli())
+	if !tagInWin && !startedInWin {
+		return -1, false
+	}
+	return lastUserIdx, true
+}
+
 // inspectHandoverLocalTranscript checks the router's local structured JSONL
 // transcript to detect:
 //   - pickedUp: whether the handover prompt has entered the transcript (avoids
@@ -627,28 +700,9 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 		hasLog:          true,
 		explicitTurnEnd: explicitTurnEnd,
 	}
-	lastUserIdx := -1
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i] != nil && msgs[i].Kind == "user" {
-			lastUserIdx = i
-			break
-		}
-	}
-	if lastUserIdx < 0 {
+	lastUserIdx, pickedUp := findHandoverTurnInMsgs(msgs, userCount, h)
+	if !pickedUp {
 		return st
-	}
-	if h.preUserCnt > 0 {
-		if userCount <= h.preUserCnt {
-			return st
-		}
-	} else {
-		u := msgs[lastUserIdx]
-		hasTag := strings.Contains(u.Text, handoverPromptHeader)
-		startedInWin := u.StartedAt > 0 && !h.at.IsZero() && u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli()
-		tagInWin := hasTag && (u.StartedAt == 0 || h.at.IsZero() || u.StartedAt >= h.at.Add(-5*time.Second).UnixMilli())
-		if !tagInWin && !startedInWin {
-			return st
-		}
 	}
 	st.pickedUp = true
 	// Scan foreground messages in this handover turn for running tools or
@@ -691,15 +745,112 @@ func (sp *Super) inspectHandoverLocalTranscript(h *handover, kind, sess, pane st
 	return st
 }
 
+// extractHandoverReplyFromTranscript extracts the final non-interim, non-error
+// assistant plain-text response from the local structured transcript of the
+// handover turn. Returns "" if no local transcript exists, the handover prompt
+// was never picked up, a tool is still running, the turn ended in an error, or
+// the reply contains only an empty/ack boilerplate.
+func (sp *Super) extractHandoverReplyFromTranscript(h *handover) string {
+	if sp == nil || sp.s == nil || h == nil {
+		return ""
+	}
+	pane := strings.TrimSpace(h.pane)
+	sess := strings.TrimSpace(h.session)
+	if pane != "" && !isHubLocalPane(pane) {
+		return ""
+	}
+	if pane == "" && sess == "" {
+		return ""
+	}
+	snap := sp.loadRouterTranscriptSnapshot(sp.s, h.kind, sess, pane, sp.routerDir())
+	if !snap.ok || len(snap.msgs) == 0 {
+		return ""
+	}
+	lastUserIdx, pickedUp := findHandoverTurnInMsgs(snap.msgs, snap.userCount, h)
+	if !pickedUp {
+		return ""
+	}
+	afterToolIdx := lastUserIdx
+	var lastSubstantive *Message
+	for i := lastUserIdx + 1; i < len(snap.msgs); i++ {
+		m := snap.msgs[i]
+		if m == nil || m.background {
+			continue
+		}
+		if m.Kind == "tool" || m.Kind == "ask" {
+			if m.Kind == "tool" && strings.EqualFold(strings.TrimSpace(m.Status), "running") {
+				return ""
+			}
+			afterToolIdx = i
+		}
+		if m.Kind != "thought" {
+			lastSubstantive = m
+		}
+	}
+	if lastSubstantive == nil || lastSubstantive.Kind != "assistant" {
+		return ""
+	}
+	if lastSubstantive.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(lastSubstantive.Text)) {
+		return ""
+	}
+	var parts []string
+	for i := afterToolIdx + 1; i < len(snap.msgs); i++ {
+		m := snap.msgs[i]
+		if m == nil || m.background || m.Kind != "assistant" {
+			continue
+		}
+		if m.Error || m.Phase == "interim" {
+			continue
+		}
+		if st := strings.ToLower(strings.TrimSpace(m.Status)); st != "" && st != "done" {
+			continue
+		}
+		txt := strings.TrimSpace(m.Text)
+		if txt == "" || routerTranscriptAssistantLooksError(txt) {
+			continue
+		}
+		parts = append(parts, txt)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return extractHandoffBodyFromReply(strings.Join(parts, "\n\n"))
+}
+
 // Reserve the in-memory handover before its first side effect and release
 // the reservation only after the caller has saved the active marker.
 func (sp *Super) sendHandoverPrompt(ctx context.Context, a liveAgent, usage ctxUsage) (func(), int, string, error) {
+	return sp.sendHandoverPromptWithSoftGuard(ctx, a, usage, 0, time.Time{})
+}
+
+// sendHandoverPromptWithSoftGuard reserves the handover and delivers the
+// handover prompt. When softIdleMin > 0 (silent soft pre-rotation), it
+// atomically verifies zero queued triggers, no active typing, and no recent
+// human message under sp.mu both at reservation time and immediately before
+// prompting, so concurrent human activity cancels cleanly without interrupting.
+func (sp *Super) sendHandoverPromptWithSoftGuard(ctx context.Context, a liveAgent, usage ctxUsage, softIdleMin time.Duration, softNow time.Time) (func(), int, string, error) {
+	softBlockedLocked := func() bool {
+		if softIdleMin <= 0 {
+			return false
+		}
+		now := softNow
+		if now.IsZero() {
+			now = sp.now()
+		}
+		return sp.hasQueuedRouterTriggerLocked() ||
+			now.Before(sp.webTypingUntil) ||
+			sp.hasRecentHumanInteractionLocked(now, softIdleMin)
+	}
 	sp.mu.Lock()
 	// A delivery can start after the live snapshot. Check its reservation and
 	// ACK queue under the same lock that reserves the handover.
 	if err := sp.handoverGuardLocked(a, true); err != nil {
 		sp.mu.Unlock()
 		return nil, 0, "", err
+	}
+	if softBlockedLocked() {
+		sp.mu.Unlock()
+		return nil, 0, "", ErrHandoverRouterBusy
 	}
 	stale := sp.routerStaleForPaneLocked(a)
 	sp.handoverStarting = true
@@ -730,6 +881,16 @@ func (sp *Super) sendHandoverPrompt(ctx context.Context, a liveAgent, usage ctxU
 	preHandoffHash := ""
 	if strings.TrimSpace(sp.dir) != "" {
 		preHandoffHash = handoffFileHashHex(filepath.Join(sp.memDir(), handoffRelPath))
+	}
+
+	if softIdleMin > 0 {
+		sp.mu.Lock()
+		blocked := softBlockedLocked()
+		sp.mu.Unlock()
+		if blocked {
+			release()
+			return nil, 0, "", ErrHandoverRouterBusy
+		}
 	}
 
 	prompt := sp.handoverPrompt(usage)
@@ -961,13 +1122,13 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 	// preempts even human messages so in-turn auto-compaction cannot drop memory.
 	rotate, reason := shouldRotateForSizeWithCap(u, at, maxTokens)
 	if !rotate {
-		// Opportunistic soft-watermark idle pre-rotation: when usage has reached
-		// >= 78% of capTokens and the router sits cleanly idle for >= max(5m, activeCacheTTL)
-		// (so a still-warm 5m prompt cache is NEVER prematurely destroyed, while
-		// still bounded below multi-hour sleep dormancy so waking hosts never burn
-		// cold prefills), with a >= 15m minimum rotation cooldown, zero queued
-		// triggers, no typing, and no human messages in the idle window, silently
-		// pre-rotate so the user's next turn sees ~0s handover wait.
+		// Two-tier opportunistic soft-watermark idle pre-rotation:
+		//   - Tier 1 (>= 78%): waits >= max(5m, activeCacheTTL) so warm caches
+		//     are never discarded early while 15-22% headroom remains.
+		//   - Tier 2 (>= 85%): hard rotation is imminent, so a genuine 2m quiet
+		//     gap pre-rotates silently while the 5m cache is still warm.
+		// Always requires >= 15m cooldown, zero queued triggers, no active
+		// typing, and no human interaction within the tier's quiet window.
 		if !shouldSoftPreRotateForSizeWithCap(u, at, maxTokens) || paused || hubUpdating || !idle || queued ||
 			!asked.IsZero() || pendingAck || launching || retrying || nudgeInFlight || typing || sess == "" ||
 			(!launched.IsZero() && now.Sub(launched) < routerSoftPreRotateCooldown) ||
@@ -975,23 +1136,20 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 			idleSince.IsZero() {
 			return
 		}
-		softIdleMin := routerSoftIdlePreRotateDur
-		if u.CacheTTL > softIdleMin {
-			softIdleMin = u.CacheTTL
-		}
+		activeCacheTTL := u.CacheTTL
 		if sp.s != nil {
-			if declaredTTL := sp.s.routerDeclaredCacheTTL(firstNonEmpty(routerKindSetting, a.Kind)); declaredTTL > softIdleMin {
-				softIdleMin = declaredTTL
+			if declaredTTL := sp.s.routerDeclaredCacheTTL(firstNonEmpty(routerKindSetting, a.Kind)); declaredTTL > activeCacheTTL {
+				activeCacheTTL = declaredTTL
 			}
 			if kind == "claude" {
-				if envTTL := claudeEnvCacheTTL(sp.s.readClaudeSettings()); envTTL > softIdleMin {
-					softIdleMin = envTTL
+				if envTTL := claudeEnvCacheTTL(sp.s.readClaudeSettings()); envTTL > activeCacheTTL {
+					activeCacheTTL = envTTL
 				}
 			}
 		}
-		softIdleMax := routerSoftIdlePreRotateMaxDur
-		if minMax := softIdleMin + 25*time.Minute; minMax > softIdleMax {
-			softIdleMax = minMax
+		softIdleMin, softIdleMax, softOK := softPreRotateIdleWindowWithCap(u, at, maxTokens, activeCacheTTL)
+		if !softOK {
+			return
 		}
 		idleDur := now.Sub(idleSince)
 		if idleDur < softIdleMin || idleDur >= softIdleMax {
@@ -1005,9 +1163,11 @@ func (sp *Super) checkHandoverAt(ctx context.Context, live map[string]liveAgent,
 		if activeHuman || anyQueued || typingNow {
 			return
 		}
-		release, preUserCnt, preHandoffHash, err := sp.sendHandoverPrompt(ctx, a, u)
+		release, preUserCnt, preHandoffHash, err := sp.sendHandoverPromptWithSoftGuard(ctx, a, u, softIdleMin, now)
 		if err != nil {
-			log.Printf("soft idle pre-rotate prompt: %v", err)
+			if !errors.Is(err, ErrHandoverRouterBusy) {
+				log.Printf("soft idle pre-rotate prompt: %v", err)
+			}
 			return
 		}
 		defer release()
@@ -1566,8 +1726,8 @@ func (sp *Super) handoverPrompt(u ctxUsage) string {
 	if mdir := sp.resolvedMemDir(); mdir != "" {
 		memRef = filepath.ToSlash(mdir) + "/"
 	}
-	return fmt.Sprintf(`%s Context is %s; restarting fresh. Save standing rules/prefs (`+"`instructions.md`"+`), `+"`notes/`"+`, `+"`tasks/`"+` (ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open); overwrite %shandoff.md (<=3 KB): ## Decided (confirmed/vetoes/limits), ## Open (tentative/blockers), ## Active (tasks/workers).%s%s
-Files only: update and stop; do not reply or touch workers.`, handoverPromptHeader, sizeDesc, memRef, func() string {
+	return fmt.Sprintf(`%s Context is %s; restarting fresh. Update unsaved %s (`+"`instructions.md`"+` standing rules/prefs, `+"`notes/`"+`, `+"`tasks/`"+`, ROUTER.md `+"`tasks/done/`"+`: when in doubt, keep open).
+Plain-text delta notes only (Hub saves; live state & chat auto-inject): ## Decided (vetoes/limits), ## Open (gotchas), ## Active (next cues). Omit empty; no `+"`reply`"+`/workers.%s%s`, handoverPromptHeader, sizeDesc, memRef, func() string {
 		if sp.legacyMemory() {
 			return "\n" + migrateNote
 		}

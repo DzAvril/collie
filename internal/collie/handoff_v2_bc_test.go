@@ -1049,3 +1049,248 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 		}
 	})
 }
+
+// TestHandoverPlainTextDirectCaptureAndDiskFallback verifies single-pass
+// plain-text handover capture from local structured transcripts (Claude, Codex,
+// ACP) alongside backward-compatible fresh disk handoff.md fallback, empty/ack
+// filtering, error/stale guards, and 4 KiB section-priority trimming.
+func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Claude single-pass 0-tool plain-text capture with redaction and Layer-5 injection", func(t *testing.T) {
+		srv, sp := newHandoverTestSuper(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		ss, err := openSecretStore(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ss.Update("svc", map[string]string{"k": "sk-plaintext-secret-777"}); err != nil {
+			t.Fatal(err)
+		}
+		sp.secrets = ss
+
+		const sid = "sess-pt-claude-1"
+		logPath := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sid+".jsonl")
+		replyText := "## Decided\n- Keep pure in-memory LRU; vetoed external cache.\n\n## Open\n- Verify token redaction sk-plaintext-secret-777 and apv_plainSecret_42 before merge.\n\n## Active\n- Run bench-compare --seed=42 once worker finishes."
+		replyJSON, _ := json.Marshal(replyText)
+		writeClaudeRouterLogLines(t, logPath, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"earlier question"}}`, now.Add(-time.Minute).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m0","stop_reason":"end_turn","content":[{"type":"text","text":"earlier answer"}]}}`, now.Add(-50*time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 86%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":%s}]}}`, now.Add(3*time.Second).Format(time.RFC3339), string(replyJSON)),
+		})
+
+		h := &handover{at: now, kind: "claude", session: sid, pane: "w0:p1", preUserCnt: 1}
+		written := sp.finalizeHandoffFile(h, now.Add(4*time.Second))
+		if written <= 0 || written > handoffMaxBytes {
+			t.Fatalf("plain-text finalized size = %d, want 1..%d", written, handoffMaxBytes)
+		}
+
+		sp.mu.Lock()
+		sp.lastHandoverSession = sid
+		sp.mu.Unlock()
+		start := sp.sessionStart()
+		for _, want := range []string{
+			sessionStartHandoffStartMarker,
+			"session_id=" + sid,
+			"## Decided",
+			"Keep pure in-memory LRU",
+			"## Open",
+			"## Active",
+			"bench-compare --seed=42",
+		} {
+			if !strings.Contains(start, want) {
+				t.Fatalf("sessionStart missing %q from plain-text captured handoff:\n%s", want, start)
+			}
+		}
+		if strings.Contains(start, "sk-plaintext-secret-777") || strings.Contains(start, "apv_plainSecret_42") {
+			t.Fatalf("plain-text captured handoff leaked secret/token:\n%s", start)
+		}
+	})
+
+	t.Run("skips interim prose before memory tool edit, unwraps fence, drops preamble and placeholder sections", func(t *testing.T) {
+		srv, sp := newHandoverTestSuper(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 18, 10, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		const sid = "sess-pt-claude-2"
+		logPath := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sid+".jsonl")
+		finalReply := "```markdown\nUpdated memory/instructions.md with the p50/p95 rule.\n\n## Decided\n- None\n\n## Open\n- Watch out for missing fsync in replay test.\n\n## Active\n- Align throughput against baseline-v2.csv.\n```"
+		finalJSON, _ := json.Marshal(finalReply)
+		writeClaudeRouterLogLines(t, logPath, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 88%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"text","text":"Saving standing rule to instructions.md first."},{"type":"tool_use","id":"tu1","name":"Edit","input":{"file_path":"memory/instructions.md"}}]}}`, now.Add(time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu1","content":"ok"}]}}`, now.Add(2*time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":%s}]}}`, now.Add(3*time.Second).Format(time.RFC3339), string(finalJSON)),
+		})
+
+		h := &handover{at: now, kind: "claude", session: sid, pane: "w0:p2"}
+		written := sp.finalizeHandoffFile(h, now.Add(4*time.Second))
+		if written <= 0 {
+			t.Fatalf("expected positive handoff size, got %d", written)
+		}
+		raw, err := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, body := parseHandoffFile(raw)
+		for _, banned := range []string{"Saving standing rule", "Updated memory/instructions.md", "```", "## Decided"} {
+			if strings.Contains(body, banned) {
+				t.Fatalf("body should strip interim/preamble/fence/empty section %q:\n%s", banned, body)
+			}
+		}
+		for _, want := range []string{"## Open", "missing fsync", "## Active", "baseline-v2.csv"} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("body missing %q:\n%s", want, body)
+			}
+		}
+	})
+
+	t.Run("ignores trivial acks, unpicked-up turns, running tools, and terminal errors", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			text string
+		}{
+			{"done", "Done."},
+			{"zh_none", "无新增交接内容。"},
+			{"handover_complete", "Handover complete."},
+			{"all_placeholders", "## Decided\n- None\n## Open\n- 无\n## Active\n- N/A"},
+		} {
+			if got := extractHandoffBodyFromReply(tc.text); got != "" {
+				t.Errorf("%s: extractHandoffBodyFromReply(%q) = %q, want empty", tc.name, tc.text, got)
+			}
+		}
+		if got := extractHandoffBodyFromReply("- Keep dry-run enabled before staging flips."); got == "" {
+			t.Fatal("substantive bulleted plain-text note without headings must be preserved")
+		}
+
+		srv, sp := newHandoverTestSuper(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 18, 20, 0, 0, time.UTC)
+
+		// Unpicked-up handover (userCount == preUserCnt) must NOT leak prior turn reply.
+		const sidOld = "sess-pt-unpicked"
+		logOld := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sidOld+".jsonl")
+		writeClaudeRouterLogLines(t, logOld, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"normal chat"}}`, now.Add(-time.Minute).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m0","stop_reason":"end_turn","content":[{"type":"text","text":"## Decided\n- OLD TURN DO NOT LEAK"}]}}`, now.Add(-50*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sidOld, pane: "w0:p3", preUserCnt: 1}, now); n != 0 {
+			t.Fatalf("unpicked-up handover must return 0 bytes, got %d", n)
+		}
+
+		// Terminal API error must NOT be captured into handoff.md.
+		const sidErr = "sess-pt-err"
+		logErr := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sidErr+".jsonl")
+		writeClaudeRouterLogLines(t, logErr, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 90%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","isApiErrorMessage":true,"timestamp":"%s","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"API Error: 429 rate_limit_error"}]}}`, now.Add(time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sidErr, pane: "w0:p4"}, now); n != 0 {
+			t.Fatalf("errored handover turn must return 0 bytes, got %d", n)
+		}
+	})
+
+	t.Run("fresh disk write wins over ack; stale disk file replaced by fresh plain-text reply", func(t *testing.T) {
+		srv, sp := newHandoverTestSuper(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 18, 30, 0, 0, time.UTC)
+		handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
+
+		// 1) Stale disk file untouched (hash == preHandoffHash) -> replaced by fresh plain-text reply!
+		if err := os.WriteFile(handoffPath, []byte("## Active\n- STALE_OLD_CONTENT\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		staleHash := handoffFileHashHex(handoffPath)
+		const sid1 = "sess-pt-replace-stale"
+		log1 := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sid1+".jsonl")
+		writeClaudeRouterLogLines(t, log1, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 85%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"## Active\n- FRESH_PLAINTEXT_CONTENT"}]}}`, now.Add(2*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sid1, pane: "w0:p5", preHandoffHash: staleHash}, now.Add(3*time.Second)); n <= 0 {
+			t.Fatalf("expected fresh plain-text reply to replace stale disk file, got %d", n)
+		}
+		raw1, _ := os.ReadFile(handoffPath)
+		if strings.Contains(string(raw1), "STALE_OLD_CONTENT") || !strings.Contains(string(raw1), "FRESH_PLAINTEXT_CONTENT") {
+			t.Fatalf("stale disk file was not cleanly replaced by plain-text reply:\n%s", string(raw1))
+		}
+
+		// 2) Fresh disk write (hash != preHandoffHash) takes precedence over plain-text "Done." ack.
+		if err := os.WriteFile(handoffPath, []byte("## Active\n- FRESH_DISK_FALLBACK\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		const sid2 = "sess-pt-disk-wins"
+		log2 := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sid2+".jsonl")
+		writeClaudeRouterLogLines(t, log2, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 85%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"Done."}]}}`, now.Add(2*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sid2, pane: "w0:p6", preHandoffHash: staleHash}, now.Add(3*time.Second)); n <= 0 {
+			t.Fatalf("expected fresh disk write to succeed, got %d", n)
+		}
+		raw2, _ := os.ReadFile(handoffPath)
+		if !strings.Contains(string(raw2), "FRESH_DISK_FALLBACK") {
+			t.Fatalf("fresh disk write should take precedence over plain-text ack:\n%s", string(raw2))
+		}
+	})
+
+	t.Run("oversized plain-text reply trims by section priority and works on Codex and ACP", func(t *testing.T) {
+		srv, sp := newHandoverTestSuper(t)
+		sp.ensureMemory()
+		now := time.Date(2026, 12, 26, 18, 40, 0, 0, time.UTC)
+
+		// Oversized >5 KiB plain-text reply on ACP bridge -> keeps Active & Open, trims Decided first.
+		var big strings.Builder
+		big.WriteString("## Decided\n")
+		for i := 1; i <= 40; i++ {
+			fmt.Fprintf(&big, "- 历史否决记录 %02d：保留无外部依赖约束并拒绝引入额外同步状态机，供后续排障参考。\n", i)
+		}
+		big.WriteString("\n## Open\n- 关键风险：02:00 UTC 密钥轮换窗口内 401 需延后重试。\n\n## Active\n- 下一步：校验 `--max-batch=64` 与 `internal/search/merger.go:142`。\n")
+
+		const acpSid = "sess-pt-acp-trim"
+		acpPath := filepath.Join(srv.bridgeTranscriptDir("demo-acp"), acpSid+".jsonl")
+		bigJSON, _ := json.Marshal(big.String())
+		writeClaudeRouterLogLines(t, acpPath, []string{
+			fmt.Sprintf(`{"type":"user","text":"[collie] Handover. Context is 88%% full.","ts":%d}`, now.UnixMilli()),
+			fmt.Sprintf(`{"type":"assistant_chunk","id":"m1","text":%s,"ts":%d}`, string(bigJSON), now.Add(time.Second).UnixMilli()),
+			fmt.Sprintf(`{"type":"turn_end","status":"done","ts":%d}`, now.Add(2*time.Second).UnixMilli()),
+		})
+		written := sp.finalizeHandoffFile(&handover{at: now, kind: "demo-acp", session: acpSid, pane: "w0:p7"}, now.Add(3*time.Second))
+		if written <= 0 || written > handoffMaxBytes {
+			t.Fatalf("oversized ACP plain-text size = %d, want 1..%d", written, handoffMaxBytes)
+		}
+		rawACP, _ := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
+		_, _, bodyACP := parseHandoffFile(rawACP)
+		for _, want := range []string{"## Open", "02:00 UTC", "## Active", "--max-batch=64", "… (trimmed)"} {
+			if !strings.Contains(bodyACP, want) {
+				t.Fatalf("oversized plain-text priority trim dropped %q:\n%s", want, bodyACP)
+			}
+		}
+		if strings.Contains(bodyACP, "历史否决记录 40") {
+			t.Fatalf("expected trailing Decided bullets trimmed first:\n%s", bodyACP)
+		}
+
+		// Codex rollout transcript direct plain-text capture.
+		_ = os.Remove(filepath.Join(sp.memDir(), handoffRelPath))
+		const codexSid = "11111111-2222-3333-4444-555555555555"
+		codexDir := filepath.Join(srv.home, ".codex", "sessions", "2026", "12", "26")
+		codexPath := filepath.Join(codexDir, "rollout-2026-12-26T18-40-00-"+codexSid+".jsonl")
+		writeClaudeRouterLogLines(t, codexPath, []string{
+			fmt.Sprintf(`{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"[collie] Handover. Context is 87%% full."}]}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"## Open\n- Codex captured implicit cue cleanly."}]}}`, now.Add(2*time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"event_msg","timestamp":"%s","payload":{"type":"task_complete"}}`, now.Add(3*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "codex", session: codexSid, pane: "w0:p8"}, now.Add(4*time.Second)); n <= 0 {
+			t.Fatalf("Codex plain-text capture returned %d bytes, want >0", n)
+		}
+		rawCodex, _ := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
+		if !strings.Contains(string(rawCodex), "Codex captured implicit cue cleanly.") {
+			t.Fatalf("Codex plain-text handoff missing expected content:\n%s", string(rawCodex))
+		}
+	})
+}

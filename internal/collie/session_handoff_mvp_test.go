@@ -456,7 +456,7 @@ func TestLightweightHandoffSheetLifecycleSecurityAndLongTermPrompt(t *testing.T)
 	}
 	sp.secrets = ss
 
-	// 1) Prompt contract: preserves long-term persistence + <=3 KB handoff.md + <=512 B budget.
+	// 1) Prompt contract: preserves long-term persistence + delta plain-text direct capture + no hardcoded byte cap + <=512 B budget.
 	hp := sp.handoverPrompt(ctxUsage{Used: 150000, Window: 200000})
 	for _, want := range []string{
 		"[collie] Handover.",
@@ -465,11 +465,18 @@ func TestLightweightHandoffSheetLifecycleSecurityAndLongTermPrompt(t *testing.T)
 		"tasks/",
 		"tasks/done/",
 		"when in doubt, keep open",
-		"handoff.md",
-		"<=3 KB",
+		"Plain-text delta",
+		"## Decided",
+		"## Open",
+		"## Active",
 	} {
 		if !strings.Contains(hp, want) {
 			t.Fatalf("handoverPrompt missing %q:\n%s", want, hp)
+		}
+	}
+	for _, banned := range []string{"<=3 KB", "overwrite "} {
+		if strings.Contains(hp, banned) {
+			t.Fatalf("handoverPrompt must not contain hardcoded size/file-write instruction %q:\n%s", banned, hp)
 		}
 	}
 	if len(hp) > 512 {
@@ -2281,4 +2288,212 @@ func TestStandaloneACPHandoverSettlesAt5sAndProtectsRunningTool(t *testing.T) {
 	if len(gotClosed) == 0 || gotClosed[0] != "w-acp-old" {
 		t.Fatalf("expected old ACP workspace w-acp-old closed, got %v", gotClosed)
 	}
+}
+
+// TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel verifies the
+// two-tier soft-watermark idle pre-rotation window and concurrency guardrails:
+//   - Tier 1 (78%..84.99% of capTokens) preserves max(5m, activeCacheTTL).
+//   - Tier 2 (>=85% of capTokens) narrows to a 2m (120s) quiet gap (even under
+//     1h cache TTL) while staying strictly bounded below 30m dormancy and
+//     never firing during active back-and-forth chat (<2m idle, recent human
+//     turn, typing, queued trigger, or in-flight turn).
+//   - Concurrent human message or typing arriving mid-flight before Prompt
+//     cancels the soft pre-rotation cleanly with 0 prompts sent.
+func TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel(t *testing.T) {
+	t.Run("pure two-tier window boundaries", func(t *testing.T) {
+		type tc struct {
+			name     string
+			u        ctxUsage
+			rotPct   int
+			maxTok   int
+			cacheTTL time.Duration
+			wantOK   bool
+			wantMin  time.Duration
+			wantMax  time.Duration
+		}
+		cases := []tc{
+			// 272K anti-rot soft cap: 78% = 212160, 85% = 231200.
+			{name: "272k below 78%", u: ctxUsage{Used: 212159, Window: 1000000}, rotPct: 75, maxTok: 272000, cacheTTL: 5 * time.Minute, wantOK: false},
+			{name: "272k tier1 78% 5m cache", u: ctxUsage{Used: 212160, Window: 1000000}, rotPct: 75, maxTok: 272000, cacheTTL: 5 * time.Minute, wantOK: true, wantMin: 5 * time.Minute, wantMax: 30 * time.Minute},
+			{name: "272k tier1 84.99% 1h cache", u: ctxUsage{Used: 231199, Window: 1000000}, rotPct: 75, maxTok: 272000, cacheTTL: time.Hour, wantOK: true, wantMin: time.Hour, wantMax: 85 * time.Minute},
+			{name: "272k tier2 85% ignores 1h cache", u: ctxUsage{Used: 231200, Window: 1000000}, rotPct: 75, maxTok: 272000, cacheTTL: time.Hour, wantOK: true, wantMin: 2 * time.Minute, wantMax: 30 * time.Minute},
+			// 200K * 75% = 150K cap: 78% = 117000, 85% = 127500.
+			{name: "150k below 78%", u: ctxUsage{Used: 116999, Window: 200000}, rotPct: 75, maxTok: 272000, wantOK: false},
+			{name: "150k tier1 84.99%", u: ctxUsage{Used: 127499, Window: 200000}, rotPct: 75, maxTok: 272000, wantOK: true, wantMin: 5 * time.Minute, wantMax: 30 * time.Minute},
+			{name: "150k tier2 85%", u: ctxUsage{Used: 127500, Window: 200000}, rotPct: 75, maxTok: 272000, wantOK: true, wantMin: 2 * time.Minute, wantMax: 30 * time.Minute},
+			{name: "rotation disabled", u: ctxUsage{Used: 250000, Window: 1000000}, rotPct: 0, maxTok: 272000, wantOK: false},
+		}
+		for _, c := range cases {
+			minD, maxD, ok := softPreRotateIdleWindowWithCap(c.u, c.rotPct, c.maxTok, c.cacheTTL)
+			if ok != c.wantOK || minD != c.wantMin || maxD != c.wantMax {
+				t.Errorf("%s: got (%v, %v, %v), want (%v, %v, %v)", c.name, minD, maxD, ok, c.wantMin, c.wantMax, c.wantOK)
+			}
+		}
+	})
+
+	t.Run("tier2 85% 2m live boundaries anti-misfire and 1h override", func(t *testing.T) {
+		t.Setenv("ENABLE_PROMPT_CACHING_1H", "1")
+		t.Setenv("DISABLE_PROMPT_CACHING", "")
+		t.Setenv("DISABLE_PROMPT_CACHING_1H", "")
+		t.Setenv("ENABLE_PROMPT_CACHING_5M", "")
+
+		now := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+		_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+			{name: routerName, paneID: "w0:p0", wsID: "w0", kind: "claude", status: "idle", cwd: "/tmp", screen: "❯ "},
+		})
+		sp.nowFn = func() time.Time { return now }
+		sp.routerLaunching = false
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RotatePct = 0 // 200K * 75% = 150K -> 78%=117K, 85%=127.5K
+
+		sid := "sess-tier2-live"
+		live := map[string]liveAgent{
+			routerName: {Name: routerName, Pane: "w0:p0", Kind: "claude", Status: "idle", Session: sid},
+		}
+		sp.mu.Lock()
+		sp.routerLaunchAt = now.Add(-2 * time.Hour)
+		sp.mu.Unlock()
+
+		// 1) 84% (126K < 127.5K) at 2m30s idle -> Tier 1 still waits for 1h cache!
+		writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 124000, 1000)
+		sp.mu.Lock()
+		sp.routerIdleSince = now.Add(-2*time.Minute - 30*time.Second)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		if sp.handover != nil || mock.promptCount() != 0 {
+			t.Fatalf("84%% Tier 1 must NOT fire at 2m30s: handover=%+v prompts=%d", sp.handover, mock.promptCount())
+		}
+
+		// 2) Cross into Tier 2 (85.3% = 128K >= 127.5K), idle only 1m59s -> BLOCKED!
+		writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 126000, 1000)
+		sp.mu.Lock()
+		sp.routerIdleSince = now.Add(-1*time.Minute - 59*time.Second)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		if sp.handover != nil || mock.promptCount() != 0 {
+			t.Fatalf("Tier 2 at 1m59s idle must NOT fire: handover=%+v prompts=%d", sp.handover, mock.promptCount())
+		}
+
+		// 3) 2m05s idle, but human spoke 90s ago -> BLOCKED (no active-chat cut)!
+		sp.mu.Lock()
+		sp.routerIdleSince = now.Add(-2*time.Minute - 5*time.Second)
+		u := sp.addEntryLocked("user", mainThread, "active discussion", "", "")
+		u.At = now.Add(-90 * time.Second)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		if sp.handover != nil || mock.promptCount() != 0 {
+			t.Fatal("Tier 2 must block when human spoke within 2m window")
+		}
+
+		// 4) Age human message >2m, but in-flight turn (routerAskedAt != 0) -> BLOCKED!
+		sp.mu.Lock()
+		u.At = now.Add(-3 * time.Minute)
+		sp.routerAskedAt = now.Add(-10 * time.Second)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		if sp.handover != nil || mock.promptCount() != 0 {
+			t.Fatal("Tier 2 must block while routerAskedAt is active")
+		}
+
+		// 5) Clear routerAskedAt, idle 31m (>= 30m dormancy ceiling) -> BLOCKED!
+		sp.mu.Lock()
+		sp.routerAskedAt = time.Time{}
+		sp.routerIdleSince = now.Add(-31 * time.Minute)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		if sp.handover != nil || mock.promptCount() != 0 {
+			t.Fatal("Tier 2 must not fire past 30m dormancy ceiling")
+		}
+
+		// 6) Clean 2m05s quiet gap at 85.3% -> FIRES SILENTLY even under 1h cache TTL!
+		sp.mu.Lock()
+		sp.routerIdleSince = now.Add(-2*time.Minute - 5*time.Second)
+		entriesBefore := len(sp.st.Entries)
+		sp.mu.Unlock()
+		sp.checkHandoverAt(context.Background(), live, false, now)
+		sp.mu.Lock()
+		h := sp.handover
+		entriesAfter := len(sp.st.Entries)
+		sp.mu.Unlock()
+		if h == nil || !h.silent || mock.promptCount() != 1 {
+			t.Fatalf("expected Tier 2 silent pre-rotation at 2m05s idle, handover=%+v prompts=%d", h, mock.promptCount())
+		}
+		if entriesAfter != entriesBefore {
+			t.Fatalf("Tier 2 soft pre-rotation must stay silent in chat:main, added %d entries", entriesAfter-entriesBefore)
+		}
+	})
+
+	t.Run("concurrent human message or typing cancels soft pre-rotation before Prompt", func(t *testing.T) {
+		for _, mode := range []string{"queued_human", "typing"} {
+			t.Run(mode, func(t *testing.T) {
+				now := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+				var sp *Super
+				var promptCalls atomic.Int32
+				var injected atomic.Bool
+
+				var herdr *Herdr
+				sp, herdr = newFakeHerdrSuper(t, func(method string, params map[string]any) (any, *HerdrError, bool) {
+					switch method {
+					case "pane.read":
+						// Simulate a human message or typing arriving concurrently right
+						// after checkHandoverAt passed its initial checks and entered
+						// sendHandoverPromptWithSoftGuard -> agentReadyForDelivery.
+						if injected.CompareAndSwap(false, true) && sp != nil {
+							sp.mu.Lock()
+							if mode == "queued_human" {
+								sp.st.Triggers = append(sp.st.Triggers, &Trigger{
+									ID: "t-concurrent-1", Source: "chat", Thread: mainThread,
+									From: "you", Text: "wait one more thing", Status: "queued", At: now,
+								})
+							} else {
+								sp.webTypingUntil = now.Add(5 * time.Second)
+							}
+							sp.mu.Unlock()
+						}
+						return map[string]any{"text": "❯ "}, nil, false
+					case "agent.prompt":
+						promptCalls.Add(1)
+						return map[string]any{}, nil, false
+					default:
+						return map[string]any{}, nil, false
+					}
+				})
+				home := t.TempDir()
+				sp.dir = home
+				sp.s.dataDir = home
+				sp.s.home = home
+				sp.nowFn = func() time.Time { return now }
+				sp.routerLaunching = false
+				sp.st.Settings.RouterKind = "claude"
+				sp.st.Settings.RotatePct = 0 // 150K cap -> 85% = 127.5K
+				sp.ensureMemory()
+				herdr.Remember("w0:p0", routerName)
+
+				sid := "sess-concurrent-" + mode
+				writeTestClaudeTranscriptUsage(t, home, sp.routerDir(), sid, 1000, 127000, 1000)
+				live := map[string]liveAgent{
+					routerName: {Name: routerName, Pane: "w0:p0", Kind: "claude", Status: "idle", Ready: true, Session: sid},
+				}
+				sp.mu.Lock()
+				sp.routerLaunchAt = now.Add(-30 * time.Minute)
+				sp.routerIdleSince = now.Add(-2*time.Minute - 10*time.Second)
+				sp.mu.Unlock()
+
+				sp.checkHandoverAt(context.Background(), live, false, now)
+
+				if !injected.Load() {
+					t.Fatalf("expected pane.read hook to fire during sendHandoverPromptWithSoftGuard")
+				}
+				if promptCalls.Load() != 0 {
+					t.Fatalf("concurrent %s must cancel soft pre-rotation with 0 prompts, got %d", mode, promptCalls.Load())
+				}
+				sp.mu.Lock()
+				busy := sp.handoverBusyLocked()
+				sp.mu.Unlock()
+				if busy {
+					t.Fatalf("concurrent %s must leave handover and handoverStarting cleanly cleared", mode)
+				}
+			})
+		}
+	})
 }

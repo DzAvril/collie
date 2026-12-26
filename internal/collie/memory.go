@@ -142,11 +142,12 @@ const (
 	// so widening the topic window keeps session-start context compact.
 	recentTopicsMaxBytes = 2048
 
-	// Temporary lightweight handoff sheet (memory/handoff.md) written on
-	// handover to supplement long-term memory with short-term tradeoffs & next
-	// steps; short TTL + deleted/invalidated immediately after Turn-1 pickup.
+	// Temporary lightweight handoff sheet (memory/handoff.md) captured by the Hub
+	// from the handover turn's plain-text delta reply (or disk fallback) to
+	// supplement long-term memory with implicit tradeoffs & cues; short TTL +
+	// deleted/invalidated immediately after Turn-1 pickup.
 	handoffRelPath        = "handoff.md"
-	handoffMaxBytes       = 4 << 10       // <= 4 KiB hard cap (headroom above <=3 KB prompt target for metadata + CJK)
+	handoffMaxBytes       = 4 << 10       // <= 4 KiB deterministic code-side hard cap (section-priority trimmed)
 	handoffMaxAge         = 2 * time.Hour // short TTL before silent discard
 	handoffMetaLinePrefix = "<!-- collie-handoff:"
 	handoffMetaLineSuffix = "-->"
@@ -1852,28 +1853,197 @@ func (sp *Super) consumeHandoffFile() {
 	sp.flush()
 }
 
+func isEmptyHandoffPlaceholderLine(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" {
+		return true
+	}
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
+		t = strings.TrimSpace(t[2:])
+	} else {
+		i := 0
+		for i < len(t) && t[i] >= '0' && t[i] <= '9' {
+			i++
+		}
+		if i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && t[i+1] == ' ' {
+			t = strings.TrimSpace(t[i+2:])
+		}
+	}
+	t = strings.Trim(strings.ToLower(t), "()（）[]【】.。!！,，;；:：`'\" ")
+	switch t {
+	case "", "-", "—", "--", "none", "n/a", "na", "nil", "null", "nothing", "nothing new", "no updates", "no new items",
+		"无", "暂无", "无新增", "略":
+		return true
+	}
+	return false
+}
+
+func isTrivialHandoverAck(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	if len(s) > 240 {
+		return false
+	}
+	for _, ln := range strings.Split(s, "\n") {
+		if isHandoffHeadingLine(ln) || isHandoffBulletStart(ln) {
+			return false
+		}
+	}
+	norm := strings.ToLower(strings.Trim(oneLine(s), ".。!！`\"' "))
+	switch norm {
+	case "", "ok", "okay", "done", "ack", "acknowledged", "none", "n/a", "na", "nothing",
+		"nothing new", "nothing to hand off", "nothing to add", "no handoff needed", "no handoff notes",
+		"no unsaved context", "no extra context", "no new context", "handover complete", "handover done",
+		"handoff complete", "handoff done", "saved", "updated", "all saved", "ready", "ready for handover",
+		"无", "暂无", "完成", "已完成", "已保存", "已交接", "交接完成", "已更新", "无新增", "无新增交接内容", "无需交接", "无额外交接内容":
+		return true
+	}
+	if !strings.Contains(s, "\n") && len(s) <= 120 {
+		for _, prefix := range []string{
+			"done.", "done,", "handover complete", "handover done", "nothing to hand off",
+			"no unsaved ", "no extra handoff", "no additional handoff", "nothing new to hand off",
+			"无新增交接", "无额外交接", "无需交接",
+		} {
+			if strings.HasPrefix(norm, prefix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func unwrapOuterMarkdownFence(s string) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) < 3 {
+		return s
+	}
+	first := strings.TrimSpace(lines[0])
+	last := strings.TrimSpace(lines[len(lines)-1])
+	if !strings.HasPrefix(first, "```") || last != "```" {
+		return s
+	}
+	lang := strings.TrimSpace(strings.TrimPrefix(first, "```"))
+	for _, r := range lang {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_') {
+			return s
+		}
+	}
+	inner := lines[1 : len(lines)-1]
+	for _, ln := range inner {
+		if strings.HasPrefix(strings.TrimSpace(ln), "```") {
+			return s
+		}
+	}
+	return strings.TrimSpace(strings.Join(inner, "\n"))
+}
+
+// extractHandoffBodyFromReply extracts clean delta handoff notes from the
+// router's final plain-text handover reply: unwraps an outer markdown fence,
+// drops conversational preamble before recognized ## Decided/Open/Active
+// headings, omits placeholder-only sections, and filters trivial ack replies.
+func extractHandoffBodyFromReply(raw string) string {
+	s := strings.ToValidUTF8(raw, "\ufffd")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = unwrapOuterMarkdownFence(s)
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	firstKnown := -1
+	for i, ln := range lines {
+		if prio, isH2 := handoffSectionPriority(ln); isH2 && prio > 0 {
+			firstKnown = i
+			break
+		}
+	}
+	if firstKnown >= 0 {
+		type sec struct {
+			heading string
+			lines   []string
+		}
+		var secs []sec
+		var cur *sec
+		for _, ln := range lines[firstKnown:] {
+			if _, isH2 := handoffSectionPriority(ln); isH2 {
+				secs = append(secs, sec{heading: strings.TrimSpace(ln)})
+				cur = &secs[len(secs)-1]
+				continue
+			}
+			if cur != nil {
+				cur.lines = append(cur.lines, ln)
+			}
+		}
+		var kept []string
+		for _, sc := range secs {
+			var bodyLines []string
+			hasSubstantive := false
+			for _, ln := range sc.lines {
+				if strings.TrimSpace(ln) == "" {
+					if len(bodyLines) > 0 && bodyLines[len(bodyLines)-1] != "" {
+						bodyLines = append(bodyLines, "")
+					}
+					continue
+				}
+				if !isEmptyHandoffPlaceholderLine(ln) {
+					hasSubstantive = true
+					bodyLines = append(bodyLines, ln)
+				}
+			}
+			for len(bodyLines) > 0 && bodyLines[len(bodyLines)-1] == "" {
+				bodyLines = bodyLines[:len(bodyLines)-1]
+			}
+			if !hasSubstantive || len(bodyLines) == 0 {
+				continue
+			}
+			kept = append(kept, sc.heading+"\n"+strings.Join(bodyLines, "\n"))
+		}
+		return strings.TrimSpace(strings.Join(kept, "\n\n"))
+	}
+	if isTrivialHandoverAck(s) {
+		return ""
+	}
+	return s
+}
+
 // finalizeHandoffFile validates, redacts, bounds (<= 4 KiB), and stamps
-// metadata onto memory/handoff.md after a handover completes. If handoff.md
-// remained untouched from an earlier session, it is removed so stale notes do
-// not leak into the fresh session. Returns final file byte size (0 if absent).
+// metadata onto memory/handoff.md after a handover completes.
+//
+// Resolution order:
+//  1. Fresh disk write: if memory/handoff.md exists and was written/modified
+//     during this handover (hash differs from h.preHandoffHash), use it
+//     (backward-compatible fallback for tools/tests that write handoff.md).
+//  2. Direct plain-text capture: otherwise, remove any untouched stale disk
+//     file and capture the handover turn's final non-interim assistant reply
+//     from the local structured transcript (0 extra tool calls).
+//
+// Returns final file byte size (0 if absent/empty).
 func (sp *Super) finalizeHandoffFile(h *handover, now time.Time) int {
 	if sp == nil || strings.TrimSpace(sp.dir) == "" {
 		return 0
 	}
 	path := filepath.Join(sp.memDir(), handoffRelPath)
-	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return 0
+	body := ""
+	staleDisk := false
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		if h != nil && h.preHandoffHash != "" && handoffFileHashHex(path) == h.preHandoffHash {
+			staleDisk = true
+		} else if raw, rerr := readBoundedHeadFile(path, 64<<10); rerr == nil {
+			_, _, body = parseHandoffFile(raw)
+		}
 	}
-	if h != nil && h.preHandoffHash != "" && handoffFileHashHex(path) == h.preHandoffHash {
-		_ = os.Remove(path)
-		return 0
+	if body == "" {
+		if staleDisk {
+			_ = os.Remove(path)
+		}
+		body = sp.extractHandoverReplyFromTranscript(h)
 	}
-	raw, err := readBoundedHeadFile(path, 64<<10)
-	if err != nil {
-		return 0
-	}
-	_, _, body := parseHandoffFile(raw)
 	if body == "" {
 		_ = os.Remove(path)
 		return 0
