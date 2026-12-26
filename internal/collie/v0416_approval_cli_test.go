@@ -349,12 +349,15 @@ func TestApprovalTwoPhaseLeaseFeishuAndPeerRollbackConcurrency(t *testing.T) {
 		s.superRoutes(mux)
 
 		// Issue & activate scoped token for oc_fb_1:om_in_1.
-		e, _ := sp.ReplyWithTopic(mainThread, "Feishu draft", "", []string{"Send", "Cancel"}, false, nil, SourceMeta{}, false, "")
+		fsScope, err := normalizeApprovalScope(approvalActionFeishuReply, "oc_fb_1:om_in_1", "", nil, []string{"Send", "Cancel"})
+		if err != nil {
+			t.Fatalf("normalizeApprovalScope: %v", err)
+		}
+		e, _, _, _, err := sp.postReplyWithRemind(mainThread, "Feishu draft", "", "", []string{"Send", "Cancel"}, false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, fsScope)
+		if err != nil {
+			t.Fatalf("postReplyWithRemind: %v", err)
+		}
 		sp.mu.Lock()
-		rec := sp.findApprovalByEntryLocked(e.ID)
-		rec.Action = approvalActionFeishuReply
-		rec.Target = "oc_fb_1:om_in_1"
-		_ = sp.persistApprovalTokenLocked(rec)
 		tok, ok := sp.activateApprovalOnPickLocked(e.ID, "Send", "t_pick_fs", sp.now())
 		sp.mu.Unlock()
 		if !ok || tok == "" {

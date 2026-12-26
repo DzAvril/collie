@@ -53,9 +53,12 @@ const (
 	triggerMetaQuoteText    = "quote_text"
 	triggerMetaOneShotState = "oneshot_state"
 	triggerMetaReportDone   = "report_done"
-	triggerMetaBroadcastID  = "broadcast_id"
-	triggerMetaCircleID     = "circle_id"
-	triggerMetaCircleName   = "circle_name"
+	triggerMetaBroadcastID     = "broadcast_id"
+	triggerMetaCircleID        = "circle_id"
+	triggerMetaCircleName      = "circle_name"
+	triggerMetaApprovalAction  = "approval_action"
+	triggerMetaApprovalTarget  = "approval_target"
+	triggerMetaApprovalPayload = "approval_payload_sha256"
 )
 
 type Thread struct {

@@ -1698,8 +1698,8 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 	if e1 == nil || e1.Pick == nil || e1.Pick.State != "custom" {
 		t.Fatalf("opt1.Pick after quote = %+v, want custom", e1)
 	}
-	if tokStatusBefore != approvalStatusRevoked {
-		t.Fatalf("non-approval token status after quote = %q, want revoked", tokStatusBefore)
+	if tokStatusBefore != "" {
+		t.Fatalf("non-approval --opt card must not mint approval token, got status=%q", tokStatusBefore)
 	}
 
 	recRepick := call("POST", "/api/super/say", map[string]any{
@@ -1733,8 +1733,8 @@ func TestSmartPendingRepliedOptClickableAndGuards(t *testing.T) {
 	if trigAfter != trigBefore+1 {
 		t.Fatalf("repick trigger delta = %d, want 1", trigAfter-trigBefore)
 	}
-	if tokStatusAfter != approvalStatusRevoked {
-		t.Fatalf("repick must NOT reactivate revoked token, got %q", tokStatusAfter)
+	if tokStatusAfter != "" {
+		t.Fatalf("repick on non-approval card must not mint or activate token, got %q", tokStatusAfter)
 	}
 	if lastTrig != nil && lastTrig.ApprovalToken != "" {
 		t.Fatalf("repick must NOT attach ApprovalToken to trigger, got %q", lastTrig.ApprovalToken)

@@ -2248,7 +2248,59 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		return "", false
 	}
 
-	formatTrigger := func(t *Trigger) string {
+	formatApprovalToken := func(rec *approvalToken, now time.Time) string {
+		var b strings.Builder
+		status := rec.Status
+		if (status == approvalStatusActive || status == approvalStatusPending) && !rec.ExpiresAt.IsZero() && now.After(rec.ExpiresAt) {
+			status = "expired"
+		}
+		fmt.Fprintf(&b, "approval %s\n", rec.Token)
+		fmt.Fprintf(&b, "status: %s\n", status)
+		if act := strings.TrimSpace(rec.Action); act != "" {
+			fmt.Fprintf(&b, "action: %s\n", act)
+		} else {
+			b.WriteString("action: (none)\n")
+		}
+		if tgt := strings.TrimSpace(rec.Target); tgt != "" {
+			fmt.Fprintf(&b, "target: %s\n", tgt)
+		}
+		if sha := strings.TrimSpace(rec.PayloadSHA256); sha != "" {
+			fmt.Fprintf(&b, "payload_sha256: %s\n", sha)
+		}
+		if rec.EntryID != "" {
+			fmt.Fprintf(&b, "entry_id: %s\n", rec.EntryID)
+		}
+		if rec.Thread != "" {
+			fmt.Fprintf(&b, "thread: %s\n", rec.Thread)
+		}
+		if rec.TriggerID != "" {
+			fmt.Fprintf(&b, "trigger_id: %s\n", rec.TriggerID)
+		}
+		if len(rec.ApproveOpts) > 0 {
+			fmt.Fprintf(&b, "approve_opts: %s\n", strings.Join(rec.ApproveOpts, " | "))
+		}
+		if rec.PickedOption != "" {
+			fmt.Fprintf(&b, "picked_option: %s\n", rec.PickedOption)
+		}
+		if !rec.CreatedAt.IsZero() {
+			fmt.Fprintf(&b, "created: %s\n", rec.CreatedAt.Format(time.RFC3339))
+		}
+		if !rec.ActivatedAt.IsZero() {
+			fmt.Fprintf(&b, "activated: %s\n", rec.ActivatedAt.Format(time.RFC3339))
+		}
+		if !rec.ExpiresAt.IsZero() {
+			fmt.Fprintf(&b, "expires: %s\n", rec.ExpiresAt.Format(time.RFC3339))
+		}
+		if !rec.UsedAt.IsZero() {
+			fmt.Fprintf(&b, "used_at: %s\n", rec.UsedAt.Format(time.RFC3339))
+			if rec.UsedAction != "" || rec.UsedTarget != "" {
+				fmt.Fprintf(&b, "used_scope: %s\n", formatApprovalScopeSummary(rec.UsedAction, rec.UsedTarget, ""))
+			}
+		}
+		return b.String()
+	}
+
+	formatTrigger := func(t *Trigger, apv *approvalToken) string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "trigger %s\nsource: %s  thread: %s  from: %s  at: %s  status: %s  action: %s\n", t.ID, t.Source, t.Thread, t.From, t.At.Format(time.RFC3339), t.Status, t.Action)
 		if lbl := cleanSourceLabel(t.SourceLabel); lbl != "" {
@@ -2268,7 +2320,23 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 			fmt.Fprintf(&b, "entry: %s\n", t.Entry)
 		}
 		if tok := strings.TrimSpace(t.ApprovalToken); includeApprovalToken && tok != "" {
-			fmt.Fprintf(&b, "approval_token: %s\n", tok)
+			action, target, payloadSHA := t.Meta[triggerMetaApprovalAction], t.Meta[triggerMetaApprovalTarget], t.Meta[triggerMetaApprovalPayload]
+			if apv != nil {
+				if action == "" {
+					action = apv.Action
+				}
+				if target == "" {
+					target = apv.Target
+				}
+				if payloadSHA == "" {
+					payloadSHA = apv.PayloadSHA256
+				}
+			}
+			if scope := formatApprovalScopeSummary(action, target, payloadSHA); scope != "" {
+				fmt.Fprintf(&b, "approval_token: %s (%s)\n", tok, scope)
+			} else {
+				fmt.Fprintf(&b, "approval_token: %s\n", tok)
+			}
 		}
 		if sc := cleanSourceContext(t.SourceContext); sc != "" {
 			fmt.Fprintf(&b, "\nQuoted context:\n%s\n", sc)
@@ -2282,7 +2350,7 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		return b.String()
 	}
 
-	formatEntry := func(e *Entry, workers []string, memMatch, memOther map[string]bool) string {
+	formatEntry := func(e *Entry, workers []string, memMatch, memOther map[string]bool, apv *approvalToken, now time.Time) string {
 		var b strings.Builder
 		fmt.Fprintf(&b, "entry %s\nrole: %s  thread: %s  at: %s", e.ID, e.Role, orStr(e.Thread, mainThread), e.At.Format(time.RFC3339))
 		if e.Channel != "" {
@@ -2327,6 +2395,30 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		}
 		if e.Pick != nil {
 			fmt.Fprintf(&b, "pick: %s (%s)\n", e.Pick.State, oneLine(e.Pick.Text))
+		}
+		if apv != nil {
+			status := apv.Status
+			if (status == approvalStatusActive || status == approvalStatusPending) && !apv.ExpiresAt.IsZero() && now.After(apv.ExpiresAt) {
+				status = "expired"
+			}
+			parts := []string{"status=" + status}
+			if scope := formatApprovalScopeSummary(apv.Action, apv.Target, apv.PayloadSHA256); scope != "" {
+				parts = append(parts, scope)
+			} else if act := strings.TrimSpace(e.ApprovalAction); act != "" {
+				parts = append(parts, "action="+act)
+			}
+			if len(apv.ApproveOpts) > 0 {
+				parts = append(parts, "approve_opts="+strings.Join(apv.ApproveOpts, "|"))
+			}
+			if includeApprovalToken && apv.Status != approvalStatusPending && strings.TrimSpace(apv.Token) != "" {
+				parts = append(parts, "token="+apv.Token)
+			}
+			if !apv.ExpiresAt.IsZero() {
+				parts = append(parts, "expires="+apv.ExpiresAt.Format(time.RFC3339))
+			}
+			fmt.Fprintf(&b, "approval: %s\n", strings.Join(parts, " "))
+		} else if act := strings.TrimSpace(e.ApprovalAction); act != "" {
+			fmt.Fprintf(&b, "approval: action=%s\n", act)
 		}
 		fmt.Fprintf(&b, "\n%s\n", e.Text)
 		return b.String()
@@ -2420,17 +2512,22 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		threadIDs   []string
 		threadTrigs map[string]threadTrigSnap
 
-		memTrig *Trigger
+		memTrig    *Trigger
+		memTrigApv *approvalToken
 
 		memEntry      *Entry
+		memEntryApv   *approvalToken
 		entryWorkers  []string
 		entryMemMatch map[string]bool
 		entryMemOther map[string]bool
 
 		memTimer *Timer
+		memApv   *approvalToken
+		showNow  time.Time
 	)
 
 	sp.mu.Lock()
+	showNow = sp.now()
 	if w := sp.st.Workers[rawID]; w != nil {
 		hitWorker = true
 		wc = *w
@@ -2476,13 +2573,19 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		}
 	} else if t := sp.st.trigger(cleanID); t != nil {
 		memTrig = cloneTrigger(t)
+		if tok := strings.TrimSpace(t.ApprovalToken); includeApprovalToken && tok != "" {
+			memTrigApv = cloneApprovalToken(sp.approvalTokens[tok])
+		}
 	} else if isValidEntryID(cleanID) {
 		if e := sp.findEntryInMemLocked(cleanID); e != nil {
 			memEntry = cloneEntry(e)
+			memEntryApv = cloneApprovalToken(sp.findApprovalByEntryInMemLocked(memEntry.ID))
 			entryWorkers, entryMemMatch, entryMemOther = sp.snapshotEntryMetaLocked(memEntry.ID)
 		}
 	} else if tm := sp.findTimerLocked(cleanID); tm != nil {
 		memTimer = cloneTimer(tm)
+	} else if strings.HasPrefix(cleanID, approvalTokenPrefix) && includeApprovalToken {
+		memApv = cloneApprovalToken(sp.approvalTokens[cleanID])
 	}
 	sp.mu.Unlock()
 
@@ -2587,12 +2690,22 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		return b.String(), true
 	}
 
+	if memApv != nil {
+		return formatApprovalToken(memApv, showNow), true
+	}
+
 	if memTrig != nil {
-		return formatTrigger(memTrig), true
+		if tok := strings.TrimSpace(memTrig.ApprovalToken); includeApprovalToken && tok != "" && memTrigApv == nil && (memTrig.Meta == nil || memTrig.Meta[triggerMetaApprovalAction] == "") {
+			memTrigApv = loadApprovalTokenByToken(sp.readDB(), tok)
+		}
+		return formatTrigger(memTrig, memTrigApv), true
 	}
 
 	if memEntry != nil {
-		return formatEntry(memEntry, entryWorkers, entryMemMatch, entryMemOther), true
+		if memEntryApv == nil && (len(memEntry.Options) > 0 || strings.TrimSpace(memEntry.ApprovalAction) != "") {
+			memEntryApv = loadLatestApprovalTokenByEntry(sp.readDB(), memEntry.ID)
+		}
+		return formatEntry(memEntry, entryWorkers, entryMemMatch, entryMemOther, memEntryApv, showNow), true
 	}
 
 	if memTimer != nil {
@@ -2600,20 +2713,71 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 	}
 
 	// SQLite fallback paths run strictly AFTER sp.mu.Unlock() on the read-only pool.
+	if strings.HasPrefix(cleanID, approvalTokenPrefix) {
+		if !includeApprovalToken {
+			return "", false
+		}
+		if rec := loadApprovalTokenByToken(sp.readDB(), cleanID); rec != nil {
+			return formatApprovalToken(rec, showNow), true
+		}
+		return "", false
+	}
+
 	if isValidEntryID(cleanID) {
 		if e := loadEntryByID(sp.readDB(), cleanID); e != nil {
 			sp.mu.Lock()
 			sp.applyPendingSilentAckLocked(e)
+			apv := cloneApprovalToken(sp.findApprovalByEntryInMemLocked(e.ID))
 			workers, memMatch, memOther := sp.snapshotEntryMetaLocked(e.ID)
 			sp.mu.Unlock()
-			return formatEntry(e, workers, memMatch, memOther), true
+			if apv == nil && (len(e.Options) > 0 || strings.TrimSpace(e.ApprovalAction) != "") {
+				apv = loadLatestApprovalTokenByEntry(sp.readDB(), e.ID)
+			}
+			return formatEntry(e, workers, memMatch, memOther, apv, showNow), true
+		}
+		// Entry e<N> not found: check whether a same-number trigger t<N> exists
+		// (entries and triggers share the monotonic sequence) to avoid a dead-end 404.
+		if trigID := "t" + strings.TrimPrefix(cleanID, "e"); isSQLiteTriggerLookupID(trigID) {
+			var fbTrig *Trigger
+			var fbApv *approvalToken
+			sp.mu.Lock()
+			if t := sp.st.trigger(trigID); t != nil {
+				fbTrig = cloneTrigger(t)
+				if tok := strings.TrimSpace(t.ApprovalToken); includeApprovalToken && tok != "" {
+					fbApv = cloneApprovalToken(sp.approvalTokens[tok])
+				}
+			}
+			sp.mu.Unlock()
+			if fbTrig == nil {
+				fbTrig = loadTriggerFromDB(sp.readDB(), trigID)
+			}
+			if fbTrig != nil {
+				if tok := strings.TrimSpace(fbTrig.ApprovalToken); includeApprovalToken && tok != "" && fbApv == nil && (fbTrig.Meta == nil || fbTrig.Meta[triggerMetaApprovalAction] == "") {
+					sp.mu.Lock()
+					fbApv = cloneApprovalToken(sp.approvalTokens[tok])
+					sp.mu.Unlock()
+					if fbApv == nil {
+						fbApv = loadApprovalTokenByToken(sp.readDB(), tok)
+					}
+				}
+				return fmt.Sprintf("(note: entry %s not found; showing trigger %s)\n%s", cleanID, trigID, formatTrigger(fbTrig, fbApv)), true
+			}
 		}
 		return "", false
 	}
 
 	if isSQLiteTriggerLookupID(cleanID) {
 		if t := loadTriggerFromDB(sp.readDB(), cleanID); t != nil {
-			return formatTrigger(t), true
+			var apv *approvalToken
+			if tok := strings.TrimSpace(t.ApprovalToken); includeApprovalToken && tok != "" && (t.Meta == nil || t.Meta[triggerMetaApprovalAction] == "") {
+				sp.mu.Lock()
+				apv = cloneApprovalToken(sp.approvalTokens[tok])
+				sp.mu.Unlock()
+				if apv == nil {
+					apv = loadApprovalTokenByToken(sp.readDB(), tok)
+				}
+			}
+			return formatTrigger(t, apv), true
 		}
 	}
 	return "", false
@@ -2799,6 +2963,9 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	case sp.findTimerLocked(cleanID) != nil:
 		sp.mu.Unlock()
 		return "", fmt.Sprintf("context is only supported for conversation entries and entry-backed triggers (got timer %q)", cleanID), false
+	case strings.HasPrefix(cleanID, approvalTokenPrefix):
+		sp.mu.Unlock()
+		return "", fmt.Sprintf("context is only supported for conversation entries and entry-backed triggers (got approval token %q)", cleanID), false
 	}
 	if t := sp.st.trigger(cleanID); t != nil {
 		memTrig = cloneTrigger(t)
@@ -2810,6 +2977,7 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	sp.mu.Unlock()
 
 	// SQLite fallback outside sp.mu.
+	entryFallbackFrom := ""
 	if memTrig == nil && memEntry == nil {
 		if isValidEntryID(cleanID) {
 			if e := loadEntryByID(sp.readDB(), cleanID); e != nil {
@@ -2817,6 +2985,18 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 				sp.applyPendingSilentAckLocked(e)
 				sp.mu.Unlock()
 				memEntry = e
+			} else if trigID := "t" + strings.TrimPrefix(cleanID, "e"); isSQLiteTriggerLookupID(trigID) {
+				sp.mu.Lock()
+				if t := sp.st.trigger(trigID); t != nil {
+					memTrig = cloneTrigger(t)
+				}
+				sp.mu.Unlock()
+				if memTrig == nil {
+					memTrig = loadTriggerFromDB(sp.readDB(), trigID)
+				}
+				if memTrig != nil {
+					entryFallbackFrom = cleanID
+				}
 			}
 		} else if isSQLiteTriggerLookupID(cleanID) {
 			memTrig = loadTriggerFromDB(sp.readDB(), cleanID)
@@ -2826,6 +3006,9 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	if memTrig != nil {
 		eid := strings.TrimSpace(memTrig.Entry)
 		if !isValidEntryID(eid) {
+			if entryFallbackFrom != "" {
+				return "", fmt.Sprintf("entry %s not found; trigger %s has no linked conversation entry for --context", entryFallbackFrom, memTrig.ID), false
+			}
 			return "", fmt.Sprintf("trigger %s has no linked conversation entry for --context", memTrig.ID), false
 		}
 		sp.mu.Lock()
@@ -2846,7 +3029,7 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	if memEntry == nil {
 		return "", "", false
 	}
-	if memEntry.Role != "user" && memEntry.Role != "collie" {
+	if memEntry.Role != "user" && memEntry.Role != "collie" && memEntry.Role != "event" {
 		return "", fmt.Sprintf("entry %s (role=%s) is not a conversation entry", memEntry.ID, memEntry.Role), false
 	}
 
@@ -2923,6 +3106,9 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	pickedAfter := pickContextAfterTurns(after, ctxTurns, memEntry.Role == "user")
 
 	var head strings.Builder
+	if entryFallbackFrom != "" && memTrig != nil {
+		fmt.Fprintf(&head, "(note: entry %s not found; using trigger %s)\n", entryFallbackFrom, memTrig.ID)
+	}
 	fmt.Fprintf(&head, "context around entry %s (thread: %s, ±%d turns", memEntry.ID, thread, ctxTurns)
 	if wantTopicKey != "" {
 		fmt.Fprintf(&head, ", same-topic: %s", wantTopic)
@@ -2933,7 +3119,23 @@ func (sp *Super) showEntryWithContext(id string, ctxTurns int, sameTopic, includ
 	head.WriteString(")\n")
 	if memTrig != nil && includeApprovalToken {
 		if tok := strings.TrimSpace(memTrig.ApprovalToken); tok != "" {
-			fmt.Fprintf(&head, "approval_token: %s\n", tok)
+			action, target, payloadSHA := memTrig.Meta[triggerMetaApprovalAction], memTrig.Meta[triggerMetaApprovalTarget], memTrig.Meta[triggerMetaApprovalPayload]
+			if action == "" {
+				sp.mu.Lock()
+				apv := cloneApprovalToken(sp.approvalTokens[tok])
+				sp.mu.Unlock()
+				if apv == nil {
+					apv = loadApprovalTokenByToken(sp.readDB(), tok)
+				}
+				if apv != nil {
+					action, target, payloadSHA = apv.Action, apv.Target, apv.PayloadSHA256
+				}
+			}
+			if scope := formatApprovalScopeSummary(action, target, payloadSHA); scope != "" {
+				fmt.Fprintf(&head, "approval_token: %s (%s)\n", tok, scope)
+			} else {
+				fmt.Fprintf(&head, "approval_token: %s\n", tok)
+			}
 		}
 	}
 	head.WriteByte('\n')
@@ -3109,6 +3311,7 @@ func machineInstalledAgentsList(m Machine) []string {
 type listOpts struct {
 	activeOnly bool
 	includeAll bool
+	limit      int
 }
 
 func (sp *Super) List() string {
@@ -3172,8 +3375,8 @@ func (sp *Super) listWithOptions(opts listOpts) string {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	any := false
 	now := sp.now()
+	matchedWorkers := make([]*Worker, 0, len(names))
 	for _, n := range names {
 		w := sp.st.Workers[n]
 		if opts.activeOnly {
@@ -3183,24 +3386,36 @@ func (sp *Super) listWithOptions(opts listOpts) string {
 		} else if !opts.includeAll && w.Ended && now.Sub(w.CreatedAt) > 24*time.Hour {
 			continue
 		}
-		any = true
-		labelCol := ""
-		if w.Label != "" {
-			labelCol = fmt.Sprintf("label=%q  ", w.Label)
-		}
-		wMachine := workerMachineID(w)
-		machineTag := machineLabels[wMachine]
-		if machineTag == "" {
-			if wMachine == "" {
-				machineTag = "hub"
-			} else {
-				machineTag = wMachine
-			}
-		}
-		fmt.Fprintf(&b, "  %-14s %-8s %-8s %-10s thread=%s  %s%s\n", w.Name, w.Kind, workerDisplayStatusText(w), "@"+machineTag, w.Thread, labelCol, clip(firstLine(w.Task), 70))
+		matchedWorkers = append(matchedWorkers, w)
 	}
-	if !any {
+	if len(matchedWorkers) == 0 {
 		b.WriteString("  (none)\n")
+	} else {
+		shownWorkers := matchedWorkers
+		omittedWorkers := 0
+		if opts.limit > 0 && len(shownWorkers) > opts.limit {
+			omittedWorkers = len(shownWorkers) - opts.limit
+			shownWorkers = shownWorkers[:opts.limit]
+		}
+		for _, w := range shownWorkers {
+			labelCol := ""
+			if w.Label != "" {
+				labelCol = fmt.Sprintf("label=%q  ", w.Label)
+			}
+			wMachine := workerMachineID(w)
+			machineTag := machineLabels[wMachine]
+			if machineTag == "" {
+				if wMachine == "" {
+					machineTag = "hub"
+				} else {
+					machineTag = wMachine
+				}
+			}
+			fmt.Fprintf(&b, "  %-14s %-8s %-8s %-10s thread=%s  %s%s\n", w.Name, w.Kind, workerDisplayStatusText(w), "@"+machineTag, w.Thread, labelCol, clip(firstLine(w.Task), 70))
+		}
+		if omittedWorkers > 0 {
+			fmt.Fprintf(&b, "  … (%d more)\n", omittedWorkers)
+		}
 	}
 	b.WriteString("threads:\n")
 	ths := make([]*Thread, 0, len(sp.st.Threads))
@@ -3208,17 +3423,37 @@ func (sp *Super) listWithOptions(opts listOpts) string {
 		ths = append(ths, th)
 	}
 	sort.Slice(ths, func(i, j int) bool { return ths[i].LastAt.After(ths[j].LastAt) })
+	threadCap := 12
+	if opts.limit > 0 {
+		threadCap = opts.limit
+	}
 	for i, th := range ths {
-		if i >= 12 {
+		if i >= threadCap {
 			break
 		}
 		fmt.Fprintf(&b, "  %-28s last=%s subscribers=%s\n", th.ID, th.LastAt.Format("01-02 15:04"), strings.Join(th.Subscribers, ","))
 	}
+	if opts.limit > 0 && len(ths) > threadCap {
+		fmt.Fprintf(&b, "  … (%d more)\n", len(ths)-threadCap)
+	}
 	b.WriteString("timers:\n")
+	enabledTimers := make([]*Timer, 0, len(sp.st.Timers))
 	for _, t := range sp.st.Timers {
 		if t.Enabled {
-			fmt.Fprintf(&b, "  %s %q next=%s → %s\n", t.ID, t.Spec, t.NextRun.Format("01-02 15:04"), clip(t.Text, 60))
+			enabledTimers = append(enabledTimers, t)
 		}
+	}
+	shownTimers := enabledTimers
+	omittedTimers := 0
+	if opts.limit > 0 && len(shownTimers) > opts.limit {
+		omittedTimers = len(shownTimers) - opts.limit
+		shownTimers = shownTimers[:opts.limit]
+	}
+	for _, t := range shownTimers {
+		fmt.Fprintf(&b, "  %s %q next=%s → %s\n", t.ID, t.Spec, t.NextRun.Format("01-02 15:04"), clip(t.Text, 60))
+	}
+	if omittedTimers > 0 {
+		fmt.Fprintf(&b, "  … (%d more)\n", omittedTimers)
 	}
 	return b.String()
 }

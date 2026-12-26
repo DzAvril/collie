@@ -385,7 +385,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 	if isSilentPick {
 		t.Immediate = true
 		if tok, ok := next.activateApprovalOnPickLocked(pickTarget.ID, pickedLabel, t.ID, now); ok {
-			t.ApprovalToken = tok
+			next.attachActivatedApprovalToTriggerLocked(t, tok)
 		}
 	}
 	t.Channel, t.SourceLabel, t.SourceContext = trigChannel, srcMeta.Label, srcContext
@@ -536,7 +536,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := map[string]any{"ok": true, "entry": e.ID}
-	if len(e.Options) > 0 {
+	if len(e.Options) > 0 && scope.action != "" {
 		res["approval_pending"] = true
 	}
 	if e.Topic != "" {

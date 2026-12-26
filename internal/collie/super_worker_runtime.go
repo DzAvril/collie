@@ -87,6 +87,7 @@ const (
 	defaultWorkerBridgeEscCooldown    = 30 * time.Second
 
 	postReportToolSkewMs      = 1500
+	postReportParallelSkewMs  = 250
 	postReportReportLookback  = 5000
 	postReportLongToolMs      = 5000
 	workerTurnSummaryMaxRunes = 16000
@@ -557,6 +558,25 @@ func isDirectReportNearMs(m *Message, reportMs int64) bool {
 		isCollieReportTool(m)
 }
 
+// isToolStrictlyAfterDirectReport distinguishes a genuine sequential
+// post-report tool call from a same-batch parallel tool call emitted in the
+// same assistant step as `collie report`. Same-batch parallel calls start at
+// reportTool's timestamp (within dispatch jitter) or while reportTool is still
+// executing; long-running or still-running parallel tools are already caught
+// separately by postReportLongToolMs and Status=="running".
+func isToolStrictlyAfterDirectReport(m, reportTool *Message) bool {
+	if m == nil || reportTool == nil || m.StartedAt <= 0 || reportTool.StartedAt <= 0 {
+		return false
+	}
+	if m.StartedAt <= reportTool.StartedAt+postReportParallelSkewMs {
+		return false
+	}
+	if reportTool.DurationMs > 0 && m.StartedAt < reportTool.StartedAt+reportTool.DurationMs {
+		return false
+	}
+	return true
+}
+
 func hasTimestampedReportAnchorBefore(prefix []*Message, reportMs int64) bool {
 	for _, m := range prefix {
 		if m == nil || m.StartedAt <= 0 {
@@ -707,10 +727,11 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				if m.Status == "running" && m.DurationMs == 0 && !isCollieReportTool(m) {
 					return true
 				}
-				// After a confirmed direct `collie report` near reportMs, any
-				// subsequent non-plan, non-report tool is genuine post-report
-				// work even within the +skew tolerance window.
-				if afterDirectReport && !isCollieReportTool(m) {
+				// After a confirmed direct `collie report` near reportMs, only a tool
+				// strictly started after reportTool (+ parallel batch skew, and after
+				// reportTool finished when duration is known) counts as post-report
+				// work; same-batch parallel cleanup/status calls do not kill oneshot.
+				if directReportIdx >= 0 && i > directReportIdx && !isCollieReportTool(m) && isToolStrictlyAfterDirectReport(m, turnMsgs[directReportIdx]) {
 					return true
 				}
 			}
@@ -1354,6 +1375,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			return
 		}
 		delete(sp.workerBgCheckAt, w.Name)
+		delete(sp.workerWaitingClearAt, w.Name)
 		delete(sp.workerPendingAck, w.Name)
 		sp.markWorkerPostReportWorkLocked(w.Name)
 		now := sp.now()
@@ -1448,7 +1470,39 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		}
 		return true
 	}
+	advanceBaseline := func(alertEmpty bool) {
+		sp.initWorkerRetryMapsLocked()
+		curBase := sp.workerBaseline[w.Name]
+		if newTurnID != "" {
+			curBase.lastTurnID = newTurnID
+		}
+		if newAssistantAt > curBase.lastAssistantAt {
+			curBase.lastAssistantAt = newAssistantAt
+		}
+		if newTurnID == "" && turnAct.latestTurnID != "" {
+			curBase.lastTurnID = turnAct.latestTurnID
+		}
+		curBase.lastActivityAt = max(curBase.lastActivityAt, turnAct.latestAt, newAssistantAt)
+		if turnAct.msgCount > curBase.msgCount {
+			curBase.msgCount = turnAct.msgCount
+		}
+		if turnAct.userCount > curBase.userCount {
+			curBase.userCount = turnAct.userCount
+		}
+		if turnAct.rawAssistantCount > curBase.rawAssistantCount {
+			curBase.rawAssistantCount = turnAct.rawAssistantCount
+		}
+		curBase.emptyAlerted = alertEmpty || (curBase.emptyAlerted && !foundNew)
+		sp.workerBaseline[w.Name] = curBase
+	}
 	if hasBg {
+		delete(sp.workerWaitingClearAt, w.Name)
+		if hasTranscript && (foundNew || turnAct.hasActivity || turnAct.hasBackground) {
+			// Advance transcript baseline while suppressing into/during waiting
+			// so a subsequent background-exit recheck never replays stale
+			// "waiting for background" text from the suppressed turn.
+			advanceBaseline(false)
+		}
 		if fromWaiting {
 			// Waiting rechecks while background work persists must not re-arm
 			// a fresh grace timer on every 5s tick: the initial grace arm when
@@ -1487,6 +1541,28 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		}
 		return
 	}
+	if fromWaiting {
+		if confirmDelay := sp.waitingConfirmDelay(); confirmDelay > 0 {
+			clearAt := sp.workerWaitingClearAt[w.Name]
+			if clearAt.IsZero() {
+				// Hold one silent confirmation beat (~4s) after background work
+				// clears before settling out of waiting: if the worker resumes
+				// `working` in the sub-second window after a background job exits,
+				// reconcileWorkerWaitingLocked cancels this pending confirmation
+				// and prevents a spurious "finished a turn" wake.
+				sp.initWorkerRetryMapsLocked()
+				sp.workerWaitingClearAt[w.Name] = now
+				if probeWorked {
+					sp.markWorkerPostReportWorkLocked(w.Name)
+					sp.cancelWorkerOneShotRetireLocked(w.Name)
+				}
+				return
+			}
+			if now.Sub(clearAt) < confirmDelay {
+				return
+			}
+		}
+	}
 	if probeWorked {
 		sp.markWorkerPostReportWorkLocked(w.Name)
 	}
@@ -1507,28 +1583,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		return
 	}
 	if foundNew || alertEmpty || turnAct.hasBackground {
-		sp.initWorkerRetryMapsLocked()
-		if newTurnID != "" {
-			curBase.lastTurnID = newTurnID
-		}
-		if newAssistantAt > curBase.lastAssistantAt {
-			curBase.lastAssistantAt = newAssistantAt
-		}
-		if newTurnID == "" && turnAct.latestTurnID != "" {
-			curBase.lastTurnID = turnAct.latestTurnID
-		}
-		curBase.lastActivityAt = max(curBase.lastActivityAt, turnAct.latestAt, newAssistantAt)
-		if turnAct.msgCount > curBase.msgCount {
-			curBase.msgCount = turnAct.msgCount
-		}
-		if turnAct.userCount > curBase.userCount {
-			curBase.userCount = turnAct.userCount
-		}
-		if turnAct.rawAssistantCount > curBase.rawAssistantCount {
-			curBase.rawAssistantCount = turnAct.rawAssistantCount
-		}
-		curBase.emptyAlerted = alertEmpty || (curBase.emptyAlerted && !foundNew)
-		sp.workerBaseline[w.Name] = curBase
+		advanceBaseline(alertEmpty)
 	}
 	sp.changedLocked()
 	if suppressSettled {
@@ -1564,6 +1619,12 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				body += "\nLast interim note: " + turnAct.lastInterim
 			}
 			sp.ingestWorkerTriggerLocked(w, workerTriggerError, body, "无输出或回报："+detail)
+		} else if fromWaiting {
+			// Background work cleared and remained idle past the confirmation
+			// beat without a closing report or a newer transcript message (the
+			// baseline absorbed the pre-waiting text): still notify Router so
+			// genuine post-background stalls are never silently dropped.
+			sp.ingestWorkerTurnLocked(w, "background work finished; worker is now idle")
 		} else {
 			log.Printf("worker %s: turn settled with no new output; suppressing router wake", w.Name)
 		}
@@ -1648,8 +1709,18 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 		if base.msgCount > 0 && i < base.msgCount && (m.StartedAt == 0 || (watermarkAt == 0 && sinceMs == 0)) {
 			continue
 		}
+		sameTurnFresh := false
 		if base.lastTurnID != "" && m.TurnID == base.lastTurnID && !m.background {
-			continue
+			if m.StartedAt > 0 {
+				afterDelivery := base.deliveredAt.IsZero() || m.StartedAt > base.deliveredAt.UnixMilli()
+				sameTurnFresh = afterDelivery &&
+					((watermarkAt > 0 && m.StartedAt > watermarkAt) || (watermarkAt == 0 && base.msgCount > 0 && i >= base.msgCount))
+			} else if base.deliveredAt.IsZero() {
+				sameTurnFresh = base.msgCount > 0 && i >= base.msgCount
+			}
+			if !sameTurnFresh {
+				continue
+			}
 		}
 		after := base.lastAssistantAt
 		if m.background {
@@ -1660,6 +1731,9 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 		}
 		if m.StartedAt > 0 && m.StartedAt <= after {
 			continue
+		}
+		if sameTurnFresh {
+			return m.Text, m.TurnID, m.StartedAt, true
 		}
 		if m.StartedAt > 0 && sinceMs > 0 {
 			if m.StartedAt >= sinceMs {

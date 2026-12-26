@@ -1502,6 +1502,12 @@ func (sp *Super) reconcileWorkerWaitingLocked(w *Worker, a liveAgent, now time.T
 	case workerStatusWorking, workerStatusBlocked:
 		sp.resumeWorkerFromLiveLocked(w, a.Status, now, plan)
 	case "idle", "done":
+		if clearAt := sp.workerWaitingClearAt[w.Name]; !clearAt.IsZero() {
+			if now.Sub(clearAt) >= sp.waitingConfirmDelay() {
+				plan.fin = append(plan.fin, tickFinishedWorker{worker: sp.observeWorkerLocked(w), settledStatus: a.Status})
+			}
+			return
+		}
 		if lastCheck := sp.workerBgCheckAt[w.Name]; lastCheck.IsZero() || now.Sub(lastCheck) >= sp.bgRecheckInterval() {
 			// Background task/timer may have finished without starting a new turn.
 			// Re-check the footer via workerSettled so genuine completion is never missed.

@@ -66,9 +66,17 @@ func newTestPeerHub(t *testing.T, name string) *testPeerHub {
 	}
 }
 
-func mustActivateTestApproval(t *testing.T, sp *Super) string {
+func mustActivateTestApprovalFor(t *testing.T, sp *Super, action, target string) string {
 	t.Helper()
-	e, _ := sp.ReplyWithTopic(mainThread, "草稿待确认", "", []string{"确认发送", "取消"}, false, nil, SourceMeta{}, false, "")
+	opts := []string{"确认发送", "取消"}
+	scope, err := normalizeApprovalScope(action, target, "", nil, opts)
+	if err != nil {
+		t.Fatalf("normalizeApprovalScope(%q, %q): %v", action, target, err)
+	}
+	e, _, _, _, err := sp.postReplyWithRemind(mainThread, "草稿待确认", "", "", opts, false, nil, SourceMeta{}, false, false, "", nil, "", "", nil, scope)
+	if err != nil {
+		t.Fatalf("postReplyWithRemind: %v", err)
+	}
 	sp.mu.Lock()
 	tok, ok := sp.activateApprovalOnPickLocked(e.ID, "确认发送", "t-test", sp.now())
 	sp.mu.Unlock()
@@ -80,7 +88,7 @@ func mustActivateTestApproval(t *testing.T, sp *Super) string {
 
 func (h *testPeerHub) approveSend() string {
 	h.t.Helper()
-	return mustActivateTestApproval(h.t, h.sup)
+	return mustActivateTestApprovalFor(h.t, h.sup, approvalActionPeerSend, "")
 }
 
 func (h *testPeerHub) doOwner(method, path string, body any) (*http.Response, []byte) {

@@ -1041,7 +1041,11 @@ func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble str
 		}
 		fmt.Fprintf(&b, " · %s\n", t.At.Format("15:04"))
 		if tok := strings.TrimSpace(t.ApprovalToken); tok != "" {
-			fmt.Fprintf(&b, "  [approval_token: %s — valid for one confirmed external send via --confirm=%s or --approval-token %s]\n", tok, tok, tok)
+			if scope := formatApprovalScopeSummary(t.Meta[triggerMetaApprovalAction], t.Meta[triggerMetaApprovalTarget], t.Meta[triggerMetaApprovalPayload]); scope != "" {
+				fmt.Fprintf(&b, "  [approval_token: %s (%s) — valid for one confirmed external send via --confirm=%s or --approval-token %s]\n", tok, scope, tok, tok)
+			} else {
+				fmt.Fprintf(&b, "  [approval_token: %s — valid for one confirmed external send via --confirm=%s or --approval-token %s]\n", tok, tok, tok)
+			}
 		}
 		if len(timerIDsForTrigger(t)) > 0 {
 			fmt.Fprintf(&b, "  [if replying to this scheduled check, include `--re %s`]\n", t.ID)
@@ -1469,6 +1473,12 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			} else if cp.Meta != nil && cp.Meta[triggerMetaOneShotState] != "" {
 				cp.Meta = cloneStringMap(cp.Meta)
 				delete(cp.Meta, triggerMetaOneShotState)
+			}
+			if tok := strings.TrimSpace(cp.ApprovalToken); tok != "" && (cp.Meta == nil || cp.Meta[triggerMetaApprovalAction] == "") {
+				if rec := sp.lookupApprovalTokenLocked(tok); rec != nil {
+					cp.Meta = cloneStringMap(cp.Meta)
+					setApprovalMetaOnTrigger(&cp, rec.Action, rec.Target, rec.PayloadSHA256)
+				}
 			}
 			promptList[i] = &cp
 		}

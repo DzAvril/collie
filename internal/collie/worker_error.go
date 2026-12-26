@@ -27,8 +27,9 @@ var workerRetryWait = []time.Duration{5 * time.Second, 15 * time.Second, 45 * ti
 var workerRateLimitRetryWait = []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second}
 
 const (
-	defaultWorkerFastSettleDelay   = 4 * time.Second
-	defaultWorkerBgRecheckInterval = 5 * time.Second
+	defaultWorkerFastSettleDelay     = 4 * time.Second
+	defaultWorkerBgRecheckInterval   = 5 * time.Second
+	defaultWorkerWaitingConfirmDelay = 4 * time.Second
 	// workerRetryMark starts every automatic worker retry prompt. It intentionally
 	// contains no API error keywords or bracketed control prefix so wrapped prompt
 	// lines on the terminal never self-trigger error detection or safety filters,
@@ -1784,6 +1785,16 @@ func (sp *Super) bgRecheckInterval() time.Duration {
 	return defaultWorkerBgRecheckInterval
 }
 
+func (sp *Super) waitingConfirmDelay() time.Duration {
+	if sp != nil && sp.workerWaitingConfirmDelay > 0 {
+		return sp.workerWaitingConfirmDelay
+	}
+	if sp != nil && sp.workerWaitingConfirmDelay < 0 {
+		return 0
+	}
+	return defaultWorkerWaitingConfirmDelay
+}
+
 func (sp *Super) initWorkerRetryMapsLocked() {
 	if sp.workerRetryGen == nil {
 		sp.workerRetryGen = map[string]uint64{}
@@ -1805,6 +1816,9 @@ func (sp *Super) initWorkerRetryMapsLocked() {
 	}
 	if sp.workerBgCheckAt == nil {
 		sp.workerBgCheckAt = map[string]time.Time{}
+	}
+	if sp.workerWaitingClearAt == nil {
+		sp.workerWaitingClearAt = map[string]time.Time{}
 	}
 	if sp.workerBaseline == nil {
 		sp.workerBaseline = map[string]workerTurnBaseline{}

@@ -1255,7 +1255,7 @@ func cliAnswer(args []string) error {
 	return err
 }
 
-const showUsageLine = "usage: collie show [--full] [--context N | -C N] [--same-topic] [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|recent|detection|transcript] <trigger-id | entry-id | timer-id | thread | worker> [id ...]"
+const showUsageLine = "usage: collie show [--full] [--context N | -C N] [--same-topic] [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|full|recent|detection|transcript] <trigger-id | entry-id | timer-id | approval-token | thread | worker> [id ...]"
 
 type showCLIRequest struct {
 	ID   string
@@ -1276,7 +1276,7 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	screen := fs.Bool("screen", false, "read live terminal screen of a worker (works for both hub and remote node workers)")
 	withScreen := fs.Bool("with-screen", false, "include live terminal tail screen alongside worker summary")
 	lines := fs.Int("lines", 0, "max lines to read with --screen or --with-screen (default: 80 for --screen, 40 for --with-screen)")
-	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | recent | detection | transcript)")
+	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | full | recent | detection | transcript)")
 	reordered := reorderKnownFlagsFirst(
 		args,
 		map[string]bool{"lines": true, "source": true, "context": true, "C": true},
@@ -1302,7 +1302,7 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	}
 	normSource, ok := normalizeShowScreenSource(*source)
 	if !ok {
-		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | recent | detection | transcript)", *source)
+		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | full | recent | detection | transcript)", *source)
 	}
 	wantScreenOnly := !*withScreen && (*screen || *lines > 0 || normSource != "")
 	if contextTurns > 0 && (wantScreenOnly || *withScreen) {
@@ -1428,15 +1428,16 @@ func cliShow(args []string) error {
 	return runShowCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
-const listUsageLine = "usage: collie list [--active | --all]"
+const listUsageLine = "usage: collie list [--active | --all] [--limit N]"
 
 func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
 	fs := newCLIFlagSet("list", helpOut, errOut, listUsageLine)
 	active := fs.Bool("active", false, "show only active (non-ended, non-stopped, non-hibernating) workers")
 	all := fs.Bool("all", false, "show all workers including ended workers older than 24h")
+	limit := fs.Int("limit", 0, "max items to show per section (workers, threads, timers)")
 	reordered := reorderKnownFlagsFirst(
 		args,
-		nil,
+		map[string]bool{"limit": true},
 		map[string]bool{"active": true, "all": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
@@ -1448,11 +1449,27 @@ func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
 	if *active && *all {
 		return "", errors.New("--active and --all are mutually exclusive")
 	}
+	limitSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "limit" {
+			limitSet = true
+		}
+	})
+	if limitSet && *limit <= 0 {
+		return "", errors.New("--limit must be a positive integer")
+	}
+	q := url.Values{}
 	if *active {
-		return "/api/super/list?active=1", nil
+		q.Set("active", "1")
 	}
 	if *all {
-		return "/api/super/list?all=1", nil
+		q.Set("all", "1")
+	}
+	if *limit > 0 {
+		q.Set("limit", strconv.Itoa(*limit))
+	}
+	if encoded := q.Encode(); encoded != "" {
+		return "/api/super/list?" + encoded, nil
 	}
 	return "/api/super/list", nil
 }
@@ -1729,6 +1746,7 @@ const timerUsageText = `usage: collie timer <command> [args]
 
 Commands:
   ls | list                                    list scheduled timers
+  show <id>                                    show details and recent runs for a timer (e.g. m12)
   add [--thread T] [--to worker] [--topic "t"] [--check-cmd "cmd"] [--in 30m | --every 2h | "<spec>"] <text>
                                                create a scheduled timer (e.g. "in 30m", "every 2h", "daily 09:00", "weekdays 09:00", "weekly mon,thu 09:00", "at 2026-11-18 09:00")
   update <id> [--check-cmd "cmd"] [--spec "<spec>"] [--text "<text>"] [--topic "t"] [--to worker] [--thread T]
@@ -1749,12 +1767,21 @@ func runTimerCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 		errOut = os.Stderr
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie timer add|update|ls|rm|run …")
+		return fmt.Errorf("usage: collie timer show|add|update|ls|rm|run …")
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
 		fmt.Fprint(out, timerUsageText)
 		return nil
+	case "show":
+		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
+			fmt.Fprintln(out, "usage: collie timer show <id>")
+			return nil
+		}
+		if len(args) < 2 {
+			return fmt.Errorf("usage: collie timer show <id>")
+		}
+		return runShowCLI(args[1:], call, out, errOut)
 	case "ls", "list":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprintln(out, "usage: collie timer ls")

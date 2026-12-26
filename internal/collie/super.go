@@ -202,6 +202,7 @@ type workerRuntime struct {
 	workerJitterFloat64        func() float64                    // optional deterministic test hook returning [0,1] for 429 backoff jitter
 	workerFastSettleDelay      time.Duration                     // optional test override for fast-settle detection delay
 	workerBgRecheckInterval    time.Duration                     // optional test override for waiting-worker background recheck interval
+	workerWaitingConfirmDelay  time.Duration                     // optional test override for fromWaiting silent recheck confirmation delay (default 4s; <0 disables)
 	workerAckDelay             time.Duration                     // optional test override for post-delivery consumption check delay
 	workerAckEmptyGrace        time.Duration                     // optional test override for empty-composer grace before re-delivery (<0 disables)
 	workerFlushGrace           time.Duration                     // optional test override for transcript flush grace re-check
@@ -220,6 +221,7 @@ type workerRuntime struct {
 	workerTurnAt               map[string]time.Time              // worker → when the current turn started
 	workerPromptAt             map[string]time.Time              // worker → when a prompt was delivered, awaiting work/settle
 	workerBgCheckAt            map[string]time.Time              // worker → when its background-task footer was last checked while waiting
+	workerWaitingClearAt       map[string]time.Time              // worker → when background work first cleared while waiting, awaiting 1-beat confirmation
 	workerBaseline             map[string]workerTurnBaseline     // worker → watermark before current turn (blocks stale resume replay)
 	workerPendingAck           map[string]pendingWorkerDelivery  // worker → post-delivery consumption verification state
 	workerReportState          map[string]workerReportTrack      // worker → post-report activity tracker for automatic mid-turn vs closing detection
@@ -385,6 +387,7 @@ type deliveryQueue struct {
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt
 	approvalTokens               map[string]*approvalToken
 	approvalLoaded               bool
+	approvalLegacyCutoff         time.Time
 	notifyBuf                    []notice
 	notifyAt                     time.Time
 	seenAt                       time.Time // when a page of Collie was last open in front of you
@@ -2149,7 +2152,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Topic: tp, Text: text, At: now,
 		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
 	}
-	if len(opts) > 0 {
+	if len(opts) > 0 && scope.action != "" {
 		if err := sp.issueApprovalTokenLocked(e, scope, now); err != nil {
 			sp.mu.Unlock()
 			return nil, nil, "", "", err

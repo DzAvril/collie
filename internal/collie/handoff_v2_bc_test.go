@@ -362,13 +362,16 @@ func TestShowContextCLIApiDBRamMergeRedactionAndGrounding(t *testing.T) {
 		t.Fatalf("expected redacted placeholder in non-owner output:\n%s", outNonOwner)
 	}
 
-	// D) Non-conversation objects & invalid params explicitly return HTTP 400; unknown returns 404.
+	// D) role=event entries now expand surrounding conversation context; non-entry objects & invalid params return HTTP 400; unknown returns 404.
+	rEv := doReq("/api/super/show/"+eEv.ID+"?context=2", true)
+	if rEv.Code != http.StatusOK || !strings.Contains(rEv.Body.String(), ">>> ["+eEv.ID+"]") {
+		t.Fatalf("GET event --context=2 status=%d body=%s", rEv.Code, rEv.Body.String())
+	}
 	for _, badPath := range []string{
 		"/api/super/show/wk-ctx?context=2",
 		"/api/super/show/m1?context=2",
 		"/api/super/show/" + mainThread + "?context=2",
 		"/api/super/show/" + tNoEntry.ID + "?context=2",
-		"/api/super/show/" + eEv.ID + "?context=2",
 		"/api/super/show/" + e5.ID + "?context=11",
 		"/api/super/show/" + e5.ID + "?context=-1",
 		"/api/super/show/" + e5.ID + "?same_topic=1",

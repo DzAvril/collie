@@ -514,10 +514,10 @@ func (sm *approvalCardSM) postReplyCard(
 		payloadSHA256: payloadSHA,
 		approveOpts:   slices.Clone(resolvedApproveOpts),
 	}
-	if len(opts) > 0 {
+	if len(opts) > 0 && action != "" {
 		rec, ok := sm.sp.approvalStatusForEntry(resp.Entry)
 		if !ok || rec.Token == "" {
-			rt.Fatalf("I2/I6: option card %s (%s) missing issued approval token", resp.Entry, kind)
+			rt.Fatalf("I2/I6: approval card %s (%s) missing issued approval token", resp.Entry, kind)
 		}
 		if rec.Status != approvalStatusPending {
 			rt.Fatalf("I2: newly issued approval token for %s has status=%q, want pending", resp.Entry, rec.Status)
@@ -528,7 +528,7 @@ func (sm *approvalCardSM) postReplyCard(
 		sm.byToken[rec.Token] = card
 	} else {
 		if rec, ok := sm.sp.approvalStatusForEntry(resp.Entry); ok {
-			rt.Fatalf("I6: non-option entry %s (%s) unexpectedly got approval token %+v", resp.Entry, kind, rec)
+			rt.Fatalf("I6: non-approval entry %s (%s) unexpectedly got approval token %+v", resp.Entry, kind, rec)
 		}
 	}
 
@@ -1034,11 +1034,12 @@ func (sm *approvalCardSM) ConsumeApprovalToken(rt *rapid.T) {
 		return
 	}
 
-	// Legacy built-in consumeApprovalToken path (feishu_reply / forge_comment / peer_send).
+	// Built-in consumeApprovalToken path (feishu_reply / forge_comment / peer_send).
 	err := sm.sp.consumeApprovalToken(card.token, reqAction, reqTarget)
 	wantOK := card.tokenStatus == approvalStatusActive &&
 		card.payloadSHA256 == "" &&
-		(card.action == "" || reqAction == "" || card.action == reqAction) &&
+		card.action != "" &&
+		(reqAction == "" || card.action == reqAction) &&
 		(card.target == "" || reqTarget == "" || strings.EqualFold(card.target, reqTarget))
 	if wantOK {
 		if err != nil {

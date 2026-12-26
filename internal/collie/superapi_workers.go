@@ -884,6 +884,8 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 	switch s {
 	case "", "visible", "recent_unwrapped", "recent", "detection", "transcript":
 		return s, true
+	case "full":
+		return "recent_unwrapped", true
 	default:
 		return "", false
 	}
@@ -892,7 +894,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 func parseShowScreenQuery(q url.Values) (src string, lines int, errMsg string) {
 	src, ok := normalizeShowScreenSource(q.Get("source"))
 	if !ok {
-		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | recent | detection | transcript)"
+		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | full | recent | detection | transcript)"
 	}
 	lines = -1
 	if rawLines := strings.TrimSpace(q.Get("lines")); rawLines != "" {
@@ -1160,6 +1162,10 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 		s.superShowWorkerScreen(w, r, id)
 		return
 	}
+	if strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(id), "#"), approvalTokenPrefix) && !owner {
+		writeOwnerInteractionRequired(w)
+		return
+	}
 	var screenSrc string
 	screenLines := -1
 	if withScreen {
@@ -1203,7 +1209,7 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, out)
 		return
 	}
-	http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, a thread like chat:main, or a worker name)", 404)
+	http.Error(w, "nothing found for "+id+" (ids look like t12, e12, m12, apv_<token>, a thread like chat:main, or a worker name)", 404)
 }
 
 func (s *Server) superShowWorkerScreen(w http.ResponseWriter, r *http.Request, name string) {
@@ -1271,8 +1277,17 @@ func (s *Server) superList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "active and all are mutually exclusive"})
 		return
 	}
+	limit := 0
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "limit must be a positive integer"})
+			return
+		}
+		limit = n
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	io.WriteString(w, s.sup.listWithOptions(listOpts{activeOnly: activeOnly, includeAll: includeAll}))
+	io.WriteString(w, s.sup.listWithOptions(listOpts{activeOnly: activeOnly, includeAll: includeAll, limit: limit}))
 }
 
 func (s *Server) superTriggers(w http.ResponseWriter, r *http.Request) {

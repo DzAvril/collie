@@ -207,6 +207,7 @@ func (sp *Super) transitionWorkerSettledLocked(w *Worker, status string, now tim
 		delete(sp.lastScreen, w.Name)
 		sp.initWorkerRetryMapsLocked()
 		sp.workerBgCheckAt[w.Name] = now
+		delete(sp.workerWaitingClearAt, w.Name)
 	} else {
 		delete(sp.workerPendingAck, w.Name)
 		delete(sp.workerReportState, w.Name)
