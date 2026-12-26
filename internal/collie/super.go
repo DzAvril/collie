@@ -862,14 +862,7 @@ func newSuper(s *Server, dir string) (*Super, error) {
 		sp.activeHandoverLoaded = true
 		sp.activeHandoverPresent = ok
 		if ok {
-			sp.handover = &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			sp.handover = hm.toHandover()
 		}
 	} else {
 		sp.activeHandoverLoaded = true

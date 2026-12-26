@@ -780,16 +780,7 @@ func (sp *Super) checkRouterSessionObsolete(ctx context.Context, oldPane, kind, 
 
 	if needPersistedHandover {
 		if hm, ok := sp.maybeLoadActiveHandover(); ok {
-			hCopy = &handover{
-				at:         hm.At,
-				kind:       hm.Kind,
-				session:    hm.Session,
-				pane:       hm.Pane,
-				pct:        hm.Pct,
-				worked:     hm.Worked,
-				preUserCnt: hm.PreUserCnt,
-				silent:     hm.Silent,
-			}
+			hCopy = hm.toHandover()
 		}
 	}
 

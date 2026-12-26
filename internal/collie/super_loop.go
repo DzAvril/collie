@@ -563,14 +563,7 @@ func (sp *Super) partitionRouterCandidates(candidates []liveAgent) (winner liveA
 
 	if needPersistedHandover {
 		if hm, ok := sp.maybeLoadActiveHandover(); ok {
-			hCopy = &handover{
-				at:      hm.At,
-				kind:    hm.Kind,
-				session: hm.Session,
-				pane:    hm.Pane,
-				pct:     hm.Pct,
-				worked:  hm.Worked,
-			}
+			hCopy = hm.toHandover()
 		}
 	}
 
@@ -666,16 +659,7 @@ func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live 
 	// Pick up a persisted active_handover marker if present in SQLite (e.g. after Hub restart).
 	if needPersistedHandover {
 		if hm, ok := sp.maybeLoadActiveHandover(); ok {
-			restored := &handover{
-				at:         hm.At,
-				kind:       hm.Kind,
-				session:    hm.Session,
-				pane:       hm.Pane,
-				pct:        hm.Pct,
-				worked:     hm.Worked,
-				preUserCnt: hm.PreUserCnt,
-				silent:     hm.Silent,
-			}
+			restored := hm.toHandover()
 			if ra, alive := live[routerName]; alive && !restored.matchesPaneOrSession(ra.Pane, ra.Kind, ra.Session) && !sp.isEndedRouterSession(ra.Kind, ra.Session) {
 				sp.retireSupersededHandover(ctx, restored, ra, now)
 				return

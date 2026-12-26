@@ -1156,6 +1156,18 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 			text string
 		}{
 			{"done", "Done."},
+			{"got_it", "Got it."},
+			{"understood", "Understood!"},
+			{"noted", "Noted."},
+			{"all_set", "All set."},
+			{"zh_shoudao", "收到。"},
+			{"zh_yishoudao", "已收到。"},
+			{"zh_haode", "好的。"},
+			{"zh_mingbai", "明白。"},
+			{"zh_liaojie", "了解了。"},
+			{"zh_zhidaole", "知道了！"},
+			{"zh_meiwenti", "没问题。"},
+			{"zh_combo_ack", "好的，收到。"},
 			{"zh_none", "无新增交接内容。"},
 			{"handover_complete", "Handover complete."},
 			{"all_placeholders", "## Decided\n- None\n## Open\n- 无\n## Active\n- N/A"},
@@ -1166,6 +1178,24 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		}
 		if got := extractHandoffBodyFromReply("- Keep dry-run enabled before staging flips."); got == "" {
 			t.Fatal("substantive bulleted plain-text note without headings must be preserved")
+		}
+		if got := extractHandoffBodyFromReply("收到，注意 02:00 UTC 密钥轮换窗口内 401 不要回滚。"); !strings.Contains(got, "02:00 UTC") {
+			t.Fatalf("substantive note starting with 收到， must not be falsely dropped: %q", got)
+		}
+
+		// P2: preamble before a fenced markdown block must NOT leave a dangling closing "```".
+		prefixedFence := "Updated `memory/notes/sync.md`.\n\n```markdown\n## Decided\n- Keep retry cap at 10s.\n\n## Open\n- Verify fsync path in WAL replay.\n```"
+		gotFence := extractHandoffBodyFromReply(prefixedFence)
+		if strings.Contains(gotFence, "```") || strings.Contains(gotFence, "Updated `memory/notes/sync.md`") {
+			t.Fatalf("preamble+fenced reply left preamble or dangling closing fence:\n%s", gotFence)
+		}
+		if !strings.Contains(gotFence, "## Decided") || !strings.Contains(gotFence, "Verify fsync path") {
+			t.Fatalf("preamble+fenced reply lost sections:\n%s", gotFence)
+		}
+		// Unfenced handoff with an inline code snippet inside a section keeps its snippet intact.
+		inlineFence := "## Open\n- Keep config intact:\n```yaml\nmode: fast\n```"
+		if gotInline := extractHandoffBodyFromReply(inlineFence); !strings.Contains(gotInline, "```yaml\nmode: fast\n```") {
+			t.Fatalf("inline code snippet inside unfenced handoff was corrupted:\n%s", gotInline)
 		}
 
 		srv, sp := newHandoverTestSuper(t)
@@ -1192,6 +1222,57 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		})
 		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sidErr, pane: "w0:p4"}, now); n != 0 {
 			t.Fatalf("errored handover turn must return 0 bytes, got %d", n)
+		}
+
+		// P1-2: Explicit turn-end formats MUST reject aborted/canceled/refusal/is_error turns
+		// even when partial assistant text was emitted before termination.
+		// (a) Claude result is_error=true after partial assistant text.
+		const sidClaudeResErr = "sess-pt-claude-res-err"
+		logClaudeResErr := filepath.Join(srv.home, ".claude", "projects", claudeProjectSlug(sp.routerDir()), sidClaudeResErr+".jsonl")
+		writeClaudeRouterLogLines(t, logClaudeResErr, []string{
+			fmt.Sprintf(`{"type":"user","timestamp":"%s","message":{"role":"user","content":"[collie] Handover. Context is 90%% full."}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"assistant","timestamp":"%s","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"## Open\n- truncated partial draft"}]}}`, now.Add(time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"result","subtype":"error_during_execution","is_error":true,"timestamp":"%s"}`, now.Add(2*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "claude", session: sidClaudeResErr, pane: "w0:p4a"}, now); n != 0 {
+			t.Fatalf("Claude result is_error=true must reject partial reply, got %d bytes", n)
+		}
+
+		// (b) Codex turn_aborted after partial assistant text.
+		const codexAbortSid = "22222222-3333-4444-5555-666666666666"
+		codexAbortPath := filepath.Join(srv.home, ".codex", "sessions", "2026", "12", "26", "rollout-2026-12-26T18-20-00-"+codexAbortSid+".jsonl")
+		writeClaudeRouterLogLines(t, codexAbortPath, []string{
+			fmt.Sprintf(`{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"[collie] Handover. Context is 90%% full."}]}}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"response_item","timestamp":"%s","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"## Open\n- aborted codex draft"}]}}`, now.Add(time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"event_msg","timestamp":"%s","payload":{"type":"turn_aborted"}}`, now.Add(2*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "codex", session: codexAbortSid, pane: "w0:p4b"}, now); n != 0 {
+			t.Fatalf("Codex turn_aborted must reject partial reply, got %d bytes", n)
+		}
+
+		// (c) ACP canceled / refusal / error turn_end after partial assistant_chunk.
+		for _, status := range []string{"canceled", "refusal", "error"} {
+			acpErrSid := "sess-pt-acp-" + status
+			acpErrPath := filepath.Join(srv.bridgeTranscriptDir("demo-acp"), acpErrSid+".jsonl")
+			writeClaudeRouterLogLines(t, acpErrPath, []string{
+				fmt.Sprintf(`{"type":"user","text":"[collie] Handover. Context is 90%% full.","ts":%d}`, now.UnixMilli()),
+				fmt.Sprintf(`{"type":"assistant_chunk","id":"m1","text":"## Open\n- partial acp draft","ts":%d}`, now.Add(time.Second).UnixMilli()),
+				fmt.Sprintf(`{"type":"turn_end","status":%q,"ts":%d}`, status, now.Add(2*time.Second).UnixMilli()),
+			})
+			if n := sp.finalizeHandoffFile(&handover{at: now, kind: "demo-acp", session: acpErrSid, pane: "w0:p4c"}, now); n != 0 {
+				t.Fatalf("ACP turn_end status=%q must reject partial reply, got %d bytes", status, n)
+			}
+		}
+
+		// (d) Agy PLANNER_RESPONSE status=CANCELED must reject partial reply.
+		const agyCancelSid = "agy-cancel-sess-1"
+		agyCancelPath := filepath.Join(srv.home, ".gemini", "antigravity-cli", "brain", agyCancelSid, ".system_generated", "logs", "transcript.jsonl")
+		writeClaudeRouterLogLines(t, agyCancelPath, []string{
+			fmt.Sprintf(`{"type":"USER_INPUT","created_at":"%s","content":"<USER_REQUEST>[collie] Handover. Context is 90%% full.</USER_REQUEST>"}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":"%s","status":"CANCELED","content":"## Open\n- canceled agy draft"}`, now.Add(time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "agy", session: agyCancelSid, pane: "w0:p4d"}, now); n != 0 {
+			t.Fatalf("Agy CANCELED turn must reject partial reply, got %d bytes", n)
 		}
 	})
 
@@ -1243,6 +1324,7 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		srv, sp := newHandoverTestSuper(t)
 		sp.ensureMemory()
 		now := time.Date(2026, 12, 26, 18, 40, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now.Add(5 * time.Second) }
 
 		// Oversized >5 KiB plain-text reply on ACP bridge -> keeps Active & Open, trims Decided first.
 		var big strings.Builder
@@ -1291,6 +1373,125 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		rawCodex, _ := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
 		if !strings.Contains(string(rawCodex), "Codex captured implicit cue cleanly.") {
 			t.Fatalf("Codex plain-text handoff missing expected content:\n%s", string(rawCodex))
+		}
+
+		// Agy (Antigravity) transcript direct plain-text capture parity: skips
+		// interim PLANNER_RESPONSE with tool_calls and captures final response.
+		_ = os.Remove(filepath.Join(sp.memDir(), handoffRelPath))
+		const agySid = "agy-parity-sess-1"
+		agyPath := filepath.Join(srv.home, ".gemini", "antigravity-cli", "brain", agySid, ".system_generated", "logs", "transcript.jsonl")
+		writeClaudeRouterLogLines(t, agyPath, []string{
+			fmt.Sprintf(`{"type":"USER_INPUT","created_at":"%s","content":"<USER_REQUEST>[collie] Handover. Context is 86%% full.</USER_REQUEST>"}`, now.Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":"%s","content":"Updating notes/merger.md first.","tool_calls":[{"name":"edit_file","args":{"path":"memory/notes/merger.md"}}]}`, now.Add(time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"GENERIC","created_at":"%s","content":"ok"}`, now.Add(2*time.Second).Format(time.RFC3339)),
+			fmt.Sprintf(`{"type":"PLANNER_RESPONSE","created_at":"%s","content":"## Decided\n- Agy vetoed external cache.\n\n## Active\n- Agy captured next-step cue cleanly."}`, now.Add(3*time.Second).Format(time.RFC3339)),
+		})
+		if n := sp.finalizeHandoffFile(&handover{at: now, kind: "agy", session: agySid, pane: "w0:p9"}, now.Add(4*time.Second)); n <= 0 {
+			t.Fatalf("Agy plain-text capture returned %d bytes, want >0", n)
+		}
+		rawAgy, _ := os.ReadFile(filepath.Join(sp.memDir(), handoffRelPath))
+		if strings.Contains(string(rawAgy), "Updating notes/merger.md first.") || !strings.Contains(string(rawAgy), "Agy captured next-step cue cleanly.") {
+			t.Fatalf("Agy plain-text handoff unexpected content:\n%s", string(rawAgy))
+		}
+		sp.mu.Lock()
+		sp.lastHandoverSession = agySid
+		sp.mu.Unlock()
+		if start := sp.sessionStart(); !strings.Contains(start, "Agy vetoed external cache.") || !strings.Contains(start, "session_id="+agySid) {
+			t.Fatalf("sessionStart missing Agy captured handoff:\n%s", start)
+		}
+	})
+
+	t.Run("P1-3 fail-closed across Hub restart, >64 KiB stale hash, and foreign/consumed stamped disk files", func(t *testing.T) {
+		dir := t.TempDir()
+		now := time.Date(2026, 12, 26, 19, 0, 0, 0, time.UTC)
+
+		// 1) Hub restart restores PreHandoffHash (including >64 KiB file!), PreUserCnt, and Silent.
+		srv1 := &Server{home: dir, dataDir: dir}
+		sp1, err := newSuper(srv1, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sp1.ensureMemory()
+		handoffPath := filepath.Join(sp1.memDir(), handoffRelPath)
+		bigStale := "## Active\n- STALE_80K_PAYLOAD\n" + strings.Repeat("old filler line\n", 5200) // >80 KiB
+		if len(bigStale) <= 64<<10 {
+			t.Fatalf("expected >64 KiB fixture, got %d bytes", len(bigStale))
+		}
+		if err := os.WriteFile(handoffPath, []byte(bigStale), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bigHash := handoffFileHashHex(handoffPath)
+		if bigHash == "" {
+			t.Fatal("handoffFileHashHex must not return empty string for >64 KiB regular file")
+		}
+		sp1.setActiveHandover(&handover{
+			at:             now,
+			kind:           "claude",
+			session:        "sess-restart-new",
+			pane:           "w0:p1",
+			pct:            86,
+			worked:         true,
+			preUserCnt:     7,
+			preHandoffHash: bigHash,
+			silent:         true,
+		})
+		sp1.closeReadDB()
+		_ = sp1.db.Close()
+
+		// Reopen fresh Super simulating Hub restart mid-handover.
+		srv2 := &Server{home: dir, dataDir: dir}
+		sp2, err := newSuper(srv2, dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			sp2.closeReadDB()
+			_ = sp2.db.Close()
+		})
+		if sp2.handover == nil {
+			t.Fatal("expected NewSuper to restore active handover across restart")
+		}
+		if sp2.handover.preUserCnt != 7 || sp2.handover.preHandoffHash != bigHash || !sp2.handover.silent {
+			t.Fatalf("restored handover lost fields: preUserCnt=%d preHandoffHash=%q silent=%v",
+				sp2.handover.preUserCnt, sp2.handover.preHandoffHash, sp2.handover.silent)
+		}
+		// Finalizing untouched >64 KiB stale disk file across restart must fail-closed (return 0 and delete it).
+		if n := sp2.finalizeHandoffFile(sp2.handover, now.Add(5*time.Second)); n != 0 {
+			t.Fatalf("untouched >64 KiB stale disk file across restart must return 0, got %d", n)
+		}
+		if _, err := os.Stat(handoffPath); !os.IsNotExist(err) {
+			t.Fatalf("stale >64 KiB handoff.md must be removed, stat err=%v", err)
+		}
+
+		// 2) Even when preHandoffHash == "" (e.g. legacy marker), Hub-stamped foreign-session,
+		//    consumed, or empty-session disk files MUST NEVER be re-stamped as fresh handoffs.
+		stampedCases := []struct {
+			name    string
+			content string
+		}{
+			{
+				name:    "foreign_session_unconsumed",
+				content: fmt.Sprintf("%s {\"session_id\":\"sess-old-foreign\",\"written_at\":%q} %s\n## Active\n- FOREIGN_LEAK\n", handoffMetaLinePrefix, now.Add(-10*time.Minute).Format(time.RFC3339), handoffMetaLineSuffix),
+			},
+			{
+				name:    "same_session_consumed",
+				content: fmt.Sprintf("%s {\"session_id\":\"sess-cur\",\"consumed\":true,\"written_at\":%q} %s\n## Active\n- CONSUMED_LEAK\n", handoffMetaLinePrefix, now.Add(-time.Minute).Format(time.RFC3339), handoffMetaLineSuffix),
+			},
+			{
+				name:    "empty_session_stamped",
+				content: fmt.Sprintf("%s {\"written_at\":%q} %s\n## Active\n- EMPTY_SESS_LEAK\n", handoffMetaLinePrefix, now.Add(-time.Minute).Format(time.RFC3339), handoffMetaLineSuffix),
+			},
+		}
+		for _, sc := range stampedCases {
+			if err := os.WriteFile(handoffPath, []byte(sc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if n := sp2.finalizeHandoffFile(&handover{at: now, kind: "claude", session: "sess-cur"}, now.Add(time.Second)); n != 0 {
+				t.Fatalf("%s: finalizeHandoffFile must fail-closed on stale stamped disk file (preHandoffHash==\"\"), got %d bytes", sc.name, n)
+			}
+			if _, err := os.Stat(handoffPath); !os.IsNotExist(err) {
+				t.Fatalf("%s: stale stamped handoff.md must be cleared, stat err=%v", sc.name, err)
+			}
 		}
 	})
 }

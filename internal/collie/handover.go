@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -469,14 +470,29 @@ func (sp *Super) observeRouterBaselineLocked(sess, pane string, used int, ended 
 const activeHandoverKVKey = "active_handover"
 
 type activeHandoverMarker struct {
-	At         time.Time `json:"at"`
-	Kind       string    `json:"kind,omitempty"`
-	Session    string    `json:"session,omitempty"`
-	Pane       string    `json:"pane,omitempty"`
-	Pct        int       `json:"pct,omitempty"`
-	Worked     bool      `json:"worked,omitempty"`
-	PreUserCnt int       `json:"pre_user_cnt,omitempty"`
-	Silent     bool      `json:"silent,omitempty"`
+	At             time.Time `json:"at"`
+	Kind           string    `json:"kind,omitempty"`
+	Session        string    `json:"session,omitempty"`
+	Pane           string    `json:"pane,omitempty"`
+	Pct            int       `json:"pct,omitempty"`
+	Worked         bool      `json:"worked,omitempty"`
+	PreUserCnt     int       `json:"pre_user_cnt,omitempty"`
+	PreHandoffHash string    `json:"pre_handoff_hash,omitempty"`
+	Silent         bool      `json:"silent,omitempty"`
+}
+
+func (m activeHandoverMarker) toHandover() *handover {
+	return &handover{
+		at:             m.At,
+		kind:           m.Kind,
+		session:        m.Session,
+		pane:           m.Pane,
+		pct:            m.Pct,
+		worked:         m.Worked,
+		preUserCnt:     m.PreUserCnt,
+		preHandoffHash: strings.TrimSpace(m.PreHandoffHash),
+		silent:         m.Silent,
+	}
 }
 
 type handover struct {
@@ -496,14 +512,15 @@ func (sp *Super) setActiveHandover(h *handover) {
 		return
 	}
 	m := activeHandoverMarker{
-		At:         h.at,
-		Kind:       h.kind,
-		Session:    strings.TrimSpace(h.session),
-		Pane:       strings.TrimSpace(h.pane),
-		Pct:        h.pct,
-		Worked:     h.worked,
-		PreUserCnt: h.preUserCnt,
-		Silent:     h.silent,
+		At:             h.at,
+		Kind:           h.kind,
+		Session:        strings.TrimSpace(h.session),
+		Pane:           strings.TrimSpace(h.pane),
+		Pct:            h.pct,
+		Worked:         h.worked,
+		PreUserCnt:     h.preUserCnt,
+		PreHandoffHash: strings.TrimSpace(h.preHandoffHash),
+		Silent:         h.silent,
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -615,15 +632,22 @@ func (sp *Super) handoverGuardLocked(a liveAgent, alive bool) error {
 
 func handoffFileHashHex(path string) string {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 64<<10 {
+	if err != nil || !fi.Mode().IsRegular() {
 		return ""
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	defer f.Close()
+	hasher := sha256.New()
+	// Include exact file size plus a bounded stream (<= 1 MiB) so oversized
+	// files (>64 KiB) never collapse to "" and bypass stale-file detection.
+	fmt.Fprintf(hasher, "%d:", fi.Size())
+	if _, err := io.Copy(hasher, io.LimitReader(f, 1<<20)); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(hasher.Sum(nil))
 }
 
 type handoverTranscriptState struct {
@@ -770,6 +794,11 @@ func (sp *Super) extractHandoverReplyFromTranscript(h *handover) string {
 	if !pickedUp {
 		return ""
 	}
+	explicitTurnEnd := transcriptFormatHasExplicitTurnEnd(snap.format) ||
+		(isACPFormat(strings.ToLower(strings.TrimSpace(snap.format))) && snap.sawExplicitTurnEnd)
+	if explicitTurnEnd && !snap.turnEndClean {
+		return ""
+	}
 	afterToolIdx := lastUserIdx
 	var lastSubstantive *Message
 	for i := lastUserIdx + 1; i < len(snap.msgs); i++ {
@@ -790,7 +819,10 @@ func (sp *Super) extractHandoverReplyFromTranscript(h *handover) string {
 	if lastSubstantive == nil || lastSubstantive.Kind != "assistant" {
 		return ""
 	}
-	if lastSubstantive.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(lastSubstantive.Text)) {
+	if lastSubstantive.Error || lastSubstantive.Phase == "interim" || routerTranscriptAssistantLooksError(strings.TrimSpace(lastSubstantive.Text)) {
+		return ""
+	}
+	if st := strings.ToLower(strings.TrimSpace(lastSubstantive.Status)); st != "" && st != "done" {
 		return ""
 	}
 	var parts []string
