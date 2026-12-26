@@ -556,6 +556,8 @@
       try {
         const mq = matchMedia("(max-width: 760px)");
         const onChange = () => {
+          cancelAllMobNavAnims();
+          stopMobSegThumbGlide();
           if (!narrow()) {
             setMobileDrawerOpen(false, { immediate: true });
             if (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes")) {
@@ -565,7 +567,7 @@
           if (typeof syncResponsiveSidebarGroupOpen === "function") syncResponsiveSidebarGroupOpen();
           _mobHomeSig = "";
           if (sideRenderedOnce) renderSide();
-          syncMobileHomeTopbar();
+          syncMobileHomeTopbar({ immediate: true });
         };
         if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
         else if (typeof mq.addListener === "function") mq.addListener(onChange);
@@ -578,6 +580,155 @@
   var _mobDrawerCloseTimer = 0;
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
+  var MOB_NAV_CLASSES = ["is-mn-tab-fwd", "is-mn-tab-back", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
+  var MOB_NAV_CFG = {
+    "tab-fwd": { cls: "is-mn-tab-fwd", anim: "mn-tab-fwd", dur: 190 },
+    "tab-back": { cls: "is-mn-tab-back", anim: "mn-tab-back", dur: 190 },
+    "push": { cls: "is-mn-push", anim: "mn-push", dur: 210 },
+    "pop": { cls: "is-mn-pop", anim: "mn-pop", dur: 200 },
+    "day-prev": { cls: "is-mn-day-prev", anim: "mn-day-prev", dur: 160 },
+    "day-next": { cls: "is-mn-day-next", anim: "mn-day-next", dur: 160 },
+  };
+  var _mobNavAnims = new Map();
+  var _mobSegThumbAnim = null;
+  var _mobSegThumbTimer = 0;
+  var _mobSegLast = null;
+
+  function cancelMobNavAnim(el) {
+    if (!el) return;
+    const st = _mobNavAnims.get(el);
+    if (st) {
+      _mobNavAnims.delete(el);
+      if (st.raf1) cancelAnimationFrame?.(st.raf1);
+      if (st.raf2) cancelAnimationFrame?.(st.raf2);
+      if (st.timer) clearTimeout(st.timer);
+      if (st.onEnd) {
+        el.removeEventListener?.("animationend", st.onEnd);
+        el.removeEventListener?.("animationcancel", st.onEnd);
+      }
+    }
+    el.classList?.remove?.(...MOB_NAV_CLASSES);
+  }
+
+  function cancelAllMobNavAnims() {
+    for (const el of Array.from(_mobNavAnims.keys())) cancelMobNavAnim(el);
+    for (const sel of ["#super-thread", "#today-pane", "#td-body"]) {
+      const el = $(sel);
+      if (el) el.classList?.remove?.(...MOB_NAV_CLASSES);
+    }
+  }
+
+  function isMobNavAnimating(el) {
+    return !!(el && _mobNavAnims.has(el));
+  }
+
+  function playMobNavAnim(el, kind) {
+    const cfg = MOB_NAV_CFG[kind];
+    const hadSame = !!(el?.classList && cfg && (el.classList.contains(cfg.cls) || _mobNavAnims.get(el)?.cls === cfg.cls));
+    cancelAllMobNavAnims();
+    if (!el?.classList || !cfg || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
+    const st = { cls: cfg.cls, anim: cfg.anim, timer: 0, raf1: 0, raf2: 0, onEnd: null };
+    _mobNavAnims.set(el, st);
+    const go = () => {
+      if (_mobNavAnims.get(el) !== st) return;
+      st.raf1 = st.raf2 = 0;
+      if (el.isConnected === false || !narrow() || (typeof gmLive === "function" && !gmLive())) {
+        cancelMobNavAnim(el);
+        return;
+      }
+      el.classList.add(cfg.cls);
+      st.onEnd = (ev) => {
+        if (_mobNavAnims.get(el) !== st) return;
+        if (ev && ev.target && ev.target !== el) return;
+        if (ev?.animationName && ev.animationName !== cfg.anim) return;
+        cancelMobNavAnim(el);
+      };
+      el.addEventListener?.("animationend", st.onEnd);
+      el.addEventListener?.("animationcancel", st.onEnd);
+      st.timer = setTimeout(() => { if (_mobNavAnims.get(el) === st) cancelMobNavAnim(el); }, cfg.dur + 80);
+    };
+    if (hadSame && typeof requestAnimationFrame === "function") {
+      let r1 = 0;
+      const id1 = requestAnimationFrame(() => {
+        r1 = 1;
+        if (_mobNavAnims.get(el) !== st) return;
+        st.raf1 = 0;
+        if (el.isConnected === false || !narrow() || (typeof gmLive === "function" && !gmLive())) {
+          cancelMobNavAnim(el);
+          return;
+        }
+        let r2 = 0;
+        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
+        if (!r2 && _mobNavAnims.get(el) === st) st.raf2 = id2;
+      });
+      if (!r1 && _mobNavAnims.get(el) === st) st.raf1 = id1;
+    } else {
+      go();
+    }
+    return true;
+  }
+
+  function stopMobSegThumbGlide() {
+    if (_mobSegThumbTimer) { clearTimeout(_mobSegThumbTimer); _mobSegThumbTimer = 0; }
+    if (_mobSegThumbAnim) {
+      const a = _mobSegThumbAnim;
+      _mobSegThumbAnim = null;
+      try { a.cancel?.(); } catch {}
+    }
+    $("#mob-home-seg")?.classList?.remove?.("is-gliding");
+    const thumb = $("#mob-seg-thumb");
+    if (thumb) {
+      thumb.hidden = true;
+      if (thumb.style) {
+        thumb.style.left = "";
+        thumb.style.width = "";
+        thumb.style.transform = "";
+        thumb.style.transformOrigin = "";
+      }
+    }
+  }
+
+  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl) {
+    stopMobSegThumbGlide();
+    if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
+    const nextWidth = nextEl.offsetWidth || 0;
+    const nextLeft = nextEl.offsetLeft || 0;
+    if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
+    if (typeof thumbEl.animate !== "function") return false;
+    const dx = prevLeft - nextLeft;
+    const sx = prevWidth / nextWidth;
+    thumbEl.hidden = false;
+    if (thumbEl.style) {
+      thumbEl.style.left = `${nextLeft}px`;
+      thumbEl.style.width = `${nextWidth}px`;
+      thumbEl.style.transformOrigin = "left center";
+    }
+    segEl.classList?.add?.("is-gliding");
+    try {
+      const anim = thumbEl.animate([
+        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
+        { transform: "translate3d(0, 0, 0) scaleX(1)" },
+      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      _mobSegThumbAnim = anim;
+      const done = () => {
+        if (_mobSegThumbAnim !== anim) return;
+        stopMobSegThumbGlide();
+      };
+      anim.onfinish = done;
+      anim.oncancel = done;
+      _mobSegThumbTimer = setTimeout(done, 270);
+      return true;
+    } catch {
+      stopMobSegThumbGlide();
+      return false;
+    }
+  }
+
+  document?.addEventListener?.("visibilitychange", () => {
+    if (!document.hidden) return;
+    cancelAllMobNavAnims();
+    stopMobSegThumbGlide();
+  });
 
   function safeDecodeURIComponent(raw) {
     try { return decodeURIComponent(String(raw || "")); } catch { return ""; }
@@ -837,11 +988,11 @@
     const activateSeg = (which) => {
       if (which === "today") {
         if (typeof todayViewActive === "undefined" || !todayViewActive) {
-          if (typeof enterTodayView === "function") enterTodayView("");
+          if (typeof enterTodayView === "function") enterTodayView("", { navKind: "tab-back" });
         }
       } else if (which === "chat") {
         if (typeof todayViewActive !== "undefined" && todayViewActive) {
-          if (typeof exitTodayView === "function") exitTodayView();
+          if (typeof exitTodayView === "function") exitTodayView({ navKind: "tab-fwd" });
         }
       }
       syncMobileHomeTopbar();
@@ -887,16 +1038,21 @@
     }
     window.addEventListener?.("collie:lang", () => {
       _mobHomeBarSig = "";
-      syncMobileHomeTopbar();
+      stopMobSegThumbGlide();
+      syncMobileHomeTopbar({ immediate: true });
     });
+    window.addEventListener?.("resize", () => {
+      if (_mobSegThumbAnim) stopMobSegThumbGlide();
+    }, { passive: true });
   }
 
-  function syncMobileHomeTopbar() {
+  function syncMobileHomeTopbar(opts = null) {
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
     const segEl = $("#mob-home-seg");
+    const thumbEl = $("#mob-seg-thumb");
     const tabToday = $("#mob-seg-today");
     const tabChat = $("#mob-seg-chat");
     const todayDot = $("#mob-seg-today-dot");
@@ -921,8 +1077,21 @@
     }
     const lang = curLang();
     const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
-    if (sig === _mobHomeBarSig) return;
+    if (sig === _mobHomeBarSig) {
+      if (opts?.immediate) stopMobSegThumbGlide();
+      return;
+    }
     _mobHomeBarSig = sig;
+    const prevSeg = _mobSegLast;
+    const wantGlide = !opts?.immediate && showHomeBar && !!prevSeg?.show && prevSeg.isToday !== isToday && narrow() && (typeof gmLive !== "function" || gmLive());
+    let prevLeft = 0, prevWidth = 0;
+    if (wantGlide) {
+      const prevTab = prevSeg.isToday ? tabToday : tabChat;
+      prevLeft = prevTab?.offsetLeft || 0;
+      prevWidth = prevTab?.offsetWidth || 0;
+    } else if (!showHomeBar || opts?.immediate) {
+      stopMobSegThumbGlide();
+    }
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
     if (drawerBtn) {
       drawerBtn.hidden = !showHomeBar;
@@ -958,5 +1127,9 @@
         chatDot.hidden = !chatDotOn;
         chatDot.className = "mob-seg-dot is-info";
       }
+    }
+    _mobSegLast = narrow() ? { show: showHomeBar, isToday } : null;
+    if (wantGlide && thumbEl && tabToday && tabChat) {
+      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat);
     }
   }

@@ -1411,7 +1411,7 @@
     const supMatch = (sup?.topics || []).find((t) => t && ((tk && normalizeTopicKey(t.topic) === tk) || t.root_id === activeThreadRoot));
     return { th, rawTopic, title, tone, isNamed, isPinned, isClosed: !!(th?.closed || supMatch?.closed || activeThreadTopic()?.closed) };
   }
-  function syncTopicStageUI(knownInfo = null, nbData = null) {
+  function syncTopicStageUI(knownInfo = null, nbData = null, opts = null) {
     const active = !!activeThreadRoot, superInp = $("#super-input"), onbGated = superInp?.dataset?.onbGated || "", lang = curLang();
     const setItem = (el, hide, txt) => { if (!el) return; if (el.hidden !== hide) el.hidden = hide; if (txt != null && el.textContent !== txt) el.textContent = txt; };
     const meta = active ? getActiveTopicStageMeta(knownInfo) : null;
@@ -1456,14 +1456,15 @@
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`
       : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
+    const topbarOpts = opts?.immediate ? { immediate: true } : null;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
-      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
       return;
     }
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
-    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
     syncSideActive();
     if (superInp && onbGated !== "1") {
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
@@ -2071,6 +2072,8 @@
       if (typeof exitTodayView === "function") {
         exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
       }
+    } else if (prev !== canonRoot && typeof _todaySavedScrollPos !== "undefined") {
+      _todaySavedScrollPos = null;
     }
     if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
     clearStageTransient();
@@ -2091,7 +2094,7 @@
     if (!opts.skipHash) syncTopicFilterHash(canonRoot);
     else _topicFilterHashSynced = location.hash.includes("topic=");
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info, skipSuperRender: true });
-    syncTopicStageUI(info); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
+    syncTopicStageUI(info, null, opts.immediate ? { immediate: true } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (view === "collie") {
       flushParkedSuperRows(true);
@@ -2099,8 +2102,17 @@
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       const box = $("#super-thread");
-      if (!opts.immediate && cls) playTfAnim(box, cls, dur);
-      else cancelTfAnim(box);
+      if (!opts.immediate && cls) {
+        if (narrow() && typeof playMobNavAnim === "function") {
+          cancelTfAnim(box);
+          playMobNavAnim(box, "push");
+        } else {
+          playTfAnim(box, cls, dur);
+        }
+      } else {
+        cancelTfAnim(box);
+        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
+      }
     } else {
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
@@ -2232,7 +2244,8 @@
     const returnToToday = !!(opts.fromEsc && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today");
     if (typeof _topicFilterOrigin !== "undefined") _topicFilterOrigin = "";
     if (returnToToday && typeof enterTodayView === "function") {
-      enterTodayView();
+      const backDate = typeof _todaySavedScrollPos !== "undefined" && _todaySavedScrollPos ? _todaySavedScrollPos.date : "";
+      enterTodayView(backDate, { fromTopicReturn: true });
       return;
     }
     const sc = view === "collie" ? viewScroller("collie") : null;
@@ -2248,7 +2261,7 @@
     resetTopicPaging(); tdEntries = []; tdRootFetchTried.clear();
     _topicInfoCache = _topicRenderKeyCache = null; _tsbUiSig = "";
     if (!opts.skipHash) syncTopicFilterHash("");
-    if (!opts.forToday) syncTopicStageUI();
+    if (!opts.forToday) syncTopicStageUI(null, null, opts.immediate ? { immediate: true } : null);
     const savedMain = _topicFilterSavedMainPos;
     if (!opts.keepSavedMainPos) _topicFilterSavedMainPos = null;
     syncActiveThreadMarks(opts.forToday ? null : computeReplyThreads(allKnownEntries()), { skipMenu: true });
@@ -2262,10 +2275,20 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      if (!opts.immediate) playTfAnim(box, "is-tf-exit", 140);
-      else cancelTfAnim(box);
+      if (!opts.immediate) {
+        if (narrow() && typeof playMobNavAnim === "function") {
+          cancelTfAnim(box);
+          playMobNavAnim(box, "pop");
+        } else {
+          playTfAnim(box, "is-tf-exit", 140);
+        }
+      } else {
+        cancelTfAnim(box);
+        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
+      }
     } else {
       cancelTfAnim($("#super-thread"));
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim($("#super-thread"));
       if (!opts.forToday) {
         if (deferMenu) scheduleDeferredThreadsMenuRender();
         else renderCollieThreadsMenu();
