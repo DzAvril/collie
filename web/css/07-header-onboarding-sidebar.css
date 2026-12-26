@@ -2827,6 +2827,131 @@ img.av-bitmap { object-fit: cover; }
   }
   .mob-today-dot[hidden] { display: none; }
 
+  /* ── Mobile Light Drawer (.app.mob-drawer-open / .mob-drawer-closing · <=760px) ──
+     Reuses .side when body.show-main is active; strips items duplicated with the
+     Today / Main Chat topbar (#nav-collie, #mob-today-entry, #mob-pending, #mob-topics)
+     leaving only the engineering layer: 自动化 / 工作中 / 散养的 / 终端 / 设备. */
+  .mob-drawer-close {
+    display: none;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    margin-right: -4px;
+    border-radius: 9px;
+    color: var(--fg-2);
+    place-items: center;
+  }
+  .mob-drawer-close svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  body.show-main .app.mob-drawer-open > .side,
+  body.show-main .app.mob-drawer-closing > .side {
+    display: flex;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: auto;
+    width: min(312px, 84vw);
+    max-width: calc(100vw - 48px);
+    height: var(--vh, 100svh);
+    z-index: var(--z-side-overlay);
+    background: var(--bg-2);
+    border-right: 1px solid var(--line-2);
+    box-shadow: var(--shadow);
+    padding-left: env(safe-area-inset-left, 0px);
+    content-visibility: visible;
+    visibility: visible;
+    pointer-events: auto;
+    overscroll-behavior: contain;
+    transform: translate3d(-100%, 0, 0);
+  }
+  body.show-main .app.mob-drawer-open > .side {
+    transform: translate3d(0, 0, 0);
+  }
+  body.show-main .app.mob-drawer-closing > .side {
+    pointer-events: none;
+    transform: translate3d(-100%, 0, 0);
+  }
+  .mob-drawer-scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-side-scrim);
+    background: color-mix(in oklab, var(--fg) 24%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+    overscroll-behavior: contain;
+    touch-action: none;
+  }
+  :root[data-theme="dark"] .mob-drawer-scrim { background: color-mix(in oklab, var(--bg) 62%, transparent); }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .mob-drawer-scrim { background: color-mix(in oklab, var(--bg) 62%, transparent); }
+  }
+  body.show-main .app.mob-drawer-open > .mob-drawer-scrim,
+  body.show-main .app.mob-drawer-closing > .mob-drawer-scrim {
+    display: block;
+  }
+  body.show-main .app.mob-drawer-open > .mob-drawer-scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  body.show-main .app.mob-drawer-closing > .mob-drawer-scrim {
+    opacity: 0;
+    pointer-events: none;
+  }
+  @supports (-webkit-touch-callout: none) {
+    body.show-main .app.mob-drawer-open > .side,
+    body.show-main .app.mob-drawer-closing > .side {
+      content-visibility: visible;
+      visibility: visible;
+    }
+    body.show-main .app.mob-drawer-open > .side { pointer-events: auto; }
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet) {
+    display: none !important;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .mob-drawer-close:not([hidden]) {
+    display: inline-grid;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .side-head {
+    background: var(--bg-2);
+    border-bottom: 1px solid var(--line);
+    padding-top: max(12px, env(safe-area-inset-top, 0px));
+    padding-bottom: 10px;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .side-nav {
+    padding: 8px 10px 6px;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .side-scroll {
+    padding: 4px 10px 12px;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side #live-group {
+    margin-top: 4px;
+    padding-top: 2px;
+    border-top: 0;
+  }
+  body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side .side-foot {
+    background: var(--bg-2);
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side {
+      transition: transform 230ms cubic-bezier(.22, 1, .36, 1);
+      @starting-style { transform: translate3d(-100%, 0, 0); }
+    }
+    body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .mob-drawer-scrim {
+      transition: opacity 210ms ease;
+      @starting-style { opacity: 0; }
+    }
+  }
+
   @media (pointer: coarse) {
     .mh-row,
     #live-group > summary { min-block-size: 40px; }
@@ -2838,7 +2963,9 @@ img.av-bitmap { object-fit: cover; }
     #live-group::details-content,
     .mh-row,
     .mh-more,
-    .mob-today-btn { transition: none !important; }
+    .mob-today-btn,
+    body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side,
+    body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .mob-drawer-scrim { transition: none !important; }
   }
   @media (forced-colors: active) {
     .side.is-plan-a #nav-collie {

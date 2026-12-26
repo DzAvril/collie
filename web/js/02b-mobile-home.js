@@ -556,15 +556,394 @@
       try {
         const mq = matchMedia("(max-width: 760px)");
         const onChange = () => {
-          if (!narrow() && (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes"))) {
-            if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+          if (!narrow()) {
+            setMobileDrawerOpen(false, { immediate: true });
+            if (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes")) {
+              if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+            }
           }
           if (typeof syncResponsiveSidebarGroupOpen === "function") syncResponsiveSidebarGroupOpen();
           _mobHomeSig = "";
           if (sideRenderedOnce) renderSide();
+          syncMobileHomeTopbar();
         };
         if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
         else if (typeof mq.addListener === "function") mq.addListener(onChange);
       } catch {}
+    }
+  }
+
+  // ───────────────────────────── Mobile Today Home & Adaptive Landing (#t100923)
+  var mobDrawerOpen = false;
+  var _mobDrawerCloseTimer = 0;
+  var _mobHomeBarWired = false;
+  var _mobHomeBarSig = "";
+
+  function isValidMobileLastRoute(raw) {
+    const h = String(raw || "").trim();
+    if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return false;
+    if (h === "#/collie" || h.startsWith("#/collie?")) return true;
+    if (h === "#/auto" || h.startsWith("#/auto?")) return true;
+    if (h === "#/devices") return true;
+    if (h === "#/prefs" || h.startsWith("#/prefs?")) return true;
+    if (h.startsWith("#/p/")) {
+      const pid = decodeURIComponent(h.slice(4));
+      return !!(pid && typeof find === "function" && find(pid));
+    }
+    if (h.startsWith("#/x/")) {
+      const xid = decodeURIComponent(h.slice(4));
+      if (!xid) return false;
+      const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+      if (extList.length > 0) return extList.some((e) => e && e.id === xid);
+      return !(typeof hasExtLoadedOnce === "function" && hasExtLoadedOnce());
+    }
+    if (h.startsWith("#/h/")) {
+      return decodeURIComponent(h.slice(4)).trim().length > 0;
+    }
+    return false;
+  }
+
+  function saveMobileLastRoute(hash) {
+    if (!narrow()) return;
+    const h = String(hash || "").trim();
+    if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return;
+    store.set("mobLast", h);
+  }
+
+  function clearMobileLastRoute() {
+    store.set("mobLast", "");
+  }
+
+  function hasMobileTodayContent(now = Date.now()) {
+    const cachedToday = (typeof _todayCache !== "undefined" && typeof TODAY_LIVE_KEY !== "undefined" && _todayCache?.get?.(TODAY_LIVE_KEY))
+      || (typeof _todayData !== "undefined" && _todayData?.is_today ? _todayData : null);
+    if (cachedToday) {
+      const rLen = Array.isArray(cachedToday.recent) ? cachedToday.recent.length : 0;
+      const dLen = Array.isArray(cachedToday.done) ? cachedToday.done.length : 0;
+      const tLen = Array.isArray(cachedToday.remaining_timers) ? cachedToday.remaining_timers.length : 0;
+      if (rLen + dLen + tLen > 0) return true;
+    }
+    if (typeof activePending === "function" && activePending().length > 0) return true;
+    const entries = typeof chatEntries === "function" ? chatEntries() : (Array.isArray(sup?.entries) ? sup.entries : []);
+    const todos = Array.isArray(sup?.todos) ? sup.todos : [];
+    for (let i = 0; i < todos.length; i++) {
+      const td = todos[i];
+      if (!td?.id) continue;
+      if (typeof isPendingChatDelete === "function" && isPendingChatDelete(td.id)) continue;
+      if (typeof optimisticallyResolved === "function" && optimisticallyResolved(td, entries)) continue;
+      return true;
+    }
+    if ((sup?.workers || []).some((w) => w && !w.ended)) return true;
+    if ((Number(sup?.timers_count) || 0) > 0 || !!sup?.follow?.next || (Array.isArray(sup?.waiting_timers) && sup.waiting_timers.length > 0)) {
+      return true;
+    }
+    const todayKey = typeof localCalendarDayKey === "function" ? localCalendarDayKey(now) : "";
+    const topics = Array.isArray(sup?.topics) ? sup.topics : [];
+    for (let i = 0; i < topics.length; i++) {
+      const tp = topics[i];
+      if (!tp?.latest_at) continue;
+      const ts = typeof toValidTs === "function" ? toValidTs(tp.latest_at) : (+new Date(tp.latest_at) || 0);
+      if (ts && todayKey && localCalendarDayKey(ts) === todayKey) return true;
+    }
+    const rSt = String(sup?.router?.status || "");
+    if (rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "blocked" || rSt === "dreaming") return true;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (!e || (typeof isPendingChatDelete === "function" && isPendingChatDelete(e.id))) continue;
+      const ts = typeof toValidTs === "function" ? toValidTs(e.at) : (+new Date(e.at || 0) || 0);
+      if (!ts) continue;
+      if ((todayKey && localCalendarDayKey(ts) === todayKey) || (now - ts >= 0 && now - ts <= 24 * 3600 * 1000)) {
+        return true;
+      }
+      break;
+    }
+    return false;
+  }
+
+  function hasMobileRelaySessions() {
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended) continue;
+      if (typeof isCollieOwned === "function" ? !isCollieOwned(a) : (a.name !== ROUTER && !(typeof isWorker === "function" && isWorker(a.name)))) {
+        return true;
+      }
+    }
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live) continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      return true;
+    }
+    return Array.isArray(state?.shells) && state.shells.length > 0;
+  }
+
+  function resolveMobileColdLandingHash(now = Date.now()) {
+    const last = String(store.get("mobLast", "") || "").trim();
+    if (last && isValidMobileLastRoute(last)) return last;
+    if (mobHomeHasTodayView() && hasMobileTodayContent(now)) return "#/collie?view=today";
+    if (hasMobileRelaySessions()) return "";
+    if (!(sup?.entries?.length) && !sup?.router?.alive) return "#/collie";
+    return mobHomeHasTodayView() ? "#/collie?view=today" : "#/collie";
+  }
+
+  function expandMobileEngineeringGroups() {
+    const lg = $("#live-group");
+    if (lg && !lg.open) {
+      lg._progOpen = true;
+      lg.open = true;
+    }
+    const sh = $("#shell-group");
+    if (sh && !sh.open) sh.open = true;
+    if (typeof setRecentGroupOpen === "function" && (_mobHomeLastStats.recentTotal || 0) > 0) {
+      setRecentGroupOpen(true, { persist: false });
+    }
+  }
+
+  function setMobileDrawerOpen(next, opts = {}) {
+    const appEl = $("#app");
+    const sf = $("#side-full") || $(".side .side-full");
+    const mainEl = $(".main");
+    const btn = $("#mob-drawer-btn");
+    const closeBtn = $("#mob-drawer-close");
+    if (!appEl) return;
+    const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
+    const want = canOpen && !!next;
+    const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
+    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    mobDrawerOpen = want;
+    if (want) {
+      const ae = document.activeElement;
+      if (ae && typeof ae.blur === "function" && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
+        ae.blur();
+      }
+      if (typeof closeAllColliePopovers === "function") closeAllColliePopovers();
+      if (sf) {
+        if ("inert" in sf) sf.inert = false;
+        sf.removeAttribute?.("inert");
+        sf.removeAttribute?.("aria-hidden");
+        sf.setAttribute?.("role", "dialog");
+        sf.setAttribute?.("aria-modal", "true");
+        sf.setAttribute?.("aria-label", tx("side.mobDrawerNavAria", "工作区导航"));
+      }
+      if (mainEl) {
+        if ("inert" in mainEl) mainEl.inert = true;
+        mainEl.setAttribute?.("aria-hidden", "true");
+      }
+      appEl.classList.remove("mob-drawer-closing");
+      appEl.classList.add("mob-drawer-open");
+      expandMobileEngineeringGroups();
+      if (closeBtn) closeBtn.hidden = false;
+      btn?.setAttribute?.("aria-expanded", "true");
+      if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
+      if (booted && !document.hidden && typeof loadExternal === "function") {
+        setTimeout(() => { if (booted && !document.hidden && mobDrawerOpen) loadExternal({ minIntervalMs: 12000 }); }, 0);
+      }
+      if (opts.focusClose && closeBtn) closeBtn.focus?.({ preventScroll: true });
+      return;
+    }
+    appEl.classList.remove("mob-drawer-open");
+    if (mainEl) {
+      if ("inert" in mainEl) mainEl.inert = false;
+      mainEl.removeAttribute?.("aria-hidden");
+    }
+    if (sf && !(typeof getViewportSnap === "function" && getViewportSnap().overlaySide)) {
+      sf.removeAttribute?.("role");
+      sf.removeAttribute?.("aria-modal");
+      sf.removeAttribute?.("aria-label");
+    }
+    if (closeBtn) closeBtn.hidden = true;
+    btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
+    if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
+    const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
+    if (wasOpen && !opts.immediate && narrow() && !reduced) {
+      appEl.classList.add("mob-drawer-closing");
+      _mobDrawerCloseTimer = setTimeout(() => {
+        _mobDrawerCloseTimer = 0;
+        appEl.classList?.remove?.("mob-drawer-closing");
+      }, 240);
+    } else {
+      appEl.classList.remove("mob-drawer-closing");
+    }
+    if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
+      btn.focus?.({ preventScroll: true });
+    }
+  }
+
+  function computeMobileDrawerDotState() {
+    const intErr = Math.max(0, Number(sup?.integrations_summary?.error) || 0) + Math.max(0, Number(sup?.plugins_summary?.error) || 0);
+    const peerPending = Math.max(0, Number(sup?.peers_summary?.pending_incoming) || 0);
+    if (intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0) return "warn";
+    let hasRunning = false;
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended || a.name === ROUTER) continue;
+      const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
+      if (st === "blocked" || st === "error") return "warn";
+      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") hasRunning = true;
+    }
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live) continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      if (e.status === "blocked") return "warn";
+      if (e.status !== "idle" && e.status !== "unknown") hasRunning = true;
+    }
+    return hasRunning ? "ok" : "";
+  }
+
+  function wireMobileHomeTopbarEvents() {
+    if (_mobHomeBarWired) return;
+    _mobHomeBarWired = true;
+    const drawerBtn = $("#mob-drawer-btn");
+    const closeBtn = $("#mob-drawer-close");
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    drawerBtn?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(!mobDrawerOpen, { focusClose: ev.detail === 0 });
+    });
+    closeBtn?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    });
+    $("#mob-drawer-scrim")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    });
+    const activateSeg = (which) => {
+      if (which === "today") {
+        if (typeof todayViewActive === "undefined" || !todayViewActive) {
+          if (typeof enterTodayView === "function") enterTodayView("");
+        }
+      } else if (which === "chat") {
+        if (typeof todayViewActive !== "undefined" && todayViewActive) {
+          if (typeof exitTodayView === "function") exitTodayView();
+        }
+      }
+      syncMobileHomeTopbar();
+    };
+    segEl?.addEventListener("click", (ev) => {
+      const btn = ev.target?.closest?.("[data-mob-seg]");
+      if (!btn) return;
+      ev.preventDefault();
+      activateSeg(btn.dataset.mobSeg);
+    });
+    segEl?.addEventListener("keydown", (ev) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+      const curIsToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+      let next = curIsToday ? "today" : "chat";
+      if (ev.key === "Home") next = "today";
+      else if (ev.key === "End") next = "chat";
+      else next = curIsToday ? "chat" : "today";
+      ev.preventDefault();
+      activateSeg(next);
+      (next === "today" ? tabToday : tabChat)?.focus?.({ preventScroll: true });
+    });
+    // Swipe-left gesture on .side to close mobile light drawer smoothly.
+    const sideEl = $(".side");
+    if (sideEl) {
+      let sx = 0, sy = 0, tracking = false;
+      sideEl.addEventListener("touchstart", (ev) => {
+        if (!mobDrawerOpen || !narrow() || ev.touches?.length !== 1) return;
+        sx = ev.touches[0].clientX;
+        sy = ev.touches[0].clientY;
+        tracking = true;
+      }, { passive: true });
+      sideEl.addEventListener("touchend", (ev) => {
+        if (!tracking || !mobDrawerOpen) { tracking = false; return; }
+        tracking = false;
+        const t = ev.changedTouches?.[0];
+        if (!t) return;
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if (dx < -48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          setMobileDrawerOpen(false);
+        }
+      }, { passive: true });
+      sideEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+    }
+    window.addEventListener?.("collie:lang", () => {
+      _mobHomeBarSig = "";
+      syncMobileHomeTopbar();
+    });
+  }
+
+  function syncMobileHomeTopbar() {
+    wireMobileHomeTopbarEvents();
+    const colEl = $("#v-collie");
+    const drawerBtn = $("#mob-drawer-btn");
+    const drawerDot = $("#mob-drawer-dot");
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    const todayDot = $("#mob-seg-today-dot");
+    const chatDot = $("#mob-seg-chat-dot");
+    const superInp = $("#super-input");
+    const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
+    const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
+    const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
+    const drawerDotKind = showHomeBar ? computeMobileDrawerDotState() : "";
+    let todayDotKind = "";
+    let chatDotOn = false;
+    if (showHomeBar) {
+      const needsN = typeof collectTodayNeedsItems === "function" ? collectTodayNeedsItems().length : (typeof unifiedPendingCount === "function" ? unifiedPendingCount() : 0);
+      if (needsN > 0) todayDotKind = "warn";
+      else if (computeMobileTodaySummary(Date.now()).hasActivity) todayDotKind = "ok";
+      if (isToday) {
+        const unreadN = typeof computeUnreadInfo === "function" ? computeUnreadInfo(chatEntries(), readCursorId).count : 0;
+        const rSt = String(sup?.router?.status || "");
+        chatDotOn = unreadN > 0 || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
+      }
+    }
+    const lang = curLang();
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
+    if (sig === _mobHomeBarSig) return;
+    _mobHomeBarSig = sig;
+    colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
+    if (drawerBtn) {
+      drawerBtn.hidden = !showHomeBar;
+      drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+    }
+    if (drawerDot) {
+      drawerDot.hidden = !showHomeBar || !drawerDotKind;
+      drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+    }
+    if (segEl) segEl.hidden = !showHomeBar;
+    if (showHomeBar && tabToday && tabChat) {
+      const todayLbl = tx("today.tab", "今日");
+      const chatLbl = tx("topic.mainAnchor", "主对话");
+      const todayLblEl = tabToday.querySelector?.(".mob-seg-lbl");
+      const chatLblEl = tabChat.querySelector?.(".mob-seg-lbl");
+      if (todayLblEl && todayLblEl.dataset) todayLblEl.dataset.lbl = todayLbl;
+      if (chatLblEl && chatLblEl.dataset) chatLblEl.dataset.lbl = chatLbl;
+      tabToday.classList.toggle("is-selected", isToday);
+      tabToday.setAttribute("aria-selected", isToday ? "true" : "false");
+      tabToday.tabIndex = isToday ? 0 : -1;
+      if (isToday) tabToday.setAttribute("focusgroupstart", "");
+      else tabToday.removeAttribute("focusgroupstart");
+      tabChat.classList.toggle("is-selected", !isToday);
+      tabChat.setAttribute("aria-selected", !isToday ? "true" : "false");
+      tabChat.tabIndex = !isToday ? 0 : -1;
+      if (!isToday) tabChat.setAttribute("focusgroupstart", "");
+      else tabChat.removeAttribute("focusgroupstart");
+      if (todayDot) {
+        todayDot.hidden = !todayDotKind;
+        todayDot.className = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+      }
+      if (chatDot) {
+        chatDot.hidden = !chatDotOn;
+        chatDot.className = "mob-seg-dot is-info";
+      }
     }
   }

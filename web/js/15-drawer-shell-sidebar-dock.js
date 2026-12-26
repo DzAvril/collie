@@ -3433,7 +3433,11 @@
       }
       syncSideToggleAria(sideCollapsed);
     }
+    if (!narrow() && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     syncDrawerScrimsForViewport();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (view === "collie") syncNotebookVisibility({ immediate: true });
     if (modeChanged && view === "collie") {
       syncCollieTopHeight();
@@ -3860,7 +3864,8 @@
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
+      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
+        || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
@@ -3894,9 +3899,19 @@
     },
     syncBackButtons() { syncDrawerBackButtons(); },
   };
-  $("#side-scrim")?.addEventListener("click", () => { DrawerShell.closeSidebarOverlay(); });
+  $("#side-scrim")?.addEventListener("click", () => {
+    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    }
+    DrawerShell.closeSidebarOverlay();
+  });
   ($("#side-full") || $(".side .side-full"))?.addEventListener("click", (e) => {
-    if (sideOverlayOpen && isOverlaySidebarViewport() && e.target?.closest?.("a[href], #nav-peers")) DrawerShell.setSidebarOverlay(false);
+    if (e.target?.closest?.("a[href], #nav-peers")) {
+      if (sideOverlayOpen && isOverlaySidebarViewport()) DrawerShell.setSidebarOverlay(false);
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false);
+      }
+    }
   });
   document.addEventListener("click", (e) => {
     if (!e.target?.closest?.("[data-toggle-side]")) return;
@@ -3907,11 +3922,14 @@
     } else DrawerShell.toggleSidebar();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
+    if (e.key === "Escape" && (sideOverlayOpen || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) && !e.isComposing && e.keyCode !== 229) {
       const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
-      DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false, { restoreFocus: true });
+      }
+      if (sideOverlayOpen) DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
       return;
     }
     if (e.key !== "\\" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || innerWidth <= 760 || document.querySelector("dialog[open]")) return;

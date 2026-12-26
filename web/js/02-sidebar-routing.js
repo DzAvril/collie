@@ -372,6 +372,7 @@
     }
     const railCollieDot = $("#rail-collie-dot");
     if (railCollieDot) railCollieDot.hidden = !(totalPending > 0 || unreadCount > 0);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
   }
   // Toggle active classes + unread badge in place without rebuilding list DOM.
   function syncSideActive(opts = {}) {
@@ -922,6 +923,8 @@
     if (typeof renderSidePluginPages === "function") renderSidePluginPages();
     if (typeof renderHubSwitcher === "function") renderHubSwitcher();
     syncSideActive({ skipBadge: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof renderTodayNeeds === "function") renderTodayNeeds();
   }
 
   let navCur = typeof history.state?.collieIdx === "number" ? history.state.collieIdx : 0;
@@ -2323,11 +2326,23 @@
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCollieHeadPop();
+    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     const prevView = view, prevId = view === "ext" ? extCur : current, prevIdx = navCur;
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
     let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "", collieHashToday = false, collieHashDate = "";
+    const parseCollieHashParams = (rawHash) => {
+      if (!rawHash.startsWith("#/collie?")) return;
+      try {
+        const sp = new URLSearchParams(rawHash.slice(9));
+        collieHashTopic = String(sp.get("topic") || "").trim();
+        collieHashToday = String(sp.get("view") || "").trim() === "today";
+        collieHashDate = String(sp.get("date") || "").trim();
+      } catch {}
+    };
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -2345,14 +2360,7 @@
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
     else if (h === "#/collie" || h.startsWith("#/collie?")) {
       next = "collie";
-      if (h.startsWith("#/collie?")) {
-        try {
-          const sp = new URLSearchParams(h.slice(9));
-          collieHashTopic = String(sp.get("topic") || "").trim();
-          collieHashToday = String(sp.get("view") || "").trim() === "today";
-          collieHashDate = String(sp.get("date") || "").trim();
-        } catch {}
-      }
+      parseCollieHashParams(h);
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
@@ -2369,8 +2377,29 @@
       h = dest;
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
+    } else if (!booted && prevView === undefined && (!h || h === "#/")) {
+      // Mobile cold start / hot resume: restore last active route, or land adaptively on Today vs relay directory list.
+      const dest = typeof resolveMobileColdLandingHash === "function" ? resolveMobileColdLandingHash() : "";
+      if (dest) {
+        replaceHash(dest);
+        h = dest;
+        if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
+        else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
+        else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
+        else if (h === "#/collie" || h.startsWith("#/collie?")) { next = "collie"; parseCollieHashParams(h); }
+        else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
+        else if (h === "#/devices") { next = "devices"; }
+        else if (h === "#/prefs" || h.startsWith("#/prefs?")) { next = "prefs"; prefsHashTab = typeof parsePrefsHashTab === "function" ? parsePrefsHashTab(h) : ""; }
+      } else if (typeof hasMobileRelaySessions === "function" && hasMobileRelaySessions() && typeof expandMobileEngineeringGroups === "function") {
+        expandMobileEngineeringGroups();
+      }
     }
-    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
+    if (next && next !== "file") {
+      store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
+      if (narrow() && typeof saveMobileLastRoute === "function") saveMobileLastRoute(h);
+    } else if (!next && narrow() && prevView !== undefined && typeof clearMobileLastRoute === "function") {
+      clearMobileLastRoute();
+    }
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined" && pendingOpenToday) {
         pendingOpenToday = null;
@@ -2761,6 +2790,7 @@
       }
     }
     syncQuotaContext();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId))) {
       const vEl = (v) => v ? $(v === "pane" ? "#detail" : "#v-" + v) : (narrow() ? $(".side") : 0);

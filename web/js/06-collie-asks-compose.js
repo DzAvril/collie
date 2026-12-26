@@ -1290,8 +1290,9 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
-    if (!isPick && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-      exitTodayView({ skipRestoreMain: true, immediate: true });
+    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (fromToday && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true, rerender: false });
     }
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
@@ -1315,7 +1316,7 @@
       : { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
       && isLastUnreadBottomVisible(scBefore, unreadBefore);
-    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
+    const wasOffBottomWithUnread = !fromToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
@@ -1420,6 +1421,18 @@
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
+    if (fromToday && scrollBottom && view === "collie") {
+      const scAfterToday = viewScroller("collie");
+      if (scAfterToday && scAfterToday.clientHeight > 0) {
+        const maxTop = Math.max(0, scAfterToday.scrollHeight - scAfterToday.clientHeight);
+        if (maxTop > 0 && !prefersReducedMotion() && typeof scAfterToday.scrollTo === "function") {
+          const lead = Math.min(72, Math.round(scAfterToday.clientHeight * 0.16));
+          markProgrammaticScroll(360);
+          scAfterToday.scrollTop = Math.max(0, maxTop - lead);
+          try { scAfterToday.scrollTo({ top: maxTop, behavior: "smooth" }); } catch { scAfterToday.scrollTop = maxTop; }
+        }
+      }
+    }
     if (scrollBottom && skippedUnreadReturn && view === "collie") {
       const scAfter = viewScroller("collie");
       const boxAfter = $("#super-thread");
@@ -2832,7 +2845,8 @@
         ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
         : (topicCtx?.re || null);
       const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
-      const nearBot = !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
+      const fromToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+      const nearBot = fromToday || !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
       if (explicitRe?.entry) {
         clearInlineDraft(explicitRe.entry);

@@ -258,6 +258,7 @@
     }
   }
   let activeThreadRoot = null;
+  function hasActiveTopicFilter() { return !!activeThreadRoot; }
   let activeThreadAnchor = "";
   const SEL_QUOTE_MAX_RUNES = 300;
   function cleanSelectionQuoteText(raw) {

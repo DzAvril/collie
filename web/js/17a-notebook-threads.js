@@ -912,6 +912,7 @@
     const target = hashVal ? `#/collie?topic=${encodeURIComponent(hashVal)}` : "#/collie";
     if (location.hash !== target) replaceHash(target);
     _topicFilterHashSynced = !!hashVal && location.hash === target;
+    if (typeof narrow === "function" && narrow() && typeof booted !== "undefined" && booted && typeof saveMobileLastRoute === "function") saveMobileLastRoute(target);
   }
   const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
   const _hidePop = (el) => { if (!el) return; try { if (el.matches?.(":popover-open")) el.hidePopover?.(); } catch {} el.classList?.remove?.("is-open"); };
@@ -1457,10 +1458,12 @@
       : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       return;
     }
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     syncSideActive();
     if (superInp && onbGated !== "1") {
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
@@ -2844,6 +2847,10 @@
     }
     if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
       exitTodayView();
+      return;
+    }
+    if (narrow() && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today") {
+      exitTopicFilter({ fromEsc: true });
       return;
     }
     exitTopicFilter();

@@ -56,6 +56,11 @@
   var todayCopyBtn = $("#td-copy-btn");
   var todayCopyLbl = $("#td-copy-lbl");
   var todayCopyTip = $("#td-copy-tip");
+  var todaySecNeeds = $("#td-sec-needs");
+  var todayCntNeeds = $("#td-cnt-needs");
+  var todayListNeeds = $("#td-list-needs");
+  var _todayNeedsSig = "";
+  var _todayLastNeedsCount = -1;
   var todaySecRecent = $("#td-sec-recent");
   var todayCntRecent = $("#td-cnt-recent");
   var todayListRecent = $("#td-list-recent");
@@ -434,16 +439,313 @@
     `</li>`;
   }
 
-  function formatTodayStatusSubHtml(data, recent, done, timers) {
+  function formatTodayStatusSubHtml(data, recent, done, timers, needsCount = 0) {
     if (!data) return "";
     const zh = curLang() === "zh";
     const strongNum = (key, n) => esc(tx(key, "", { n })).replace(String(n), `<strong>${n}</strong>`);
     const parts = [];
+    if (needsCount > 0) parts.push(strongNum("today.subNeeds", needsCount));
     if (done.length) parts.push(strongNum("today.subDone", done.length));
     if (recent.length) parts.push(strongNum("today.subRecent", recent.length));
     if (timers.length) parts.push(strongNum("today.subTimers", timers.length));
     if (parts.length) return parts.join(zh ? "，" : " · ") + (zh ? "。" : ".");
     return esc(tx(data.is_today ? "today.subQuietToday" : "today.subQuietPast"));
+  }
+
+  function normalizeTodayNeedOptions(e, p) {
+    const raw = e && typeof entryConfirmOptions === "function"
+      ? entryConfirmOptions(e)
+      : (Array.isArray(p?.options) ? p.options : []);
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const o = raw[i];
+      if (typeof o === "string") {
+        const s = o.trim();
+        if (s) out.push({ label: s, text: s });
+      } else if (o && typeof o === "object") {
+        const label = String(o.label || o.text || o.value || "").trim();
+        const text = String(o.text || o.value || o.label || "").trim();
+        if (label && text) out.push({ label, text });
+      }
+    }
+    return out;
+  }
+
+  function canInlineTodayNeedOptions(e, opts) {
+    if (!Array.isArray(opts) || opts.length < 1 || opts.length > 2) return false;
+    if (e && ((Array.isArray(e.switch_options) && e.switch_options.length > 0) || e.tone === "quota-switch")) return false;
+    for (let i = 0; i < opts.length; i++) {
+      if (Array.from(String(opts[i].label || "")).length > 14) return false;
+    }
+    const rawText = String(e?.text || "").trim();
+    if (rawText) {
+      if (/```/.test(rawText) || /\n\s*\|.+\|/.test(rawText)) return false;
+      const nonEmptyLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (nonEmptyLines.length > 3) return false;
+      const clean = typeof mobHomeCleanSnippet === "function"
+        ? mobHomeCleanSnippet(rawText)
+        : rawText.replace(/\s+/g, " ").trim();
+      if (Array.from(rawText.replace(/```[\s\S]*?```/g, "").replace(/\s+/g, " ").trim()).length > 180) return false;
+      if (!clean) return false;
+    }
+    return true;
+  }
+
+  function collectTodayNeedsItems(now = Date.now()) {
+    const out = [];
+    const seenPane = new Set();
+    const seenId = new Set();
+
+    // 1) BLOCKED standalone stray agents in state.agents (non-Collie).
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended) continue;
+      if (typeof isCollieOwned === "function" ? isCollieOwned(a) : (a.name === ROUTER || (typeof isWorker === "function" && isWorker(a.name)))) continue;
+      const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
+      if (st !== "blocked") continue;
+      if (typeof isAgentPendingAskVisible === "function" && !isAgentPendingAskVisible(a)) continue;
+      const paneId = String(a.pane_id || a.id || "").trim();
+      if (!paneId || seenPane.has(paneId)) continue;
+      seenPane.add(paneId);
+      const askObj = typeof pqAsksMap === "function" ? pqAsksMap().get(paneId)?.a : null;
+      const dlg = askObj && typeof readDialog === "function" ? readDialog(askObj.question) : null;
+      const loc = a.cwd && typeof tilde === "function" ? tilde(a.cwd) : String(a.cwd || "");
+      const sum = String(dlg?.q || "").replace(/\s+/g, " ").trim() || loc;
+      const atMs = typeof toValidTs === "function" ? toValidTs(a.updated || a.created_at) : (+new Date(a.updated || a.created_at || 0) || 0);
+      out.push({
+        id: "stray-p:" + paneId,
+        kind: "stray-pane",
+        paneId,
+        title: typeof title === "function" ? title(a) : String(a.name || paneId),
+        tag: tx("today.strayBlockedTag", "散养 · 等你确认"),
+        summary: sum,
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 2) BLOCKED live external stray sessions in ext (outside herdr).
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = Array.isArray(ext) ? ext : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live || e.status !== "blocked") continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      const extId = String(e.id || "").trim();
+      if (!extId || seenId.has("x:" + extId)) continue;
+      seenId.add("x:" + extId);
+      const name = typeof extName === "function" ? extName(e) : String(e.label || e.title || extId);
+      const where = [e.app || (typeof engineDisplayName === "function" ? engineDisplayName(e.kind) : e.kind), e.cwd && typeof tilde === "function" ? tilde(e.cwd) : ""].filter(Boolean).join(" · ");
+      const atMs = typeof toValidTs === "function" ? toValidTs(e.updated || e.started) : (+new Date(e.updated || e.started || 0) || 0);
+      out.push({
+        id: "stray-x:" + extId,
+        kind: "stray-ext",
+        extId,
+        title: name,
+        tag: tx("today.strayBlockedTag", "散养 · 等你确认"),
+        summary: where,
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 3) Blocked Collie worker / router asks needing human action (exclude router-handled bypass).
+    const asks = typeof blockedAskPendingItems === "function" ? blockedAskPendingItems() : [];
+    for (let i = 0; i < asks.length; i++) {
+      const p = asks[i];
+      if (!p || !p.paneId || seenPane.has(p.paneId)) continue;
+      if (p.blockedKind === "router") continue;
+      seenPane.add(p.paneId);
+      const atMs = typeof toValidTs === "function" ? toValidTs(p.at) : (+new Date(p.at || 0) || 0);
+      out.push({
+        id: p.id || ("ask:" + p.paneId),
+        kind: "ask",
+        paneId: p.paneId,
+        title: String(p.topic || p.who || "").trim() || p.paneId,
+        tag: p.blockedKind === "quota"
+          ? tx("collie.pendingQuotaTag", "配额受限")
+          : tx("collie.pendingAskTag", "终端审批"),
+        summary: String(p.summary || "").trim(),
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 4) Collie pending decisions & checks.
+    const pend = typeof activePending === "function" ? activePending() : [];
+    if (pend.length) {
+      const entries = typeof chatEntries === "function" ? chatEntries() : [];
+      const byId = new Map(entries.filter((x) => x?.id).map((x) => [x.id, x]));
+      for (let i = 0; i < pend.length; i++) {
+        const p = pend[i];
+        if (!p?.id || seenId.has(p.id)) continue;
+        seenId.add(p.id);
+        const e = byId.get(p.id) || (typeof findChatEntryById === "function" ? findChatEntryById(p.id) : null);
+        const meta = typeof pendingItemMeta === "function" ? pendingItemMeta(p, entries, null, byId) : { topic: p.topic || "", kind: "check", actionLabel: "" };
+        const opts = normalizeTodayNeedOptions(e, p);
+        const inline = canInlineTodayNeedOptions(e, opts);
+        const topic = String(meta.topic || p.topic || "").trim();
+        const rawSum = String(p.summary || "").trim() || (e?.text && typeof mobHomeCleanSnippet === "function" ? mobHomeCleanSnippet(e.text) : "");
+        const cardTitle = topic || rawSum || meta.actionLabel || tx("collie.needsDecision", "待拍板");
+        const cardSub = (topic && rawSum && rawSum.toLowerCase() !== topic.toLowerCase()) ? rawSum : "";
+        const atMs = typeof toValidTs === "function" ? toValidTs(p.at || e?.at) : (+new Date(p.at || e?.at || 0) || 0);
+        out.push({
+          id: p.id,
+          kind: inline ? "pending-inline" : "pending-jump",
+          entryId: p.id,
+          title: cardTitle,
+          tag: meta.actionLabel || tx("collie.needsDecision", "待拍板"),
+          summary: cardSub,
+          options: inline ? opts : [],
+          busy: typeof busyReplyOpts !== "undefined" && busyReplyOpts.has(p.id),
+          cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+        });
+      }
+    }
+    return out;
+  }
+
+  function renderTodayNeedCard(item) {
+    if (item.kind === "stray-pane" || item.kind === "stray-ext") {
+      const navAttr = item.kind === "stray-pane"
+        ? `data-td-need-stray-pane="${esc(item.paneId)}"`
+        : `data-td-need-stray-ext="${esc(item.extId)}"`;
+      return `<div class="td-need-card is-stray" data-td-need-id="${esc(item.id)}">` +
+        `<button type="button" class="td-need-stray-btn" ${navAttr}>` +
+          `<div class="td-need-top">` +
+            `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+            `<span class="td-need-go-pill">${esc(tx("today.goSession", "直进会话"))} ›</span>` +
+          `</div>` +
+          (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `</button>` +
+      `</div>`;
+    }
+    if (item.kind === "ask") {
+      return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+        `<div class="td-need-top">` +
+          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+          (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
+        `</div>` +
+        (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `<div class="td-need-acts">` +
+          `<button type="button" class="td-need-go" data-td-need-ask="${esc(item.paneId)}">${esc(tx("today.goDecide", "去拍板"))} ›</button>` +
+        `</div>` +
+      `</div>`;
+    }
+    if (item.kind === "pending-inline") {
+      const dis = item.busy ? " disabled" : "";
+      const btns = item.options.map((opt, idx) =>
+        `<button type="button" class="td-need-opt${idx === 0 ? " is-primary" : ""}" data-td-need-pick-id="${esc(item.entryId)}" data-td-need-pick-text="${esc(opt.text)}"${dis}>${esc(opt.label)}</button>`
+      ).join("");
+      return `<div class="td-need-card is-inline" data-td-need-id="${esc(item.id)}">` +
+        `<div class="td-need-top">` +
+          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+          `<button type="button" class="td-need-orig" data-td-need-jump="${esc(item.entryId)}">${esc(tx("today.goOriginal", "原卡"))} ›</button>` +
+        `</div>` +
+        (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `<div class="td-need-acts">${btns}</div>` +
+      `</div>`;
+    }
+    return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+      `<div class="td-need-top">` +
+        `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+        (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
+      `</div>` +
+      (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+      `<div class="td-need-acts">` +
+        `<button type="button" class="td-need-go" data-td-need-jump="${esc(item.entryId)}">${esc(tx("today.goDecide", "去拍板"))} ›</button>` +
+      `</div>` +
+    `</div>`;
+  }
+
+  function renderTodayNeeds(opts = null) {
+    if (!todaySecNeeds || !todayListNeeds) return 0;
+    const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
+    const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate);
+    if (!showZone) {
+      if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
+      if (_todayNeedsSig !== "") {
+        _todayNeedsSig = "";
+        todayListNeeds.innerHTML = "";
+        if (todayCntNeeds) todayCntNeeds.textContent = "";
+      }
+      _todayLastNeedsCount = 0;
+      return 0;
+    }
+    const items = collectTodayNeedsItems();
+    const count = items.length;
+    const prevCount = _todayLastNeedsCount;
+    _todayLastNeedsCount = count;
+    if (count === 0) {
+      if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
+      if (_todayNeedsSig !== "0") {
+        _todayNeedsSig = "0";
+        todayListNeeds.innerHTML = "";
+        if (todayCntNeeds) todayCntNeeds.textContent = "";
+      }
+    } else {
+      const sig = JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => o.label)])]);
+      if (sig !== _todayNeedsSig || todaySecNeeds.hidden) {
+        _todayNeedsSig = sig;
+        todaySecNeeds.hidden = false;
+        if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(count);
+        todayListNeeds.innerHTML = items.map(renderTodayNeedCard).join("");
+      }
+    }
+    if (!opts?.fromRenderToday && prevCount !== count && _todayData && todayViewActive) {
+      _todayRenderedSig = "";
+      renderTodayView(_todayData);
+    }
+    return count;
+  }
+
+  async function handleTodayNeedInlinePick(btn) {
+    const id = String(btn?.dataset?.tdNeedPickId || "").trim();
+    const text = String(btn?.dataset?.tdNeedPickText || "").trim();
+    if (!id || !text) return;
+    if (typeof busyReplyOpts !== "undefined" && busyReplyOpts.has(id)) return;
+    if (typeof busyReplyOpts !== "undefined") busyReplyOpts.add(id);
+    const e = typeof findChatEntryById === "function" ? findChatEntryById(id) : null;
+    if (typeof pickedReplyOpts !== "undefined") {
+      pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
+    }
+    if (typeof markDecisionJustSettled === "function") markDecisionJustSettled(id);
+    if (typeof markTopicReadByEntryId === "function") {
+      markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: true });
+    }
+    renderTodayNeeds();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof syncNavPendingBadge === "function") syncNavPendingBadge();
+    try {
+      await sendSuper(
+        text,
+        e ? { entry: e.id, who: identityDisplayName(), text: e.text } : { entry: id, who: identityDisplayName(), text: "" },
+        false,
+        undefined,
+        {
+          pick: true,
+          scrollBottom: false,
+          commitRead: false,
+          onRollback: () => {
+            if (typeof pickedReplyOpts !== "undefined") pickedReplyOpts.delete(id);
+            if (typeof justSettledDecisions !== "undefined") justSettledDecisions.delete(id);
+            if (typeof receiptAnimSeen !== "undefined") receiptAnimSeen.delete(id);
+          },
+        },
+      );
+      const picked = typeof pickedReplyOpts !== "undefined" ? pickedReplyOpts.get(id) : null;
+      if (picked) picked.sending = false;
+      renderTodayNeeds();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      scheduleTodayRefresh();
+    } catch (err) {
+      if (typeof pickedReplyOpts !== "undefined") pickedReplyOpts.delete(id);
+      if (typeof justSettledDecisions !== "undefined") justSettledDecisions.delete(id);
+      if (typeof receiptAnimSeen !== "undefined") receiptAnimSeen.delete(id);
+      renderTodayNeeds();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      if (typeof toast === "function") toast(err?.message || String(err), "attn", err?.toastOpts || null);
+    } finally {
+      if (typeof busyReplyOpts !== "undefined") busyReplyOpts.delete(id);
+    }
   }
 
   function syncTodayMoreBtn(btn, secKey, total, collapseBtn = null) {
@@ -751,6 +1053,7 @@
       if (todayDateSubEl) todayDateSubEl.innerHTML = "";
       if (todayCopyBtn) todayCopyBtn.hidden = true;
       if (todayCopyTip) todayCopyTip.textContent = "";
+      if (todaySecNeeds) todaySecNeeds.hidden = true;
       if (todaySecRecent) todaySecRecent.hidden = true;
       if (todayMoreRecent) todayMoreRecent.hidden = true;
       if (todayCollapseRecent) todayCollapseRecent.hidden = true;
@@ -777,7 +1080,9 @@
     setTodayLoadingSkeleton(false);
     if (_todayRenderedSig && nextSig === _todayRenderedSig && _todayData) {
       _todayData = data;
+      renderTodayNeeds({ fromRenderToday: true });
       if (isToday) syncTodayMobBar(data);
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (todayViewActive) {
         if (_todayNeedScrollTop) {
           _todayNeedScrollTop = false;
@@ -792,12 +1097,13 @@
     _todayData = data;
     syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
+    const needsCount = renderTodayNeeds({ fromRenderToday: true });
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const done = Array.isArray(data.done) ? data.done : [];
     const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
     const quiet = Array.isArray(data.quiet) ? data.quiet : [];
 
-    if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
+    if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers, needsCount);
 
     if (todaySecRecent && todayListRecent) {
       const visRecent = recent.slice(0, todayVisibleCount("recent", recent.length));
@@ -821,8 +1127,8 @@
       syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
     }
 
-    const allEmpty = recent.length === 0 && done.length === 0 && timers.length === 0;
-    if (todayCopyBtn) todayCopyBtn.hidden = allEmpty;
+    const allEmpty = needsCount === 0 && recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = (recent.length === 0 && done.length === 0 && timers.length === 0);
     if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
     if (todayEmptyEl) {
       todayEmptyEl.hidden = !allEmpty;
@@ -841,7 +1147,7 @@
 
     syncTodayQuiet(quiet);
 
-    const showPaw = !!data.stats?.wrapped_up && done.length > 0;
+    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
     if (todayPawFootEl) {
       todayPawFootEl.hidden = !showPaw;
       if (showPaw) {
@@ -854,6 +1160,7 @@
     }
 
     if (isToday) syncTodayMobBar(data);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (todayViewActive) {
       if (_todayNeedScrollTop) {
         _todayNeedScrollTop = false;
@@ -872,6 +1179,9 @@
       ? (d && !isServerTodayYMD(d) ? `#/collie?view=today&date=${encodeURIComponent(d)}` : "#/collie?view=today")
       : "#/collie";
     if (location.hash !== target) replaceHash(target);
+    if (typeof narrow === "function" && narrow() && booted && typeof saveMobileLastRoute === "function") {
+      saveMobileLastRoute(target);
+    }
   }
 
   async function loadTodayView(dateStr = "", opts = {}) {
@@ -903,6 +1213,7 @@
         if (todayDateSubEl) todayDateSubEl.innerHTML = "";
         if (todayCopyBtn) todayCopyBtn.hidden = true;
         if (todayCopyTip) todayCopyTip.textContent = "";
+        if (todaySecNeeds && !reqLiveToday) todaySecNeeds.hidden = true;
         if (todaySecRecent) todaySecRecent.hidden = true;
         if (todayMoreRecent) todayMoreRecent.hidden = true;
         if (todayCollapseRecent) todayCollapseRecent.hidden = true;
@@ -1022,6 +1333,8 @@
       syncTopicStageUI();
     }
     syncTodayMobBar();
+    renderTodayNeeds({ fromRenderToday: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const vCollieEl = $("#v-collie");
     if (!wasActive) armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
@@ -1066,6 +1379,8 @@
       syncTopicStageUI();
     }
     if (!opts.enteringTopic) syncTodayMobBar();
+    renderTodayNeeds({ fromRenderToday: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const vCollieEl = $("#v-collie");
     armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
@@ -1204,6 +1519,43 @@
     copyTodayBrief();
   });
   todayPaneEl?.addEventListener("click", (e) => {
+    const strayPaneBtn = e.target?.closest?.("[data-td-need-stray-pane]");
+    if (strayPaneBtn) {
+      stopEv(e);
+      const pid = String(strayPaneBtn.dataset?.tdNeedStrayPane || "").trim();
+      if (!pid) return;
+      if (typeof openDetailChat === "function") openDetailChat(pid);
+      else location.hash = "#/p/" + encodeURIComponent(pid);
+      return;
+    }
+    const strayExtBtn = e.target?.closest?.("[data-td-need-stray-ext]");
+    if (strayExtBtn) {
+      stopEv(e);
+      const xid = String(strayExtBtn.dataset?.tdNeedStrayExt || "").trim();
+      if (!xid) return;
+      location.hash = "#/x/" + encodeURIComponent(xid);
+      return;
+    }
+    const needAskBtn = e.target?.closest?.("[data-td-need-ask]");
+    if (needAskBtn) {
+      stopEv(e);
+      const pid = String(needAskBtn.dataset?.tdNeedAsk || "").trim();
+      if (pid && typeof openPendingAskContext === "function") openPendingAskContext(pid);
+      return;
+    }
+    const needJumpBtn = e.target?.closest?.("[data-td-need-jump]");
+    if (needJumpBtn) {
+      stopEv(e);
+      const eid = String(needJumpBtn.dataset?.tdNeedJump || "").trim();
+      if (eid && typeof jumpToEntry === "function") jumpToEntry(eid);
+      return;
+    }
+    const needPickBtn = e.target?.closest?.("[data-td-need-pick-id]");
+    if (needPickBtn) {
+      stopEv(e);
+      handleTodayNeedInlinePick(needPickBtn);
+      return;
+    }
     const toggleQuietBtn = e.target?.closest?.("[data-td-toggle-quiet]");
     if (toggleQuietBtn) {
       stopEv(e);
@@ -1433,6 +1785,7 @@
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
     if (document.querySelector?.("dialog[open]") || superSearchOpen || pickOpen || dirCtx || chpOpen || sideOverlayOpen
+      || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)
       || activeWorkerKey || $("#app")?.classList?.contains("has-worker") || $("#app")?.classList?.contains("has-file")
       || ($("#file-view") && !$("#file-view").hidden)) return;
     ev.preventDefault();

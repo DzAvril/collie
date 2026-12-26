@@ -492,6 +492,8 @@
   function renderPendingBar(opts = {}) {
     renderPinsUI();
     if (typeof renderNbTodos === "function") renderNbTodos();
+    if (typeof renderTodayNeeds === "function") renderTodayNeeds();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap || !bar || !listEl) return;
     ensureSuperAsksFresh();

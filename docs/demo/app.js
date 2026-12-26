@@ -8817,6 +8817,7 @@
     }
     const railCollieDot = $("#rail-collie-dot");
     if (railCollieDot) railCollieDot.hidden = !(totalPending > 0 || unreadCount > 0);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
   }
   // Toggle active classes + unread badge in place without rebuilding list DOM.
   function syncSideActive(opts = {}) {
@@ -9367,6 +9368,8 @@
     if (typeof renderSidePluginPages === "function") renderSidePluginPages();
     if (typeof renderHubSwitcher === "function") renderHubSwitcher();
     syncSideActive({ skipBadge: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof renderTodayNeeds === "function") renderTodayNeeds();
   }
 
   let navCur = typeof history.state?.collieIdx === "number" ? history.state.collieIdx : 0;
@@ -10768,11 +10771,23 @@
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCollieHeadPop();
+    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     const prevView = view, prevId = view === "ext" ? extCur : current, prevIdx = navCur;
     const wasExistingIdx = typeof history.state?.collieIdx === "number";
     syncHistoryIndex();
     let h = location.hash;
     let next = null, id = null, autoHashTab = "", prefsHashTab = "", collieHashTopic = "", collieHashToday = false, collieHashDate = "";
+    const parseCollieHashParams = (rawHash) => {
+      if (!rawHash.startsWith("#/collie?")) return;
+      try {
+        const sp = new URLSearchParams(rawHash.slice(9));
+        collieHashTopic = String(sp.get("topic") || "").trim();
+        collieHashToday = String(sp.get("view") || "").trim() === "today";
+        collieHashDate = String(sp.get("date") || "").trim();
+      } catch {}
+    };
     if (h.startsWith("#/w/")) {
       const wName = decodeURIComponent(h.slice(4)).trim();
       const livePane = wName ? paneOf(wName) : "";
@@ -10790,14 +10805,7 @@
     else if (h === "#/file" || h.startsWith("#/file?")) { next = "file"; id = h.slice(6); }
     else if (h === "#/collie" || h.startsWith("#/collie?")) {
       next = "collie";
-      if (h.startsWith("#/collie?")) {
-        try {
-          const sp = new URLSearchParams(h.slice(9));
-          collieHashTopic = String(sp.get("topic") || "").trim();
-          collieHashToday = String(sp.get("view") || "").trim() === "today";
-          collieHashDate = String(sp.get("date") || "").trim();
-        } catch {}
-      }
+      parseCollieHashParams(h);
     }
     else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
     else if (h === "#/devices") next = "devices";
@@ -10814,8 +10822,29 @@
       h = dest;
       if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
       else next = h.slice(2);
+    } else if (!booted && prevView === undefined && (!h || h === "#/")) {
+      // Mobile cold start / hot resume: restore last active route, or land adaptively on Today vs relay directory list.
+      const dest = typeof resolveMobileColdLandingHash === "function" ? resolveMobileColdLandingHash() : "";
+      if (dest) {
+        replaceHash(dest);
+        h = dest;
+        if (h.startsWith("#/p/")) { next = "pane"; id = decodeURIComponent(h.slice(4)); }
+        else if (h.startsWith("#/x/")) { next = "ext"; id = decodeURIComponent(h.slice(4)); }
+        else if (h.startsWith("#/h/")) { next = "ext"; id = "h:" + decodeURIComponent(h.slice(4)); }
+        else if (h === "#/collie" || h.startsWith("#/collie?")) { next = "collie"; parseCollieHashParams(h); }
+        else if (h === "#/auto" || h.startsWith("#/auto?")) { next = "auto"; autoHashTab = parseAutoHashTab(h); }
+        else if (h === "#/devices") { next = "devices"; }
+        else if (h === "#/prefs" || h.startsWith("#/prefs?")) { next = "prefs"; prefsHashTab = typeof parsePrefsHashTab === "function" ? parsePrefsHashTab(h) : ""; }
+      } else if (typeof hasMobileRelaySessions === "function" && hasMobileRelaySessions() && typeof expandMobileEngineeringGroups === "function") {
+        expandMobileEngineeringGroups();
+      }
     }
-    if (next && next !== "file") store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
+    if (next && next !== "file") {
+      store.set("last", next === "auto" ? "#/auto" : next === "prefs" ? "#/prefs" : next === "collie" ? "#/collie" : h);
+      if (narrow() && typeof saveMobileLastRoute === "function") saveMobileLastRoute(h);
+    } else if (!next && narrow() && prevView !== undefined && typeof clearMobileLastRoute === "function") {
+      clearMobileLastRoute();
+    }
     if (next === view && id === (next === "ext" ? extCur : current)) {
       if (next === "collie" && !collieHashToday && typeof pendingOpenToday !== "undefined" && pendingOpenToday) {
         pendingOpenToday = null;
@@ -11206,6 +11235,7 @@
       }
     }
     syncQuotaContext();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId))) {
       const vEl = (v) => v ? $(v === "pane" ? "#detail" : "#v-" + v) : (narrow() ? $(".side") : 0);
@@ -11778,16 +11808,395 @@
       try {
         const mq = matchMedia("(max-width: 760px)");
         const onChange = () => {
-          if (!narrow() && (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes"))) {
-            if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+          if (!narrow()) {
+            setMobileDrawerOpen(false, { immediate: true });
+            if (_mobHomeNotesOrigin || document.body?.classList?.contains?.("is-mob-home-notes")) {
+              if (typeof consumeMobileHomeNotesOrigin === "function") consumeMobileHomeNotesOrigin({ ensureMain: true });
+            }
           }
           if (typeof syncResponsiveSidebarGroupOpen === "function") syncResponsiveSidebarGroupOpen();
           _mobHomeSig = "";
           if (sideRenderedOnce) renderSide();
+          syncMobileHomeTopbar();
         };
         if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
         else if (typeof mq.addListener === "function") mq.addListener(onChange);
       } catch {}
+    }
+  }
+
+  // ───────────────────────────── Mobile Today Home & Adaptive Landing (#t100923)
+  var mobDrawerOpen = false;
+  var _mobDrawerCloseTimer = 0;
+  var _mobHomeBarWired = false;
+  var _mobHomeBarSig = "";
+
+  function isValidMobileLastRoute(raw) {
+    const h = String(raw || "").trim();
+    if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return false;
+    if (h === "#/collie" || h.startsWith("#/collie?")) return true;
+    if (h === "#/auto" || h.startsWith("#/auto?")) return true;
+    if (h === "#/devices") return true;
+    if (h === "#/prefs" || h.startsWith("#/prefs?")) return true;
+    if (h.startsWith("#/p/")) {
+      const pid = decodeURIComponent(h.slice(4));
+      return !!(pid && typeof find === "function" && find(pid));
+    }
+    if (h.startsWith("#/x/")) {
+      const xid = decodeURIComponent(h.slice(4));
+      if (!xid) return false;
+      const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+      if (extList.length > 0) return extList.some((e) => e && e.id === xid);
+      return !(typeof hasExtLoadedOnce === "function" && hasExtLoadedOnce());
+    }
+    if (h.startsWith("#/h/")) {
+      return decodeURIComponent(h.slice(4)).trim().length > 0;
+    }
+    return false;
+  }
+
+  function saveMobileLastRoute(hash) {
+    if (!narrow()) return;
+    const h = String(hash || "").trim();
+    if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return;
+    store.set("mobLast", h);
+  }
+
+  function clearMobileLastRoute() {
+    store.set("mobLast", "");
+  }
+
+  function hasMobileTodayContent(now = Date.now()) {
+    const cachedToday = (typeof _todayCache !== "undefined" && typeof TODAY_LIVE_KEY !== "undefined" && _todayCache?.get?.(TODAY_LIVE_KEY))
+      || (typeof _todayData !== "undefined" && _todayData?.is_today ? _todayData : null);
+    if (cachedToday) {
+      const rLen = Array.isArray(cachedToday.recent) ? cachedToday.recent.length : 0;
+      const dLen = Array.isArray(cachedToday.done) ? cachedToday.done.length : 0;
+      const tLen = Array.isArray(cachedToday.remaining_timers) ? cachedToday.remaining_timers.length : 0;
+      if (rLen + dLen + tLen > 0) return true;
+    }
+    if (typeof activePending === "function" && activePending().length > 0) return true;
+    const entries = typeof chatEntries === "function" ? chatEntries() : (Array.isArray(sup?.entries) ? sup.entries : []);
+    const todos = Array.isArray(sup?.todos) ? sup.todos : [];
+    for (let i = 0; i < todos.length; i++) {
+      const td = todos[i];
+      if (!td?.id) continue;
+      if (typeof isPendingChatDelete === "function" && isPendingChatDelete(td.id)) continue;
+      if (typeof optimisticallyResolved === "function" && optimisticallyResolved(td, entries)) continue;
+      return true;
+    }
+    if ((sup?.workers || []).some((w) => w && !w.ended)) return true;
+    if ((Number(sup?.timers_count) || 0) > 0 || !!sup?.follow?.next || (Array.isArray(sup?.waiting_timers) && sup.waiting_timers.length > 0)) {
+      return true;
+    }
+    const todayKey = typeof localCalendarDayKey === "function" ? localCalendarDayKey(now) : "";
+    const topics = Array.isArray(sup?.topics) ? sup.topics : [];
+    for (let i = 0; i < topics.length; i++) {
+      const tp = topics[i];
+      if (!tp?.latest_at) continue;
+      const ts = typeof toValidTs === "function" ? toValidTs(tp.latest_at) : (+new Date(tp.latest_at) || 0);
+      if (ts && todayKey && localCalendarDayKey(ts) === todayKey) return true;
+    }
+    const rSt = String(sup?.router?.status || "");
+    if (rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "blocked" || rSt === "dreaming") return true;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (!e || (typeof isPendingChatDelete === "function" && isPendingChatDelete(e.id))) continue;
+      const ts = typeof toValidTs === "function" ? toValidTs(e.at) : (+new Date(e.at || 0) || 0);
+      if (!ts) continue;
+      if ((todayKey && localCalendarDayKey(ts) === todayKey) || (now - ts >= 0 && now - ts <= 24 * 3600 * 1000)) {
+        return true;
+      }
+      break;
+    }
+    return false;
+  }
+
+  function hasMobileRelaySessions() {
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended) continue;
+      if (typeof isCollieOwned === "function" ? !isCollieOwned(a) : (a.name !== ROUTER && !(typeof isWorker === "function" && isWorker(a.name)))) {
+        return true;
+      }
+    }
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live) continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      return true;
+    }
+    return Array.isArray(state?.shells) && state.shells.length > 0;
+  }
+
+  function resolveMobileColdLandingHash(now = Date.now()) {
+    const last = String(store.get("mobLast", "") || "").trim();
+    if (last && isValidMobileLastRoute(last)) return last;
+    if (mobHomeHasTodayView() && hasMobileTodayContent(now)) return "#/collie?view=today";
+    if (hasMobileRelaySessions()) return "";
+    if (!(sup?.entries?.length) && !sup?.router?.alive) return "#/collie";
+    return mobHomeHasTodayView() ? "#/collie?view=today" : "#/collie";
+  }
+
+  function expandMobileEngineeringGroups() {
+    const lg = $("#live-group");
+    if (lg && !lg.open) {
+      lg._progOpen = true;
+      lg.open = true;
+    }
+    const sh = $("#shell-group");
+    if (sh && !sh.open) sh.open = true;
+    if (typeof setRecentGroupOpen === "function" && (_mobHomeLastStats.recentTotal || 0) > 0) {
+      setRecentGroupOpen(true, { persist: false });
+    }
+  }
+
+  function setMobileDrawerOpen(next, opts = {}) {
+    const appEl = $("#app");
+    const sf = $("#side-full") || $(".side .side-full");
+    const mainEl = $(".main");
+    const btn = $("#mob-drawer-btn");
+    const closeBtn = $("#mob-drawer-close");
+    if (!appEl) return;
+    const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
+    const want = canOpen && !!next;
+    const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
+    if (_mobDrawerCloseTimer) { clearTimeout(_mobDrawerCloseTimer); _mobDrawerCloseTimer = 0; }
+    mobDrawerOpen = want;
+    if (want) {
+      const ae = document.activeElement;
+      if (ae && typeof ae.blur === "function" && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) {
+        ae.blur();
+      }
+      if (typeof closeAllColliePopovers === "function") closeAllColliePopovers();
+      if (sf) {
+        if ("inert" in sf) sf.inert = false;
+        sf.removeAttribute?.("inert");
+        sf.removeAttribute?.("aria-hidden");
+        sf.setAttribute?.("role", "dialog");
+        sf.setAttribute?.("aria-modal", "true");
+        sf.setAttribute?.("aria-label", tx("side.mobDrawerNavAria", "工作区导航"));
+      }
+      if (mainEl) {
+        if ("inert" in mainEl) mainEl.inert = true;
+        mainEl.setAttribute?.("aria-hidden", "true");
+      }
+      appEl.classList.remove("mob-drawer-closing");
+      appEl.classList.add("mob-drawer-open");
+      expandMobileEngineeringGroups();
+      if (closeBtn) closeBtn.hidden = false;
+      btn?.setAttribute?.("aria-expanded", "true");
+      if (typeof renderSide === "function" && !sideRenderedOnce) renderSide();
+      if (booted && !document.hidden && typeof loadExternal === "function") {
+        setTimeout(() => { if (booted && !document.hidden && mobDrawerOpen) loadExternal({ minIntervalMs: 12000 }); }, 0);
+      }
+      if (opts.focusClose && closeBtn) closeBtn.focus?.({ preventScroll: true });
+      return;
+    }
+    appEl.classList.remove("mob-drawer-open");
+    if (mainEl) {
+      if ("inert" in mainEl) mainEl.inert = false;
+      mainEl.removeAttribute?.("aria-hidden");
+    }
+    if (sf && !(typeof getViewportSnap === "function" && getViewportSnap().overlaySide)) {
+      sf.removeAttribute?.("role");
+      sf.removeAttribute?.("aria-modal");
+      sf.removeAttribute?.("aria-label");
+    }
+    if (closeBtn) closeBtn.hidden = true;
+    btn?.setAttribute?.("aria-expanded", "false");
+    if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
+    if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
+    const reduced = typeof vpReducedMotion === "function" ? vpReducedMotion() : false;
+    if (wasOpen && !opts.immediate && narrow() && !reduced) {
+      appEl.classList.add("mob-drawer-closing");
+      _mobDrawerCloseTimer = setTimeout(() => {
+        _mobDrawerCloseTimer = 0;
+        appEl.classList?.remove?.("mob-drawer-closing");
+      }, 240);
+    } else {
+      appEl.classList.remove("mob-drawer-closing");
+    }
+    if (wasOpen && opts.restoreFocus && btn && !btn.hidden) {
+      btn.focus?.({ preventScroll: true });
+    }
+  }
+
+  function computeMobileDrawerDotState() {
+    const intErr = Math.max(0, Number(sup?.integrations_summary?.error) || 0) + Math.max(0, Number(sup?.plugins_summary?.error) || 0);
+    const peerPending = Math.max(0, Number(sup?.peers_summary?.pending_incoming) || 0);
+    if (intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0) return "warn";
+    let hasRunning = false;
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended || a.name === ROUTER) continue;
+      const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
+      if (st === "blocked" || st === "error") return "warn";
+      if (st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued") hasRunning = true;
+    }
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live) continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      if (e.status === "blocked") return "warn";
+      if (e.status !== "idle" && e.status !== "unknown") hasRunning = true;
+    }
+    return hasRunning ? "ok" : "";
+  }
+
+  function wireMobileHomeTopbarEvents() {
+    if (_mobHomeBarWired) return;
+    _mobHomeBarWired = true;
+    const drawerBtn = $("#mob-drawer-btn");
+    const closeBtn = $("#mob-drawer-close");
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    drawerBtn?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(!mobDrawerOpen, { focusClose: ev.detail === 0 });
+    });
+    closeBtn?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    });
+    $("#mob-drawer-scrim")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    });
+    const activateSeg = (which) => {
+      if (which === "today") {
+        if (typeof todayViewActive === "undefined" || !todayViewActive) {
+          if (typeof enterTodayView === "function") enterTodayView("");
+        }
+      } else if (which === "chat") {
+        if (typeof todayViewActive !== "undefined" && todayViewActive) {
+          if (typeof exitTodayView === "function") exitTodayView();
+        }
+      }
+      syncMobileHomeTopbar();
+    };
+    segEl?.addEventListener("click", (ev) => {
+      const btn = ev.target?.closest?.("[data-mob-seg]");
+      if (!btn) return;
+      ev.preventDefault();
+      activateSeg(btn.dataset.mobSeg);
+    });
+    segEl?.addEventListener("keydown", (ev) => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(ev.key)) return;
+      const curIsToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+      let next = curIsToday ? "today" : "chat";
+      if (ev.key === "Home") next = "today";
+      else if (ev.key === "End") next = "chat";
+      else next = curIsToday ? "chat" : "today";
+      ev.preventDefault();
+      activateSeg(next);
+      (next === "today" ? tabToday : tabChat)?.focus?.({ preventScroll: true });
+    });
+    // Swipe-left gesture on .side to close mobile light drawer smoothly.
+    const sideEl = $(".side");
+    if (sideEl) {
+      let sx = 0, sy = 0, tracking = false;
+      sideEl.addEventListener("touchstart", (ev) => {
+        if (!mobDrawerOpen || !narrow() || ev.touches?.length !== 1) return;
+        sx = ev.touches[0].clientX;
+        sy = ev.touches[0].clientY;
+        tracking = true;
+      }, { passive: true });
+      sideEl.addEventListener("touchend", (ev) => {
+        if (!tracking || !mobDrawerOpen) { tracking = false; return; }
+        tracking = false;
+        const t = ev.changedTouches?.[0];
+        if (!t) return;
+        const dx = t.clientX - sx, dy = t.clientY - sy;
+        if (dx < -48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          setMobileDrawerOpen(false);
+        }
+      }, { passive: true });
+      sideEl.addEventListener("touchcancel", () => { tracking = false; }, { passive: true });
+    }
+    window.addEventListener?.("collie:lang", () => {
+      _mobHomeBarSig = "";
+      syncMobileHomeTopbar();
+    });
+  }
+
+  function syncMobileHomeTopbar() {
+    wireMobileHomeTopbarEvents();
+    const colEl = $("#v-collie");
+    const drawerBtn = $("#mob-drawer-btn");
+    const drawerDot = $("#mob-drawer-dot");
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    const todayDot = $("#mob-seg-today-dot");
+    const chatDot = $("#mob-seg-chat-dot");
+    const superInp = $("#super-input");
+    const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
+    const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
+    const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
+    const drawerDotKind = showHomeBar ? computeMobileDrawerDotState() : "";
+    let todayDotKind = "";
+    let chatDotOn = false;
+    if (showHomeBar) {
+      const needsN = typeof collectTodayNeedsItems === "function" ? collectTodayNeedsItems().length : (typeof unifiedPendingCount === "function" ? unifiedPendingCount() : 0);
+      if (needsN > 0) todayDotKind = "warn";
+      else if (computeMobileTodaySummary(Date.now()).hasActivity) todayDotKind = "ok";
+      if (isToday) {
+        const unreadN = typeof computeUnreadInfo === "function" ? computeUnreadInfo(chatEntries(), readCursorId).count : 0;
+        const rSt = String(sup?.router?.status || "");
+        chatDotOn = unreadN > 0 || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
+      }
+    }
+    const lang = curLang();
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
+    if (sig === _mobHomeBarSig) return;
+    _mobHomeBarSig = sig;
+    colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
+    if (drawerBtn) {
+      drawerBtn.hidden = !showHomeBar;
+      drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+    }
+    if (drawerDot) {
+      drawerDot.hidden = !showHomeBar || !drawerDotKind;
+      drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+    }
+    if (segEl) segEl.hidden = !showHomeBar;
+    if (showHomeBar && tabToday && tabChat) {
+      const todayLbl = tx("today.tab", "今日");
+      const chatLbl = tx("topic.mainAnchor", "主对话");
+      const todayLblEl = tabToday.querySelector?.(".mob-seg-lbl");
+      const chatLblEl = tabChat.querySelector?.(".mob-seg-lbl");
+      if (todayLblEl && todayLblEl.dataset) todayLblEl.dataset.lbl = todayLbl;
+      if (chatLblEl && chatLblEl.dataset) chatLblEl.dataset.lbl = chatLbl;
+      tabToday.classList.toggle("is-selected", isToday);
+      tabToday.setAttribute("aria-selected", isToday ? "true" : "false");
+      tabToday.tabIndex = isToday ? 0 : -1;
+      if (isToday) tabToday.setAttribute("focusgroupstart", "");
+      else tabToday.removeAttribute("focusgroupstart");
+      tabChat.classList.toggle("is-selected", !isToday);
+      tabChat.setAttribute("aria-selected", !isToday ? "true" : "false");
+      tabChat.tabIndex = !isToday ? 0 : -1;
+      if (!isToday) tabChat.setAttribute("focusgroupstart", "");
+      else tabChat.removeAttribute("focusgroupstart");
+      if (todayDot) {
+        todayDot.hidden = !todayDotKind;
+        todayDot.className = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+      }
+      if (chatDot) {
+        chatDot.hidden = !chatDotOn;
+        chatDot.className = "mob-seg-dot is-info";
+      }
     }
   }
   // ───────────────────────────── Collie (super-agent) view
@@ -14121,6 +14530,7 @@
     }
   }
   let activeThreadRoot = null;
+  function hasActiveTopicFilter() { return !!activeThreadRoot; }
   let activeThreadAnchor = "";
   const SEL_QUOTE_MAX_RUNES = 300;
   function cleanSelectionQuoteText(raw) {
@@ -31321,8 +31731,9 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
-    if (!isPick && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-      exitTodayView({ skipRestoreMain: true, immediate: true });
+    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive;
+    if (fromToday && typeof exitTodayView === "function") {
+      exitTodayView({ skipRestoreMain: true, immediate: true, rerender: false });
     }
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
@@ -31346,7 +31757,7 @@
       : { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
       && isLastUnreadBottomVisible(scBefore, unreadBefore);
-    const wasOffBottomWithUnread = scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
+    const wasOffBottomWithUnread = !fromToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
@@ -31451,6 +31862,18 @@
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
+    if (fromToday && scrollBottom && view === "collie") {
+      const scAfterToday = viewScroller("collie");
+      if (scAfterToday && scAfterToday.clientHeight > 0) {
+        const maxTop = Math.max(0, scAfterToday.scrollHeight - scAfterToday.clientHeight);
+        if (maxTop > 0 && !prefersReducedMotion() && typeof scAfterToday.scrollTo === "function") {
+          const lead = Math.min(72, Math.round(scAfterToday.clientHeight * 0.16));
+          markProgrammaticScroll(360);
+          scAfterToday.scrollTop = Math.max(0, maxTop - lead);
+          try { scAfterToday.scrollTo({ top: maxTop, behavior: "smooth" }); } catch { scAfterToday.scrollTop = maxTop; }
+        }
+      }
+    }
     if (scrollBottom && skippedUnreadReturn && view === "collie") {
       const scAfter = viewScroller("collie");
       const boxAfter = $("#super-thread");
@@ -32863,7 +33286,8 @@
         ? (topicCtx?.topic && !explicitRe.topic ? { ...explicitRe, topic: topicCtx.topic } : explicitRe)
         : (topicCtx?.re || null);
       const topic = cleanTopicText(explicitRe?.topic || topicCtx?.topic || "");
-      const nearBot = !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
+      const fromToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+      const nearBot = fromToday || !explicitRe?.entry || (!anchorWin && isCollieNearBottom(sc));
       let keepSnap = null;
       if (explicitRe?.entry) {
         clearInlineDraft(explicitRe.entry);
@@ -33384,6 +33808,8 @@
   function renderPendingBar(opts = {}) {
     renderPinsUI();
     if (typeof renderNbTodos === "function") renderNbTodos();
+    if (typeof renderTodayNeeds === "function") renderTodayNeeds();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const wrap = $("#pending-wrap"), bar = $("#pending-bar"), listEl = $("#pending-list");
     if (!wrap || !bar || !listEl) return;
     ensureSuperAsksFresh();
@@ -35280,6 +35706,8 @@
     return out;
   }
   let externalLoad = null, _lastExtOkAt = 0;
+  function getExtSessions() { return Array.isArray(ext) ? ext : []; }
+  function hasExtLoadedOnce() { return _lastExtOkAt > 0; }
   function loadExternal(opts = {}) {
     if (opts?.minIntervalMs > 0 && _lastExtOkAt > 0 && (Date.now() - _lastExtOkAt) < opts.minIntervalMs) {
       return externalLoad || Promise.resolve();
@@ -54629,7 +55057,11 @@
       }
       syncSideToggleAria(sideCollapsed);
     }
+    if (!narrow() && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     syncDrawerScrimsForViewport();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (view === "collie") syncNotebookVisibility({ immediate: true });
     if (modeChanged && view === "collie") {
       syncCollieTopHeight();
@@ -55056,7 +55488,8 @@
       if (view !== "collie") return false;
       const desk = isDesktopDrawerViewport();
       const wide = typeof isWideNotesViewport === "function" ? isWideNotesViewport() : true;
-      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden));
+      return (!wide && notesOpen) || (!desk && !!(activeWorkerKey || !$("#file-view")?.hidden))
+        || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
     },
     isMainObscuredForRead(allowSide = false) {
       return view !== "collie" || !!collieLayoutLock || this.isMainOverlayBlocked()
@@ -55090,9 +55523,19 @@
     },
     syncBackButtons() { syncDrawerBackButtons(); },
   };
-  $("#side-scrim")?.addEventListener("click", () => { DrawerShell.closeSidebarOverlay(); });
+  $("#side-scrim")?.addEventListener("click", () => {
+    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { restoreFocus: true });
+    }
+    DrawerShell.closeSidebarOverlay();
+  });
   ($("#side-full") || $(".side .side-full"))?.addEventListener("click", (e) => {
-    if (sideOverlayOpen && isOverlaySidebarViewport() && e.target?.closest?.("a[href], #nav-peers")) DrawerShell.setSidebarOverlay(false);
+    if (e.target?.closest?.("a[href], #nav-peers")) {
+      if (sideOverlayOpen && isOverlaySidebarViewport()) DrawerShell.setSidebarOverlay(false);
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false);
+      }
+    }
   });
   document.addEventListener("click", (e) => {
     if (!e.target?.closest?.("[data-toggle-side]")) return;
@@ -55103,11 +55546,14 @@
     } else DrawerShell.toggleSidebar();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && sideOverlayOpen && !e.isComposing && e.keyCode !== 229) {
+    if (e.key === "Escape" && (sideOverlayOpen || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) && !e.isComposing && e.keyCode !== 229) {
       const pop = [$("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
-      DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+        setMobileDrawerOpen(false, { restoreFocus: true });
+      }
+      if (sideOverlayOpen) DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
       return;
     }
     if (e.key !== "\\" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || innerWidth <= 760 || document.querySelector("dialog[open]")) return;
@@ -56214,7 +56660,9 @@
     const wasNotesLeft = col.classList.contains("notes-left");
     let wantOpen = false, keepSlot = false;
     const suppressedByToday = isTodaySuppressingNotebook(opts);
-    if (view === "collie" && !blockedByDrawer && !suppressedByToday) {
+    const hideNotesBtnOnMobToday = narrow() && typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const hideNotesBtn = suppressedByToday || hideNotesBtnOnMobToday;
+    if (view === "collie" && !blockedByDrawer && !suppressedByToday && !hideNotesBtnOnMobToday) {
       if (wideNotes) {
         sidePaneOverlay = "";
         const allowDrawerNotes = !hasRightDrawer || sideCollapsed || drawerLeftSlot !== "sidebar";
@@ -56231,7 +56679,7 @@
     const wantLeftNotes = notesLeft && keepSlot;
     const autoCollapseSide = wantLeftNotes && !sideCollapsed && !opts.fromSidebar && !isOverlaySidebarViewport();
     const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !isOverlaySidebarViewport();
-    const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== suppressedByToday);
+    const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== hideNotesBtn);
     const stateUnchanged = (wasHidden === !wantOpen) && (hadNotes === keepSlot) && (wasNotesLeft === notesLeft), modeChanged = prevMode !== sidePaneActiveMode;
     if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide) {
       if (_lastNotesDrawerMode === null) _lastNotesDrawerMode = drawerMode;
@@ -56388,13 +56836,13 @@
     }
     const swapDone = opts.animateModeSwap && !opts.skipSwapFlip && modeChanged && !wasHidden && !immediate && wantOpen && gmNotes();
     if (notesBtn) {
-      notesBtn.hidden = suppressedByToday;
+      notesBtn.hidden = hideNotesBtn;
       notesBtn.classList.toggle("on", wantOpen);
       notesBtn.classList.toggle("is-card-open", wantOpen);
       notesBtn.setAttribute("aria-pressed", wantOpen ? "true" : "false");
-      notesBtn.setAttribute("aria-hidden", (wantOpen || suppressedByToday) ? "true" : "false");
-      notesBtn.tabIndex = (wantOpen || suppressedByToday) ? -1 : 0;
-      if ((wantOpen || suppressedByToday) && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
+      notesBtn.setAttribute("aria-hidden", (wantOpen || hideNotesBtn) ? "true" : "false");
+      notesBtn.tabIndex = (wantOpen || hideNotesBtn) ? -1 : 0;
+      if ((wantOpen || hideNotesBtn) && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     }
     if (wantOpen) {
       if (immediate && wideNotes && isNotebookColdLoading()) {
@@ -57887,6 +58335,7 @@
     const target = hashVal ? `#/collie?topic=${encodeURIComponent(hashVal)}` : "#/collie";
     if (location.hash !== target) replaceHash(target);
     _topicFilterHashSynced = !!hashVal && location.hash === target;
+    if (typeof narrow === "function" && narrow() && typeof booted !== "undefined" && booted && typeof saveMobileLastRoute === "function") saveMobileLastRoute(target);
   }
   const _isPopOpen = (el) => { if (!el) return false; try { if (el.matches?.(":popover-open")) return true; } catch {} return !!el.classList?.contains?.("is-open"); };
   const _hidePop = (el) => { if (!el) return; try { if (el.matches?.(":popover-open")) el.hidePopover?.(); } catch {} el.classList?.remove?.("is-open"); };
@@ -58432,10 +58881,12 @@
       : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       return;
     }
     _tsbUiSig = sig;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     syncSideActive();
     if (superInp && onbGated !== "1") {
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
@@ -59821,6 +60272,10 @@
       exitTodayView();
       return;
     }
+    if (narrow() && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today") {
+      exitTopicFilter({ fromEsc: true });
+      return;
+    }
     exitTopicFilter();
   });
   tsbEl?.addEventListener("click", (e) => {
@@ -60084,6 +60539,11 @@
   var todayCopyBtn = $("#td-copy-btn");
   var todayCopyLbl = $("#td-copy-lbl");
   var todayCopyTip = $("#td-copy-tip");
+  var todaySecNeeds = $("#td-sec-needs");
+  var todayCntNeeds = $("#td-cnt-needs");
+  var todayListNeeds = $("#td-list-needs");
+  var _todayNeedsSig = "";
+  var _todayLastNeedsCount = -1;
   var todaySecRecent = $("#td-sec-recent");
   var todayCntRecent = $("#td-cnt-recent");
   var todayListRecent = $("#td-list-recent");
@@ -60462,16 +60922,313 @@
     `</li>`;
   }
 
-  function formatTodayStatusSubHtml(data, recent, done, timers) {
+  function formatTodayStatusSubHtml(data, recent, done, timers, needsCount = 0) {
     if (!data) return "";
     const zh = curLang() === "zh";
     const strongNum = (key, n) => esc(tx(key, "", { n })).replace(String(n), `<strong>${n}</strong>`);
     const parts = [];
+    if (needsCount > 0) parts.push(strongNum("today.subNeeds", needsCount));
     if (done.length) parts.push(strongNum("today.subDone", done.length));
     if (recent.length) parts.push(strongNum("today.subRecent", recent.length));
     if (timers.length) parts.push(strongNum("today.subTimers", timers.length));
     if (parts.length) return parts.join(zh ? "，" : " · ") + (zh ? "。" : ".");
     return esc(tx(data.is_today ? "today.subQuietToday" : "today.subQuietPast"));
+  }
+
+  function normalizeTodayNeedOptions(e, p) {
+    const raw = e && typeof entryConfirmOptions === "function"
+      ? entryConfirmOptions(e)
+      : (Array.isArray(p?.options) ? p.options : []);
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const o = raw[i];
+      if (typeof o === "string") {
+        const s = o.trim();
+        if (s) out.push({ label: s, text: s });
+      } else if (o && typeof o === "object") {
+        const label = String(o.label || o.text || o.value || "").trim();
+        const text = String(o.text || o.value || o.label || "").trim();
+        if (label && text) out.push({ label, text });
+      }
+    }
+    return out;
+  }
+
+  function canInlineTodayNeedOptions(e, opts) {
+    if (!Array.isArray(opts) || opts.length < 1 || opts.length > 2) return false;
+    if (e && ((Array.isArray(e.switch_options) && e.switch_options.length > 0) || e.tone === "quota-switch")) return false;
+    for (let i = 0; i < opts.length; i++) {
+      if (Array.from(String(opts[i].label || "")).length > 14) return false;
+    }
+    const rawText = String(e?.text || "").trim();
+    if (rawText) {
+      if (/```/.test(rawText) || /\n\s*\|.+\|/.test(rawText)) return false;
+      const nonEmptyLines = rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (nonEmptyLines.length > 3) return false;
+      const clean = typeof mobHomeCleanSnippet === "function"
+        ? mobHomeCleanSnippet(rawText)
+        : rawText.replace(/\s+/g, " ").trim();
+      if (Array.from(rawText.replace(/```[\s\S]*?```/g, "").replace(/\s+/g, " ").trim()).length > 180) return false;
+      if (!clean) return false;
+    }
+    return true;
+  }
+
+  function collectTodayNeedsItems(now = Date.now()) {
+    const out = [];
+    const seenPane = new Set();
+    const seenId = new Set();
+
+    // 1) BLOCKED standalone stray agents in state.agents (non-Collie).
+    const agents = Array.isArray(state?.agents) ? state.agents : [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      if (!a || a.ended) continue;
+      if (typeof isCollieOwned === "function" ? isCollieOwned(a) : (a.name === ROUTER || (typeof isWorker === "function" && isWorker(a.name)))) continue;
+      const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
+      if (st !== "blocked") continue;
+      if (typeof isAgentPendingAskVisible === "function" && !isAgentPendingAskVisible(a)) continue;
+      const paneId = String(a.pane_id || a.id || "").trim();
+      if (!paneId || seenPane.has(paneId)) continue;
+      seenPane.add(paneId);
+      const askObj = typeof pqAsksMap === "function" ? pqAsksMap().get(paneId)?.a : null;
+      const dlg = askObj && typeof readDialog === "function" ? readDialog(askObj.question) : null;
+      const loc = a.cwd && typeof tilde === "function" ? tilde(a.cwd) : String(a.cwd || "");
+      const sum = String(dlg?.q || "").replace(/\s+/g, " ").trim() || loc;
+      const atMs = typeof toValidTs === "function" ? toValidTs(a.updated || a.created_at) : (+new Date(a.updated || a.created_at || 0) || 0);
+      out.push({
+        id: "stray-p:" + paneId,
+        kind: "stray-pane",
+        paneId,
+        title: typeof title === "function" ? title(a) : String(a.name || paneId),
+        tag: tx("today.strayBlockedTag", "散养 · 等你确认"),
+        summary: sum,
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 2) BLOCKED live external stray sessions in ext (outside herdr).
+    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    const extList = Array.isArray(ext) ? ext : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live || e.status !== "blocked") continue;
+      if (filter && filter.isCollieExternal(e)) continue;
+      const extId = String(e.id || "").trim();
+      if (!extId || seenId.has("x:" + extId)) continue;
+      seenId.add("x:" + extId);
+      const name = typeof extName === "function" ? extName(e) : String(e.label || e.title || extId);
+      const where = [e.app || (typeof engineDisplayName === "function" ? engineDisplayName(e.kind) : e.kind), e.cwd && typeof tilde === "function" ? tilde(e.cwd) : ""].filter(Boolean).join(" · ");
+      const atMs = typeof toValidTs === "function" ? toValidTs(e.updated || e.started) : (+new Date(e.updated || e.started || 0) || 0);
+      out.push({
+        id: "stray-x:" + extId,
+        kind: "stray-ext",
+        extId,
+        title: name,
+        tag: tx("today.strayBlockedTag", "散养 · 等你确认"),
+        summary: where,
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 3) Blocked Collie worker / router asks needing human action (exclude router-handled bypass).
+    const asks = typeof blockedAskPendingItems === "function" ? blockedAskPendingItems() : [];
+    for (let i = 0; i < asks.length; i++) {
+      const p = asks[i];
+      if (!p || !p.paneId || seenPane.has(p.paneId)) continue;
+      if (p.blockedKind === "router") continue;
+      seenPane.add(p.paneId);
+      const atMs = typeof toValidTs === "function" ? toValidTs(p.at) : (+new Date(p.at || 0) || 0);
+      out.push({
+        id: p.id || ("ask:" + p.paneId),
+        kind: "ask",
+        paneId: p.paneId,
+        title: String(p.topic || p.who || "").trim() || p.paneId,
+        tag: p.blockedKind === "quota"
+          ? tx("collie.pendingQuotaTag", "配额受限")
+          : tx("collie.pendingAskTag", "终端审批"),
+        summary: String(p.summary || "").trim(),
+        cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+      });
+    }
+
+    // 4) Collie pending decisions & checks.
+    const pend = typeof activePending === "function" ? activePending() : [];
+    if (pend.length) {
+      const entries = typeof chatEntries === "function" ? chatEntries() : [];
+      const byId = new Map(entries.filter((x) => x?.id).map((x) => [x.id, x]));
+      for (let i = 0; i < pend.length; i++) {
+        const p = pend[i];
+        if (!p?.id || seenId.has(p.id)) continue;
+        seenId.add(p.id);
+        const e = byId.get(p.id) || (typeof findChatEntryById === "function" ? findChatEntryById(p.id) : null);
+        const meta = typeof pendingItemMeta === "function" ? pendingItemMeta(p, entries, null, byId) : { topic: p.topic || "", kind: "check", actionLabel: "" };
+        const opts = normalizeTodayNeedOptions(e, p);
+        const inline = canInlineTodayNeedOptions(e, opts);
+        const topic = String(meta.topic || p.topic || "").trim();
+        const rawSum = String(p.summary || "").trim() || (e?.text && typeof mobHomeCleanSnippet === "function" ? mobHomeCleanSnippet(e.text) : "");
+        const cardTitle = topic || rawSum || meta.actionLabel || tx("collie.needsDecision", "待拍板");
+        const cardSub = (topic && rawSum && rawSum.toLowerCase() !== topic.toLowerCase()) ? rawSum : "";
+        const atMs = typeof toValidTs === "function" ? toValidTs(p.at || e?.at) : (+new Date(p.at || e?.at || 0) || 0);
+        out.push({
+          id: p.id,
+          kind: inline ? "pending-inline" : "pending-jump",
+          entryId: p.id,
+          title: cardTitle,
+          tag: meta.actionLabel || tx("collie.needsDecision", "待拍板"),
+          summary: cardSub,
+          options: inline ? opts : [],
+          busy: typeof busyReplyOpts !== "undefined" && busyReplyOpts.has(p.id),
+          cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
+        });
+      }
+    }
+    return out;
+  }
+
+  function renderTodayNeedCard(item) {
+    if (item.kind === "stray-pane" || item.kind === "stray-ext") {
+      const navAttr = item.kind === "stray-pane"
+        ? `data-td-need-stray-pane="${esc(item.paneId)}"`
+        : `data-td-need-stray-ext="${esc(item.extId)}"`;
+      return `<div class="td-need-card is-stray" data-td-need-id="${esc(item.id)}">` +
+        `<button type="button" class="td-need-stray-btn" ${navAttr}>` +
+          `<div class="td-need-top">` +
+            `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+            `<span class="td-need-go-pill">${esc(tx("today.goSession", "直进会话"))} ›</span>` +
+          `</div>` +
+          (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `</button>` +
+      `</div>`;
+    }
+    if (item.kind === "ask") {
+      return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+        `<div class="td-need-top">` +
+          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+          (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
+        `</div>` +
+        (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `<div class="td-need-acts">` +
+          `<button type="button" class="td-need-go" data-td-need-ask="${esc(item.paneId)}">${esc(tx("today.goDecide", "去拍板"))} ›</button>` +
+        `</div>` +
+      `</div>`;
+    }
+    if (item.kind === "pending-inline") {
+      const dis = item.busy ? " disabled" : "";
+      const btns = item.options.map((opt, idx) =>
+        `<button type="button" class="td-need-opt${idx === 0 ? " is-primary" : ""}" data-td-need-pick-id="${esc(item.entryId)}" data-td-need-pick-text="${esc(opt.text)}"${dis}>${esc(opt.label)}</button>`
+      ).join("");
+      return `<div class="td-need-card is-inline" data-td-need-id="${esc(item.id)}">` +
+        `<div class="td-need-top">` +
+          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+          `<button type="button" class="td-need-orig" data-td-need-jump="${esc(item.entryId)}">${esc(tx("today.goOriginal", "原卡"))} ›</button>` +
+        `</div>` +
+        (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+        `<div class="td-need-acts">${btns}</div>` +
+      `</div>`;
+    }
+    return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+      `<div class="td-need-top">` +
+        `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+        (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
+      `</div>` +
+      (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
+      `<div class="td-need-acts">` +
+        `<button type="button" class="td-need-go" data-td-need-jump="${esc(item.entryId)}">${esc(tx("today.goDecide", "去拍板"))} ›</button>` +
+      `</div>` +
+    `</div>`;
+  }
+
+  function renderTodayNeeds(opts = null) {
+    if (!todaySecNeeds || !todayListNeeds) return 0;
+    const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
+    const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate);
+    if (!showZone) {
+      if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
+      if (_todayNeedsSig !== "") {
+        _todayNeedsSig = "";
+        todayListNeeds.innerHTML = "";
+        if (todayCntNeeds) todayCntNeeds.textContent = "";
+      }
+      _todayLastNeedsCount = 0;
+      return 0;
+    }
+    const items = collectTodayNeedsItems();
+    const count = items.length;
+    const prevCount = _todayLastNeedsCount;
+    _todayLastNeedsCount = count;
+    if (count === 0) {
+      if (!todaySecNeeds.hidden) todaySecNeeds.hidden = true;
+      if (_todayNeedsSig !== "0") {
+        _todayNeedsSig = "0";
+        todayListNeeds.innerHTML = "";
+        if (todayCntNeeds) todayCntNeeds.textContent = "";
+      }
+    } else {
+      const sig = JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => o.label)])]);
+      if (sig !== _todayNeedsSig || todaySecNeeds.hidden) {
+        _todayNeedsSig = sig;
+        todaySecNeeds.hidden = false;
+        if (todayCntNeeds) todayCntNeeds.textContent = formatTodayCount2(count);
+        todayListNeeds.innerHTML = items.map(renderTodayNeedCard).join("");
+      }
+    }
+    if (!opts?.fromRenderToday && prevCount !== count && _todayData && todayViewActive) {
+      _todayRenderedSig = "";
+      renderTodayView(_todayData);
+    }
+    return count;
+  }
+
+  async function handleTodayNeedInlinePick(btn) {
+    const id = String(btn?.dataset?.tdNeedPickId || "").trim();
+    const text = String(btn?.dataset?.tdNeedPickText || "").trim();
+    if (!id || !text) return;
+    if (typeof busyReplyOpts !== "undefined" && busyReplyOpts.has(id)) return;
+    if (typeof busyReplyOpts !== "undefined") busyReplyOpts.add(id);
+    const e = typeof findChatEntryById === "function" ? findChatEntryById(id) : null;
+    if (typeof pickedReplyOpts !== "undefined") {
+      pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
+    }
+    if (typeof markDecisionJustSettled === "function") markDecisionJustSettled(id);
+    if (typeof markTopicReadByEntryId === "function") {
+      markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: true });
+    }
+    renderTodayNeeds();
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof syncNavPendingBadge === "function") syncNavPendingBadge();
+    try {
+      await sendSuper(
+        text,
+        e ? { entry: e.id, who: identityDisplayName(), text: e.text } : { entry: id, who: identityDisplayName(), text: "" },
+        false,
+        undefined,
+        {
+          pick: true,
+          scrollBottom: false,
+          commitRead: false,
+          onRollback: () => {
+            if (typeof pickedReplyOpts !== "undefined") pickedReplyOpts.delete(id);
+            if (typeof justSettledDecisions !== "undefined") justSettledDecisions.delete(id);
+            if (typeof receiptAnimSeen !== "undefined") receiptAnimSeen.delete(id);
+          },
+        },
+      );
+      const picked = typeof pickedReplyOpts !== "undefined" ? pickedReplyOpts.get(id) : null;
+      if (picked) picked.sending = false;
+      renderTodayNeeds();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      scheduleTodayRefresh();
+    } catch (err) {
+      if (typeof pickedReplyOpts !== "undefined") pickedReplyOpts.delete(id);
+      if (typeof justSettledDecisions !== "undefined") justSettledDecisions.delete(id);
+      if (typeof receiptAnimSeen !== "undefined") receiptAnimSeen.delete(id);
+      renderTodayNeeds();
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      if (typeof toast === "function") toast(err?.message || String(err), "attn", err?.toastOpts || null);
+    } finally {
+      if (typeof busyReplyOpts !== "undefined") busyReplyOpts.delete(id);
+    }
   }
 
   function syncTodayMoreBtn(btn, secKey, total, collapseBtn = null) {
@@ -60779,6 +61536,7 @@
       if (todayDateSubEl) todayDateSubEl.innerHTML = "";
       if (todayCopyBtn) todayCopyBtn.hidden = true;
       if (todayCopyTip) todayCopyTip.textContent = "";
+      if (todaySecNeeds) todaySecNeeds.hidden = true;
       if (todaySecRecent) todaySecRecent.hidden = true;
       if (todayMoreRecent) todayMoreRecent.hidden = true;
       if (todayCollapseRecent) todayCollapseRecent.hidden = true;
@@ -60805,7 +61563,9 @@
     setTodayLoadingSkeleton(false);
     if (_todayRenderedSig && nextSig === _todayRenderedSig && _todayData) {
       _todayData = data;
+      renderTodayNeeds({ fromRenderToday: true });
       if (isToday) syncTodayMobBar(data);
+      if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (todayViewActive) {
         if (_todayNeedScrollTop) {
           _todayNeedScrollTop = false;
@@ -60820,12 +61580,13 @@
     _todayData = data;
     syncTodayHeaderNav(data.date, isToday, data.prev_date, data.next_date);
 
+    const needsCount = renderTodayNeeds({ fromRenderToday: true });
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const done = Array.isArray(data.done) ? data.done : [];
     const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
     const quiet = Array.isArray(data.quiet) ? data.quiet : [];
 
-    if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers);
+    if (todayDateSubEl) todayDateSubEl.innerHTML = formatTodayStatusSubHtml(data, recent, done, timers, needsCount);
 
     if (todaySecRecent && todayListRecent) {
       const visRecent = recent.slice(0, todayVisibleCount("recent", recent.length));
@@ -60849,8 +61610,8 @@
       syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
     }
 
-    const allEmpty = recent.length === 0 && done.length === 0 && timers.length === 0;
-    if (todayCopyBtn) todayCopyBtn.hidden = allEmpty;
+    const allEmpty = needsCount === 0 && recent.length === 0 && done.length === 0 && timers.length === 0;
+    if (todayCopyBtn) todayCopyBtn.hidden = (recent.length === 0 && done.length === 0 && timers.length === 0);
     if (allEmpty && todayCopyTip) todayCopyTip.textContent = "";
     if (todayEmptyEl) {
       todayEmptyEl.hidden = !allEmpty;
@@ -60869,7 +61630,7 @@
 
     syncTodayQuiet(quiet);
 
-    const showPaw = !!data.stats?.wrapped_up && done.length > 0;
+    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
     if (todayPawFootEl) {
       todayPawFootEl.hidden = !showPaw;
       if (showPaw) {
@@ -60882,6 +61643,7 @@
     }
 
     if (isToday) syncTodayMobBar(data);
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (todayViewActive) {
       if (_todayNeedScrollTop) {
         _todayNeedScrollTop = false;
@@ -60900,6 +61662,9 @@
       ? (d && !isServerTodayYMD(d) ? `#/collie?view=today&date=${encodeURIComponent(d)}` : "#/collie?view=today")
       : "#/collie";
     if (location.hash !== target) replaceHash(target);
+    if (typeof narrow === "function" && narrow() && booted && typeof saveMobileLastRoute === "function") {
+      saveMobileLastRoute(target);
+    }
   }
 
   async function loadTodayView(dateStr = "", opts = {}) {
@@ -60931,6 +61696,7 @@
         if (todayDateSubEl) todayDateSubEl.innerHTML = "";
         if (todayCopyBtn) todayCopyBtn.hidden = true;
         if (todayCopyTip) todayCopyTip.textContent = "";
+        if (todaySecNeeds && !reqLiveToday) todaySecNeeds.hidden = true;
         if (todaySecRecent) todaySecRecent.hidden = true;
         if (todayMoreRecent) todayMoreRecent.hidden = true;
         if (todayCollapseRecent) todayCollapseRecent.hidden = true;
@@ -61050,6 +61816,8 @@
       syncTopicStageUI();
     }
     syncTodayMobBar();
+    renderTodayNeeds({ fromRenderToday: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const vCollieEl = $("#v-collie");
     if (!wasActive) armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
@@ -61094,6 +61862,8 @@
       syncTopicStageUI();
     }
     if (!opts.enteringTopic) syncTodayMobBar();
+    renderTodayNeeds({ fromRenderToday: true });
+    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     const vCollieEl = $("#v-collie");
     armTodayNotesTrans(vCollieEl, !!opts.immediate);
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
@@ -61232,6 +62002,43 @@
     copyTodayBrief();
   });
   todayPaneEl?.addEventListener("click", (e) => {
+    const strayPaneBtn = e.target?.closest?.("[data-td-need-stray-pane]");
+    if (strayPaneBtn) {
+      stopEv(e);
+      const pid = String(strayPaneBtn.dataset?.tdNeedStrayPane || "").trim();
+      if (!pid) return;
+      if (typeof openDetailChat === "function") openDetailChat(pid);
+      else location.hash = "#/p/" + encodeURIComponent(pid);
+      return;
+    }
+    const strayExtBtn = e.target?.closest?.("[data-td-need-stray-ext]");
+    if (strayExtBtn) {
+      stopEv(e);
+      const xid = String(strayExtBtn.dataset?.tdNeedStrayExt || "").trim();
+      if (!xid) return;
+      location.hash = "#/x/" + encodeURIComponent(xid);
+      return;
+    }
+    const needAskBtn = e.target?.closest?.("[data-td-need-ask]");
+    if (needAskBtn) {
+      stopEv(e);
+      const pid = String(needAskBtn.dataset?.tdNeedAsk || "").trim();
+      if (pid && typeof openPendingAskContext === "function") openPendingAskContext(pid);
+      return;
+    }
+    const needJumpBtn = e.target?.closest?.("[data-td-need-jump]");
+    if (needJumpBtn) {
+      stopEv(e);
+      const eid = String(needJumpBtn.dataset?.tdNeedJump || "").trim();
+      if (eid && typeof jumpToEntry === "function") jumpToEntry(eid);
+      return;
+    }
+    const needPickBtn = e.target?.closest?.("[data-td-need-pick-id]");
+    if (needPickBtn) {
+      stopEv(e);
+      handleTodayNeedInlinePick(needPickBtn);
+      return;
+    }
     const toggleQuietBtn = e.target?.closest?.("[data-td-toggle-quiet]");
     if (toggleQuietBtn) {
       stopEv(e);
@@ -61461,6 +62268,7 @@
     const ae = document.activeElement;
     if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.tagName === "SELECT" || ae.isContentEditable)) return;
     if (document.querySelector?.("dialog[open]") || superSearchOpen || pickOpen || dirCtx || chpOpen || sideOverlayOpen
+      || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)
       || activeWorkerKey || $("#app")?.classList?.contains("has-worker") || $("#app")?.classList?.contains("has-file")
       || ($("#file-view") && !$("#file-view").hidden)) return;
     ev.preventDefault();
@@ -70713,6 +71521,8 @@
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
+    const needEarlyMobRelayProbe = !paintedFromCache && narrow() && (!location.hash || location.hash === "#/") && !store.get("mobLast", "");
+    const earlyExtBootP = needEarlyMobRelayProbe ? loadExternal() : null;
     const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null));
     loadAgentPlugins("").then((rec) => {
       if ((rec?.plugins || []).length) {
@@ -70787,6 +71597,16 @@
         setLocalState(liveSt);
         scheduleSnapCacheWrite();
       }
+      if (needEarlyMobRelayProbe && typeof hasMobileTodayContent === "function" && !hasMobileTodayContent()
+        && typeof hasMobileRelaySessions === "function" && !hasMobileRelaySessions()) {
+        const waits = [earlyExtBootP].filter(Boolean);
+        if (!stateSettled) waits.push(stateP);
+        if (waits.length) {
+          await Promise.race([Promise.allSettled(waits), new Promise((r) => setTimeout(r, 150))]);
+          if (loginSeq !== seqBeforeFetch) return;
+          if (liveSt && !state.ok) setLocalState(liveSt);
+        }
+      }
       if (!stateSettled) {
         stateP.then((lateSt) => {
           if (!lateSt || loginSeq !== seqBeforeFetch) return;
@@ -70815,7 +71635,7 @@
       cancelBootWatchdog();
     }
     scheduleAutoWarmup();
-    const extBootP = loadExternal();
+    const extBootP = earlyExtBootP || loadExternal();
     clearInterval(extTimer);
     const histBootP = loadHistory();
     Promise.allSettled([extBootP, histBootP]).then(() => {
@@ -70861,7 +71681,7 @@
     const isExtPollVisible = () => {
       if (view === "ext") return true;
       const w = vpWidth();
-      if (w <= 760) return !document.body?.classList?.contains("show-main");
+      if (w <= 760) return !document.body?.classList?.contains("show-main") || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
       if (isOverlaySidebarViewport()) return !!sideOverlayOpen;
       return !sideCollapsed && !$("#app")?.classList?.contains("side-collapsed");
     };

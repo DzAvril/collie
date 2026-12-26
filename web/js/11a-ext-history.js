@@ -11,6 +11,8 @@
     return out;
   }
   let externalLoad = null, _lastExtOkAt = 0;
+  function getExtSessions() { return Array.isArray(ext) ? ext : []; }
+  function hasExtLoadedOnce() { return _lastExtOkAt > 0; }
   function loadExternal(opts = {}) {
     if (opts?.minIntervalMs > 0 && _lastExtOkAt > 0 && (Date.now() - _lastExtOkAt) < opts.minIntervalMs) {
       return externalLoad || Promise.resolve();

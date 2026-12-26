@@ -3846,6 +3846,8 @@
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
+    const needEarlyMobRelayProbe = !paintedFromCache && narrow() && (!location.hash || location.hash === "#/") && !store.get("mobLast", "");
+    const earlyExtBootP = needEarlyMobRelayProbe ? loadExternal() : null;
     const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null));
     loadAgentPlugins("").then((rec) => {
       if ((rec?.plugins || []).length) {
@@ -3920,6 +3922,16 @@
         setLocalState(liveSt);
         scheduleSnapCacheWrite();
       }
+      if (needEarlyMobRelayProbe && typeof hasMobileTodayContent === "function" && !hasMobileTodayContent()
+        && typeof hasMobileRelaySessions === "function" && !hasMobileRelaySessions()) {
+        const waits = [earlyExtBootP].filter(Boolean);
+        if (!stateSettled) waits.push(stateP);
+        if (waits.length) {
+          await Promise.race([Promise.allSettled(waits), new Promise((r) => setTimeout(r, 150))]);
+          if (loginSeq !== seqBeforeFetch) return;
+          if (liveSt && !state.ok) setLocalState(liveSt);
+        }
+      }
       if (!stateSettled) {
         stateP.then((lateSt) => {
           if (!lateSt || loginSeq !== seqBeforeFetch) return;
@@ -3948,7 +3960,7 @@
       cancelBootWatchdog();
     }
     scheduleAutoWarmup();
-    const extBootP = loadExternal();
+    const extBootP = earlyExtBootP || loadExternal();
     clearInterval(extTimer);
     const histBootP = loadHistory();
     Promise.allSettled([extBootP, histBootP]).then(() => {
@@ -3994,7 +4006,7 @@
     const isExtPollVisible = () => {
       if (view === "ext") return true;
       const w = vpWidth();
-      if (w <= 760) return !document.body?.classList?.contains("show-main");
+      if (w <= 760) return !document.body?.classList?.contains("show-main") || (typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen);
       if (isOverlaySidebarViewport()) return !!sideOverlayOpen;
       return !sideCollapsed && !$("#app")?.classList?.contains("side-collapsed");
     };
