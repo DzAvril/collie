@@ -11831,6 +11831,10 @@
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
 
+  function safeDecodeURIComponent(raw) {
+    try { return decodeURIComponent(String(raw || "")); } catch { return ""; }
+  }
+
   function isValidMobileLastRoute(raw) {
     const h = String(raw || "").trim();
     if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return false;
@@ -11839,24 +11843,29 @@
     if (h === "#/devices") return true;
     if (h === "#/prefs" || h.startsWith("#/prefs?")) return true;
     if (h.startsWith("#/p/")) {
-      const pid = decodeURIComponent(h.slice(4));
-      return !!(pid && typeof find === "function" && find(pid));
+      const pid = safeDecodeURIComponent(h.slice(4)).trim();
+      if (!pid) return false;
+      if (typeof find === "function" && find(pid)) return true;
+      // Preserve #/p/ hot resume when /api/state has not settled yet (or during SWR pre-auth)
+      // so slow /api/state (>40ms) never drops the pane or overwrites mobLast.
+      if (cachePreAuth || (!state?.ok && !(state?.agents?.length) && !(state?.shells?.length))) return true;
+      return false;
     }
     if (h.startsWith("#/x/")) {
-      const xid = decodeURIComponent(h.slice(4));
+      const xid = safeDecodeURIComponent(h.slice(4)).trim();
       if (!xid) return false;
       const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
       if (extList.length > 0) return extList.some((e) => e && e.id === xid);
       return !(typeof hasExtLoadedOnce === "function" && hasExtLoadedOnce());
     }
     if (h.startsWith("#/h/")) {
-      return decodeURIComponent(h.slice(4)).trim().length > 0;
+      return safeDecodeURIComponent(h.slice(4)).trim().length > 0;
     }
     return false;
   }
 
   function saveMobileLastRoute(hash) {
-    if (!narrow()) return;
+    if (!narrow() || cachePreAuth) return;
     const h = String(hash || "").trim();
     if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return;
     store.set("mobLast", h);
@@ -11937,6 +11946,9 @@
     if (last && isValidMobileLastRoute(last)) return last;
     if (mobHomeHasTodayView() && hasMobileTodayContent(now)) return "#/collie?view=today";
     if (hasMobileRelaySessions()) return "";
+    // During SWR pre-auth paint, snapCache omits external sessions (ext), so do not
+    // speculatively redirect empty-Today workspaces until live /api/super & /api/external settle.
+    if (cachePreAuth) return "";
     if (!(sup?.entries?.length) && !sup?.router?.alive) return "#/collie";
     return mobHomeHasTodayView() ? "#/collie?view=today" : "#/collie";
   }
@@ -11986,6 +11998,7 @@
       }
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
+      if (typeof syncElVH === "function") syncElVH($(".side"));
       expandMobileEngineeringGroups();
       if (closeBtn) closeBtn.hidden = false;
       btn?.setAttribute?.("aria-expanded", "true");
@@ -60955,8 +60968,9 @@
   }
 
   function canInlineTodayNeedOptions(e, opts) {
+    if (!e) return false;
     if (!Array.isArray(opts) || opts.length < 1 || opts.length > 2) return false;
-    if (e && ((Array.isArray(e.switch_options) && e.switch_options.length > 0) || e.tone === "quota-switch")) return false;
+    if ((Array.isArray(e.switch_options) && e.switch_options.length > 0) || e.tone === "quota-switch") return false;
     for (let i = 0; i < opts.length; i++) {
       if (Array.from(String(opts[i].label || "")).length > 14) return false;
     }
@@ -61214,12 +61228,14 @@
           },
         },
       );
+      if (typeof busyReplyOpts !== "undefined") busyReplyOpts.delete(id);
       const picked = typeof pickedReplyOpts !== "undefined" ? pickedReplyOpts.get(id) : null;
       if (picked) picked.sending = false;
       renderTodayNeeds();
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       scheduleTodayRefresh();
     } catch (err) {
+      if (typeof busyReplyOpts !== "undefined") busyReplyOpts.delete(id);
       if (typeof pickedReplyOpts !== "undefined") pickedReplyOpts.delete(id);
       if (typeof justSettledDecisions !== "undefined") justSettledDecisions.delete(id);
       if (typeof receiptAnimSeen !== "undefined") receiptAnimSeen.delete(id);
@@ -61514,16 +61530,24 @@
     todayPaneEl.setAttribute?.("aria-busy", "true");
   }
 
-  function todayRenderSig(data) {
+  function currentTodayNeedsCountForData(data) {
+    if (!data || !data.is_today) return 0;
+    const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
+    if (!isNarrow || !todayViewActive || !isServerTodayYMD(todayViewDate)) return 0;
+    return collectTodayNeedsItems().length;
+  }
+
+  function todayRenderSig(data, needsCountOverride = null) {
     if (!data) return "";
     const caps = syncTodaySectionCaps();
+    const needsN = typeof needsCountOverride === "number" ? needsCountOverride : currentTodayNeedsCountForData(data);
     const eff = `${effectiveTodayCap("recent")}:${effectiveTodayCap("done")}:${effectiveTodayCap("timers")}`;
     const exp = `${_todayExpanded.recent ? 1 : 0}${_todayExpanded.done ? 1 : 0}${_todayExpanded.timers ? 1 : 0}${_todayExpanded.quiet ? 1 : 0}`;
     const extra = `${_todayExtraShown.recent}:${_todayExtraShown.done}:${_todayExtraShown.timers}:${_todayQuietShown}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    return `${curLang()}|${_todayServerTodayYMD}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
+    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "") {
@@ -61559,7 +61583,8 @@
     if (dateKey && dateKey !== _todayExpandedDate) resetTodayExpanded(dateKey);
     const isToday = !!data.is_today;
     if (isToday && dateKey) _todayServerTodayYMD = dateKey;
-    const nextSig = todayRenderSig(data);
+    const liveNeedsCount = currentTodayNeedsCountForData(data);
+    const nextSig = todayRenderSig(data, liveNeedsCount);
     setTodayLoadingSkeleton(false);
     if (_todayRenderedSig && nextSig === _todayRenderedSig && _todayData) {
       _todayData = data;
@@ -70745,6 +70770,7 @@
   function syncVHConsumers(v) {
     if (!v) return;
     for (const sel of [
+      ".side",
       "#super-input", "#input", "#x-input", "#wd-input",
       "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
@@ -71437,6 +71463,7 @@
   }
   async function _runBoot() {
     let paintedFromCache = false;
+    let swrDeferredMobColdLanding = false;
     try {
     clearSideHydrating();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
@@ -71467,10 +71494,13 @@
           recentEl.style.minHeight = `${Math.round(savedRecentH)}px`;
         }
         setMode(mode);
+        const swrHadEmptyHash = narrow() && (!location.hash || location.hash === "#/");
+        const swrHadMobLast = !!String(store.get("mobLast", "") || "").trim();
         booted = false;
         view = undefined;
         route();
         booted = true;
+        if (swrHadEmptyHash && !swrHadMobLast && !view) swrDeferredMobColdLanding = true;
         paintedFromCache = true;
         cancelBootWatchdog();
       }
@@ -71521,7 +71551,8 @@
     }
     apiEtags.delete("super");
     apiEtags.delete("state");
-    const needEarlyMobRelayProbe = !paintedFromCache && narrow() && (!location.hash || location.hash === "#/") && !store.get("mobLast", "");
+    const initialMobLast = String(store.get("mobLast", "") || "").trim();
+    const needEarlyMobRelayProbe = narrow() && (!location.hash || location.hash === "#/") && !initialMobLast && (!paintedFromCache || swrDeferredMobColdLanding);
     const earlyExtBootP = needEarlyMobRelayProbe ? loadExternal() : null;
     const superP = api("/api/super", { etagKey: "super", timeout: 12000 }).then((r) => (r && !r._notModified ? r : null));
     loadAgentPlugins("").then((rec) => {
@@ -71589,6 +71620,27 @@
       } else if (view) {
         view = undefined;
         route();
+      } else if (swrDeferredMobColdLanding && narrow() && (!location.hash || location.hash === "#/")) {
+        if (typeof hasMobileTodayContent === "function" && !hasMobileTodayContent()
+          && typeof hasMobileRelaySessions === "function" && !hasMobileRelaySessions()) {
+          const waits = [earlyExtBootP].filter(Boolean);
+          if (!stateSettled) waits.push(stateP);
+          if (waits.length) {
+            await Promise.race([Promise.allSettled(waits), new Promise((r) => setTimeout(r, 150))]);
+            if (loginSeq !== seqBeforeFetch) return;
+            if (liveSt && !state.ok) setLocalState(liveSt);
+          }
+        }
+        const liveDest = typeof resolveMobileColdLandingHash === "function" ? resolveMobileColdLandingHash() : "";
+        if (liveDest) {
+          booted = false;
+          view = undefined;
+          route();
+          booted = true;
+        } else if (typeof hasMobileRelaySessions === "function" && hasMobileRelaySessions() && typeof expandMobileEngineeringGroups === "function") {
+          expandMobileEngineeringGroups();
+          renderSide();
+        }
       }
     } else {
       if (liveSup) {
@@ -71596,6 +71648,11 @@
       } else if (liveSt) {
         setLocalState(liveSt);
         scheduleSnapCacheWrite();
+      }
+      if (!stateSettled && narrow() && (!location.hash || location.hash === "#/") && initialMobLast.startsWith("#/p/")) {
+        await Promise.race([stateP, new Promise((r) => setTimeout(r, 150))]);
+        if (loginSeq !== seqBeforeFetch) return;
+        if (liveSt && !state.ok) setLocalState(liveSt);
       }
       if (needEarlyMobRelayProbe && typeof hasMobileTodayContent === "function" && !hasMobileTodayContent()
         && typeof hasMobileRelaySessions === "function" && !hasMobileRelaySessions()) {

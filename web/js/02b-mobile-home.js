@@ -579,6 +579,10 @@
   var _mobHomeBarWired = false;
   var _mobHomeBarSig = "";
 
+  function safeDecodeURIComponent(raw) {
+    try { return decodeURIComponent(String(raw || "")); } catch { return ""; }
+  }
+
   function isValidMobileLastRoute(raw) {
     const h = String(raw || "").trim();
     if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return false;
@@ -587,24 +591,29 @@
     if (h === "#/devices") return true;
     if (h === "#/prefs" || h.startsWith("#/prefs?")) return true;
     if (h.startsWith("#/p/")) {
-      const pid = decodeURIComponent(h.slice(4));
-      return !!(pid && typeof find === "function" && find(pid));
+      const pid = safeDecodeURIComponent(h.slice(4)).trim();
+      if (!pid) return false;
+      if (typeof find === "function" && find(pid)) return true;
+      // Preserve #/p/ hot resume when /api/state has not settled yet (or during SWR pre-auth)
+      // so slow /api/state (>40ms) never drops the pane or overwrites mobLast.
+      if (cachePreAuth || (!state?.ok && !(state?.agents?.length) && !(state?.shells?.length))) return true;
+      return false;
     }
     if (h.startsWith("#/x/")) {
-      const xid = decodeURIComponent(h.slice(4));
+      const xid = safeDecodeURIComponent(h.slice(4)).trim();
       if (!xid) return false;
       const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
       if (extList.length > 0) return extList.some((e) => e && e.id === xid);
       return !(typeof hasExtLoadedOnce === "function" && hasExtLoadedOnce());
     }
     if (h.startsWith("#/h/")) {
-      return decodeURIComponent(h.slice(4)).trim().length > 0;
+      return safeDecodeURIComponent(h.slice(4)).trim().length > 0;
     }
     return false;
   }
 
   function saveMobileLastRoute(hash) {
-    if (!narrow()) return;
+    if (!narrow() || cachePreAuth) return;
     const h = String(hash || "").trim();
     if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return;
     store.set("mobLast", h);
@@ -685,6 +694,9 @@
     if (last && isValidMobileLastRoute(last)) return last;
     if (mobHomeHasTodayView() && hasMobileTodayContent(now)) return "#/collie?view=today";
     if (hasMobileRelaySessions()) return "";
+    // During SWR pre-auth paint, snapCache omits external sessions (ext), so do not
+    // speculatively redirect empty-Today workspaces until live /api/super & /api/external settle.
+    if (cachePreAuth) return "";
     if (!(sup?.entries?.length) && !sup?.router?.alive) return "#/collie";
     return mobHomeHasTodayView() ? "#/collie?view=today" : "#/collie";
   }
@@ -734,6 +746,7 @@
       }
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
+      if (typeof syncElVH === "function") syncElVH($(".side"));
       expandMobileEngineeringGroups();
       if (closeBtn) closeBtn.hidden = false;
       btn?.setAttribute?.("aria-expanded", "true");

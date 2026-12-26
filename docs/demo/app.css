@@ -28681,10 +28681,11 @@ img.av-bitmap { object-fit: cover; }
     position: fixed;
     top: 0;
     left: 0;
-    bottom: auto;
+    bottom: 0;
     width: min(312px, 84vw);
     max-width: calc(100vw - 48px);
-    height: var(--vh, 100svh);
+    height: 100%;
+    height: var(--vh, 100dvh);
     z-index: var(--z-side-overlay);
     background: var(--bg-2);
     border-right: 1px solid var(--line-2);

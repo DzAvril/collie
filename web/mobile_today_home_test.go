@@ -66,6 +66,12 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		if strings.Contains(css, "#v-collie.is-today-view .super-search-trig { display: none; }") {
 			t.Fatalf("%s must keep search button visible in mobile Today view", label)
 		}
+		if strings.Contains(css, "height: var(--vh, 100svh);") {
+			t.Fatalf("%s must not fall back to 100svh on mobile drawer (use bottom: 0 / var(--vh, 100dvh))", label)
+		}
+		if !strings.Contains(css, "height: var(--vh, 100dvh);") {
+			t.Fatalf("%s missing var(--vh, 100dvh) on mobile drawer", label)
+		}
 	}
 
 	// 2) Runtime VM behavioral tests across both web/app.js and docs/demo/app.js.
@@ -103,6 +109,7 @@ function makeEl(id, tagName = "DIV") {
   let _className = "";
   let _innerHTML = "";
   let _scrollTop = 0;
+  const styleProps = new Map();
   const el = {
     id, tagName, value: "", textContent: "",
     get innerHTML() { return _innerHTML; },
@@ -117,7 +124,11 @@ function makeEl(id, tagName = "DIV") {
     },
     scrollHeight: 800, clientHeight: 400, clientWidth: 390,
     offsetWidth: 390, offsetHeight: 40, offsetParent: {}, isConnected: true,
-    style: { setProperty() {}, getPropertyValue() { return ""; }, removeProperty() {} },
+    style: {
+      setProperty(k, v) { styleProps.set(String(k), String(v)); },
+      getPropertyValue(k) { return styleProps.get(String(k)) || ""; },
+      removeProperty(k) { styleProps.delete(String(k)); },
+    },
     get className() { return _className || cl.toString(); },
     set className(v) {
       _className = String(v || "");
@@ -278,6 +289,14 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     fetch: async (url, init = {}) => {
       const body = init?.body ? JSON.parse(init.body) : null;
       fetchCalls.push({ url: String(url), body });
+      if (ctx.__failNextSay && String(url).includes("/api/super/say")) {
+        ctx.__failNextSay = false;
+        return {
+          ok: false, status: 500, statusText: "Internal Error",
+          headers: { get() { return "application/json"; } },
+          json: async () => ({ error: "network failed" }),
+        };
+      }
       if (String(url).includes("/api/super/today")) {
         return {
           ok: true, status: 200, headers: { get() { return ""; } },
@@ -298,6 +317,7 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     "    setExt: (e) => { ext = e || []; },",
     "    setView: (v) => { view = v; },",
     "    setBooted: (b) => { booted = !!b; },",
+    "    setCachePreAuth: (v) => { cachePreAuth = !!v; },",
     "    getView: () => view,",
     "    getCurrent: () => current,",
     "    getExtCur: () => extCur,",
@@ -312,11 +332,13 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
     "    renderTodayView: (d) => renderTodayView(d),",
     "    renderTodayNeeds: () => renderTodayNeeds(),",
     "    collectTodayNeeds: () => collectTodayNeedsItems(),",
+    "    resolveMobileColdLandingHash: () => resolveMobileColdLandingHash(),",
     "    enterTodayView: (d, o) => enterTodayView(d, o),",
     "    exitTodayView: (o) => exitTodayView(o),",
     "    sendSuper: (...a) => sendSuper(...a),",
     "    syncMobileHomeTopbar: () => syncMobileHomeTopbar(),",
     "    syncNotebookVisibility: (o) => syncNotebookVisibility(o),",
+    "    syncVHConsumers: (v) => syncVHConsumers(v),",
     "    getCollieScroller: () => viewScroller('collie'),",
     "    onViewportResize: () => { syncSideOverlayMode(); },",
     "  };",
@@ -565,6 +587,169 @@ async function runAll() {
       assert.equal(E.ctx.location.hash, "#/collie", label + ": sending from Today updates hash to #/collie");
       assert.equal(E.getEl("#v-collie").classList.contains("is-today-view"), false, label + ": .is-today-view removed");
       assert.equal(sc.scrollTop, 1000, label + ": main chat scroller lands at bottom after sending from Today");
+    }
+
+    // ─── Regression P1-1: Inline pick error rollback clears busyReplyOpts BEFORE re-rendering ───
+    {
+      const E = bootEnv(label, srcPath, { width: 390 });
+      E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+      E.T.setSup({
+        router: { status: "idle", alive: true },
+        entries: [{ id: "e80", role: "collie", topic: "发版确认", text: "测试全绿，是否现在发布？", options: ["批准发布", "先等一下"], at: ago(2) }],
+        pending: [{ id: "e80", topic: "发版确认", summary: "测试全绿，是否现在发布？", options: ["批准发布", "先等一下"], at: ago(2) }],
+        topics: [], workers: [], todos: [], pinned: [],
+      });
+      E.T.setBooted(true);
+      E.T.setView("collie");
+      E.T.enterTodayView("", { immediate: true });
+      E.T.renderTodayView({ date: "2026-12-26", is_today: true, recent: [], done: [], remaining_timers: [], quiet: [], stats: {} });
+
+      E.ctx.__failNextSay = true;
+      const fakePickBtn = { dataset: { tdNeedPickId: "e80", tdNeedPickText: "批准发布" } };
+      E.getEl("#today-pane").dispatch("click", {
+        target: { closest: (s) => (s === "[data-td-need-pick-id]" ? fakePickBtn : null) },
+      });
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+
+      const afterFail = E.T.collectTodayNeeds().find((x) => x.entryId === "e80");
+      assert.ok(afterFail, label + ": P1-1 rollback restores card e80");
+      assert.equal(afterFail.busy, false, label + ": P1-1 rollback clears busy state");
+      const htmlAfterFail = E.getEl("#td-list-needs").innerHTML;
+      assert.ok(htmlAfterFail.includes('data-td-need-pick-id="e80"'), label + ": P1-1 restored button rendered");
+      assert.ok(!htmlAfterFail.includes(" disabled>"), label + ": P1-1 restored .td-need-opt button is NOT stuck disabled");
+
+      // Second click after rollback succeeds cleanly.
+      E.getEl("#today-pane").dispatch("click", {
+        target: { closest: (s) => (s === "[data-td-need-pick-id]" ? fakePickBtn : null) },
+      });
+      await new Promise((r) => setImmediate(r));
+      assert.equal(E.T.collectTodayNeeds().some((x) => x.entryId === "e80"), false, label + ": P1-1 retry click succeeds after rollback");
+    }
+
+    // ─── Regression P1-2: Unloaded/off-window pending (e == null) MUST NOT render inline buttons ───
+    {
+      const E = bootEnv(label, srcPath, { width: 390 });
+      E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+      E.T.setSup({
+        router: { status: "idle", alive: true },
+        entries: [], // e81 is outside the loaded chat window (e == null)
+        pending: [{ id: "e81", topic: "历史切档审批", summary: "额度不足，请切换模型", options: ["切到备用", "取消"], at: ago(12) }],
+        topics: [], workers: [], todos: [], pinned: [],
+      });
+      E.T.setBooted(true);
+      E.T.setView("collie");
+      E.T.enterTodayView("", { immediate: true });
+      E.T.renderTodayView({ date: "2026-12-26", is_today: true, recent: [], done: [], remaining_timers: [], quiet: [], stats: {} });
+
+      const item = E.T.collectTodayNeeds().find((x) => x.entryId === "e81");
+      assert.ok(item, label + ": P1-2 unloaded pending still surfaces in Needs-You");
+      assert.equal(item.kind, "pending-jump", label + ": P1-2 e == null forces pending-jump (去拍板) instead of inline");
+      const html = E.getEl("#td-list-needs").innerHTML;
+      assert.ok(!html.includes('data-td-need-pick-id="e81"'), label + ": P1-2 no inline pick button when entry body is unloaded");
+      assert.ok(html.includes('data-td-need-jump="e81"'), label + ": P1-2 renders 去拍板 jump for unloaded entry");
+    }
+
+    // ─── Regression P1-3: Cached Today re-entry updates #td-empty, #td-paw-foot, and #td-date-sub when needsCount changes ───
+    {
+      const E = bootEnv(label, srcPath, { width: 390 });
+      const cachedEmptyPayload = { date: "2026-12-26", is_today: true, recent: [], done: [], remaining_timers: [], quiet: [], stats: {} };
+      const cachedWrappedPayload = {
+        date: "2026-12-26", is_today: true, recent: [],
+        done: [{ root_id: "e90", latest_id: "e90", title: "Audit", summary: "Done", time: "10:00" }],
+        remaining_timers: [], quiet: [], stats: { done_count: 1, wrapped_up: true },
+      };
+      E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+      E.T.setSup({ router: { status: "idle", alive: true }, entries: [], pending: [], topics: [], workers: [], todos: [], pinned: [] });
+      E.T.setBooted(true);
+      E.T.setView("collie");
+      E.T.enterTodayView("", { immediate: true });
+
+      // 1) Empty Today -> #td-empty visible, #td-sec-needs hidden.
+      E.T.renderTodayView(cachedEmptyPayload);
+      assert.equal(E.getEl("#td-empty").hidden, false, label + ": P1-3 empty Today shows #td-empty");
+      assert.equal(E.getEl("#td-sec-needs").hidden, true, label + ": P1-3 empty Today hides #td-sec-needs");
+
+      // Exit Today, new BLOCKED stray arrives, re-enter Today and render the EXACT same cached payload!
+      E.T.exitTodayView({ immediate: true });
+      E.T.setState({ ok: true, agents: [{ pane_id: "stray:new", name: "patch-bot", status: "blocked", is_agent: true, cwd: "/tmp/p", updated: ago(1) }], shells: [], machines: oneMachine });
+      E.T.enterTodayView("", { immediate: true });
+      E.T.renderTodayView(cachedEmptyPayload);
+      assert.equal(E.getEl("#td-sec-needs").hidden, false, label + ": P1-3 re-entry reveals #td-sec-needs");
+      assert.equal(E.getEl("#td-empty").hidden, true, label + ": P1-3 re-entry hides stale #td-empty");
+      assert.ok(E.getEl("#td-date-sub").innerHTML.includes("需要你"), label + ": P1-3 re-entry updates #td-date-sub with subNeeds");
+
+      // 2) Wrapped-up Today -> 0 needs shows #td-paw-foot; then need arrives with same cached payload -> hides #td-paw-foot!
+      E.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+      E.T.renderTodayView(cachedWrappedPayload);
+      assert.equal(E.getEl("#td-paw-foot").hidden, false, label + ": P1-3 wrapped Today with 0 needs shows #td-paw-foot");
+      E.T.exitTodayView({ immediate: true });
+      E.T.setState({ ok: true, agents: [{ pane_id: "stray:new2", name: "patch-bot2", status: "blocked", is_agent: true, cwd: "/tmp/p", updated: ago(1) }], shells: [], machines: oneMachine });
+      E.T.enterTodayView("", { immediate: true });
+      E.T.renderTodayView(cachedWrappedPayload);
+      assert.equal(E.getEl("#td-sec-needs").hidden, false, label + ": P1-3 wrapped re-entry reveals #td-sec-needs");
+      assert.equal(E.getEl("#td-paw-foot").hidden, true, label + ": P1-3 wrapped re-entry hides stale #td-paw-foot");
+      assert.ok(E.getEl("#td-date-sub").innerHTML.includes("需要你"), label + ": P1-3 wrapped re-entry updates #td-date-sub");
+    }
+
+    // ─── Regression P1-4 & P2-5: Slow /api/state #/p/ hot resume, malformed mobLast, SWR cachePreAuth pure relay, and .side --vh sync ───
+    {
+      // 4a) Slow /api/state (!state.ok, empty agents/shells) MUST preserve #/p/ hot resume and NOT overwrite mobLast.
+      const E = bootEnv(label, srcPath, { width: 390, storageInit: { "collie.mobLast": "#/p/slow-pane%3A1" } });
+      E.T.setState({ ok: false, agents: [], shells: [], machines: [] });
+      E.T.setSup({
+        router: { status: "idle", alive: true },
+        entries: [{ id: "e91", role: "collie", text: "Today active", at: ago(2) }],
+        topics: [{ root_id: "e91", latest_id: "e91", latest_at: ago(2), topic: "Active" }],
+        workers: [], pending: [], todos: [], pinned: [],
+      });
+      E.T.setBooted(false);
+      E.T.setView(undefined);
+      E.ctx.location.hash = "";
+      E.T.route();
+      E.T.setBooted(true);
+      assert.equal(E.T.getView(), "pane", label + ": P1-4 slow /api/state preserves pane hot resume");
+      assert.equal(E.T.getCurrent(), "slow-pane:1", label + ": P1-4 slow /api/state decodes exact pane id");
+      assert.equal(E.T.getMobLast(), "#/p/slow-pane%3A1", label + ": P1-4 slow /api/state does NOT overwrite mobLast");
+
+      // 4b) Malformed percent-encoded mobLast MUST NOT throw URIError.
+      for (const badHash of ["#/p/%E0%A4%A", "#/x/%ZZ", "#/h/%"]) {
+        const Ebad = bootEnv(label, srcPath, { width: 390, storageInit: { "collie.mobLast": badHash } });
+        Ebad.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+        Ebad.T.setSup({ router: { status: "idle", alive: true }, entries: [{ id: "e92", role: "collie", text: "Hi", at: ago(1) }], topics: [], workers: [], pending: [], todos: [], pinned: [] });
+        Ebad.T.setBooted(false);
+        Ebad.T.setView(undefined);
+        Ebad.ctx.location.hash = "";
+        assert.doesNotThrow(() => Ebad.T.route(), label + ": P1-4 malformed mobLast " + badHash + " never throws URIError");
+        assert.equal(Ebad.T.getView(), "collie", label + ": P1-4 malformed mobLast falls back cleanly");
+      }
+
+      // 4c) SWR cachePreAuth with empty Today and no cached ext MUST stay on directory list and NOT clobber mobLast.
+      const Eswr = bootEnv(label, srcPath, { width: 390 });
+      Eswr.T.setCachePreAuth(true);
+      Eswr.T.setState({ ok: true, agents: [], shells: [], machines: oneMachine });
+      Eswr.T.setExt([]); // snapCache does not persist ext
+      Eswr.T.setSup({
+        router: { status: "asleep", alive: false },
+        entries: [{ id: "e93", role: "collie", text: "Old msg", at: daysAgo(4) }],
+        topics: [{ root_id: "e93", latest_id: "e93", latest_at: daysAgo(4), topic: "Old", closed: true }],
+        workers: [], pending: [], todos: [], pinned: [], timers_count: 0,
+      });
+      Eswr.T.setBooted(false);
+      Eswr.T.setView(undefined);
+      Eswr.ctx.location.hash = "";
+      Eswr.T.route();
+      Eswr.T.setBooted(true);
+      assert.equal(Eswr.T.getView(), null, label + ": P1-4 SWR pre-auth with empty Today stays on directory list (no premature Today bounce)");
+      assert.equal(Eswr.T.getMobLast(), "", label + ": P1-4 SWR pre-auth does not write mobLast");
+      // Once live external session loads and cachePreAuth clears, adaptive landing confirms relay fallback ("").
+      Eswr.T.setCachePreAuth(false);
+      Eswr.T.setExt([{ id: "ext-live-1", live: true, status: "working", kind: "codex", label: "CLI relay" }]);
+      assert.equal(Eswr.T.resolveMobileColdLandingHash(), "", label + ": P1-4 post-auth with live external session stays on directory list");
+
+      // P2-5) syncVHConsumers writes live --vh directly onto .side (which does not inherit @property --vh).
+      Eswr.T.syncVHConsumers("812px");
+      assert.equal(Eswr.getEl(".side").style.getPropertyValue("--vh"), "812px", label + ": P2-5 syncVHConsumers pushes --vh onto .side");
     }
   }
   console.log("OK: Mobile Today Home adaptive landing & drawer tests passed");
