@@ -71,7 +71,13 @@ func (pm *PeerManager) commitInbound(p *Peer, msg PeerInboxPayload, now time.Tim
 	if queued >= peerMaxQueuedPerPeer {
 		return map[string]any{"error": "peer inbox queue full", "retry_after": 15}, http.StatusTooManyRequests
 	}
-	if !pb.allow(now) {
+	var allowed bool
+	if fromPull {
+		allowed = pb.allowNoDrop(now)
+	} else {
+		allowed = pb.allow(now)
+	}
+	if !allowed {
 		if !fromPull {
 			if folded := pb.takeFolded(now, fw); folded > 0 {
 				sum := fmt.Sprintf("好狗友 %s 触发频率限制，过去 1 分钟已拒收 %d 条来信（对方需稍后重发）", p.Name, folded)

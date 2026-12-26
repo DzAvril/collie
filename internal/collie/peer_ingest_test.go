@@ -756,7 +756,7 @@ func TestPeerRateLimitNotifyPullVsDirect(t *testing.T) {
 	if found == nil {
 		t.Fatalf("expected direct 429 to emit peer-rl trigger")
 	}
-	if !strings.Contains(found.Text, "已拒收 2 条来信（对方需稍后重发）") {
+	if !strings.Contains(found.Text, "已拒收 1 条来信（对方需稍后重发）") {
 		t.Fatalf("unexpected direct 429 text: %q", found.Text)
 	}
 	if found.Ref != "" {
@@ -775,7 +775,7 @@ func TestPeerRateLimitNotifyPullVsDirect(t *testing.T) {
 	if entry.Ref != "" {
 		t.Fatalf("expected empty entry ref for peer-rl notice, got %q", entry.Ref)
 	}
-	if !strings.Contains(entry.Text, "已拒收 2 条来信（对方需稍后重发）") {
+	if !strings.Contains(entry.Text, "已拒收 1 条来信（对方需稍后重发）") {
 		t.Fatalf("unexpected direct 429 entry text: %q", entry.Text)
 	}
 }

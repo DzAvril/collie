@@ -666,7 +666,7 @@ func TestPeerInboundValidationRateLimitAndRedirectBlock(t *testing.T) {
 	_, raw := hubA.doOwner("POST", "/api/super/peers/invite", map[string]any{"mode": "notify"})
 	var inv PeerInviteResult
 	_ = json.Unmarshal(raw, &inv)
-	resp, raw := hubB.doOwner("POST", "/api/super/peers/pair", map[string]any{"invite_code": inv.InviteCode})
+	resp, raw := hubB.doOwner("POST", "/api/super/peers/pair", map[string]any{"invite_code": inv.InviteCode, "mode": "notify"})
 	if resp.StatusCode != 200 {
 		t.Fatalf("pair: %d %s", resp.StatusCode, raw)
 	}
@@ -735,8 +735,8 @@ func TestPeerInboundValidationRateLimitAndRedirectBlock(t *testing.T) {
 		MsgID: newPeerMsgID(), TopicID: "burst", Kind: "ask", Body: "msg11",
 		SentAt: time.Now().Format(time.RFC3339),
 	})
-	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" {
-		t.Fatalf("11th burst msg expected 429 + Retry-After, got %d header=%q body=%s", r.StatusCode, r.Header.Get("Retry-After"), b)
+	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" || !strings.Contains(string(b), "peer rate limited") {
+		t.Fatalf("11th burst msg expected 429 peer rate limited + Retry-After, got %d header=%q body=%s", r.StatusCode, r.Header.Get("Retry-After"), b)
 	}
 
 	// HTTP redirect must be blocked during pairing (SSRF / port-probe guard).

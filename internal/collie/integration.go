@@ -302,6 +302,14 @@ func newTokenBucket(ratePerSec, burst float64) *tokenBucket {
 }
 
 func (b *tokenBucket) allow(now time.Time) bool {
+	return b.allowWithDrop(now, true)
+}
+
+func (b *tokenBucket) allowNoDrop(now time.Time) bool {
+	return b.allowWithDrop(now, false)
+}
+
+func (b *tokenBucket) allowWithDrop(now time.Time, countDrop bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.last.IsZero() {
@@ -320,7 +328,9 @@ func (b *tokenBucket) allow(now time.Time) bool {
 		b.tokens -= 1
 		return true
 	}
-	b.dropped++
+	if countDrop {
+		b.dropped++
+	}
 	return false
 }
 
