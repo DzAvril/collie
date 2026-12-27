@@ -923,7 +923,20 @@ func (sp *Super) finalizeHibernatedWorker(ref workerRef, reason string, fault bo
 		sp.mu.Unlock()
 		return false
 	}
-	if !fault && w.ReportAt.IsZero() && w.Status == workerStatusIdle {
+	var resumeOld *Worker
+	var resumeTask, resumeThread string
+	if !fault && sp.canAutoResumeWorkerLocked(w) && !sp.workerSendResuming[w.Name] {
+		if pending, firstTask, firstThread := sp.pendingQueuedSendTriggersLocked(w.Name); pending > 0 {
+			if sp.workerSendResuming == nil {
+				sp.workerSendResuming = map[string]bool{}
+			}
+			sp.workerSendResuming[w.Name] = true
+			resumeOld = cloneWorker(w)
+			resumeTask, resumeThread = firstTask, firstThread
+			sp.workerSendResumeWG.Add(1)
+		}
+	}
+	if !fault && resumeOld == nil && w.ReportAt.IsZero() && w.Status == workerStatusIdle {
 		sp.notifyUnreportedWorkerHibernatedLocked(w, reason, lastAct, now)
 	}
 	// Keep auto-hibernation silent in the main chat timeline (#t27395): mark state dirty
@@ -936,9 +949,12 @@ func (sp *Super) finalizeHibernatedWorker(ref workerRef, reason string, fault bo
 	if archived {
 		sp.archiveWorkerSession(&wkCopy, subs, "hibernated", now)
 	}
-	log.Printf("worker gc: hibernated %s (reason=%q, archived=%v, fault=%v)", name, reason, archived, fault)
+	log.Printf("worker gc: hibernated %s (reason=%q, archived=%v, fault=%v, pending_resume=%v)", name, reason, archived, fault, resumeOld != nil)
 	if hasDB {
 		sp.flush()
+	}
+	if resumeOld != nil {
+		go sp.resumeHibernatedWorkerForPendingTriggers(resumeOld, resumeTask, resumeThread)
 	}
 	return true
 }

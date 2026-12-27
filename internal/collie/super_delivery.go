@@ -1372,7 +1372,14 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 		list = routerBatchForDelivery(list, sp.now(), maxDeliverBatchSize)
 	} else {
 		list = append([]*Trigger(nil), list...)
-		sort.SliceStable(list, func(i, j int) bool { return list[i].At.Before(list[j].At) })
+		sort.SliceStable(list, func(i, j int) bool {
+			ib := list[i].Meta[triggerMetaKind] == workerTriggerBrief
+			jb := list[j].Meta[triggerMetaKind] == workerTriggerBrief
+			if ib != jb {
+				return ib
+			}
+			return list[i].At.Before(list[j].At)
+		})
 		if len(list) > maxDeliverBatchSize {
 			list = list[:maxDeliverBatchSize]
 		}

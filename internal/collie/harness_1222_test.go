@@ -637,15 +637,36 @@ func TestHarness1222OneShotCeremonyAndHibernationContinuity(t *testing.T) {
 			t.Fatalf("send to error ended worker = %d body=%s, want 404", rec.Code, rec.Body.String())
 		}
 
-		// 1c) Concurrent superSend while another auto-resume is in-flight -> 409 Conflict.
+		// 1b2) Explicitly Stopped worker even WITH session -> must NOT auto-resume (still 404).
+		sp.mu.Lock()
+		sp.st.Workers["wk-stopped-sess"] = &Worker{
+			Name: "wk-stopped-sess", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+			Session: "sess-stop-2", Status: workerStatusGone, Ended: true, Stopped: true, CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.mu.Unlock()
+		if rec := postSend("wk-stopped-sess", "do not wake stopped"); rec.Code != http.StatusNotFound {
+			t.Fatalf("send to explicitly stopped worker = %d body=%s, want 404", rec.Code, rec.Body.String())
+		}
+
+		// 1c) Concurrent superSend while another auto-resume is in-flight:
+		//     - if_busy=fail still rejects with 409 without queueing;
+		//     - default if_busy=warn absorbs into the worker queue with 202.
 		sp.mu.Lock()
 		sp.workerSendResuming = map[string]bool{"wk-hib": true}
 		sp.mu.Unlock()
-		if rec := postSend("wk-hib", "concurrent msg"); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "resuming") {
-			t.Fatalf("concurrent send while resuming = %d body=%s, want 409 resuming", rec.Code, rec.Body.String())
+		failPayload, _ := json.Marshal(map[string]any{"to": "wk-hib", "text": "concurrent fail", "if_busy": "fail"})
+		failReq := httptest.NewRequest(http.MethodPost, "/api/super/send", bytes.NewReader(failPayload))
+		failRec := httptest.NewRecorder()
+		srv.superSend(failRec, failReq)
+		if failRec.Code != http.StatusConflict || !strings.Contains(failRec.Body.String(), "resuming") {
+			t.Fatalf("concurrent send if_busy=fail while resuming = %d body=%s, want 409 resuming", failRec.Code, failRec.Body.String())
+		}
+		if rec := postSend("wk-hib", "concurrent msg"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"worker_status":"resuming"`) || !strings.Contains(rec.Body.String(), `"status":"queued"`) {
+			t.Fatalf("concurrent send while resuming = %d body=%s, want 202 queued resuming", rec.Code, rec.Body.String())
 		}
 		sp.mu.Lock()
 		delete(sp.workerSendResuming, "wk-hib")
+		sp.st.Triggers = nil
 		sp.mu.Unlock()
 
 		// 2) Same-generation stop in flight -> still 409 stopping.
