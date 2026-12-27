@@ -610,6 +610,7 @@ type SearchHit struct {
 	Topic         string          `json:"topic,omitempty"`
 	InPlace       bool            `json:"in_place,omitempty"`
 	TargetID      string          `json:"target_id,omitempty"`
+	Channel       string          `json:"channel,omitempty"`
 	SourceLabel   string          `json:"source_label,omitempty"`
 	SourceURL     string          `json:"source_url,omitempty"`
 	SourceHandoff bool            `json:"source_handoff,omitempty"`

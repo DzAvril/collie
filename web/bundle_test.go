@@ -1093,6 +1093,15 @@ const baseFn = {
   normalizeTopicKey: (s) => String(s || "").trim().toLowerCase(),
   cleanNotebookTitle: (s) => String(s || "").trim(),
   cleanSourceBadgeLabel: (s) => String(s || "").trim(),
+  builtinChannelDisplayLabel: (ch) => ({ feishu: "飞书", wechat: "微信", telegram: "Telegram" }[String(ch || "").trim().toLowerCase()] || ""),
+  resolveEntrySourceBadge: (e) => {
+    if (!e || typeof e !== "object") return null;
+    const explicit = String(e.source_label || "").trim();
+    if (explicit) return { label: explicit, kind: "explicit" };
+    const ch = String(e.channel || "").trim().toLowerCase();
+    const lbl = { feishu: "飞书", wechat: "微信", telegram: "Telegram" }[ch] || "";
+    return lbl ? { label: lbl, kind: "channel", channel: ch } : null;
+  },
   entryIdNum: (id) => Number(String(id || "").replace(/\D+/g, "")) || 0,
   resolveVisibleEntryId: (id) => id,
   isPendingChatDelete: () => false,
@@ -1140,7 +1149,10 @@ const res = exports.buildSearchListParts({
   totalTopics: 1,
   topicHasMore: false,
   topicsExpanded: false,
-  activeHits: [],
+  activeHits: [
+    { id: "e11", role: "user", at: "2026-12-24T08:05:00Z", snippet: "from wechat", channel: "wechat" },
+    { id: "e12", role: "user", at: "2026-12-24T08:06:00Z", snippet: "from bridge", channel: "wechat", source_label: "Bridge · #ops" },
+  ],
   hitsHasMore: false,
   hitsNextCursor: "",
   shownTasks: [],
@@ -1153,6 +1165,8 @@ const res = exports.buildSearchListParts({
 assert.ok(res && typeof res.html === "string" && Array.isArray(res.flat), "buildSearchListParts should return { html, flat }");
 assert.ok(res.html.includes('class="ss-topic-pin"') && res.html.includes('class="pin-svg"'), "pinned topic search row should render ICON_TOPIC_PIN_FILLED");
 assert.ok(res.html.includes("hello timeline"), "timeline hit should render cleanly");
+assert.ok(res.html.includes('<span class="ss-src" title="微信">微信</span>'), "search hit should derive localized channel badge when source_label is empty");
+assert.ok(res.html.includes('<span class="ss-src" title="Bridge · #ops">Bridge · #ops</span>'), "explicit source_label should take precedence over channel in search hits");
 `
 	if out, err := runNodeScript(t, "", evalScript, panelsPath); err != nil {
 		t.Fatalf("lazy search timeline bridge regression failed: %v\n%s", err, string(out))

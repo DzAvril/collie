@@ -1102,8 +1102,9 @@
 
   function buildSuperUserItem(e, eKey, at, eRoot, qi, st, opts = null) {
     const hideTopicTitle = !!opts?.hideTopicTitle;
+    const hideChannelBadge = !!opts?.hideChannelBadge;
     const qSig = qi ? (hideTopicTitle ? `${qi.sig}|ht:1` : qi.sig) : "";
-    const srcSig = `${e.source_label || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
+    const srcSig = `${e.source_label || ""}\x1f${e.channel || ""}\x1f${hideChannelBadge ? 1 : 0}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, st.inPlaceByTarget, st.threadInfo, st.knownThreadInfo, st.inPlaceCollieReplies);
     const vidVerSig = VIDEO_EXT.test(e.text || "") ? `|vf:${failedMediaVideosVer}` : "";
     const isPinned = !!(e.id && st.pinIds.has(e.id));
@@ -1154,7 +1155,7 @@
       renderFoot,
       render: () => {
         const pinBadge = isPinned ? renderPinEyebrowHtml(true) : "";
-        const srcBadgeHtml = renderSourceBadgeHtml(e);
+        const srcBadgeHtml = hideChannelBadge && !cleanSourceBadgeLabel(e.source_label) ? "" : renderSourceBadgeHtml(e);
         const rootAttr = eRoot ? ` data-thread-root="${esc(eRoot)}"` : "";
         const parts = parseUserParts(e.text);
         const quoteHtml = renderQuote();
@@ -1570,7 +1571,7 @@
     const topicPill = !!rhythm?.topicPill;
     const hideTopicTitle = !!rhythm?.hideTopicTitle;
     const qSig = qi ? (topicCont ? `${qi.sig}|tc:1` : (topicPill ? `${qi.sig}|tp:1` : (hideTopicTitle ? `${qi.sig}|ht:1` : qi.sig))) : "";
-    const srcSig = `${e.source_label || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
+    const srcSig = `${e.source_label || ""}\x1f${e.channel || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
     const copyOpenTarget = resolveCopyOpenTarget(e, entryById);
     const copyOpenUrl = copyOpenTarget ? copyOpenTarget.url : "";
     const copyOpenHandoff = !!(copyOpenTarget && copyOpenTarget.handoff);
@@ -1968,6 +1969,7 @@
         msgCtx,
         prev: "",
         prevCollieInfo: null,
+        prevUserChannel: "",
         lastUser: "",
         sinceUser: 0,
         lastEvent: "",
@@ -2030,6 +2032,7 @@
           });
           st.prev = "";
           st.prevCollieInfo = null;
+          st.prevUserChannel = "";
           st.lastTalkTopicId = "";
           st.lastShownTopicKey = "";
           st.lastDayShownTopicId = "";
@@ -2044,6 +2047,7 @@
           });
           st.prev = "";
           st.prevCollieInfo = null;
+          st.prevUserChannel = "";
           st.lastTalkTopicId = "";
           st.lastShownTopicKey = "";
           if (hadLastAt) sepSinceTalk = true;
@@ -2081,7 +2085,7 @@
         const topicPillSwitch = !!(e.role === "collie" && qi && !qi.synthesizedTopic && !qi.isExcerpt && !qi.isExternalQuote && !qi.isWorkerQuote && qi.hasExplicitTopic && qi.topicTitle && !isSameShownTopic && !sameFilterQuote);
         const hideSameTopicTitle = !!(qi && !qi.synthesizedTopic && !qi.isExternalQuote && (sameFilterQuote || (e.role === "collie" && !qi.isWorkerQuote && isSameShownTopic)));
         const hasDecisionCard = e.role === "collie" && ((Array.isArray(e.options) && e.options.length > 0) || !!e.check);
-        const hasSourceBadge = !!cleanSourceBadgeLabel(e.source_label);
+        const hasSourceBadge = !!resolveEntrySourceBadge(e);
         const curSenderKey = e.role === "collie" ? collieSenderKey(e) : "";
         const curCollieInfo = e.role === "collie" ? {
           role: "collie", key: eKey, at, re: e.re || null, senderKey: curSenderKey,
@@ -2108,7 +2112,13 @@
           : null;
 
         if (e.role === "user") {
-          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st, hideSameTopicTitle ? { hideTopicTitle: true } : null));
+          const curUserChannel = cleanSourceBadgeLabel(e.source_label) ? "" : normalizeBuiltinChannelKey(e.channel);
+          const hideChannelBadge = !!(prevRole === "user" && !hadUnreadSepBefore && !sepSinceTalk && curUserChannel && st.prevUserChannel === curUserChannel);
+          const userOpts = (hideSameTopicTitle || hideChannelBadge)
+            ? { ...(hideSameTopicTitle ? { hideTopicTitle: true } : {}), ...(hideChannelBadge ? { hideChannelBadge: true } : {}) }
+            : null;
+          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st, userOpts));
+          st.prevUserChannel = curUserChannel;
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.lastUser = eKey; st.sinceUser = 0; st.lastEvent = ""; st.lastEventId = ""; st.sinceCollie++; st.lastTalkRoot = eRoot; st.lastTalkTopicId = curTopicId;
@@ -2120,6 +2130,7 @@
           }
           sepSinceTalk = false;
         } else if (e.role === "collie") {
+          st.prevUserChannel = "";
           items.push(buildSuperCollieItem(e, ei, eKey, at, eRoot, cont, hasDecisionCard, qi, st, { sameTopic: sameTopicCont, topicSwitch, topicCont: topicBarCont, topicPill: topicPillSwitch, hideTopicTitle: hideSameTopicTitle }));
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
@@ -2128,6 +2139,7 @@
           st.lastDayShownTopicId = shownTopicId || "";
           sepSinceTalk = false;
         } else {
+          st.prevUserChannel = "";
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.lastEvent = e.ref || "";

@@ -508,6 +508,116 @@ func TestSourceBadgeAPISSEHistorySearch(t *testing.T) {
 	}
 }
 
+func TestBuiltinChannelSearchHitAndShowContext(t *testing.T) {
+	t.Parallel()
+	sp, _, _ := newPendingTestEnv(t)
+	mgr := newIntegrationManager(sp, sp.db, nil)
+
+	for _, tc := range []struct {
+		kind string
+		text string
+	}{
+		{feishuKind, "feishu channel search needle alpha"},
+		{wechatKind, "wechat channel search needle beta"},
+		{telegramKind, "telegram channel search needle gamma"},
+	} {
+		sink := &managerSink{mgr: mgr, kind: tc.kind}
+		if err := sink.EmitHuman(context.Background(), HumanEvent{
+			From: tc.kind,
+			Text: tc.text,
+		}); err != nil {
+			t.Fatalf("EmitHuman(%s): %v", tc.kind, err)
+		}
+	}
+	// Also add a plain Web UI entry (empty Channel) and an external bridge entry (explicit SourceLabel).
+	sp.mu.Lock()
+	webEntry := &Entry{Role: "user", Thread: mainThread, Text: "webui channel search needle delta"}
+	sp.appendHumanLocked(webEntry)
+	bridgeEntry := &Entry{Role: "user", Thread: mainThread, Channel: "bridge", SourceLabel: "Bridge · #ops", Text: "bridge channel search needle epsilon"}
+	sp.appendHumanLocked(bridgeEntry)
+	sp.mu.Unlock()
+	sp.flush()
+
+	// 1) Built-in IM entries carry Channel without overloading SourceLabel.
+	sp.mu.Lock()
+	entriesByText := map[string]*Entry{}
+	for _, e := range sp.st.Entries {
+		entriesByText[e.Text] = e
+	}
+	sp.mu.Unlock()
+
+	for _, tc := range []struct {
+		text    string
+		wantCh  string
+		wantLbl string
+	}{
+		{"feishu channel search needle alpha", feishuKind, ""},
+		{"wechat channel search needle beta", wechatKind, ""},
+		{"telegram channel search needle gamma", telegramKind, ""},
+		{"webui channel search needle delta", "", ""},
+		{"bridge channel search needle epsilon", "bridge", "Bridge · #ops"},
+	} {
+		e := entriesByText[tc.text]
+		if e == nil {
+			t.Fatalf("missing entry for %q", tc.text)
+		}
+		if e.Channel != tc.wantCh || e.SourceLabel != tc.wantLbl {
+			t.Fatalf("entry %q = {Channel:%q SourceLabel:%q}, want {%q, %q}", tc.text, e.Channel, e.SourceLabel, tc.wantCh, tc.wantLbl)
+		}
+
+		// 2) hydrateEntrySearchHit & Search API surface Channel without polluting SourceLabel.
+		res := sp.Search(mainThread, tc.text, 10)
+		if len(res.Results) != 1 {
+			t.Fatalf("Search(%q) len=%d, want 1", tc.text, len(res.Results))
+		}
+		hit := res.Results[0]
+		if hit.Channel != tc.wantCh || hit.SourceLabel != tc.wantLbl {
+			t.Fatalf("SearchHit(%q) = {Channel:%q SourceLabel:%q}, want {%q, %q}", tc.text, hit.Channel, hit.SourceLabel, tc.wantCh, tc.wantLbl)
+		}
+
+		// 3) formatShowContextEntry aligns with formatEntry by printing `channel:` when present without redundant `via:`.
+		ctxLine := formatShowContextEntry(e, true, false, 4000)
+		if tc.wantCh != "" {
+			if !strings.Contains(ctxLine, "  channel: "+tc.wantCh) {
+				t.Fatalf("formatShowContextEntry(%q) missing channel: %s\n%s", tc.text, tc.wantCh, ctxLine)
+			}
+		} else if strings.Contains(ctxLine, "channel:") {
+			t.Fatalf("formatShowContextEntry(%q) should omit channel for Web UI:\n%s", tc.text, ctxLine)
+		}
+		if tc.wantLbl == "" && strings.Contains(ctxLine, "via:") {
+			t.Fatalf("formatShowContextEntry(%q) should omit via when SourceLabel is empty:\n%s", tc.text, ctxLine)
+		}
+		if tc.wantLbl != "" && !strings.Contains(ctxLine, "  via: "+tc.wantLbl) {
+			t.Fatalf("formatShowContextEntry(%q) missing via for bridge:\n%s", tc.text, ctxLine)
+		}
+	}
+
+	// 4) User timeline search also surfaces Channel on SearchHit.
+	tl := sp.searchUserTimeline(mainThread, 20, "")
+	tlByID := map[string]SearchHit{}
+	for _, h := range tl.Results {
+		tlByID[h.ID] = h
+	}
+	for _, want := range []struct {
+		text string
+		ch   string
+	}{
+		{"feishu channel search needle alpha", feishuKind},
+		{"wechat channel search needle beta", wechatKind},
+		{"telegram channel search needle gamma", telegramKind},
+		{"webui channel search needle delta", ""},
+	} {
+		e := entriesByText[want.text]
+		h, ok := tlByID[e.ID]
+		if !ok {
+			t.Fatalf("timeline missing entry %s (%q)", e.ID, want.text)
+		}
+		if h.Channel != want.ch {
+			t.Fatalf("timeline hit %s channel = %q, want %q", e.ID, h.Channel, want.ch)
+		}
+	}
+}
+
 func TestEmitHumanSourceLabelInTriggerAndRouterDoc(t *testing.T) {
 	t.Parallel()
 	sp, _, _ := newPendingTestEnv(t)
@@ -819,6 +929,9 @@ const cacheSrc = fs.readFileSync("web/cache.js", "utf8");
 // 1) Zero TDZ: core source-badge, markdown cleaner & handoff helpers must be hoisted function declarations.
 for (const fn of [
   "cleanSourceBadgeLabel",
+  "normalizeBuiltinChannelKey",
+  "builtinChannelDisplayLabel",
+  "resolveEntrySourceBadge",
   "isBlockedSourceScheme",
   "parseSafeSourceUrl",
   "isNativeAppSourceUrl",
@@ -875,7 +988,9 @@ function extractFn(src, name) {
 
 const helpersCode = [
   "const esc = (s) => String(s ?? '').replace(/[&<>\"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));",
-  "const tx = (_k, zh, vars) => !vars ? zh : zh.replace(/\\{([a-zA-Z0-9_]+)\\}/g, (_, k) => String(vars[k] ?? ''));",
+  "let _lang = 'zh';",
+  "const _i18nEn = { 'src.feishu': 'Feishu', 'src.wechat': 'WeChat' };",
+  "const tx = (k, zh, vars) => { const base = _lang === 'en' && _i18nEn[k] ? _i18nEn[k] : zh; return !vars ? base : base.replace(/\\{([a-zA-Z0-9_]+)\\}/g, (_, n) => String(vars[n] ?? '')); };",
   "let _isStandalone = false, _isIOS = false;",
   "function isStandaloneMode() { return _isStandalone; }",
   "function isIOSWebKit() { return _isIOS; }",
@@ -893,6 +1008,9 @@ const helpersCode = [
   "const _lsMap = new Map(); let _lsThrow = false;",
   "const localStorage = { getItem(k) { if (_lsThrow) throw new Error('SecurityError'); return _lsMap.has(k) ? _lsMap.get(k) : null; }, setItem(k, v) { if (_lsThrow) throw new Error('QuotaExceededError'); _lsMap.set(k, String(v)); } };",
   extractFn(appSrc, "cleanSourceBadgeLabel"),
+  extractFn(appSrc, "normalizeBuiltinChannelKey"),
+  extractFn(appSrc, "builtinChannelDisplayLabel"),
+  extractFn(appSrc, "resolveEntrySourceBadge"),
   extractFn(appSrc, "isBlockedSourceScheme"),
   extractFn(appSrc, "parseSafeSourceUrl"),
   extractFn(appSrc, "isNativeAppSourceUrl"),
@@ -921,7 +1039,7 @@ const helpersCode = [
   extractFn(appSrc, "notifyExtLinkBlocked"),
   extractFn(appSrc, "openHandoffExternalUrl"),
   extractFn(appSrc, "openSafeExternalUrl"),
-  "module.exports = { cleanSourceBadgeLabel, parseSafeSourceUrl, isNativeAppSourceUrl, renderSourceBadgeHtml, resolveEntrySourceTarget, resolveCopyOpenTarget, loadCopyOpenUsed, isCopyOpenUsed, markCopyOpenUsed, copyOpenIconHtml, copyOpenBtnMeta, applyCopyOpenBtnState, syncCopyOpenButtons, renderCopyOpenBtnHtml, markdownToChatPlainText, formatCopyOpenPlainText, openNativeAppUrl, openSafeExternalUrl, openHandoffExternalUrl, openedCalls, fakeListeners, timers, lsMap: _lsMap, setLSThrow(v) { _lsThrow = !!v; }, resetCopyOpenUsed() { _copyOpenUsedList = null; _copyOpenUsedSet = null; _lsMap.clear(); }, setEnv(o) { if ('standalone' in o) _isStandalone = o.standalone; if ('ios' in o) _isIOS = o.ios; if ('hidden' in o) _docHidden = o.hidden; if ('vis' in o) _docVis = o.vis; if ('focused' in o) _docFocused = o.focused; } };",
+  "module.exports = { cleanSourceBadgeLabel, normalizeBuiltinChannelKey, builtinChannelDisplayLabel, resolveEntrySourceBadge, parseSafeSourceUrl, isNativeAppSourceUrl, renderSourceBadgeHtml, resolveEntrySourceTarget, resolveCopyOpenTarget, loadCopyOpenUsed, isCopyOpenUsed, markCopyOpenUsed, copyOpenIconHtml, copyOpenBtnMeta, applyCopyOpenBtnState, syncCopyOpenButtons, renderCopyOpenBtnHtml, markdownToChatPlainText, formatCopyOpenPlainText, openNativeAppUrl, openSafeExternalUrl, openHandoffExternalUrl, openedCalls, fakeListeners, timers, lsMap: _lsMap, setLang(l) { _lang = l; }, setLSThrow(v) { _lsThrow = !!v; }, resetCopyOpenUsed() { _copyOpenUsedList = null; _copyOpenUsedSet = null; _lsMap.clear(); }, setEnv(o) { if ('standalone' in o) _isStandalone = o.standalone; if ('ios' in o) _isIOS = o.ios; if ('hidden' in o) _docHidden = o.hidden; if ('vis' in o) _docVis = o.vis; if ('focused' in o) _docFocused = o.focused; } };",
 ].join("\n");
 
 const sandbox = { module: { exports: {} }, URL, Date, Math, Number, String, Array, Map, Set, WeakMap, Promise, Object, RegExp, JSON };
@@ -938,6 +1056,28 @@ assert.ok(linked.includes('data-source-handoff="1"'), "handoff badge carries dat
 const badJs = H.renderSourceBadgeHtml({ source_label: "Webhook · Test", source_url: "javascript:alert(1)", source_handoff: true });
 assert.ok(badJs.startsWith('<span class="src-badge"'), "javascript: URL must downgrade to non-link span");
 assert.ok(!badJs.includes("href=") && !badJs.includes("javascript:"), "no href or javascript: in rendered markup");
+
+// 2a) Built-in IM channel derivation (feishu / wechat / telegram), i18n switching, source_label priority, and no CopyOpen hijack.
+H.setLang("zh");
+const wxZh = H.renderSourceBadgeHtml({ role: "user", channel: "wechat" });
+assert.ok(wxZh.startsWith('<span class="src-badge is-channel" data-channel="wechat"') && wxZh.includes(">微信<"), "wechat ZH badge: " + wxZh);
+const fsZh = H.renderSourceBadgeHtml({ role: "user", channel: " Feishu " });
+assert.ok(fsZh.startsWith('<span class="src-badge is-channel" data-channel="feishu"') && fsZh.includes(">飞书<"), "feishu ZH badge: " + fsZh);
+const tgZh = H.renderSourceBadgeHtml({ role: "user", channel: "TELEGRAM" });
+assert.ok(tgZh.startsWith('<span class="src-badge is-channel" data-channel="telegram"') && tgZh.includes(">Telegram<"), "telegram ZH badge: " + tgZh);
+H.setLang("en");
+assert.ok(H.renderSourceBadgeHtml({ role: "user", channel: "wechat" }).includes(">WeChat<"), "wechat EN badge");
+assert.ok(H.renderSourceBadgeHtml({ role: "user", channel: "feishu" }).includes(">Feishu<"), "feishu EN badge");
+assert.ok(H.renderSourceBadgeHtml({ role: "user", channel: "telegram" }).includes(">Telegram<"), "telegram EN badge");
+H.setLang("zh");
+assert.strictEqual(H.renderSourceBadgeHtml({ role: "user", channel: "web" }), "", "internal web channel renders no badge");
+assert.strictEqual(H.renderSourceBadgeHtml({ role: "user", channel: "bridge" }), "", "unknown channel without source_label renders no badge");
+const override = H.renderSourceBadgeHtml({ role: "user", channel: "feishu", source_label: "Bridge · #ops", source_url: "https://chat.example.com/m/9" });
+assert.ok(override.startsWith('<a class="src-badge is-link"') && override.includes("Bridge · #ops") && !override.includes("is-channel"), "explicit source_label overrides channel");
+const chNoLink = H.renderSourceBadgeHtml({ role: "user", channel: "wechat", source_url: "https://chat.example.com/should-not-link" });
+assert.ok(chNoLink.startsWith('<span class="src-badge is-channel"') && !chNoLink.includes("href="), "built-in channel badge never turns into link without explicit source_label");
+assert.strictEqual(H.resolveEntrySourceTarget({ id: "e1", role: "user", channel: "wechat" }), null, "built-in channel alone is not a source target");
+assert.strictEqual(H.resolveCopyOpenTarget({ id: "e2", role: "collie", copy_open: true, channel: "telegram", re: { entry: "e1" } }, new Map([["e1", { id: "e1", role: "user", channel: "telegram" }]])), null, "built-in channel never activates CopyOpen");
 
 // 2b) Native custom app scheme allowlist & dangerous scheme denylist parity.
 assert.strictEqual(H.parseSafeSourceUrl("myapp://client/chat/open?room=ops&msg=42"), "myapp://client/chat/open?room=ops&msg=42");
