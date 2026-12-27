@@ -1180,6 +1180,7 @@ func (m *LocalPluginManager) buildView(it *discoveredLocalPlugin, probe cachedPl
 		Version:          ver,
 		MinCollieVersion: it.manifest.MinCollieVersion,
 		Icon:             icon,
+		IconSVG:          it.manifest.IconSVG,
 		DetectAs:         detectAs,
 		Author:           it.manifest.Author,
 		License:          it.manifest.License,

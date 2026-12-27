@@ -33,10 +33,12 @@ list order and then declaration order. Each plugin can declare up to four action
 | `id` | Required and unique within the plugin. Use `^[a-z][a-z0-9_-]{0,31}$`. |
 | `title` | Required accessible label and default panel title. Use a single line of up to 48 characters. |
 | `title_zh` | Optional Chinese label with the same constraints. Falls back to `title`. |
-| `icon` | Optional. Choose `plug` (default), `chat`, `cpu`, `git`, `terminal`, `gauge`, `chart` or `activity`. |
-| `scope` | Required. Choose `message` for one entry or `topic` for a shared result keyed by the topic root. |
+| `icon` | Optional. Omit or set `"plugin"` to inherit the plugin's own `icon_svg` / `icon`, or choose a built-in token: `plug`, `chat`, `cpu`, `git`, `terminal`, `gauge`, `chart`, `activity`. |
+| `icon_svg` | Optional strict monochrome inline `<svg viewBox="0 0 24 24">...</svg>` (<= 4 KiB, geometric primitives only, `currentColor`/`none` only, no scripts/events/links/styles). Overrides `icon` for this action; top-level `plugin.json` `icon_svg` is automatically reused by sidebar, aux pane, plugin cards, and any action that omits `icon` or sets `icon: "plugin"`. |
+| `scope` | Required. Choose `message` for one entry, `topic` for a shared result keyed by the topic root, or `worker` for an Agent/Worker drawer header action. |
 | `path` | Required path inside the plugin proxy, up to 2,048 bytes. Each segment starts with a slash and contains only ASCII letters, digits, underscores or hyphens. |
 | `summary` | Optional boolean for topic actions. Enables periodic badge requests. Defaults to false. |
+| `aux_path` | Optional path inside the plugin proxy (`/` or safe path segments). On desktop wide viewports, clicking the action opens the right plugin split pane (`#plugin-aux-pane`) at `/plugins/<id><aux_path>` with context query parameters (`topic_id`/`message_id`/`topic`, or `worker`/`session`/`swarm`/`topic` for `worker` scope) and `lang` instead of the floating JSON dialog; narrow/mobile viewports fall back to the JSON dialog at `path`. |
 
 The plugin's top-level `icon`, `sidebar.icon` and message actions share the same
 monochrome icons. Use `gauge` for a current reading, `chart` for comparisons or
@@ -110,6 +112,40 @@ The client coalesces visibility changes for 150 ms and normally refreshes
 every ten seconds while the chat is visible. Unchanged results and failed
 requests slow polling to about once every 30 seconds. A failure clears stale
 badges. Compact layouts can hide the value beside the icon.
+
+## Worker drawer actions (`scope: "worker"`)
+
+When `scope` is `"worker"`, Collie does not mount the button in chat message bars.
+Instead, when a user opens an Agent/Worker drawer (`#worker-drawer`), Collie sends
+a read-only probe request to the action's `path`:
+
+```http
+GET /plugins/<id><path>?view=probe&lang=zh&worker=<name>&session=<session>&kind=<kind>&topic=<topic>&machine=<machine> HTTP/1.1
+X-Collie-Message-Action: <action_id>
+```
+
+The button is rendered in `#wd-plugin-acts` **only** when the probe returns JSON
+with `"available": true` (or a non-empty `"summary"` string without `"available": false`),
+keeping Agents without matching plugin data completely noise-free:
+
+```json
+{
+  "available": true,
+  "label": "Team Board",
+  "summary": "4 Agents",
+  "exact": "Team Board · 4 Agents",
+  "swarm_id": "11111111-1111-4111-8111-111111111111",
+  "aux_query": {"source": "native"}
+}
+```
+
+On desktop wide viewports, clicking a `worker` action with `aux_path` opens
+`#plugin-aux-pane` at `/plugins/<id><aux_path>?lang=...&worker=...&session=...&swarm=...`
+(plus optional `topic` and safe `aux_query` entries). If the plugin iframe is already
+loaded and has posted `{ "type": "collie-aux-ready" }`, Collie delivers
+`{ "type": "collie-aux-context", "action_id", "scope": "worker", "target_id", "worker", "session", "swarm", "topic", "kind", "machine", "lang" }`
+over same-origin `postMessage` without reloading the iframe. Narrow viewports or
+actions without `aux_path` fall back to the floating JSON dialog via `view=detail`.
 
 ## Privacy and limits
 

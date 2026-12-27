@@ -3077,6 +3077,7 @@
       || (typeof isSuperCiteSuggestOpen === "function" && isSuperCiteSuggestOpen())
       || (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport())
       || activeWorkerKey || $("#app")?.classList?.contains("has-worker") || $("#app")?.classList?.contains("has-file")
+      || $("#app")?.classList?.contains("has-plugin")
       || ($("#file-view") && !$("#file-view").hidden)) return;
     ev.preventDefault();
     exitTopicFilter({ fromEsc: true });

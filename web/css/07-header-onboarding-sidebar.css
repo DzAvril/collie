@@ -2044,6 +2044,60 @@ img.av-bitmap { object-fit: cover; }
   color: var(--fg-2);
   opacity: .92;
 }
+.side.is-plan-a .nav-plugin-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.side.is-plan-a .nav-plugin-row .nav-plugin-link {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.side.is-plan-a .nav-plugin-aux-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-3);
+  opacity: .52;
+  cursor: pointer;
+  transition: background .12s, color .12s, opacity .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.side.is-plan-a .nav-plugin-row:hover .nav-plugin-aux-btn,
+.side.is-plan-a .nav-plugin-aux-btn:focus-visible,
+.side.is-plan-a .nav-plugin-aux-btn.is-active {
+  opacity: 1;
+}
+.side.is-plan-a .nav-plugin-aux-btn:hover,
+.side.is-plan-a .nav-plugin-aux-btn:focus-visible {
+  background: var(--st-tint);
+  color: var(--fg);
+}
+.side.is-plan-a .nav-plugin-aux-btn.is-active {
+  background: var(--st-tint-strong);
+  color: var(--fg);
+}
+.side.is-plan-a .nav-plugin-aux-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
+  outline-offset: -1px;
+}
+.side.is-plan-a .nav-plugin-aux-btn svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 @media (max-width: 760px), (pointer: coarse) {
   .side.is-plan-a .nav-plugin-link,
   .side.is-plan-a .nav-plugin-trigger {
@@ -2224,6 +2278,66 @@ img.av-bitmap { object-fit: cover; }
 .spp-item:focus-visible .spp-ext {
   color: var(--fg-2);
   opacity: .92;
+}
+.spp-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.spp-row .spp-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.spp-aux-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-3);
+  opacity: .62;
+  cursor: pointer;
+  transition: background .12s, color .12s, opacity .12s;
+  -webkit-tap-highlight-color: transparent;
+}
+.spp-row:hover .spp-aux-btn,
+.spp-aux-btn:focus-visible,
+.spp-aux-btn.is-active {
+  opacity: 1;
+}
+.spp-aux-btn:hover,
+.spp-aux-btn:focus-visible {
+  background: var(--st-tint);
+  color: var(--fg);
+}
+.spp-aux-btn.is-active {
+  background: var(--st-tint-strong);
+  color: var(--fg);
+}
+.spp-aux-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
+  outline-offset: -1px;
+}
+.spp-aux-btn svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.65;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (max-width: 1280px), (hover: none), (pointer: coarse) {
+  .side.is-plan-a .nav-plugin-aux-btn,
+  .spp-aux-btn {
+    display: none;
+  }
 }
 .hsp-foot,
 .spp-foot {

@@ -70,6 +70,12 @@ var (
 		"pi": true, "omp": true, "oh-my-pi": true,
 		"code": true, "spark": true, "agent": true, "bot": true, "shell": true,
 	}
+	localPluginSidebarDefaultViews = map[string]string{
+		"tab": "tab", "aux": "aux", "split": "aux",
+	}
+	localPluginSidebarPlacements = map[string]bool{
+		"sidebar": true, "aux": true, "both": true,
+	}
 	localPluginKinds = map[string]bool{
 		"service": true, "provider": true, "bridge": true,
 	}
@@ -177,11 +183,13 @@ type LocalPluginPermissions struct {
 // using their manifest name and proxy/web URL. Background plugins with neither
 // sidebar.path/url nor web_url are never shown in the sidebar.
 type LocalPluginSidebar struct {
-	Enabled *bool  `json:"enabled,omitempty"` // nil = default true when a safe target URL exists; explicit false hides plugin from sidebar
-	Title   string `json:"title,omitempty"`   // optional short sidebar label (single-line, <= 32 runes); defaults to manifest name
-	Path    string `json:"path,omitempty"`    // optional safe root-relative path ("/...") or http(s):// URL
-	URL     string `json:"url,omitempty"`     // optional alias for path (safe root-relative path or http(s):// URL)
-	Icon    string `json:"icon,omitempty"`    // optional monochrome icon token from localPluginIcons
+	Enabled     *bool  `json:"enabled,omitempty"`      // nil = default true when a safe target URL exists; explicit false hides plugin from sidebar
+	Title       string `json:"title,omitempty"`        // optional short sidebar label (single-line, <= 32 runes); defaults to manifest name
+	Path        string `json:"path,omitempty"`         // optional safe root-relative path ("/...") or http(s):// URL
+	URL         string `json:"url,omitempty"`          // optional alias for path (safe root-relative path or http(s):// URL)
+	Icon        string `json:"icon,omitempty"`         // optional monochrome icon token from localPluginIcons
+	DefaultView string `json:"default_view,omitempty"` // optional: "tab" (default) | "aux" (alias "split")
+	Placement   string `json:"placement,omitempty"`    // optional: "sidebar" | "aux" | "both"
 }
 
 // LocalPluginSidebarView is the sanitized sidebar page entry returned by
@@ -189,10 +197,12 @@ type LocalPluginSidebar struct {
 // when a plugin with a web_url explicitly opts out via sidebar.enabled=false,
 // Enabled is false and Title/URL/Icon are omitted.
 type LocalPluginSidebarView struct {
-	Enabled bool   `json:"enabled"`
-	Title   string `json:"title,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Icon    string `json:"icon,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	Title       string `json:"title,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Icon        string `json:"icon,omitempty"`
+	DefaultView string `json:"default_view,omitempty"`
+	Placement   string `json:"placement,omitempty"`
 }
 
 // LocalPluginMessageAction declares a read-only panel in a topic or message menu.
@@ -202,9 +212,11 @@ type LocalPluginMessageAction struct {
 	Title   string `json:"title"`
 	TitleZH string `json:"title_zh,omitempty"`
 	Icon    string `json:"icon,omitempty"`
+	IconSVG string `json:"icon_svg,omitempty"`
 	Scope   string `json:"scope"`
 	Path    string `json:"path"`
 	Summary bool   `json:"summary,omitempty"`
+	AuxPath string `json:"aux_path,omitempty"`
 }
 
 // LocalPluginManifest is the declarative schema loaded from ~/.collie/plugins/<id>/plugin.json.
@@ -218,6 +230,7 @@ type LocalPluginManifest struct {
 	Version           string                                  `json:"version"`
 	MinCollieVersion  string                                  `json:"min_collie_version,omitempty"`
 	Icon              string                                  `json:"icon,omitempty"`
+	IconSVG           string                                  `json:"icon_svg,omitempty"`
 	Author            string                                  `json:"author,omitempty"`
 	License           string                                  `json:"license,omitempty"`
 	Repository        string                                  `json:"repository,omitempty"`
@@ -295,6 +308,7 @@ type LocalPluginView struct {
 	Version          string                  `json:"version"`
 	MinCollieVersion string                  `json:"min_collie_version,omitempty"`
 	Icon             string                  `json:"icon"`
+	IconSVG          string                  `json:"icon_svg,omitempty"`
 	DetectAs         string                  `json:"detect_as,omitempty"`
 	Author           string                  `json:"author,omitempty"`
 	License          string                  `json:"license,omitempty"`

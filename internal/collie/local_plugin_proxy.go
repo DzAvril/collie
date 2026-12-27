@@ -234,6 +234,14 @@ func sanitizeDynamicPluginSidebar(raw *LocalPluginSidebar) *LocalPluginSidebar {
 		out.Icon = icon
 		hasAny = true
 	}
+	if dv := localPluginSidebarDefaultViews[strings.ToLower(strings.TrimSpace(raw.DefaultView))]; dv != "" {
+		out.DefaultView = dv
+		hasAny = true
+	}
+	if pl := strings.ToLower(strings.TrimSpace(raw.Placement)); pl != "" && localPluginSidebarPlacements[pl] {
+		out.Placement = pl
+		hasAny = true
+	}
 	if !hasAny {
 		return nil
 	}
@@ -313,15 +321,31 @@ func (m *LocalPluginManager) effectiveSidebarView(it *discoveredLocalPlugin, pro
 		icon = probe.sidebar.Icon
 	} else if it.manifest.Sidebar != nil && localPluginIcons[it.manifest.Sidebar.Icon] {
 		icon = it.manifest.Sidebar.Icon
-	} else if it.manifest.Kind != "bridge" {
+	} else if it.manifest.Kind != "bridge" && it.manifest.IconSVG == "" {
 		icon = orStr(it.manifest.Icon, defaultIconForKind(it.manifest.Kind))
 	}
 
+	defaultView := ""
+	if probe.sidebar != nil && probe.sidebar.DefaultView != "" {
+		defaultView = probe.sidebar.DefaultView
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.DefaultView != "" {
+		defaultView = it.manifest.Sidebar.DefaultView
+	}
+
+	placement := ""
+	if probe.sidebar != nil && probe.sidebar.Placement != "" {
+		placement = probe.sidebar.Placement
+	} else if it.manifest.Sidebar != nil && it.manifest.Sidebar.Placement != "" {
+		placement = it.manifest.Sidebar.Placement
+	}
+
 	return &LocalPluginSidebarView{
-		Enabled: true,
-		Title:   title,
-		URL:     target,
-		Icon:    icon,
+		Enabled:     true,
+		Title:       title,
+		URL:         target,
+		Icon:        icon,
+		DefaultView: defaultView,
+		Placement:   placement,
 	}
 }
 

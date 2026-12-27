@@ -1506,12 +1506,13 @@
     if (isWideNotesViewport()) persistSidePanePref(targetMode);
     else sidePaneOverlay = targetMode;
     if (!notebookData) _nbInitialLoadArmed = true;
-    const hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file");
-    const keepRightDrawer = (hadWorker || hadFile) && isWideNotesViewport();
+    const hadWorker = !!activeWorkerKey, hadFile = !!$("#app")?.classList?.contains("has-file"), hadPlugin = !!$("#app")?.classList?.contains("has-plugin");
+    const keepRightDrawer = (hadWorker || hadFile || hadPlugin) && isWideNotesViewport();
     if (keepRightDrawer) setDrawerLeftSlot("notes");
-    if ((hadWorker || hadFile) && !keepRightDrawer) {
+    if ((hadWorker || hadFile || hadPlugin) && !keepRightDrawer) {
       if (targetMode === "threads") { const entries = allKnownEntries(); renderCollieThreadsMenu(computeReplyThreads(entries), entries); }
       if (hadWorker) closeWorkerDrawer({ dismissAll: true });
+      if (hadPlugin && typeof closePluginAuxPane === "function") closePluginAuxPane({ immediate: true, viewportHide: true, keepFrame: true });
       if (hadFile) closeFilePane({ dismissAll: true });
     } else {
       if (targetMode === "threads") { const entries = allKnownEntries(); renderCollieThreadsMenu(computeReplyThreads(entries), entries); }

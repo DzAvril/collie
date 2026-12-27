@@ -459,3 +459,126 @@ func TestLocalPluginSidebarManifestDiffAndPreview(t *testing.T) {
 		t.Fatalf("unexpected preview sidebar metadata: %+v", prev.Plugins)
 	}
 }
+
+func TestLocalPluginSidebarAuxSchemaCompatibility(t *testing.T) {
+	t.Parallel()
+
+	// 1. Static manifest normalization: split -> aux, tab -> tab, unknown -> empty (non-breaking)
+	mf := LocalPluginManifest{
+		ID:          "aux-demo",
+		Name:        "Aux Demo",
+		Description: "Plugin declaring optional sidebar default_view and placement.",
+		Kind:        "service",
+		Version:     "1.0.0",
+		Sidebar: &LocalPluginSidebar{
+			Title:       "Swarm",
+			Path:        "/plugins/aux-demo/",
+			Icon:        "activity",
+			DefaultView: "SPLIT",
+			Placement:   "BOTH",
+		},
+	}
+	if err := validateLocalPluginManifest(&mf, "aux-demo"); err != nil {
+		t.Fatalf("valid aux sidebar manifest rejected: %v", err)
+	}
+	if mf.Sidebar.DefaultView != "aux" || mf.Sidebar.Placement != "both" {
+		t.Fatalf("normalized sidebar = %+v, want default_view=aux placement=both", mf.Sidebar)
+	}
+
+	unknownMF := mf
+	unknownMF.Sidebar = &LocalPluginSidebar{
+		Title:       "Swarm",
+		Path:        "/plugins/aux-demo/",
+		DefaultView: "floating-window",
+		Placement:   "bottom-corner",
+	}
+	if err := validateLocalPluginManifest(&unknownMF, "aux-demo"); err != nil {
+		t.Fatalf("unknown default_view/placement should fallback without error: %v", err)
+	}
+	if unknownMF.Sidebar.DefaultView != "" || unknownMF.Sidebar.Placement != "" {
+		t.Fatalf("unknown default_view/placement should normalize to empty, got %+v", unknownMF.Sidebar)
+	}
+
+	// 2. Strict directory validation accepts default_view & placement cleanly
+	dir := t.TempDir()
+	raw := `{
+		"schema_version": 2,
+		"id": "aux-demo",
+		"name": "Aux Demo",
+		"description": "Strict validation check for sidebar aux fields.",
+		"kind": "service",
+		"version": "1.0.0",
+		"min_collie_version": "0.1.0",
+		"permissions": { "access": "read_only" },
+		"sidebar": {
+			"title": "Swarm",
+			"path": "/plugins/aux-demo/",
+			"icon": "activity",
+			"default_view": "aux",
+			"placement": "aux"
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	results, err := ValidatePluginDir(dir, filepath.Join(dir, ".collie"), dir, true)
+	if err != nil || len(results) != 1 || !results[0].Valid {
+		t.Fatalf("strict ValidatePluginDir failed for default_view/placement: err=%v res=%+v", err, results)
+	}
+
+	// 3. API view resolution: manifest + dynamic status_cmd override + omitted when unset
+	s, _, collieDir := newTestPluginServer(t)
+	h := s.Routes()
+	pluginsDir := filepath.Join(collieDir, "plugins")
+	writePlugin := func(id, manifestJSON, ctlBody string) {
+		pdir := filepath.Join(pluginsDir, id)
+		if err := os.MkdirAll(pdir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pdir, "plugin.json"), []byte(manifestJSON), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if ctlBody != "" {
+			writeTestExecutable(t, filepath.Join(pdir, "ctl.sh"), ctlBody)
+		}
+	}
+
+	writePlugin("aux-static", `{
+		"id": "aux-static",
+		"name": "Aux Static",
+		"description": "Static default_view and placement.",
+		"kind": "service",
+		"version": "1.0.0",
+		"web_url": "http://127.0.0.1:19401/",
+		"sidebar": { "title": "Swarm", "icon": "activity", "default_view": "split", "placement": "aux" }
+	}`, "")
+
+	writePlugin("aux-dyn", `{
+		"id": "aux-dyn",
+		"name": "Aux Dynamic",
+		"description": "Dynamic sidebar override from status_cmd.",
+		"kind": "service",
+		"version": "1.0.0",
+		"web_url": "http://127.0.0.1:19402/",
+		"status_cmd": ["${PLUGIN_DIR}/ctl.sh"]
+	}`, "#!/bin/sh\necho '{\"state\":\"running\",\"sidebar\":{\"title\":\"Live Aux\",\"default_view\":\"aux\",\"placement\":\"both\"}}'\n")
+
+	rr := doPluginReq(t, h, http.MethodGet, "/api/super/plugins?refresh=1", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/plugins status = %d: %s", rr.Code, rr.Body.String())
+	}
+	var resp LocalPluginsListResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	byID := map[string]LocalPluginView{}
+	for _, p := range resp.Plugins {
+		byID[p.ID] = p
+	}
+	if p := byID["aux-static"]; p.Sidebar == nil || p.Sidebar.DefaultView != "aux" || p.Sidebar.Placement != "aux" {
+		t.Fatalf("aux-static Sidebar = %+v, want default_view=aux placement=aux", p.Sidebar)
+	}
+	if p := byID["aux-dyn"]; p.Sidebar == nil || p.Sidebar.Title != "Live Aux" || p.Sidebar.DefaultView != "aux" || p.Sidebar.Placement != "both" {
+		t.Fatalf("aux-dyn Sidebar = %+v, want title=Live Aux default_view=aux placement=both", p.Sidebar)
+	}
+}

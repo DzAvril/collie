@@ -371,6 +371,44 @@ async function testIconsAndClickOnly() {
   assert.equal(timers.size, 0);
   for (const event of ["keydown", "resize", "scroll"]) assert.equal(getEventListeners(window, event).length, 0);
   assert.equal(getEventListeners(document, "pointerdown").length, 0);
+
+  // Plugin custom monochrome icon_svg inheritance, action icon_svg override, explicit built-in override, and unsafe SVG rejection.
+  const hiveSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,2 20,7 20,17 12,22 4,17 4,7"></polygon></svg>`;
+  const customActionSvg = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle></svg>`;
+  const evilSvg = `<svg viewBox="0 0 24 24"><script>alert(1)</script><path d="M0 0"></path></svg>`;
+  actions.configure({
+    plugins: [{
+      ...plugin,
+      icon: "activity",
+      icon_svg: hiveSvg,
+      message_actions: [
+        { id: "inherit_default", title: "Inherit Default", scope: "message", path: "/a" },
+        { id: "inherit_explicit", title: "Inherit Explicit", icon: "plugin", scope: "message", path: "/b" },
+        { id: "action_svg", title: "Action SVG", icon_svg: customActionSvg, scope: "message", path: "/c" },
+        { id: "builtin_override", title: "Built-in Override", icon: "gauge", scope: "message", path: "/d" },
+      ],
+    }],
+  });
+  const [bDef, bExp, bAct, bBuilt] = first.querySelectorAll();
+  assert.equal(bDef.children[0].svg, hiveSvg, "omitted action icon inherits plugin icon_svg");
+  assert.equal(bExp.children[0].svg, hiveSvg, "icon=plugin inherits plugin icon_svg");
+  assert.equal(bAct.children[0].svg, customActionSvg, "action icon_svg overrides plugin icon_svg");
+  assert.ok(bBuilt.children[0].svg.includes("m12 14 4-4"), "explicit built-in token overrides plugin icon_svg");
+
+  actions.configure({
+    plugins: [{
+      ...plugin,
+      icon: "git",
+      icon_svg: evilSvg,
+      message_actions: [
+        { id: "safe_fallback", title: "Fallback", icon: "plugin", icon_svg: `<svg viewBox="0 0 24 24" onload="x()"><path d="M0 0"/></svg>`, scope: "message", path: "/e" },
+      ],
+    }],
+  });
+  const [bSafe] = first.querySelectorAll();
+  assert.ok(!bSafe.children[0].svg.includes("<script") && !bSafe.children[0].svg.includes("onload"), "unsafe SVG rejected on frontend");
+  assert.ok(bSafe.children[0].svg.includes(`cx="6.5"`), "rejected unsafe SVG falls back to plugin built-in git icon");
+  actions.configure(null);
 }
 
 async function testBadges() {

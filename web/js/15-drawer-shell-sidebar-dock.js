@@ -80,7 +80,8 @@
       activeWorkerKey ||
       appEl?.classList?.contains("has-drawer") ||
       appEl?.classList?.contains("has-file") ||
-      appEl?.classList?.contains("has-worker")
+      appEl?.classList?.contains("has-worker") ||
+      appEl?.classList?.contains("has-plugin")
     );
   };
   const drawerAvail = (overrideSideW) => {
@@ -135,7 +136,8 @@
     if (!appEl) return;
     const hasF = appEl.classList.contains("has-file");
     const hasW = appEl.classList.contains("has-worker");
-    appEl.classList.toggle("has-drawer", hasF || hasW);
+    const hasP = appEl.classList.contains("has-plugin");
+    appEl.classList.toggle("has-drawer", hasF || hasW || hasP);
     const wide = isDesktopDrawerViewport() && ((hasF && fileWide) || (hasW && workerWide));
     appEl.classList.toggle("drawer-wide", wide);
   };
@@ -2131,6 +2133,9 @@
     }
     applyDrawerReturnOnOpen(opts);
     if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
+    if (appEl?.classList?.contains("has-plugin") || ($("#plugin-aux-pane") && !$("#plugin-aux-pane").hidden)) {
+      if (typeof closePluginAuxPane === "function") closePluginAuxPane({ immediate: true, switching: true });
+    }
     if (closingNotesOverlay) {
       DrawerShell.clearNotesOverlay({ force: true, sync: true, immediate: true });
     }
@@ -3460,6 +3465,7 @@
     }
     syncDrawerScrimsForViewport();
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof syncPluginAuxForViewport === "function") syncPluginAuxForViewport();
     if (view === "collie") syncNotebookVisibility({ immediate: true });
     if (modeChanged && view === "collie") {
       syncCollieTopHeight();
@@ -3792,11 +3798,15 @@
   const DrawerShell = {
     isOverlaySidebar() { return isOverlaySidebarViewport(); },
     isDesktopViewport() { return isDesktopDrawerViewport(); },
+    drawerAvail(overrideSideW) { return drawerAvail(overrideSideW); },
+    setDrawerW(px) { setAppDrawerW(px); },
+    syncDrawerClasses() { syncAppDrawerClasses(); },
     isGliding() { return isLayoutGliding(); },
     isAnyRightOpen() { return isAnyRightDrawerOpen(); },
     activeRightKind() {
       return activeWorkerKey ? "worker"
-        : ($("#app")?.classList?.contains("has-file") ? "file" : "");
+        : ($("#app")?.classList?.contains("has-file") ? "file"
+          : ($("#app")?.classList?.contains("has-plugin") ? "plugin" : ""));
     },
     get sidebarOverlayOpen() { return sideOverlayOpen; },
     get sidebarCollapsed() { return sideCollapsed; },
@@ -3906,10 +3916,23 @@
         this.clearNotesOverlay({ sync: true });
       }
     },
+    closePluginAuxForSwitch() {
+      const appEl = $("#app");
+      if ((appEl?.classList?.contains("has-plugin") || ($("#plugin-aux-pane") && !$("#plugin-aux-pane").hidden)) && typeof closePluginAuxPane === "function") {
+        closePluginAuxPane({ immediate: true, switching: true, keepFrame: true });
+      }
+    },
+    syncWorkerPluginActions(ctx) {
+      if (typeof messageActions !== "undefined") messageActions.syncWorker?.(ctx);
+    },
+    clearWorkerPluginActions() {
+      if (typeof messageActions !== "undefined") messageActions.clearWorker?.();
+    },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
       if (appEl?.classList?.contains("has-file") || (pane && !pane.hidden)) closeFilePane({ immediate: true, switching: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true, switching: true });
+      this.closePluginAuxForSwitch();
     },
     closeAllForRouteLeave() {
       clearDrawerReturnStack({ syncHistory: false });
@@ -3918,6 +3941,7 @@
       }
       if (activeThreadRoot) closeThreadDrawer({ rerender: false, skipHash: true });
       if (activeWorkerKey) closeWorkerDrawer({ immediate: true });
+      if (typeof parkPluginAuxForRoute === "function") parkPluginAuxForRoute();
     },
     syncBackButtons() { syncDrawerBackButtons(); },
   };

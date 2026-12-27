@@ -2636,6 +2636,7 @@
       if (collieHashToday && cachePreAuth && typeof pendingOpenToday !== "undefined") {
         pendingOpenToday = { date: collieHashDate };
       }
+      if (!willOpenToday && typeof syncPluginAuxForRoute === "function") syncPluginAuxForRoute();
       if (!willOpenToday && typeof armNotebookColdLoad === "function") armNotebookColdLoad();
       if (!directMobHomeNotes) syncNotebookVisibility({ immediate: true, suppressForToday: willOpenToday });
       if (!willOpenToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {

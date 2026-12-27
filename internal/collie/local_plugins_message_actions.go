@@ -56,14 +56,26 @@ func validatePluginMessageActions(actions []LocalPluginMessageAction) error {
 		if err := validatePluginActionTitle(field+".title_zh", action.TitleZH, false); err != nil {
 			return err
 		}
-		if action.Icon != "" && !localPluginIcons[action.Icon] {
+		if action.Icon != "" && action.Icon != "plugin" && !localPluginIcons[action.Icon] {
 			return fmt.Errorf("invalid %s.icon", field)
 		}
-		if action.Scope != "topic" && action.Scope != "message" {
-			return fmt.Errorf("invalid %s.scope (must be topic or message)", field)
+		if strings.TrimSpace(action.IconSVG) != "" {
+			cleanSVG, err := sanitizePluginIconSVG(action.IconSVG)
+			if err != nil {
+				return fmt.Errorf("invalid %s.icon_svg: %w", field, err)
+			}
+			actions[i].IconSVG = cleanSVG
+		} else {
+			actions[i].IconSVG = ""
+		}
+		if action.Scope != "topic" && action.Scope != "message" && action.Scope != "worker" {
+			return fmt.Errorf("invalid %s.scope (must be topic, message, or worker)", field)
 		}
 		if len(action.Path) > localPluginMaxWebURLLen || !localPluginActionPathRe.MatchString(action.Path) {
 			return fmt.Errorf("invalid %s.path (must contain safe absolute path segments)", field)
+		}
+		if action.AuxPath != "" && (len(action.AuxPath) > localPluginMaxWebURLLen || (action.AuxPath != "/" && !localPluginActionPathRe.MatchString(action.AuxPath))) {
+			return fmt.Errorf("invalid %s.aux_path (must be / or safe absolute path segments)", field)
 		}
 		if action.Scope != "topic" && action.Summary {
 			return fmt.Errorf("%s.summary is only valid for topic scope", field)

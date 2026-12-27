@@ -23,13 +23,27 @@ func TestLocalPluginMessageActionsValidation(t *testing.T) {
 	if err := validatePluginMessageActions([]LocalPluginMessageAction{valid}); err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range []string{"topic", "message"} {
+	for _, scope := range []string{"topic", "message", "worker"} {
 		for _, path := range []string{"/inspect", "/api/inspect-v2_1", "/A/0"} {
 			action := samplePluginMessageAction()
 			action.Scope, action.Path = scope, path
 			if err := validatePluginMessageActions([]LocalPluginMessageAction{action}); err != nil {
 				t.Errorf("valid %s action %s rejected: %v", scope, path, err)
 			}
+		}
+	}
+	for _, auxPath := range []string{"", "/", "/board", "/ui/topic-view_1"} {
+		action := samplePluginMessageAction()
+		action.AuxPath = auxPath
+		if err := validatePluginMessageActions([]LocalPluginMessageAction{action}); err != nil {
+			t.Errorf("valid aux_path %q rejected: %v", auxPath, err)
+		}
+	}
+	for _, badAux := range []string{"board", "//outside.example/", "/a//b", "/a/../b", "/a?x=1", "/a#b", "https://outside.example/", strings.Repeat("/a", 1025)} {
+		action := samplePluginMessageAction()
+		action.AuxPath = badAux
+		if err := validatePluginMessageActions([]LocalPluginMessageAction{action}); err == nil {
+			t.Errorf("invalid aux_path %q accepted", badAux)
 		}
 	}
 	for _, field := range []string{"id", "title", "title_zh", "icon", "scope", "path"} {
@@ -64,12 +78,14 @@ func TestLocalPluginMessageActionsValidation(t *testing.T) {
 			})
 		}
 	}
-	for _, value := range []bool{true, false} {
-		action := samplePluginMessageAction()
-		action.Scope = "message"
-		action.Summary = value
-		if err := validatePluginMessageActions([]LocalPluginMessageAction{action}); (err != nil) != value {
-			t.Errorf("message action with summary=%v: %v", value, err)
+	for _, scope := range []string{"message", "worker"} {
+		for _, value := range []bool{true, false} {
+			action := samplePluginMessageAction()
+			action.Scope = scope
+			action.Summary = value
+			if err := validatePluginMessageActions([]LocalPluginMessageAction{action}); (err != nil) != value {
+				t.Errorf("%s action with summary=%v: %v", scope, value, err)
+			}
 		}
 	}
 	if err := validatePluginMessageActions([]LocalPluginMessageAction{valid, valid}); err == nil {
@@ -117,6 +133,103 @@ func TestLocalPluginBuiltinIcons(t *testing.T) {
 				t.Fatalf("dynamic action lost built-in icon: %+v", got)
 			}
 		})
+	}
+}
+
+func TestLocalPluginCustomIconSVGSanitizationAndReuse(t *testing.T) {
+	t.Parallel()
+	hiveSVG := `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12,2 20,7 20,17 12,22 4,17 4,7"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></svg>`
+	clean, err := sanitizePluginIconSVG(hiveSVG)
+	if err != nil {
+		t.Fatalf("valid monochrome SVG rejected: %v", err)
+	}
+	if !strings.HasPrefix(clean, `<svg viewBox="0 0 24 24"`) || !strings.Contains(clean, `aria-hidden="true"`) || strings.Contains(clean, `width="24"`) || strings.Contains(clean, `xmlns=`) {
+		t.Fatalf("unexpected canonical SVG: %s", clean)
+	}
+
+	for _, bad := range []string{
+		`<svg viewBox="0 0 24 24"><script>alert(1)</script><path d="M0 0"/></svg>`,
+		`<svg viewBox="0 0 24 24"><foreignObject><div/></foreignObject></svg>`,
+		`<svg viewBox="0 0 24 24"><style>path{fill:red}</style><path d="M0 0"/></svg>`,
+		`<svg viewBox="0 0 24 24"><use href="#x"/></svg>`,
+		`<svg viewBox="0 0 24 24"><image href="https://evil.example/x.png"/></svg>`,
+		`<svg viewBox="0 0 24 24" onload="alert(1)"><path d="M0 0"/></svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M0 0" onclick="alert(1)"/></svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M0 0" style="fill:red"/></svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M0 0" fill="#ff0000"/></svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M0 0" stroke="url(#grad)"/></svg>`,
+		`<!DOCTYPE svg><svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`,
+		`<?xml version="1.0"?><svg viewBox="0 0 24 24"><path d="M0 0"/></svg>`,
+		`<svg viewBox="0 0 24 24"><!-- comment --><path d="M0 0"/></svg>`,
+		`<svg viewBox="0 0 24 24"></svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M0 0"/>text</svg>`,
+		`<svg viewBox="0 0 24 24"><path d="M` + strings.Repeat("1 1 ", 1200) + `"/></svg>`,
+	} {
+		if out, err := sanitizePluginIconSVG(bad); err == nil {
+			t.Errorf("unsafe SVG accepted (%q) -> %q", bad, out)
+		}
+	}
+
+	// End-to-end manifest + strict validate + API exposure for plugin icon_svg and action icon="plugin" / icon_svg
+	s, _, collieDir := newTestPluginServer(t)
+	dir := filepath.Join(collieDir, "plugins", "swarm-icon-demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	actionSVG := `<svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>`
+	manifest := fmt.Sprintf(`{
+		"schema_version": 2,
+		"id": "swarm-icon-demo",
+		"name": "Swarm Icon Demo",
+		"description": "Custom monochrome SVG icon demo.",
+		"kind": "service",
+		"version": "1.0.0",
+		"min_collie_version": "0.1.0",
+		"permissions": {"access": "read_only"},
+		"icon": "activity",
+		"icon_svg": %q,
+		"web_url": "http://127.0.0.1:9299",
+		"sidebar": {"title": "Swarm", "icon": "plugin"},
+		"message_actions": [
+			{"id": "topic_swarm", "title": "Topic Swarm", "icon": "plugin", "scope": "topic", "path": "/topic-swarm", "aux_path": "/"},
+			{"id": "worker_swarm", "title": "Native Swarm", "scope": "worker", "path": "/worker-swarm", "aux_path": "/", "icon_svg": %q}
+		],
+		"status_cmd": ["${PLUGIN_DIR}/ctl.sh"]
+	}`, hiveSVG, actionSVG)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeTestExecutable(t, filepath.Join(dir, "ctl.sh"), "#!/bin/sh\nprintf '{\"state\":\"running\"}\\n'\n")
+
+	if res := validateOnePluginDir(dir, filepath.Join(collieDir, "config"), collieDir, true); !res.Valid {
+		t.Fatalf("strict validation rejected valid icon_svg plugin: %+v", res)
+	}
+	rec := doPluginReq(t, s.Routes(), "GET", "/api/super/plugins?refresh=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp LocalPluginsListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	var found *LocalPluginView
+	for i := range resp.Plugins {
+		if resp.Plugins[i].ID == "swarm-icon-demo" {
+			found = &resp.Plugins[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("swarm-icon-demo missing from API response")
+	}
+	if found.IconSVG != clean {
+		t.Fatalf("view.IconSVG = %q, want %q", found.IconSVG, clean)
+	}
+	if found.Sidebar == nil || found.Sidebar.Icon != "" {
+		t.Fatalf("view.Sidebar.Icon must stay empty when icon_svg is present and sidebar.icon inherits plugin, got %+v", found.Sidebar)
+	}
+	if len(found.MessageActions) != 2 || found.MessageActions[0].Icon != "plugin" || !strings.Contains(found.MessageActions[1].IconSVG, `<path d="M4 12h16"></path>`) {
+		t.Fatalf("unexpected message actions icon fields: %+v", found.MessageActions)
 	}
 }
 
@@ -170,6 +283,7 @@ func TestLocalPluginMessageActionsManifestLoading(t *testing.T) {
 		unknown bool
 	}{
 		{`[{"id":"inspect","title":"Inspect","scope":"topic","path":"/api/inspect"}]`, true, false},
+		{`[{"id":"native_swarm","title":"Native Swarm","title_zh":"原生蜂群","icon":"activity","scope":"worker","path":"/worker-swarm","aux_path":"/"}]`, true, false},
 		{`[{"id":"inspect","title":"Inspect","scope":"topic","path":"/api/inspect","unknown":true}]`, true, true},
 		{`[{"id":"inspect","title":"Inspect","scope":"topic","path":"/api/inspect","icon":"unknown"}]`, false, false},
 		{`[{"id":"inspect","title":"Inspect","scope":"topic","path":"/api/../inspect"}]`, false, false},

@@ -263,8 +263,13 @@ func validatePluginSidebar(sb *LocalPluginSidebar) error {
 	sb.Path = cleanPath
 	sb.URL = cleanURL
 	sb.Icon = strings.ToLower(strings.TrimSpace(sb.Icon))
-	if sb.Icon != "" && !localPluginIcons[sb.Icon] {
+	if sb.Icon == "plugin" || (sb.Icon != "" && !localPluginIcons[sb.Icon]) {
 		sb.Icon = ""
+	}
+	sb.DefaultView = localPluginSidebarDefaultViews[strings.ToLower(strings.TrimSpace(sb.DefaultView))]
+	sb.Placement = strings.ToLower(strings.TrimSpace(sb.Placement))
+	if sb.Placement != "" && !localPluginSidebarPlacements[sb.Placement] {
+		sb.Placement = ""
 	}
 	return nil
 }
@@ -465,6 +470,15 @@ func validateLocalPluginManifest(mf *LocalPluginManifest, expectedID string) err
 		mf.Icon = defaultIconForKind(mf.Kind)
 	} else if !localPluginIcons[mf.Icon] && !localPluginAgentIcons[mf.Icon] {
 		mf.Icon = defaultIconForKind(mf.Kind)
+	}
+	if strings.TrimSpace(mf.IconSVG) != "" {
+		cleanSVG, err := sanitizePluginIconSVG(mf.IconSVG)
+		if err != nil {
+			return fmt.Errorf("invalid icon_svg: %w", err)
+		}
+		mf.IconSVG = cleanSVG
+	} else {
+		mf.IconSVG = ""
 	}
 
 	if mf.StatusTimeoutSec < 0 {

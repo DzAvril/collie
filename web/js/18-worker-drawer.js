@@ -1896,6 +1896,13 @@
       if (wdThreadBtn.dataset.wdThread !== primaryRoot) wdThreadBtn.dataset.wdThread = primaryRoot;
     }
     syncWdLinkedTopics(linkedThreads, source.rootId ? { sourceRoot: source.rootId, sourceTitle: source.title } : {});
+    DrawerShell.syncWorkerPluginActions?.({
+      worker: name || __S.wdWorkerName || "",
+      session: String(supW?.session || transcriptTarget?.session || past?.session || "").trim(),
+      kind: String(kind || "").trim(),
+      topic: String(supW?.topic || linkedThreads[0]?.topic || linkedThreads[0]?.title || "").trim(),
+      machine: String(mach || supW?.machine || "").trim(),
+    });
     wdMoreState.cwdText = cwdTxt;
     wdMoreState.rawCwd = rawCwd;
     syncWdSummaryBar();
@@ -2886,6 +2893,7 @@
     if (__S.pendingOpen) { __S.pendingOpen = false; renderPendingBar(); }
     if (__S.superSearchOpen) __S.closeSuperSearchFn?.(false);
     if (appEl.classList.contains("has-file") || ($("#file-view") && !$("#file-view").hidden)) closeFilePane({ immediate: true, switching: true });
+    DrawerShell.closePluginAuxForSwitch?.();
     if (!desktopMode) {
       const ae = document.activeElement;
       if (ae && (!wdDrawer.contains?.(ae) || (switchedTarget && __S.wdComposerOpen && ae === wdInputEl)) && typeof ae.blur === "function") {
@@ -3085,6 +3093,7 @@
     __S.closeTermLinkMenu?.();
     closeWdMoreMenu({ immediate: true });
     closeWdTopicMenu({ immediate: true });
+    DrawerShell.clearWorkerPluginActions?.();
     if (wdModelEl) wdModelEl._key = "";
     __S.wdPeekMode = "";
     const ae = document.activeElement;
