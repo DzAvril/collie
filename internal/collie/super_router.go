@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,10 +25,10 @@ func (sp *Super) ensureRouter(ctx context.Context) {
 }
 
 func (sp *Super) ensureRouterOpts(ctx context.Context, silent bool) {
-	sp.ensureRouterLaunch(ctx, silent, nil, false, false)
+	sp.ensureRouterLaunch(ctx, silent, nil, nil, false, false)
 }
 
-func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone <-chan struct{}, skipStaleClose, ownsBarrier bool) bool {
+func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone <-chan struct{}, closeClean *atomic.Bool, skipStaleClose, ownsBarrier bool) bool {
 	if sp.s == nil || sp.s.herdr == nil {
 		return false
 	}
@@ -86,6 +87,18 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 		rkind := kinds[kind]
 		if rkind == "" {
 			rkind = kind
+		}
+		if closeDone != nil && closeClean != nil {
+			select {
+			case <-closeDone:
+				if closeClean.Load() {
+					// Previous router workspaces already finished closing cleanly
+					// before launch started; boot directly under canonical
+					// routerName so no post-start agent.rename is needed.
+					launchName = routerName
+				}
+			default:
+			}
 		}
 		paneID, wsID, err := sp.startRouterProcessWithName(lctx, rkind, eff, routerEffort, args, launchName)
 		// Single-writer barrier: NEVER rename or expose the fresh router for
@@ -238,17 +251,90 @@ func (sp *Super) ensureRouterLaunch(ctx context.Context, silent bool, closeDone 
 	return true
 }
 
+const (
+	defaultRouterRenamePollInterval         = 150 * time.Millisecond
+	defaultRouterRenameLaunchPendingTimeout = 65 * time.Second
+	maxRouterRenameNameTakenAttempts        = 6
+)
+
+func (sp *Super) routerRenameTimings() (pollInterval, launchPendingTimeout time.Duration) {
+	pollInterval = defaultRouterRenamePollInterval
+	launchPendingTimeout = defaultRouterRenameLaunchPendingTimeout
+	if sp == nil {
+		return pollInterval, launchPendingTimeout
+	}
+	sp.mu.Lock()
+	if sp.routerRenamePoll > 0 {
+		pollInterval = sp.routerRenamePoll
+	}
+	if sp.routerRenamePendingMax > 0 {
+		launchPendingTimeout = sp.routerRenamePendingMax
+	}
+	sp.mu.Unlock()
+	return pollInterval, launchPendingTimeout
+}
+
+// waitRouterLaunchPendingCleared polls read-only agent.get while Herdr reports
+// launch_pending=true on paneID so renameLaunchedRouterToCanonical waits for
+// startup to settle before issuing agent.rename. Non-availability RPC errors
+// fall through to agent.rename so Herdr returns the authoritative error.
+func (sp *Super) waitRouterLaunchPendingCleared(ctx context.Context, paneID string, deadline time.Time, pollInterval time.Duration) error {
+	for {
+		var info struct {
+			Agent struct {
+				LaunchPending bool `json:"launch_pending"`
+			} `json:"agent"`
+		}
+		gctx, gcancel := context.WithTimeout(ctx, 5*time.Second)
+		err := sp.s.herdr.Call(gctx, "agent.get", map[string]any{"target": paneID}, &info)
+		gcancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isHerdrUnavailableErr(err) {
+				return err
+			}
+			return nil
+		}
+		if !info.Agent.LaunchPending || !time.Now().Before(deadline) {
+			return nil
+		}
+		wait := pollInterval
+		if rem := time.Until(deadline); rem < wait {
+			wait = rem
+		}
+		if wait <= 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
 // renameLaunchedRouterToCanonical atomically promotes a freshly launched
 // temporary router pane (collie-next-<n>) to the canonical routerName once
-// old router workspace teardown has finished. On transient agent_name_taken
-// (e.g. a lingering stale router workspace), it closes other local router
-// workspaces (never wsID) and retries briefly before failing.
+// old router workspace teardown has finished. If Herdr still marks startup as
+// pending (launch_pending / agent_launch_pending), it waits cleanly for startup
+// to settle before retrying. On transient agent_name_taken (e.g. a lingering
+// stale router workspace), it closes other local router workspaces (never wsID)
+// and retries briefly before failing.
 func (sp *Super) renameLaunchedRouterToCanonical(ctx context.Context, paneID, wsID, tempName string) error {
 	if sp == nil || sp.s == nil || sp.s.herdr == nil || paneID == "" {
 		return nil
 	}
-	var lastErr error
-	for attempt := 0; attempt < 6; attempt++ {
+	pollInterval, launchPendingTimeout := sp.routerRenameTimings()
+	launchPendingDeadline := time.Now().Add(launchPendingTimeout)
+
+	if err := sp.waitRouterLaunchPendingCleared(ctx, paneID, launchPendingDeadline, pollInterval); err != nil {
+		return err
+	}
+
+	nameTakenAttempts := 0
+	for {
 		rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
 		err := sp.s.herdr.Call(rctx, "agent.rename", map[string]any{"target": paneID, "name": routerName}, nil)
 		rcancel()
@@ -258,29 +344,54 @@ func (sp *Super) renameLaunchedRouterToCanonical(ctx context.Context, paneID, ws
 			sp.s.setObservedPaneName(paneID, routerName)
 			return nil
 		}
-		lastErr = err
 		var he *HerdrError
-		if !errors.As(err, &he) || he.Code != "agent_name_taken" {
+		if !errors.As(err, &he) {
 			return err
 		}
-		if attempt == 0 || attempt == 2 {
-			cctx, ccancel := context.WithTimeout(context.Background(), 4*time.Second)
-			if wss, werr := sp.s.herdr.workspacesOnMachine(cctx, ""); werr == nil {
-				for _, ws := range wss {
-					if _, m := split(ws.ID); ws.Label == routerLabel && m == "" && ws.ID != wsID {
-						_ = sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": ws.ID}, nil)
-					}
+		switch he.Code {
+		case "agent_launch_pending":
+			if !time.Now().Before(launchPendingDeadline) {
+				return err
+			}
+			wait := pollInterval
+			if rem := time.Until(launchPendingDeadline); rem < wait {
+				wait = rem
+			}
+			if wait > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(wait):
 				}
 			}
-			ccancel()
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(150 * time.Millisecond):
+			if werr := sp.waitRouterLaunchPendingCleared(ctx, paneID, launchPendingDeadline, pollInterval); werr != nil {
+				return werr
+			}
+		case "agent_name_taken":
+			if nameTakenAttempts >= maxRouterRenameNameTakenAttempts-1 {
+				return err
+			}
+			if nameTakenAttempts == 0 || nameTakenAttempts == 2 {
+				cctx, ccancel := context.WithTimeout(context.Background(), 4*time.Second)
+				if wss, werr := sp.s.herdr.workspacesOnMachine(cctx, ""); werr == nil {
+					for _, ws := range wss {
+						if _, m := split(ws.ID); ws.Label == routerLabel && m == "" && ws.ID != wsID {
+							_ = sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": ws.ID}, nil)
+						}
+					}
+				}
+				ccancel()
+			}
+			nameTakenAttempts++
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pollInterval):
+			}
+		default:
+			return err
 		}
 	}
-	return lastErr
 }
 
 func (sp *Super) finishRouterLaunch() {
@@ -954,6 +1065,7 @@ func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, si
 		seenWS[wsID] = true
 		oldWSIDs = append(oldWSIDs, wsID)
 	}
+	listedOldWS := true
 	if sp.s != nil && sp.s.herdr != nil {
 		snapCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		if oldPane != "" {
@@ -965,6 +1077,8 @@ func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, si
 					addWS(ws.ID)
 				}
 			}
+		} else {
+			listedOldWS = false
 		}
 		cancel()
 		if oldPane != "" {
@@ -983,19 +1097,26 @@ func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, si
 	sp.flush()
 
 	var closeDone chan struct{}
+	var closeClean atomic.Bool
 	if len(oldWSIDs) > 0 && sp.s != nil && sp.s.herdr != nil {
 		closeDone = make(chan struct{})
-		go func(ids []string) {
+		go func(ids []string, listedAll bool) {
 			defer close(closeDone)
 			cctx, ccancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer ccancel()
+			allOK := listedAll
 			for _, wsID := range ids {
-				sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
+				if err := sp.s.herdr.Call(cctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil); err != nil && !isHerdrNotFoundErr(err) {
+					allOK = false
+				}
 			}
-		}(oldWSIDs)
+			if allOK {
+				closeClean.Store(true)
+			}
+		}(oldWSIDs, listedOldWS)
 	}
 
-	started := sp.ensureRouterLaunch(ctx, silent, closeDone, true, true)
+	started := sp.ensureRouterLaunch(ctx, silent, closeDone, &closeClean, true, true)
 	if !started {
 		if closeDone != nil {
 			select {
