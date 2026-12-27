@@ -173,6 +173,8 @@ type routerRuntime struct {
 	routerLaunchSeq           uint64                // monotonic sequence for temporary overlapped router launch names (collie-next-<n>)
 	routerRestartQueued       bool                  // a RestartRouter arrived while another launch was active; re-run once it finishes
 	routerRestartQueuedSilent bool                  // silent flag for the queued follow-up restart
+	routerRenamePoll          time.Duration         // optional test override for canonical rename polling (default 150ms)
+	routerRenamePendingMax    time.Duration         // optional test override for launch_pending rename wait ceiling (default 65s)
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack
