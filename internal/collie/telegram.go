@@ -22,6 +22,7 @@ import (
 
 const (
 	telegramKind                = "telegram"
+	telegramSourceLabel         = "Telegram"
 	telegramDefaultAPIBase      = "https://api.telegram.org"
 	telegramMaxMessageRunes     = 3800 // Safe headroom under Telegram's 4096-character limit for HTML tags and chunk headers.
 	telegramMaxRetryAttempts    = 3
@@ -1150,16 +1151,17 @@ func (t *TelegramAdapter) handleCallbackQuery(ctx context.Context, client *http.
 			chatType = "group"
 		}
 		ev := HumanEvent{
-			Source:    telegramKind,
-			DedupKey:  dedupKey,
-			Thread:    mainThread,
-			From:      telegramKind,
-			Text:      chosenText,
-			ReEntryID: entryID,
-			Pick:      true,
-			ChatID:    chatIDStr,
-			MessageID: strconv.FormatInt(cq.Message.MessageID, 10),
-			ChatType:  chatType,
+			Source:      telegramKind,
+			DedupKey:    dedupKey,
+			Thread:      mainThread,
+			From:        telegramKind,
+			Text:        chosenText,
+			ReEntryID:   entryID,
+			Pick:        true,
+			ChatID:      chatIDStr,
+			MessageID:   strconv.FormatInt(cq.Message.MessageID, 10),
+			ChatType:    chatType,
+			SourceLabel: telegramSourceLabel,
 		}
 		if err := sink.EmitHuman(ctx, ev); err != nil {
 			log.Printf("telegram emit callback pick: %s", scrubTelegramSecrets(err.Error(), token))
@@ -1457,14 +1459,15 @@ func (t *TelegramAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink E
 					chatType = "group"
 				}
 				ev := HumanEvent{
-					Source:    telegramKind,
-					DedupKey:  dedupKey,
-					Thread:    mainThread,
-					From:      telegramKind,
-					Text:      text,
-					ChatID:    strconv.FormatInt(msg.Chat.ID, 10),
-					MessageID: strconv.FormatInt(msg.MessageID, 10),
-					ChatType:  chatType,
+					Source:      telegramKind,
+					DedupKey:    dedupKey,
+					Thread:      mainThread,
+					From:        telegramKind,
+					Text:        text,
+					ChatID:      strconv.FormatInt(msg.Chat.ID, 10),
+					MessageID:   strconv.FormatInt(msg.MessageID, 10),
+					ChatType:    chatType,
+					SourceLabel: telegramSourceLabel,
 				}
 				if reID, optText, picked := matchTelegramPendingOption(t.sp, t.now(), text); picked {
 					ev.Pick = true

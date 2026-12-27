@@ -26,6 +26,7 @@ import (
 
 const (
 	wechatKind                   = "wechat"
+	wechatSourceLabel            = "WeChat"
 	wechatDefaultBaseURL         = "https://ilinkai.weixin.qq.com"
 	wechatChannelVersion         = "1.0.2"
 	wechatClientVersionHeader    = "1"
@@ -1379,14 +1380,15 @@ func (w *WeChatAdapter) Run(ctx context.Context, cfg IntegrationConfig, sink Eve
 
 			if liveCfg.Bidirectional && text != "" && sink != nil {
 				ev := HumanEvent{
-					Source:    wechatKind,
-					DedupKey:  dedupKey,
-					Thread:    mainThread,
-					From:      wechatKind,
-					Text:      text,
-					ChatID:    from,
-					MessageID: strings.TrimSpace(string(m.MessageID)),
-					ChatType:  "p2p",
+					Source:      wechatKind,
+					DedupKey:    dedupKey,
+					Thread:      mainThread,
+					From:        wechatKind,
+					Text:        text,
+					ChatID:      from,
+					MessageID:   strings.TrimSpace(string(m.MessageID)),
+					ChatType:    "p2p",
+					SourceLabel: wechatSourceLabel,
 				}
 				if reID, optText, picked := w.matchPendingOption(text); picked {
 					ev.Pick = true

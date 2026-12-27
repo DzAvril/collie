@@ -336,6 +336,9 @@ func TestTelegramGroupChatSenderAllowlistAndNoPairCommand(t *testing.T) {
 		t.Fatalf("unexpected emitted events: %+v", evs)
 	}
 	for _, ev := range evs {
+		if ev.SourceLabel != telegramSourceLabel {
+			t.Fatalf("emitted event SourceLabel = %q, want %q: %+v", ev.SourceLabel, telegramSourceLabel, ev)
+		}
 		if strings.Contains(ev.Text, "delete everything") || strings.Contains(ev.Text, "anonymous") {
 			t.Fatalf("unauthorized sender leaked into EventSink: %+v", ev)
 		}

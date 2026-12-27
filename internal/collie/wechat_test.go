@@ -491,3 +491,61 @@ func TestWeChatSyncHubDefaultFalseAndTypingAndNoOpenClaw(t *testing.T) {
 		t.Fatalf("sentTexts = %v, want [wechat reply done, wechat-pinned-notice]", sentTexts)
 	}
 }
+
+func TestWeChatInboundSetsSourceLabel(t *testing.T) {
+	var polls atomic.Int32
+	sp, mgr, wx, _, _ := setupWeChatTestEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/ilink/bot/getupdates" {
+			if polls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"buf-1","msgs":[{"message_id":"wx-msg-1","from_user_id":"owner@im.wechat","message_type":1,"context_token":"ctx-1","item_list":[{"type":1,"text_item":{"text":"hello from wechat"}}]}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"buf-1","msgs":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ret":0}`))
+	})
+
+	enabled := true
+	if _, err := mgr.Save(wechatKind, SaveRequest{
+		Enabled: &enabled,
+		Config:  json.RawMessage(`{"ilink_bot_id":"bot@im.bot","ilink_user_id":"owner@im.wechat","bidirectional":true}`),
+		Secrets: map[string]string{"bot_token": "wx-tok-1"},
+	}); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	sink := &managerSink{mgr: mgr, kind: wechatKind}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			sp.mu.Lock()
+			n := len(sp.st.Entries)
+			sp.mu.Unlock()
+			if n >= 1 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+
+	if err := wx.Run(ctx, mgr.ConfigSnapshot(wechatKind), sink); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if len(sp.st.Entries) != 1 {
+		t.Fatalf("entries = %d, want 1", len(sp.st.Entries))
+	}
+	e := sp.st.Entries[0]
+	if e.Channel != wechatKind || e.SourceLabel != wechatSourceLabel || e.Text != "hello from wechat" {
+		t.Fatalf("entry = %+v, want channel=%q source_label=%q text=%q", e, wechatKind, wechatSourceLabel, "hello from wechat")
+	}
+	if len(sp.st.Triggers) != 1 || sp.st.Triggers[0].SourceLabel != wechatSourceLabel {
+		t.Fatalf("triggers = %+v, want 1 trigger with SourceLabel=%q", sp.st.Triggers, wechatSourceLabel)
+	}
+}
