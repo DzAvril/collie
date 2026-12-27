@@ -274,7 +274,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	}
 	var live liveAgent
 	probeFailed := false
-	if s.herdr != nil && wk.PaneID != "" && !strings.EqualFold(wk.Kind, "shell") && !wk.Hibernating && sp.workerStopLocked(wk) == nil {
+	if s.herdr != nil && wk.PaneID != "" && !strings.EqualFold(wk.Kind, "shell") && !wk.Hibernating && !sp.isWorkerSpawningLocked(wk) && sp.workerStopLocked(wk) == nil {
 		obs := sp.observeWorkerLocked(wk)
 		sp.mu.Unlock()
 		ctx, cancel := context.WithTimeout(r.Context(), workerSendProbeBudget)
@@ -341,7 +341,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		return true
 	}
 
-	if body.Interrupt && !wk.Hibernating && wk.PaneID != "" && s.herdr != nil {
+	if body.Interrupt && !wk.Hibernating && !sp.isWorkerSpawningLocked(wk) && wk.PaneID != "" && s.herdr != nil {
 		sp.cancelWorkerRetryLocked(wk.Name)
 		sp.cancelWorkerOneShotRetireLocked(wk.Name)
 		obs := sp.observeWorkerLocked(wk)
@@ -415,6 +415,8 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 				}
 				wk = nextWk
 				now = sp.now()
+				status, queuedBefore, busySec := sp.workerSendBusySnapshotLocked(wk, liveAgent{}, false, now)
+				busy := queuedBefore > 0 || (status != workerStatusIdle && status != workerStatusDone && status != "hibernating")
 				sp.cancelWorkerOneShotRetireLocked(wk.Name)
 				if wk.Hibernating {
 					sp.recordWorkerActivityLocked(wk.Name, now)
@@ -424,6 +426,10 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 				t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 				queuedAfter := sp.countQueuedWorkerTriggersLocked(wk.Name)
 				sp.mu.Unlock()
+				delete(result, "busy_warning")
+				result["worker_status"] = status
+				result["busy"] = busy
+				result["busy_for_sec"] = busySec
 				result["trigger"], result["status"], result["queued"] = t.ID, "queued", queuedAfter
 				result["interrupted"] = interrupted
 				if interrupted {
@@ -443,13 +449,14 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 			return true
 		}
 		now = sp.now()
+		spawning := sp.isWorkerSpawningLocked(wk)
 		sp.cancelWorkerOneShotRetireLocked(wk.Name)
 		sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
 		t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 		ref := sp.workerRefLocked(wk)
 		sp.mu.Unlock()
 
-		if interruptErr == nil && settledIdle {
+		if interruptErr == nil && settledIdle && !spawning {
 			dctx, dcancel := context.WithTimeout(r.Context(), 5*time.Second)
 			var livePtr *liveAgent
 			if liveAfter.Pane != "" {
@@ -594,13 +601,35 @@ func (s *Server) superSendResolveProbeTransitionLocked(w http.ResponseWriter, bo
 			return nil, s.superSendHandleOfflineLocked(w, body, extraResp, sameGen)
 		}
 	}
-	if cur := sp.st.Workers[body.To]; cur != nil && !sp.isQuarantinedWorkerLocked(cur) && sp.workerStopLocked(cur) == nil &&
+	if cur := sp.st.Workers[body.To]; cur != nil && cur.generation != 0 && cur.generation != ref.generation &&
+		!sp.isQuarantinedWorkerLocked(cur) && sp.workerStopLocked(cur) == nil &&
 		ref.session != "" && strings.TrimSpace(cur.Session) == ref.session && sp.isWorkerOnlineSendableLocked(cur) {
 		return cur, false
 	}
 	sp.mu.Unlock()
 	writeJSON(w, http.StatusConflict, map[string]any{"error": "worker changed, retry send"})
 	return nil, true
+}
+
+func (sp *Super) notifyPendingSendResumeFailureLocked(fallback *Worker, err error) {
+	if sp == nil || fallback == nil || err == nil {
+		return
+	}
+	cur := sp.st.Workers[fallback.Name]
+	if cur != nil && (cur.Stopped || (!cur.Ended && !cur.Hibernating)) {
+		return
+	}
+	pending, _, _ := sp.pendingQueuedSendTriggersLocked(fallback.Name)
+	if pending == 0 {
+		return
+	}
+	targetWk := fallback
+	if cur != nil {
+		targetWk = cur
+	}
+	body := fmt.Sprintf("worker %s failed to auto-resume for %d queued send(s): %v", targetWk.Name, pending, err)
+	summary := "自动唤醒失败：" + clip(err.Error(), 160)
+	sp.ingestWorkerTriggerLocked(targetWk, workerTriggerStartFailure, body, summary)
 }
 
 func resumeWorkerSpawnParams(old *Worker, reqThread string) (thread, model, effort, by string, sub bool) {
@@ -620,18 +649,33 @@ func resumeWorkerSpawnParams(old *Worker, reqThread string) (thread, model, effo
 	return thread, model, effort, by, sub
 }
 
-func (sp *Super) resumeHibernatedWorkerForPendingTriggers(old *Worker, task, reqThread string) {
+func (sp *Super) resumeHibernatedWorkerForPendingTriggers(old *Worker, task, reqThread string, subs []string, hibernatedAt time.Time) {
 	defer sp.workerSendResumeWG.Done()
 	var releaseOnce sync.Once
-	releaseResuming := func() {
+	releaseResuming := func(resumeErr error) (shouldArchive bool) {
 		releaseOnce.Do(func() {
 			sp.mu.Lock()
 			delete(sp.workerSendResuming, old.Name)
+			if resumeErr != nil {
+				cur := sp.st.Workers[old.Name]
+				if strings.TrimSpace(old.Session) != "" && (cur == nil || (cur.Ended && !cur.Stopped)) {
+					shouldArchive = true
+				}
+				sp.notifyPendingSendResumeFailureLocked(old, resumeErr)
+			}
 			sp.changedLocked()
 			sp.mu.Unlock()
 		})
+		return shouldArchive
 	}
-	defer releaseResuming()
+	defer func() { releaseResuming(nil) }()
+
+	sp.mu.Lock()
+	hook := sp.workerSendResumeHook
+	sp.mu.Unlock()
+	if hook != nil {
+		hook(old.Name)
+	}
 
 	thread, model, effort, by, sub := resumeWorkerSpawnParams(old, reqThread)
 	if strings.TrimSpace(task) == "" {
@@ -647,24 +691,39 @@ func (sp *Super) resumeHibernatedWorkerForPendingTriggers(old *Worker, task, req
 			skipBrief:          true,
 		},
 	)
-	releaseResuming()
-	if err != nil && !errors.Is(err, errWorkerResumeConflict) {
-		log.Printf("worker %s: auto-resume for pending triggers failed: %v", old.Name, err)
+	shouldArchive := releaseResuming(err)
+	if err != nil {
+		if shouldArchive {
+			sp.archiveWorkerSession(old, subs, "hibernated", hibernatedAt)
+		}
+		if !errors.Is(err, errWorkerResumeConflict) {
+			log.Printf("worker %s: auto-resume for pending triggers failed: %v", old.Name, err)
+		}
 	}
 }
 
 func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, session, text, reqThread string) {
 	sp := s.sup
 	var releaseOnce sync.Once
-	releaseResuming := func() {
+	releaseResuming := func(resumeErr error) {
 		releaseOnce.Do(func() {
 			sp.mu.Lock()
 			delete(sp.workerSendResuming, old.Name)
+			if resumeErr != nil {
+				sp.notifyPendingSendResumeFailureLocked(old, resumeErr)
+			}
 			sp.changedLocked()
 			sp.mu.Unlock()
 		})
 	}
-	defer releaseResuming()
+	defer func() { releaseResuming(nil) }()
+
+	sp.mu.Lock()
+	hook := sp.workerSendResumeHook
+	sp.mu.Unlock()
+	if hook != nil {
+		hook(old.Name)
+	}
 
 	thread, model, effort, by, sub := resumeWorkerSpawnParams(old, reqThread)
 	wk, started, err := sp.spawnWithOptions(
@@ -672,7 +731,7 @@ func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, s
 		model, effort, sub, session, old.OriginEntry, cleanTopic(old.Topic),
 		spawnOpts{oneShot: old.OneShot, requireEndedResume: true, expectedEndedGen: old.generation},
 	)
-	releaseResuming()
+	releaseResuming(err)
 	if err != nil {
 		if errors.Is(err, errWorkerResumeConflict) {
 			writeJSON(w, http.StatusConflict, map[string]any{"error": "worker changed, retry send"})
@@ -685,6 +744,10 @@ func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, s
 	select {
 	case err := <-started:
 		if err != nil {
+			sp.mu.Lock()
+			sp.notifyPendingSendResumeFailureLocked(wk, err)
+			sp.changedLocked()
+			sp.mu.Unlock()
 			var he *HerdrError
 			if errors.As(err, &he) && he.Code == "agent_name_taken" {
 				res := map[string]any{
@@ -751,7 +814,7 @@ func (sp *Super) workerSendBusySnapshotLocked(w *Worker, live liveAgent, probeFa
 		return "stopping", queued, 0
 	case w.Hibernating:
 		return "hibernating", queued, 0
-	case live.LaunchPending || status == workerStatusStarting:
+	case live.LaunchPending || status == workerStatusStarting || sp.isWorkerSpawningLocked(w):
 		status, since = workerStatusStarting, w.CreatedAt
 	case status == workerStatusWorking || (idle && inFlight):
 		status, since = workerStatusWorking, prompt

@@ -22,11 +22,13 @@ type sendRaceMockHerdr struct {
 	mu               sync.Mutex
 	wsCreates        int
 	wsCloses         int
+	sendKeysCount    int
 	deliveredTexts   []string
 	blockCreate      chan struct{}
 	createStarted    chan struct{}
 	createOnce       sync.Once
 	onAgentGet       func(target string)
+	onSendKeys       func(paneID string)
 	onWorkspaceClose func(wsID string)
 	agentStatus      string
 }
@@ -109,6 +111,15 @@ func newSendRaceTestEnv(t *testing.T, mock *sendRaceMockHerdr) (*Server, *Super)
 						mock.mu.Unlock()
 						if cb != nil {
 							cb(wsID)
+						}
+					case "pane.send_keys":
+						paneID, _ := req.Params["pane_id"].(string)
+						mock.mu.Lock()
+						mock.sendKeysCount++
+						cb := mock.onSendKeys
+						mock.mu.Unlock()
+						if cb != nil {
+							cb(paneID)
 						}
 					case "agent.prompt", "pane.send_input", "pane.send_text":
 						text, _ := req.Params["text"].(string)
@@ -387,6 +398,10 @@ func TestSuperSendDuringPhase2HibernationTriggersAutoResumeWithoutDrop(t *testin
 	}
 	if list[0].Status != "queued" || list[1].Status != "queued" {
 		t.Fatalf("triggers unexpectedly mutated/discarded: %s, %s", list[0].Status, list[1].Status)
+	}
+	// Immediate auto-resume must skip archiveWorkerSession so remote ExcludeSessions / txKind aren't polluted.
+	if ended := srv.findEndedByName("wk-phase2"); ended != nil {
+		t.Fatalf("immediate post-hibernation auto-resume must not archive session, got %+v", ended)
 	}
 }
 
@@ -736,5 +751,517 @@ func TestSuperSendAcrossPhase2HibernationAndInFlightPendingResume(t *testing.T) 
 	idx2 := strings.Index(delivered, "chain-msg-2")
 	if idx1 < 0 || idx2 < 0 || idx1 >= idx2 {
 		t.Fatalf("expected chain-msg-1 before chain-msg-2 in delivered prompt, got:\n%s", delivered)
+	}
+}
+
+func TestSuperSendBarrierConcurrentBurstExercisesWorkerSendResumingPath(t *testing.T) {
+	t.Parallel()
+	mock := &sendRaceMockHerdr{}
+	srv, sp := newSendRaceTestEnv(t, mock)
+
+	resumeEntered := make(chan struct{})
+	releaseResume := make(chan struct{})
+	var enterOnce sync.Once
+	sp.mu.Lock()
+	sp.workerSendResumeHook = func(name string) {
+		if name == "wk-barrier" {
+			enterOnce.Do(func() { close(resumeEntered) })
+			<-releaseResume
+		}
+	}
+	now := time.Now()
+	wk := &Worker{
+		Name: "wk-barrier", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+		Session: "sess-barrier-1", Status: workerStatusDone, Ended: true, EndedAt: now.Add(-time.Minute),
+		CreatedAt: now.Add(-5 * time.Minute),
+	}
+	sp.installWorkerGenerationLocked(wk)
+	wk.Ended = true
+	wk.EndedAt = now.Add(-time.Minute)
+	wk.Status = workerStatusDone
+	sp.mu.Unlock()
+
+	var caller0Rec *httptest.ResponseRecorder
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		caller0Rec = postSuperSendJSON(srv, map[string]any{"to": "wk-barrier", "text": "barrier-msg-0"})
+	}()
+
+	select {
+	case <-resumeEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for caller 0 to hold workerSendResuming")
+	}
+
+	// Verify worker is still Ended and workerSendResuming is genuinely held.
+	sp.mu.Lock()
+	stillEnded := sp.st.Workers["wk-barrier"].Ended
+	stillResuming := sp.workerSendResuming["wk-barrier"]
+	sp.mu.Unlock()
+	if !stillEnded || !stillResuming {
+		t.Fatalf("expected worker ended=%v resuming=%v while barrier held", stillEnded, stillResuming)
+	}
+
+	// if_busy=fail must reject with 409 worker_status=resuming without queueing.
+	failRec := postSuperSendJSON(srv, map[string]any{"to": "wk-barrier", "text": "should-fail", "if_busy": "fail"})
+	if failRec.Code != http.StatusConflict || !strings.Contains(failRec.Body.String(), `"worker_status":"resuming"`) {
+		t.Fatalf("if_busy=fail while resuming = %d %s, want 409 resuming", failRec.Code, failRec.Body.String())
+	}
+
+	// Concurrent burst of 6 callers must all hit the workerSendResuming absorption path (202 worker_status=resuming).
+	const followUps = 6
+	recs := make([]*httptest.ResponseRecorder, followUps)
+	var burstWG sync.WaitGroup
+	for i := 0; i < followUps; i++ {
+		i := i
+		burstWG.Add(1)
+		go func() {
+			defer burstWG.Done()
+			recs[i] = postSuperSendJSON(srv, map[string]any{
+				"to":   "wk-barrier",
+				"text": fmt.Sprintf("barrier-msg-%d", i+1),
+			})
+		}()
+	}
+	burstWG.Wait()
+
+	for i, rec := range recs {
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("follow-up %d got HTTP %d (want 202): %s", i+1, rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("follow-up %d decode: %v", i+1, err)
+		}
+		if out["worker_status"] != "resuming" || out["status"] != "queued" {
+			t.Fatalf("follow-up %d did not hit workerSendResuming path: %+v", i+1, out)
+		}
+	}
+
+	// A tick running while workerSendResuming is held must NOT discard absorbed triggers.
+	sp.mu.Lock()
+	midPlan := tickPlan{}
+	sp.routeQueuedTriggersLocked(&midPlan)
+	queuedDuringResume := sp.countQueuedWorkerTriggersLocked("wk-barrier")
+	sp.mu.Unlock()
+	if queuedDuringResume != followUps || len(midPlan.deliveries["wk-barrier"]) != 0 {
+		t.Fatalf("during workerSendResuming: queued=%d deliveries=%d, want %d and 0", queuedDuringResume, len(midPlan.deliveries["wk-barrier"]), followUps)
+	}
+
+	close(releaseResume)
+	wg.Wait()
+
+	if caller0Rec.Code != http.StatusAccepted || !strings.Contains(caller0Rec.Body.String(), `"resumed":true`) {
+		t.Fatalf("caller 0 = %d %s, want 202 resumed=true", caller0Rec.Code, caller0Rec.Body.String())
+	}
+
+	sp.mu.Lock()
+	readyPlan := tickPlan{}
+	sp.routeQueuedTriggersLocked(&readyPlan)
+	list := append([]*Trigger(nil), readyPlan.deliveries["wk-barrier"]...)
+	cur := sp.st.Workers["wk-barrier"]
+	ref := sp.workerRefLocked(cur)
+	sp.mu.Unlock()
+	if len(list) != followUps+1 {
+		t.Fatalf("expected %d deliverable triggers (1 brief + %d absorbed), got %d", followUps+1, followUps, len(list))
+	}
+
+	live := &liveAgent{Name: "wk-barrier", Pane: ref.paneID, Kind: "mocktui", Status: "idle", Ready: true}
+	sp.deliverToSnapshot(context.Background(), "wk-barrier", list, live, false, ref)
+
+	mock.mu.Lock()
+	creates := mock.wsCreates
+	var delivered string
+	for _, txt := range mock.deliveredTexts {
+		if strings.Contains(txt, "barrier-msg-0") {
+			delivered = txt
+		}
+	}
+	mock.mu.Unlock()
+	if creates != 1 {
+		t.Fatalf("expected 1 workspace.create, got %d", creates)
+	}
+	idx0 := strings.Index(delivered, "barrier-msg-0")
+	if idx0 < 0 {
+		t.Fatalf("delivered prompt missing barrier-msg-0:\n%s", delivered)
+	}
+	for i := 1; i <= followUps; i++ {
+		needle := fmt.Sprintf("barrier-msg-%d", i)
+		if idx := strings.Index(delivered, needle); idx < 0 || idx < idx0 {
+			t.Fatalf("expected %s after barrier-msg-0 (idx0=%d, idx=%d):\n%s", needle, idx0, idx, delivered)
+		}
+	}
+}
+
+func TestSuperSendSyncResumeFailureNotifiesRouterAndArchivesOnPendingPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("phase2 pending auto-resume sync failure emits start_failed and archives session", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		now := time.Now()
+		sp.mu.Lock()
+		wk := &Worker{
+			Name: "wk-syncfail", Kind: "mocktui", Machine: "disconnected-node", Cwd: sp.dir, Thread: mainThread,
+			PaneID: "w-old:p1", WorkspaceID: "w-old", Session: "sess-syncfail",
+			Status: workerStatusDone, ReportAt: now.Add(-time.Minute), CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.installWorkerGenerationLocked(wk)
+		if !sp.beginWorkerHibernationLocked(wk, "sess-syncfail", false) {
+			sp.mu.Unlock()
+			t.Fatal("beginWorkerHibernationLocked failed")
+		}
+		ref := sp.workerRefLocked(wk)
+		sp.mu.Unlock()
+
+		rec := postSuperSendJSON(srv, map[string]any{"to": "wk-syncfail", "text": "must surface failure"})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("send while hibernating = %d %s, want 202", rec.Code, rec.Body.String())
+		}
+
+		if !sp.finalizeHibernatedWorker(ref, "长时间闲置", false, now) {
+			t.Fatal("finalizeHibernatedWorker returned false")
+		}
+		sp.workerSendResumeWG.Wait()
+
+		sp.mu.Lock()
+		var failureTrig *Trigger
+		for _, tr := range sp.st.Triggers {
+			if tr != nil && tr.Source == "worker" && tr.From == "wk-syncfail" && tr.Meta[triggerMetaKind] == workerTriggerStartFailure {
+				failureTrig = tr
+				break
+			}
+		}
+		stillResuming := sp.workerSendResuming["wk-syncfail"]
+		sp.mu.Unlock()
+		if stillResuming {
+			t.Fatal("workerSendResuming must be cleared after sync resume failure")
+		}
+		if failureTrig == nil || !strings.Contains(failureTrig.Text, "1 queued send") {
+			t.Fatalf("expected workerTriggerStartFailure for queued send, got %+v", failureTrig)
+		}
+		// Fallback archive must preserve the session when immediate resume fails.
+		ended := srv.findEndedByName("wk-syncfail")
+		if ended == nil || ended.Session != "sess-syncfail" || ended.Reason != "hibernated" {
+			t.Fatalf("expected archived hibernated session on resume failure, got %+v", ended)
+		}
+	})
+
+	t.Run("superSendResumeHibernated sync failure with absorbed concurrent send emits start_failed", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		resumeEntered := make(chan struct{})
+		releaseResume := make(chan struct{})
+		var enterOnce sync.Once
+		sp.mu.Lock()
+		sp.workerSendResumeHook = func(name string) {
+			if name == "wk-conc-fail" {
+				enterOnce.Do(func() { close(resumeEntered) })
+				<-releaseResume
+			}
+		}
+		now := time.Now()
+		wk := &Worker{
+			Name: "wk-conc-fail", Kind: "mocktui", Machine: "disconnected-node", Cwd: sp.dir, Thread: mainThread,
+			Session: "sess-conc-fail", Status: workerStatusDone, Ended: true, EndedAt: now.Add(-time.Minute),
+			CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.installWorkerGenerationLocked(wk)
+		wk.Ended = true
+		wk.EndedAt = now.Add(-time.Minute)
+		wk.Status = workerStatusDone
+		sp.mu.Unlock()
+
+		var rec1 *httptest.ResponseRecorder
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec1 = postSuperSendJSON(srv, map[string]any{"to": "wk-conc-fail", "text": "caller-1"})
+		}()
+
+		select {
+		case <-resumeEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for workerSendResumeHook")
+		}
+
+		// Caller 2 gets 202 absorbed while Caller 1 is about to fail synchronously.
+		rec2 := postSuperSendJSON(srv, map[string]any{"to": "wk-conc-fail", "text": "caller-2-absorbed"})
+		if rec2.Code != http.StatusAccepted || !strings.Contains(rec2.Body.String(), `"worker_status":"resuming"`) {
+			t.Fatalf("caller 2 = %d %s, want 202 resuming", rec2.Code, rec2.Body.String())
+		}
+
+		close(releaseResume)
+		wg.Wait()
+
+		if rec1.Code != http.StatusBadRequest {
+			t.Fatalf("caller 1 = %d %s, want 400", rec1.Code, rec1.Body.String())
+		}
+
+		sp.mu.Lock()
+		var failureTrig *Trigger
+		for _, tr := range sp.st.Triggers {
+			if tr != nil && tr.Source == "worker" && tr.From == "wk-conc-fail" && tr.Meta[triggerMetaKind] == workerTriggerStartFailure {
+				failureTrig = tr
+				break
+			}
+		}
+		sp.mu.Unlock()
+		if failureTrig == nil || !strings.Contains(failureTrig.Text, "1 queued send") {
+			t.Fatalf("expected workerTriggerStartFailure for absorbed 202 send, got %+v", failureTrig)
+		}
+	})
+}
+
+func TestSuperSendProbeTransitionFencingAndInterruptConsistency(t *testing.T) {
+	t.Parallel()
+
+	t.Run("same-generation stopEpoch rollback and pane rebind are rejected with 409", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name   string
+			mutate func(w *Worker)
+		}{
+			{
+				name: "stopEpoch_changed_after_rollback",
+				mutate: func(w *Worker) {
+					w.stopEpoch++
+				},
+			},
+			{
+				name: "pane_rebound_same_generation",
+				mutate: func(w *Worker) {
+					w.PaneID = "w-rebound:p2"
+				},
+			},
+		} {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var sp *Super
+				var switched atomic.Bool
+				mock := &sendRaceMockHerdr{
+					onAgentGet: func(target string) {
+						if switched.CompareAndSwap(false, true) {
+							sp.mu.Lock()
+							tc.mutate(sp.st.Workers["wk-fence"])
+							sp.mu.Unlock()
+						}
+					},
+				}
+				srv, s := newSendRaceTestEnv(t, mock)
+				sp = s
+				now := time.Now()
+				sp.mu.Lock()
+				w := &Worker{
+					Name: "wk-fence", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+					PaneID: "w-orig:p1", WorkspaceID: "w-orig", Session: "sess-fence",
+					Status: workerStatusIdle, CreatedAt: now.Add(-5 * time.Minute),
+				}
+				sp.installWorkerGenerationLocked(w)
+				sp.mu.Unlock()
+
+				rec := postSuperSendJSON(srv, map[string]any{"to": "wk-fence", "text": "must respect fencing"})
+				if rec.Code != http.StatusConflict {
+					t.Fatalf("%s = %d %s, want 409", tc.name, rec.Code, rec.Body.String())
+				}
+				sp.mu.Lock()
+				queued := sp.countQueuedWorkerTriggersLocked("wk-fence")
+				sp.mu.Unlock()
+				if queued != 0 {
+					t.Fatalf("%s must not queue message, got queued=%d", tc.name, queued)
+				}
+			})
+		}
+	})
+
+	t.Run("interrupt fallback recomputes worker_status/busy/busy_for_sec and skips direct deliver", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name       string
+			mutate     func(sp *Super, w *Worker)
+			wantStatus string
+			wantBusy   bool
+		}{
+			{
+				name: "working_to_hibernating",
+				mutate: func(sp *Super, w *Worker) {
+					w.Status = workerStatusIdle
+					_ = sp.beginWorkerHibernationLocked(w, "sess-int-hib", false)
+				},
+				wantStatus: "hibernating",
+				wantBusy:   false,
+			},
+			{
+				name: "working_to_newer_resumed_generation",
+				mutate: func(sp *Super, w *Worker) {
+					next := &Worker{
+						Name: w.Name, Kind: w.Kind, Cwd: w.Cwd, Thread: w.Thread,
+						PaneID: "w-new:p1", WorkspaceID: "w-new", Session: w.Session,
+						Status: workerStatusStarting, CreatedAt: time.Now(),
+					}
+					sp.installWorkerGenerationLocked(next)
+				},
+				wantStatus: workerStatusStarting,
+				wantBusy:   true,
+			},
+		} {
+			tc := tc
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				var sp *Super
+				var switched atomic.Bool
+				mock := &sendRaceMockHerdr{
+					agentStatus: "working",
+					onSendKeys: func(paneID string) {
+						if switched.CompareAndSwap(false, true) {
+							sp.mu.Lock()
+							tc.mutate(sp, sp.st.Workers["wk-int-race"])
+							sp.mu.Unlock()
+						}
+					},
+				}
+				srv, s := newSendRaceTestEnv(t, mock)
+				sp = s
+				sp.workerInterruptPollBudget = 60 * time.Millisecond
+				now := time.Now()
+				sp.mu.Lock()
+				w := &Worker{
+					Name: "wk-int-race", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+					PaneID: "w-int:p1", WorkspaceID: "w-int", Session: "sess-int-hib",
+					Status: workerStatusWorking, CreatedAt: now.Add(-5 * time.Minute),
+				}
+				sp.installWorkerGenerationLocked(w)
+				sp.workerTurnAt["wk-int-race"] = now.Add(-45 * time.Second)
+				sp.mu.Unlock()
+
+				rec := postSuperSendJSON(srv, map[string]any{"to": "wk-int-race", "text": "interrupt pivot", "interrupt": true})
+				if rec.Code != http.StatusAccepted {
+					t.Fatalf("%s = %d %s, want 202", tc.name, rec.Code, rec.Body.String())
+				}
+				var out map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+				if out["status"] != "queued" || out["worker_status"] != tc.wantStatus || out["busy"] != tc.wantBusy {
+					t.Fatalf("%s unexpected response: %+v (want status=queued worker_status=%s busy=%v)", tc.name, out, tc.wantStatus, tc.wantBusy)
+				}
+				if tc.wantStatus == "hibernating" && out["busy_for_sec"] != float64(0) {
+					t.Fatalf("%s expected recomputed busy_for_sec=0, got %v", tc.name, out["busy_for_sec"])
+				}
+				mock.mu.Lock()
+				delivered := len(mock.deliveredTexts)
+				mock.mu.Unlock()
+				if delivered != 0 {
+					t.Fatalf("%s must not call direct deliverToSnapshot, got delivered=%d", tc.name, delivered)
+				}
+			})
+		}
+	})
+
+	t.Run("interrupt while worker is still spawning skips Esc and direct deliverToSnapshot", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{agentStatus: "idle"}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		now := time.Now()
+		sp.mu.Lock()
+		w := &Worker{
+			Name: "wk-int-spawn", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+			PaneID: "w-boot:p1", WorkspaceID: "w-boot", Session: "sess-boot",
+			Status: workerStatusStarting, CreatedAt: now,
+		}
+		ref := sp.installWorkerGenerationLocked(w)
+		sp.registerWorkerSpawnLocked(ref, func() {})
+		sp.mu.Unlock()
+
+		rec := postSuperSendJSON(srv, map[string]any{"to": "wk-int-spawn", "text": "early interrupt send", "interrupt": true})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("interrupt while spawning = %d %s, want 202", rec.Code, rec.Body.String())
+		}
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if out["status"] != "queued" || out["worker_status"] != workerStatusStarting {
+			t.Fatalf("unexpected response: %+v", out)
+		}
+		mock.mu.Lock()
+		keys := mock.sendKeysCount
+		delivered := len(mock.deliveredTexts)
+		mock.mu.Unlock()
+		if keys != 0 || delivered != 0 {
+			t.Fatalf("spawning worker must skip Esc and direct deliverToSnapshot, got sendKeys=%d delivered=%d", keys, delivered)
+		}
+	})
+}
+
+func TestDeliverToSnapshotFiltersStaleBriefsBeforeSortingAndSlicing(t *testing.T) {
+	t.Parallel()
+	mock := &sendRaceMockHerdr{}
+	_, sp := newSendRaceTestEnv(t, mock)
+
+	now := time.Now()
+	sp.mu.Lock()
+	wk := &Worker{
+		Name: "wk-slice", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+		PaneID: "w-cur:p1", WorkspaceID: "w-cur", Session: "sess-slice",
+		Status: workerStatusIdle, CreatedAt: now,
+	}
+	ref := sp.installWorkerGenerationLocked(wk)
+
+	// Build maxDeliverBatchSize stale prior-generation briefs with earlier timestamps,
+	// plus 1 current-generation brief (newest timestamp) and 2 valid follow-up triggers.
+	list := make([]*Trigger, 0, maxDeliverBatchSize+3)
+	for i := 0; i < maxDeliverBatchSize; i++ {
+		tr := sp.ingestLocked("system", mainThread, routerName, fmt.Sprintf("stale-brief-%d", i), "", "wk-slice", "wk-slice", map[string]string{
+			triggerMetaKind:     workerTriggerBrief,
+			triggerMetaWorkerID: "w_stale_old",
+		})
+		tr.At = now.Add(-time.Duration(maxDeliverBatchSize-i) * time.Second)
+		list = append(list, tr)
+	}
+	follow1 := sp.ingestLocked("router", mainThread, routerName, "valid-follow-1", "", "wk-slice", "")
+	follow1.At = now.Add(1 * time.Second)
+	follow2 := sp.ingestLocked("router", mainThread, routerName, "valid-follow-2", "", "wk-slice", "")
+	follow2.At = now.Add(2 * time.Second)
+	curBrief := sp.ingestLocked("system", mainThread, routerName, "current-gen-brief", "", "wk-slice", "wk-slice", workerTriggerMeta(wk, workerTriggerBrief, "current-gen-brief"))
+	curBrief.At = now.Add(3 * time.Second)
+	list = append(list, follow1, follow2, curBrief)
+	sp.mu.Unlock()
+
+	live := &liveAgent{Name: "wk-slice", Pane: ref.paneID, Kind: "mocktui", Status: "idle", Ready: true}
+	sp.deliverToSnapshot(context.Background(), "wk-slice", list, live, false, ref)
+
+	sp.mu.Lock()
+	for _, tr := range []*Trigger{curBrief, follow1, follow2} {
+		if tr.Status != "delivered" {
+			sp.mu.Unlock()
+			t.Fatalf("valid trigger %s (%q) was evicted or not delivered: status=%s", tr.ID, tr.Text, tr.Status)
+		}
+	}
+	sp.mu.Unlock()
+
+	mock.mu.Lock()
+	var delivered string
+	for _, txt := range mock.deliveredTexts {
+		if strings.Contains(txt, "current-gen-brief") {
+			delivered = txt
+		}
+	}
+	mock.mu.Unlock()
+	if strings.Contains(delivered, "stale-brief-") {
+		t.Fatalf("stale prior-generation brief leaked into delivered prompt:\n%s", delivered)
+	}
+	iBrief := strings.Index(delivered, "current-gen-brief")
+	iF1 := strings.Index(delivered, "valid-follow-1")
+	iF2 := strings.Index(delivered, "valid-follow-2")
+	if iBrief < 0 || iF1 < 0 || iF2 < 0 || !(iBrief < iF1 && iF1 < iF2) {
+		t.Fatalf("expected brief < follow1 < follow2, got indices (%d, %d, %d):\n%s", iBrief, iF1, iF2, delivered)
 	}
 }

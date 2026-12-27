@@ -945,7 +945,7 @@ func (sp *Super) finalizeHibernatedWorker(ref workerRef, reason string, fault bo
 	hasDB := sp.db != nil
 	sp.mu.Unlock()
 
-	archived := !fault && strings.TrimSpace(wkCopy.Session) != ""
+	archived := !fault && resumeOld == nil && strings.TrimSpace(wkCopy.Session) != ""
 	if archived {
 		sp.archiveWorkerSession(&wkCopy, subs, "hibernated", now)
 	}
@@ -954,7 +954,7 @@ func (sp *Super) finalizeHibernatedWorker(ref workerRef, reason string, fault bo
 		sp.flush()
 	}
 	if resumeOld != nil {
-		go sp.resumeHibernatedWorkerForPendingTriggers(resumeOld, resumeTask, resumeThread)
+		go sp.resumeHibernatedWorkerForPendingTriggers(resumeOld, resumeTask, resumeThread, subs, now)
 	}
 	return true
 }
