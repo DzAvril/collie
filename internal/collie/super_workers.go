@@ -336,6 +336,7 @@ func (sp *Super) resumeFrom(name string) (*Worker, error) {
 			if res.CreatedBy == "" {
 				res.CreatedBy = fallback.CreatedBy
 			}
+			res.NoTurnEndWake = fallback.NoTurnEndWake
 		}
 		return res, nil
 	}
@@ -357,6 +358,7 @@ var errWorkerResumeConflict = errors.New("worker state changed during resume")
 
 type spawnOpts struct {
 	oneShot            bool
+	noTurnEndWake      bool
 	requireEndedResume bool
 	expectedEndedGen   uint64
 	skipBrief          bool
@@ -810,7 +812,7 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		originEntry = sp.workerSpawnOriginLocked(explicitOrigin, originEntry)
 	}
 	topic := sp.resolveSpawnTopicLocked(thread, name, by, resume, explicitOrigin, originEntry, explicitTopic)
-	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty}
+	w := &Worker{Name: name, Label: cleanWorkerLabel(label), Kind: kind, Model: model, Effort: effort, Machine: m.ID, Cwd: dir, Task: task, Thread: thread, WorkspaceHistory: prevHist, CreatedBy: by, CreatedAt: sp.now(), Status: workerStatusStarting, OneShot: opts.oneShot, NoTurnEndWake: opts.noTurnEndWake, OriginEntry: originEntry, Topic: topic, Session: resume, cwdFallbackNote: cwdFallbackNote, cwdCreatedEmpty: cwdCreatedEmpty}
 	if topic != "" && originEntry != "" {
 		sp.bindEntryTopicLocked(originEntry, topic)
 	}

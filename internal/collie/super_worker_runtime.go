@@ -1633,13 +1633,21 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			sp.cancelWorkerOneShotRetireLocked(w.Name)
 		}
 		if foundNew {
-			sp.ingestWorkerTurnLocked(w, summary)
-		} else if txPostReportWorked || screenToolAfter {
-			fallback := summary
-			if (fallback == "" || fallback == "(no new output captured for this turn)") && hasDetectScreen && strings.TrimSpace(detectScreen) != "" {
-				fallback = tailLines(detectScreen, 14)
+			if w.NoTurnEndWake {
+				log.Printf("worker %s: turn settled without closing report; suppressing router wake (no_turn_end_wake)", w.Name)
+			} else {
+				sp.ingestWorkerTurnLocked(w, summary)
 			}
-			sp.ingestWorkerTurnLocked(w, fallback)
+		} else if txPostReportWorked || screenToolAfter {
+			if w.NoTurnEndWake {
+				log.Printf("worker %s: post-report turn settled without closing report; suppressing router wake (no_turn_end_wake)", w.Name)
+			} else {
+				fallback := summary
+				if (fallback == "" || fallback == "(no new output captured for this turn)") && hasDetectScreen && strings.TrimSpace(detectScreen) != "" {
+					fallback = tailLines(detectScreen, 14)
+				}
+				sp.ingestWorkerTurnLocked(w, fallback)
+			}
 		} else if alertEmpty {
 			detail := formatWorkerEmptyTurnActivity(turnAct, hasTranscript)
 			log.Printf("worker %s: abnormal empty-output settle (%s); alerting router", w.Name, detail)
@@ -1657,7 +1665,11 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			// beat without a closing report or a newer transcript message (the
 			// baseline absorbed the pre-waiting text): still notify Router so
 			// genuine post-background stalls are never silently dropped.
-			sp.ingestWorkerTurnLocked(w, "background work finished; worker is now idle")
+			if w.NoTurnEndWake {
+				log.Printf("worker %s: post-background turn settled without closing report; suppressing router wake (no_turn_end_wake)", w.Name)
+			} else {
+				sp.ingestWorkerTurnLocked(w, "background work finished; worker is now idle")
+			}
 		} else {
 			log.Printf("worker %s: turn settled with no new output; suppressing router wake", w.Name)
 		}

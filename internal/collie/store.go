@@ -132,6 +132,10 @@ type Worker struct {
 	// OneShot auto-hibernates this worker losslessly (preserving Session for
 	// --resume) shortly after it submits a normal (non-BLOCKED) report.
 	OneShot bool `json:"oneshot,omitempty"`
+	// NoTurnEndWake suppresses automatic turn-end fallback router wakes when a
+	// turn settles normally without a closing `collie report`; explicit reports
+	// and all failure/blocked/empty-output/watchdog/GC escalations remain intact.
+	NoTurnEndWake bool `json:"no_turn_end_wake,omitempty"`
 	// OriginEntry is the chat entry ID (e.g. a human message or picked option
 	// card) that originated this worker, so outbound adapters (such as Feishu)
 	// can route worker reports back to the originating conversation topic.

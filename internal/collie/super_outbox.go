@@ -3032,6 +3032,9 @@ func (sp *Super) showWithOptions(id string, includeApprovalToken, foldTask bool)
 		if wc.OneShot {
 			b.WriteString("oneshot: true\n")
 		}
+		if wc.NoTurnEndWake {
+			b.WriteString("no_turn_end_wake: true\n")
+		}
 		machine := orStr(workerMachine, "hub")
 		if !workerLocal {
 			machine += " (remote worker)"
