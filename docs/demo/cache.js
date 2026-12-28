@@ -274,6 +274,9 @@
       }
       if (reacts.length) out.reactions = reacts;
     }
+    if (typeof e.channel === "string" && e.channel.trim()) {
+      out.channel = clipChars(e.channel.trim(), 32);
+    }
     if (typeof e.source_label === "string" && e.source_label.trim()) {
       out.source_label = clipChars(e.source_label.trim(), 80);
     }

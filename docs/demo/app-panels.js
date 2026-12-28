@@ -50,6 +50,7 @@ window.__collieRegisterPanels = function(__H) {
     updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
     waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
     allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+    resolveEntrySourceBadge,
     formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
     highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
     normalizeTopicKey, parseTaskStatusPrefix, resolveVisibleEntryId, sepTime,
@@ -505,6 +506,7 @@ window.__collieRegisterPanels = function(__H) {
         topic,
         in_place: !!e.in_place,
         target_id: targetId,
+        channel: e.channel || "",
         source_label: e.source_label || "",
       });
     }
@@ -713,7 +715,7 @@ window.__collieRegisterPanels = function(__H) {
         flat.push({ kind: "hit", key: "h:" + (h.id || idx), hit: h });
         const who = h.role === "user" ? tx("common.you", "你") : h.role === "event" ? tx("peer.searchHitWho", "狗友") : identityDisplayName();
         const at = +new Date(h.at) || 0;
-        const srcLbl = cleanSourceBadgeLabel(h.source_label);
+        const srcLbl = (typeof resolveEntrySourceBadge === "function" ? resolveEntrySourceBadge(h)?.label : "") || cleanSourceBadgeLabel(h.source_label);
         const srcHtml = srcLbl ? `<span class="ss-src" title="${esc(srcLbl)}">${esc(srcLbl)}</span>` : "";
         const topicLbl = h.topic ? cleanSearchTopicTitle(h.topic) : "";
         const topicHtml = topicLbl ? `<span class="ss-topic-tag" title="${esc(topicLbl)}">${esc(topicLbl)}</span>` : "";

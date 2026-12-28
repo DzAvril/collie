@@ -327,6 +327,27 @@
     const chars = Array.from(s);
     return chars.length > 80 ? chars.slice(0, 80).join("").trim() : s;
   }
+  function normalizeBuiltinChannelKey(raw) {
+    const k = String(raw ?? "").trim().toLowerCase();
+    return (k === "feishu" || k === "wechat" || k === "telegram") ? k : "";
+  }
+  function builtinChannelDisplayLabel(raw) {
+    const k = normalizeBuiltinChannelKey(raw);
+    if (k === "feishu") return tx("src.feishu", "飞书");
+    if (k === "wechat") return tx("src.wechat", "微信");
+    if (k === "telegram") return "Telegram";
+    return "";
+  }
+  function resolveEntrySourceBadge(e) {
+    if (!e || typeof e !== "object") return null;
+    const explicit = cleanSourceBadgeLabel(e.source_label);
+    if (explicit) return { label: explicit, kind: "explicit" };
+    if (e.role && e.role !== "user") return null;
+    const ch = normalizeBuiltinChannelKey(e.channel);
+    if (!ch) return null;
+    const label = builtinChannelDisplayLabel(ch);
+    return label ? { label, kind: "channel", channel: ch } : null;
+  }
   function isBlockedSourceScheme(scheme) {
     return /^(?:javascript|data|vbscript|file|blob|about|chrome|chrome-extension|chrome-search|chrome-untrusted|edge|view-source|moz-extension|safari-extension|safari-web-extension|devtools|filesystem|ftp|ftps|ws|wss|jar|wyciwyg|ms-msdt|search-ms|jscript|livescript)$/.test(scheme);
   }
@@ -364,11 +385,13 @@
     return `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 10.5 11 5M6.5 5H11v4.5"/></svg>`;
   }
   function renderSourceBadgeHtml(e, extraCls = "") {
-    if (!e || typeof e !== "object") return "";
-    const label = cleanSourceBadgeLabel(e.source_label);
-    if (!label) return "";
-    const safeHref = parseSafeSourceUrl(e.source_url);
-    const cls = extraCls ? `src-badge ${extraCls}` : "src-badge";
+    const resolved = resolveEntrySourceBadge(e);
+    if (!resolved) return "";
+    const label = resolved.label;
+    const isChannel = resolved.kind === "channel";
+    const safeHref = isChannel ? "" : parseSafeSourceUrl(e.source_url);
+    const baseCls = isChannel ? "src-badge is-channel" : "src-badge";
+    const cls = extraCls ? `${baseCls} ${extraCls}` : baseCls;
     const ico = `<svg class="src-badge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M5.1 10.9a4.1 4.1 0 0 1 0-5.8M10.9 5.1a4.1 4.1 0 0 1 0 5.8"/></svg>`;
     if (safeHref) {
       const isNative = isNativeAppSourceUrl(safeHref);
@@ -382,7 +405,8 @@
           : `target="_blank" rel="noopener noreferrer"${e.source_handoff ? ` data-source-handoff="1"` : ""}`);
       return `<a class="${cls} is-link" href="${esc(safeHref)}" ${linkAttrs} title="${esc(tx("collie.sourceOpenTitle", "{label} — 打开原消息", { label }))}" aria-label="${esc(tx("collie.sourceOpenAria", "{label} · 打开原消息", { label }))}">${ico}<span class="src-badge-lbl">${esc(label)}</span>${srcExtIconHtml("src-badge-ext")}</a>`;
     }
-    return `<span class="${cls}" title="${esc(label)}">${ico}<span class="src-badge-lbl">${esc(label)}</span></span>`;
+    const chAttr = isChannel && resolved.channel ? ` data-channel="${esc(resolved.channel)}"` : "";
+    return `<span class="${cls}"${chAttr} title="${esc(label)}">${ico}<span class="src-badge-lbl">${esc(label)}</span></span>`;
   }
   function resolveEntrySourceTarget(e, entryById = null) {
     if (!e || typeof e !== "object") return null;

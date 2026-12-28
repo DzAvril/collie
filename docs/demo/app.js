@@ -16048,6 +16048,27 @@
     const chars = Array.from(s);
     return chars.length > 80 ? chars.slice(0, 80).join("").trim() : s;
   }
+  function normalizeBuiltinChannelKey(raw) {
+    const k = String(raw ?? "").trim().toLowerCase();
+    return (k === "feishu" || k === "wechat" || k === "telegram") ? k : "";
+  }
+  function builtinChannelDisplayLabel(raw) {
+    const k = normalizeBuiltinChannelKey(raw);
+    if (k === "feishu") return tx("src.feishu", "飞书");
+    if (k === "wechat") return tx("src.wechat", "微信");
+    if (k === "telegram") return "Telegram";
+    return "";
+  }
+  function resolveEntrySourceBadge(e) {
+    if (!e || typeof e !== "object") return null;
+    const explicit = cleanSourceBadgeLabel(e.source_label);
+    if (explicit) return { label: explicit, kind: "explicit" };
+    if (e.role && e.role !== "user") return null;
+    const ch = normalizeBuiltinChannelKey(e.channel);
+    if (!ch) return null;
+    const label = builtinChannelDisplayLabel(ch);
+    return label ? { label, kind: "channel", channel: ch } : null;
+  }
   function isBlockedSourceScheme(scheme) {
     return /^(?:javascript|data|vbscript|file|blob|about|chrome|chrome-extension|chrome-search|chrome-untrusted|edge|view-source|moz-extension|safari-extension|safari-web-extension|devtools|filesystem|ftp|ftps|ws|wss|jar|wyciwyg|ms-msdt|search-ms|jscript|livescript)$/.test(scheme);
   }
@@ -16085,11 +16106,13 @@
     return `<svg class="${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 10.5 11 5M6.5 5H11v4.5"/></svg>`;
   }
   function renderSourceBadgeHtml(e, extraCls = "") {
-    if (!e || typeof e !== "object") return "";
-    const label = cleanSourceBadgeLabel(e.source_label);
-    if (!label) return "";
-    const safeHref = parseSafeSourceUrl(e.source_url);
-    const cls = extraCls ? `src-badge ${extraCls}` : "src-badge";
+    const resolved = resolveEntrySourceBadge(e);
+    if (!resolved) return "";
+    const label = resolved.label;
+    const isChannel = resolved.kind === "channel";
+    const safeHref = isChannel ? "" : parseSafeSourceUrl(e.source_url);
+    const baseCls = isChannel ? "src-badge is-channel" : "src-badge";
+    const cls = extraCls ? `${baseCls} ${extraCls}` : baseCls;
     const ico = `<svg class="src-badge-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M5.1 10.9a4.1 4.1 0 0 1 0-5.8M10.9 5.1a4.1 4.1 0 0 1 0 5.8"/></svg>`;
     if (safeHref) {
       const isNative = isNativeAppSourceUrl(safeHref);
@@ -16103,7 +16126,8 @@
           : `target="_blank" rel="noopener noreferrer"${e.source_handoff ? ` data-source-handoff="1"` : ""}`);
       return `<a class="${cls} is-link" href="${esc(safeHref)}" ${linkAttrs} title="${esc(tx("collie.sourceOpenTitle", "{label} — 打开原消息", { label }))}" aria-label="${esc(tx("collie.sourceOpenAria", "{label} · 打开原消息", { label }))}">${ico}<span class="src-badge-lbl">${esc(label)}</span>${srcExtIconHtml("src-badge-ext")}</a>`;
     }
-    return `<span class="${cls}" title="${esc(label)}">${ico}<span class="src-badge-lbl">${esc(label)}</span></span>`;
+    const chAttr = isChannel && resolved.channel ? ` data-channel="${esc(resolved.channel)}"` : "";
+    return `<span class="${cls}"${chAttr} title="${esc(label)}">${ico}<span class="src-badge-lbl">${esc(label)}</span></span>`;
   }
   function resolveEntrySourceTarget(e, entryById = null) {
     if (!e || typeof e !== "object") return null;
@@ -20171,6 +20195,7 @@
       h = fnvHashStr(h, e.ref || "");
       h = fnvHashStr(h, e.tone || "");
       if (e.topic) h = fnvHashStr(h, "\x1ftp:" + e.topic);
+      if (e.channel) h = fnvHashStr(h, "\x1fch:" + e.channel);
       if (e.re) {
         h = fnvHashStr(h, e.re.entry || "");
         h = fnvHashStr(h, e.re.worker || "");
@@ -29361,8 +29386,9 @@
 
   function buildSuperUserItem(e, eKey, at, eRoot, qi, st, opts = null) {
     const hideTopicTitle = !!opts?.hideTopicTitle;
+    const hideChannelBadge = !!opts?.hideChannelBadge;
     const qSig = qi ? (hideTopicTitle ? `${qi.sig}|ht:1` : qi.sig) : "";
-    const srcSig = `${e.source_label || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
+    const srcSig = `${e.source_label || ""}\x1f${e.channel || ""}\x1f${hideChannelBadge ? 1 : 0}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, st.inPlaceByTarget, st.threadInfo, st.knownThreadInfo, st.inPlaceCollieReplies);
     const vidVerSig = VIDEO_EXT.test(e.text || "") ? `|vf:${failedMediaVideosVer}` : "";
     const isPinned = !!(e.id && st.pinIds.has(e.id));
@@ -29413,7 +29439,7 @@
       renderFoot,
       render: () => {
         const pinBadge = isPinned ? renderPinEyebrowHtml(true) : "";
-        const srcBadgeHtml = renderSourceBadgeHtml(e);
+        const srcBadgeHtml = hideChannelBadge && !cleanSourceBadgeLabel(e.source_label) ? "" : renderSourceBadgeHtml(e);
         const rootAttr = eRoot ? ` data-thread-root="${esc(eRoot)}"` : "";
         const parts = parseUserParts(e.text);
         const quoteHtml = renderQuote();
@@ -30227,6 +30253,7 @@
         msgCtx,
         prev: "",
         prevCollieInfo: null,
+        prevUserChannel: "",
         lastUser: "",
         sinceUser: 0,
         lastEvent: "",
@@ -30289,6 +30316,7 @@
           });
           st.prev = "";
           st.prevCollieInfo = null;
+          st.prevUserChannel = "";
           st.lastTalkTopicId = "";
           st.lastShownTopicKey = "";
           st.lastDayShownTopicId = "";
@@ -30303,6 +30331,7 @@
           });
           st.prev = "";
           st.prevCollieInfo = null;
+          st.prevUserChannel = "";
           st.lastTalkTopicId = "";
           st.lastShownTopicKey = "";
           if (hadLastAt) sepSinceTalk = true;
@@ -30367,7 +30396,13 @@
           : null;
 
         if (e.role === "user") {
-          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st, hideSameTopicTitle ? { hideTopicTitle: true } : null));
+          const curUserChannel = cleanSourceBadgeLabel(e.source_label) ? "" : normalizeBuiltinChannelKey(e.channel);
+          const hideChannelBadge = !!(prevRole === "user" && !hadUnreadSepBefore && !sepSinceTalk && curUserChannel && st.prevUserChannel === curUserChannel);
+          const userOpts = (hideSameTopicTitle || hideChannelBadge)
+            ? { ...(hideSameTopicTitle ? { hideTopicTitle: true } : {}), ...(hideChannelBadge ? { hideChannelBadge: true } : {}) }
+            : null;
+          items.push(buildSuperUserItem(e, eKey, at, eRoot, qi, st, userOpts));
+          st.prevUserChannel = curUserChannel;
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.lastUser = eKey; st.sinceUser = 0; st.lastEvent = ""; st.lastEventId = ""; st.sinceCollie++; st.lastTalkRoot = eRoot; st.lastTalkTopicId = curTopicId;
@@ -30379,6 +30414,7 @@
           }
           sepSinceTalk = false;
         } else if (e.role === "collie") {
+          st.prevUserChannel = "";
           items.push(buildSuperCollieItem(e, ei, eKey, at, eRoot, cont, hasDecisionCard, qi, st, { sameTopic: sameTopicCont, topicSwitch, topicCont: topicBarCont, topicPill: topicPillSwitch, hideTopicTitle: hideSameTopicTitle }));
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
@@ -30387,6 +30423,7 @@
           st.lastDayShownTopicId = shownTopicId || "";
           sepSinceTalk = false;
         } else {
+          st.prevUserChannel = "";
           st.renderedVisibleKeys.add(eKey);
           if (e.id) st.renderedVisibleKeys.add(e.id);
           st.lastEvent = e.ref || "";
@@ -74970,6 +75007,7 @@
         updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
         waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
         allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+        resolveEntrySourceBadge,
         formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
         highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
         normalizeTopicKey, parseTaskStatusPrefix, resolveVisibleEntryId, sepTime,

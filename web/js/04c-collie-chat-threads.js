@@ -309,6 +309,7 @@
       h = fnvHashStr(h, e.ref || "");
       h = fnvHashStr(h, e.tone || "");
       if (e.topic) h = fnvHashStr(h, "\x1ftp:" + e.topic);
+      if (e.channel) h = fnvHashStr(h, "\x1fch:" + e.channel);
       if (e.re) {
         h = fnvHashStr(h, e.re.entry || "");
         h = fnvHashStr(h, e.re.worker || "");

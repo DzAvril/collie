@@ -4345,6 +4345,7 @@
         updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
         waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
         allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+        resolveEntrySourceBadge,
         formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
         highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
         normalizeTopicKey, parseTaskStatusPrefix, resolveVisibleEntryId, sepTime,

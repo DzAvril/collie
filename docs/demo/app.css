@@ -3817,6 +3817,9 @@ a.src-badge.is-link:hover :is(.src-badge-ico, .src-badge-ext) { color: var(--fg-
 a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible, .reply-ack-inline:focus-visible { outline: 2px solid color-mix(in oklab, var(--fg) 42%, transparent); outline-offset: 2px; }
 #v-collie .mine > .src-badge { align-self: flex-end; max-width: min(82%, 300px); margin: 0 2px 5px; }
 #v-collie .msg.assistant > .src-badge { display: flex; width: fit-content; max-width: min(100%, 340px); margin: 0 0 6px; }
+.src-badge.is-channel { min-block-size: 18px; padding: 1px 6px 1px 5px; gap: 3.5px; background: transparent; border-color: color-mix(in oklab, var(--line) 72%, transparent); color: var(--fg-3); font-size: 11px; line-height: 1.3; }
+.src-badge.is-channel .src-badge-ico { width: 11px; height: 11px; }
+#v-collie .mine > .src-badge.is-channel { margin: 0 2px 3px; }
 .msg-acts .copy-open-btn {
   position: relative; display: inline-flex; align-items: center; gap: 3.5px;
   width: auto; height: 24px; min-block-size: 24px; padding: 0 7.5px 0 6.5px; margin: 0 2px 0 6px;
@@ -3964,7 +3967,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
   .msg-acts button.dv-note-btn:where([hidden], [data-closing]) { translate: none; }
 }
 @media (forced-colors: active) {
-  .src-badge { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
+  .src-badge, .src-badge.is-channel { border: 1px solid CanvasText; background: Canvas; color: CanvasText; }
   a.src-badge.is-link { border-color: LinkText; color: LinkText; }
   :is(.src-badge-ico, .src-badge-ext) { color: currentColor; opacity: 1; }
   :is(.copy-open-btn, .copy-open-btn.is-copied) { border: 1px solid ButtonBorder; color: ButtonText; }
