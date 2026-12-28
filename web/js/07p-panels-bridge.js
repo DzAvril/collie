@@ -46,7 +46,7 @@
     title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
     updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
     waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
-    allKnownEntries, builtinChannelDisplayLabel, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+    allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
     resolveEntrySourceBadge,
     formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
     highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,

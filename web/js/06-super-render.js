@@ -1571,7 +1571,7 @@
     const topicPill = !!rhythm?.topicPill;
     const hideTopicTitle = !!rhythm?.hideTopicTitle;
     const qSig = qi ? (topicCont ? `${qi.sig}|tc:1` : (topicPill ? `${qi.sig}|tp:1` : (hideTopicTitle ? `${qi.sig}|ht:1` : qi.sig))) : "";
-    const srcSig = `${e.source_label || ""}\x1f${e.channel || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
+    const srcSig = `${e.source_label || ""}\x1f${e.source_url || ""}\x1f${e.source_handoff ? 1 : 0}`;
     const copyOpenTarget = resolveCopyOpenTarget(e, entryById);
     const copyOpenUrl = copyOpenTarget ? copyOpenTarget.url : "";
     const copyOpenHandoff = !!(copyOpenTarget && copyOpenTarget.handoff);
@@ -2085,7 +2085,7 @@
         const topicPillSwitch = !!(e.role === "collie" && qi && !qi.synthesizedTopic && !qi.isExcerpt && !qi.isExternalQuote && !qi.isWorkerQuote && qi.hasExplicitTopic && qi.topicTitle && !isSameShownTopic && !sameFilterQuote);
         const hideSameTopicTitle = !!(qi && !qi.synthesizedTopic && !qi.isExternalQuote && (sameFilterQuote || (e.role === "collie" && !qi.isWorkerQuote && isSameShownTopic)));
         const hasDecisionCard = e.role === "collie" && ((Array.isArray(e.options) && e.options.length > 0) || !!e.check);
-        const hasSourceBadge = !!resolveEntrySourceBadge(e);
+        const hasSourceBadge = !!cleanSourceBadgeLabel(e.source_label);
         const curSenderKey = e.role === "collie" ? collieSenderKey(e) : "";
         const curCollieInfo = e.role === "collie" ? {
           role: "collie", key: eKey, at, re: e.re || null, senderKey: curSenderKey,

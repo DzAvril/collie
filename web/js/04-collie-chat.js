@@ -342,6 +342,7 @@
     if (!e || typeof e !== "object") return null;
     const explicit = cleanSourceBadgeLabel(e.source_label);
     if (explicit) return { label: explicit, kind: "explicit" };
+    if (e.role && e.role !== "user") return null;
     const ch = normalizeBuiltinChannelKey(e.channel);
     if (!ch) return null;
     const label = builtinChannelDisplayLabel(ch);

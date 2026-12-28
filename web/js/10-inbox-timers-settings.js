@@ -43,10 +43,6 @@
     const raw = String(kind || "").trim();
     if (!raw) return "";
     const k = raw.toLowerCase();
-    if (typeof builtinChannelDisplayLabel === "function") {
-      const chLbl = builtinChannelDisplayLabel(k);
-      if (chLbl) return chLbl;
-    }
     if (Object.prototype.hasOwnProperty.call(PROVIDER_I18N_ZH, k)) {
       const [key, zh] = PROVIDER_I18N_ZH[k];
       return tx(key, zh);

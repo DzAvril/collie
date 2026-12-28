@@ -937,7 +937,7 @@ func (sp *Super) hydrateEntrySearchHit(e *Entry, scope, thread string, terms [][
 		At:            e.At,
 		Snippet:       entrySearchSnippet(e, terms),
 		Topic:         topic,
-		Channel:       strings.TrimSpace(e.Channel),
+		Channel:       cleanSourceChannel(e.Channel),
 		SourceLabel:   sm.Label,
 		SourceURL:     sm.URL,
 		SourceHandoff: sm.Handoff,

@@ -1093,11 +1093,11 @@ const baseFn = {
   normalizeTopicKey: (s) => String(s || "").trim().toLowerCase(),
   cleanNotebookTitle: (s) => String(s || "").trim(),
   cleanSourceBadgeLabel: (s) => String(s || "").trim(),
-  builtinChannelDisplayLabel: (ch) => ({ feishu: "飞书", wechat: "微信", telegram: "Telegram" }[String(ch || "").trim().toLowerCase()] || ""),
   resolveEntrySourceBadge: (e) => {
     if (!e || typeof e !== "object") return null;
     const explicit = String(e.source_label || "").trim();
     if (explicit) return { label: explicit, kind: "explicit" };
+    if (e.role && e.role !== "user") return null;
     const ch = String(e.channel || "").trim().toLowerCase();
     const lbl = { feishu: "飞书", wechat: "微信", telegram: "Telegram" }[ch] || "";
     return lbl ? { label: lbl, kind: "channel", channel: ch } : null;

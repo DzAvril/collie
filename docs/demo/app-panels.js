@@ -49,7 +49,7 @@ window.__collieRegisterPanels = function(__H) {
     title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
     updateQueuedLabel, updateQueuedNoteText, validateDelegateDecisionLabel, viewScroller,
     waitForNodesReconnect, when, workerDisplayName, workerLabelOf, workerStatus,
-    allKnownEntries, builtinChannelDisplayLabel, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
+    allKnownEntries, cleanNotebookTitle, cleanSourceBadgeLabel, cleanTopicText, entryIdNum,
     resolveEntrySourceBadge,
     formatCalendarTimeCompact, formatCompactElapsed, formatHHMM24, formatSubtleDayLabel,
     highlightTermsHTML, inPlaceReplySummaryText, isPendingChatDelete, localCalendarDayKey,
@@ -10894,10 +10894,6 @@ window.__collieRegisterPanels = function(__H) {
     const raw = String(kind || "").trim();
     if (!raw) return "";
     const k = raw.toLowerCase();
-    if (typeof builtinChannelDisplayLabel === "function") {
-      const chLbl = builtinChannelDisplayLabel(k);
-      if (chLbl) return chLbl;
-    }
     if (Object.prototype.hasOwnProperty.call(PROVIDER_I18N_ZH, k)) {
       const [key, zh] = PROVIDER_I18N_ZH[k];
       return tx(key, zh);

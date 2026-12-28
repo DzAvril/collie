@@ -3302,7 +3302,7 @@ func formatShowContextEntry(e *Entry, isAnchor, includeApprovalToken bool, maxBy
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s[%s] %s  role: %s", prefix, e.ID, e.At.Format(time.RFC3339), e.Role)
-	if ch := strings.TrimSpace(e.Channel); ch != "" {
+	if ch := cleanSourceChannel(e.Channel); ch != "" {
 		fmt.Fprintf(&b, "  channel: %s", ch)
 	}
 	if e.Tone != "" {

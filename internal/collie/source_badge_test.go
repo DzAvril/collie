@@ -616,6 +616,35 @@ func TestBuiltinChannelSearchHitAndShowContext(t *testing.T) {
 			t.Fatalf("timeline hit %s channel = %q, want %q", e.ID, h.Channel, want.ch)
 		}
 	}
+
+	// 5) Backend metadata hydration normalizes/filters Channel via cleanSourceChannel.
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"  FEISHU ", "feishu"},
+		{"web", ""},
+		{"ui", ""},
+		{"local", ""},
+		{"bad\nchannel", ""},
+	} {
+		e := &Entry{ID: "e999", Role: "user", At: time.Now().UTC(), Thread: mainThread, Channel: tc.raw, Text: "clean check"}
+		hit, ok := sp.hydrateEntrySearchHit(e, mainThread, mainThread, [][]rune{[]rune("clean")}, "", 1, nil)
+		if !ok {
+			t.Fatalf("hydrateEntrySearchHit(%q) returned ok=false", tc.raw)
+		}
+		if hit.Channel != tc.want {
+			t.Fatalf("hydrateEntrySearchHit(%q).Channel = %q, want %q", tc.raw, hit.Channel, tc.want)
+		}
+		ctxLine := formatShowContextEntry(e, false, false, 4000)
+		if tc.want != "" {
+			if !strings.Contains(ctxLine, "  channel: "+tc.want) {
+				t.Fatalf("formatShowContextEntry(%q) missing normalized channel %q:\n%s", tc.raw, tc.want, ctxLine)
+			}
+		} else if strings.Contains(ctxLine, "channel:") {
+			t.Fatalf("formatShowContextEntry(%q) should omit invalid/local channel:\n%s", tc.raw, ctxLine)
+		}
+	}
 }
 
 func TestEmitHumanSourceLabelInTriggerAndRouterDoc(t *testing.T) {

@@ -181,7 +181,7 @@ async function runSuite(label, appPath, panelsPath) {
     "  resolveEntrySourceTarget, resolveCopyOpenTarget, buildSuperThreadItems, buildSuperUserItem,\n" +
     "  computeReplyThreads, entriesFingerprint, buildAppPanelsHost,\n" +
     "  setSup: (next) => { sup = next; },\n" +
-    "  setLang: (l) => { win.CollieI18n.setLang(l); },\n" +
+    "  setUnreadMarker: (id) => { sessionUnreadMarkerId = id || \"\"; },\n" +
     "  getLang: () => curLang(),\n" +
     "};\n";
   const patchedApp = appSrc.replace(/\}\)\(\);\s*$/, probe + "})();\n");
@@ -221,6 +221,13 @@ async function runSuite(label, appPath, panelsPath) {
   const bridgeHtml = CB.renderSourceBadgeHtml({ role: "user", channel: "wechat", source_label: "Bridge · #ops", source_url: "https://chat.example.com/1" });
   assert.ok(bridgeHtml.startsWith('<a class="src-badge is-link"') && bridgeHtml.includes("Bridge · #ops") && !bridgeHtml.includes("is-channel"), label + ": source_label overrides channel");
 
+  // Non-user entries with channel must NOT derive a built-in channel badge, while explicit source_label still works.
+  assert.equal(CB.resolveEntrySourceBadge({ role: "collie", channel: "feishu" }), null, label + ": collie role does not derive built-in channel badge");
+  assert.equal(CB.renderSourceBadgeHtml({ role: "collie", channel: "feishu" }), "", label + ": collie role renders no built-in channel badge");
+  assert.equal(CB.resolveEntrySourceBadge({ role: "event", channel: "wechat" }), null, label + ": event role does not derive built-in channel badge");
+  const collieExplicit = CB.resolveEntrySourceBadge({ role: "collie", channel: "feishu", source_label: "Bridge · #ops" });
+  assert.ok(collieExplicit && collieExplicit.label === "Bridge · #ops" && collieExplicit.kind === "explicit", label + ": collie role keeps explicit source_label");
+
   assert.equal(CB.resolveEntrySourceTarget({ id: "e1", role: "user", channel: "feishu" }), null, label + ": channel alone has no source target");
   assert.equal(CB.resolveCopyOpenTarget({ id: "e2", role: "collie", copy_open: true, channel: "feishu", re: { entry: "e1" } }, new Map([["e1", { id: "e1", role: "user", channel: "feishu" }]])), null, label + ": channel alone never activates CopyOpen");
 
@@ -236,6 +243,12 @@ async function runSuite(label, appPath, panelsPath) {
     { id: "e7", role: "user", at: "2026-12-27T10:20:10Z", channel: "feishu", source_label: "Bridge · #ops", text: "explicit label (never suppressed)" },
     { id: "e8", role: "user", at: "2026-12-27T10:20:20Z", channel: "feishu", text: "plain feishu after explicit label (shown)" },
     { id: "e9", role: "user", at: "2026-12-27T10:20:30Z", channel: "", text: "web ui (no badge)" },
+    { id: "e10", role: "user", at: "2026-12-27T10:20:40Z", channel: "feishu", text: "feishu before visible event (shown)" },
+    { id: "e11", role: "event", at: "2026-12-27T10:20:50Z", text: "worker completed task" },
+    { id: "e12", role: "user", at: "2026-12-27T10:21:00Z", channel: "feishu", text: "feishu after visible event (shown again)" },
+    { id: "e13", role: "user", at: "2026-12-27T10:21:10Z", channel: "feishu", text: "feishu after unread-sep (shown again)" },
+    { id: "e14", role: "user", at: "2026-12-27T23:59:30Z", channel: "telegram", text: "telegram before midnight (shown)" },
+    { id: "e15", role: "user", at: "2026-12-28T00:00:30Z", channel: "telegram", text: "telegram after day-sep (shown again)" },
   ];
   const buildItems = (list) => {
     const th = CB.computeReplyThreads(list);
@@ -250,13 +263,14 @@ async function runSuite(label, appPath, panelsPath) {
       pendList: [],
       actionPendIds: new Set(),
       pinList: [],
-      curDayStamp: "2026-12-27",
+      curDayStamp: "2026-12-28",
       msgCtx: { sig: "0", pendingById: new Map(), missedById: new Map(), ackById: new Map(), reactionById: new Map() },
       routerAuthErr: null,
       routerRegionErr: null,
     });
   };
   CB.setSup({ entries, threads: [], topics: [], pending: [], workers: [], router: {} });
+  CB.setUnreadMarker("e13");
   const itemsZh = buildItems(entries);
   const byId = (arr, id) => arr.find((it) => it && it.entryId === id);
 
@@ -268,6 +282,11 @@ async function runSuite(label, appPath, panelsPath) {
   const h7 = byId(itemsZh, "e7").render();
   const h8 = byId(itemsZh, "e8").render();
   const h9 = byId(itemsZh, "e9").render();
+  const h10 = byId(itemsZh, "e10").render();
+  const h12 = byId(itemsZh, "e12").render();
+  const h13 = byId(itemsZh, "e13").render();
+  const h14 = byId(itemsZh, "e14").render();
+  const h15 = byId(itemsZh, "e15").render();
 
   assert.ok(h1.includes('class="src-badge is-channel"') && h1.includes(">微信<"), label + ": e1 shows WeChat ZH badge");
   assert.ok(!h2.includes("src-badge"), label + ": e2 consecutive same-channel burst suppresses duplicate badge");
@@ -277,6 +296,15 @@ async function runSuite(label, appPath, panelsPath) {
   assert.ok(h7.includes('class="src-badge"') && !h7.includes("is-channel") && h7.includes("Bridge · #ops"), label + ": e7 explicit source_label shown");
   assert.ok(h8.includes('data-channel="feishu"') && h8.includes(">飞书<"), label + ": e8 plain feishu after explicit label shows Feishu badge");
   assert.ok(!h9.includes("src-badge"), label + ": e9 Web UI bubble has no badge");
+  assert.ok(h10.includes('data-channel="feishu"'), label + ": e10 feishu before visible event shows badge");
+  assert.ok(itemsZh.some((it) => it && it.key === "e11" && it.role === "event"), label + ": e11 visible event rendered");
+  assert.ok(h12.includes('data-channel="feishu"'), label + ": e12 after visible event restores badge");
+  assert.ok(itemsZh.some((it) => it && it.key === "__unread__"), label + ": unread-sep rendered before e13");
+  assert.ok(h13.includes('data-channel="feishu"'), label + ": e13 after unread-sep restores badge");
+  assert.ok(h14.includes('data-channel="telegram"'), label + ": e14 telegram before midnight shows badge");
+  assert.ok(itemsZh.some((it) => it && String(it.key || "").startsWith("__day:")), label + ": day-sep rendered before e15");
+  assert.ok(h15.includes('data-channel="telegram"'), label + ": e15 after day-sep restores badge");
+  CB.setUnreadMarker("");
 
   // Switching locale must invalidate msgSig and re-render localized label.
   const sigE1Zh = byId(itemsZh, "e1").msgSig;
@@ -308,6 +336,7 @@ async function runSuite(label, appPath, panelsPath) {
       { id: "e3", role: "user", at: "2026-12-27T10:00:40Z", snippet: "switch", channel: "telegram" },
       { id: "e8", role: "user", at: "2026-12-27T10:20:20Z", snippet: "feishu msg", channel: "feishu" },
       { id: "e7", role: "user", at: "2026-12-27T10:20:10Z", snippet: "bridge msg", channel: "feishu", source_label: "Bridge · #ops" },
+      { id: "e4", role: "collie", at: "2026-12-27T10:01:00Z", snippet: "collie reply", channel: "feishu" },
     ],
     hitsHasMore: false, hitsNextCursor: "",
     shownTasks: [], totalTasks: 0, workerHasMore: false, tasksExpanded: false,
@@ -317,6 +346,7 @@ async function runSuite(label, appPath, panelsPath) {
   assert.ok(srZh.html.includes('<span class="ss-src" title="Telegram">Telegram</span>'), label + ": search hit telegram ZH");
   assert.ok(srZh.html.includes('<span class="ss-src" title="飞书">飞书</span>'), label + ": search hit feishu ZH");
   assert.ok(srZh.html.includes('<span class="ss-src" title="Bridge · #ops">Bridge · #ops</span>'), label + ": search hit explicit source_label wins");
+  assert.equal((srZh.html.match(/<span class="ss-src" title="飞书">飞书<\/span>/g) || []).length, 1, label + ": search hit skips built-in channel badge on non-user role");
 
   win.CollieI18n.setLang("en");
   const srEn = panels.buildSearchListParts({
