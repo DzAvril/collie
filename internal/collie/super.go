@@ -235,6 +235,9 @@ type workerRuntime struct {
 	workerBridgeStaleThreshold time.Duration                     // optional test override for bridge/ACP/Pi worker stale-working self-heal threshold
 	workerBridgeEscCooldown    time.Duration                     // optional test override for bridge/ACP/Pi worker Esc self-heal cooldown
 	workerSendResuming         map[string]bool                   // worker → in-flight superSend transparent auto-resume guard
+	workerSendResumeClosed     bool                              // shutdown gate under Super.mu preventing late workerSendResumeWG.Add
+	workerSendResumeWG         sync.WaitGroup                    // tracks async post-hibernation auto-resume goroutines
+	workerSendResumeHook       func(name string)                 // optional test hook called while workerSendResuming is held before spawnWithOptions
 	workerInterruptPollBudget  time.Duration                     // optional test override for send --interrupt idle settle wait
 	workerSpawnCancels         map[string]workerSpawnHandle      // worker → in-flight SpawnWithTopic cancellation handle
 	engineSlotWaiters          map[string][]*engineSlotWaiter    // canonical engine kind → FIFO queue of spawns waiting for a slot

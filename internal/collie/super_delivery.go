@@ -1370,12 +1370,6 @@ func (sp *Super) deliverWithLive(ctx context.Context, target string, list []*Tri
 func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*Trigger, live *liveAgent, routerStale bool, ref workerRef) {
 	if target == routerName {
 		list = routerBatchForDelivery(list, sp.now(), maxDeliverBatchSize)
-	} else {
-		list = append([]*Trigger(nil), list...)
-		sort.SliceStable(list, func(i, j int) bool { return list[i].At.Before(list[j].At) })
-		if len(list) > maxDeliverBatchSize {
-			list = list[:maxDeliverBatchSize]
-		}
 	}
 	if len(list) == 0 {
 		return
@@ -1426,6 +1420,19 @@ func (sp *Super) deliverToSnapshot(ctx context.Context, target string, list []*T
 			}
 		}
 		filtered = append(filtered, t)
+	}
+	if target != routerName && len(filtered) > 1 {
+		sort.SliceStable(filtered, func(i, j int) bool {
+			ib := filtered[i].Meta[triggerMetaKind] == workerTriggerBrief
+			jb := filtered[j].Meta[triggerMetaKind] == workerTriggerBrief
+			if ib != jb {
+				return ib
+			}
+			return filtered[i].At.Before(filtered[j].At)
+		})
+	}
+	if target != routerName && len(filtered) > maxDeliverBatchSize {
+		filtered = filtered[:maxDeliverBatchSize]
 	}
 	list = filtered
 	if len(list) == 0 {

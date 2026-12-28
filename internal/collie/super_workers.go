@@ -359,6 +359,26 @@ type spawnOpts struct {
 	oneShot            bool
 	requireEndedResume bool
 	expectedEndedGen   uint64
+	skipBrief          bool
+}
+
+// canAutoResumeWorkerLocked reports whether w is an ended/gone non-stopped,
+// non-failed worker with a saved session that POST /api/super/send (or
+// post-hibernation trigger recovery) may transparently resume.
+func (sp *Super) canAutoResumeWorkerLocked(w *Worker) bool {
+	if sp == nil || w == nil || sp.s == nil || sp.s.herdr == nil {
+		return false
+	}
+	if w.Stopped || w.Hibernating || sp.workerStopLocked(w) != nil || sp.isQuarantinedWorkerLocked(w) {
+		return false
+	}
+	if w.Status == workerStatusFailed || w.Status == workerStatusError {
+		return false
+	}
+	if strings.TrimSpace(w.Session) == "" {
+		return false
+	}
+	return w.Ended || w.Status == workerStatusGone
 }
 
 func (sp *Super) verifyEndedResumeTargetLocked(name string, opts spawnOpts) error {
@@ -366,8 +386,7 @@ func (sp *Super) verifyEndedResumeTargetLocked(name string, opts spawnOpts) erro
 		return nil
 	}
 	w := sp.st.Workers[name]
-	if w == nil || !(w.Ended || w.Stopped) || w.Hibernating || sp.workerStopLocked(w) != nil ||
-		w.Status == workerStatusFailed || w.Status == workerStatusError || strings.TrimSpace(w.Session) == "" {
+	if !sp.canAutoResumeWorkerLocked(w) {
 		return errWorkerResumeConflict
 	}
 	if opts.expectedEndedGen != 0 && w.generation != opts.expectedEndedGen {
@@ -1213,6 +1232,8 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 					}
 					sp.ingestWorkerTriggerLocked(w, workerTriggerStartFailure, trigBody, "启动失败："+errText)
 				}
+			} else if opts.requireEndedResume {
+				sp.notifyPendingSendResumeFailureLocked(w, err)
 			}
 			sp.changedLocked()
 			sp.mu.Unlock()
@@ -1276,7 +1297,9 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 		// brief (or inject this generation's brief into a successor). The brief
 		// is delivered like any other trigger, so it waits politely if the
 		// worker is stuck on a startup dialog.
-		sp.ingestLocked("system", thread, routerName, workerBrief(bin, w), "", name, name, workerTriggerMeta(w, workerTriggerBrief, w.Task))
+		if !opts.skipBrief {
+			sp.ingestLocked("system", thread, routerName, workerBrief(bin, w), "", name, name, workerTriggerMeta(w, workerTriggerBrief, w.Task))
+		}
 		ref := sp.workerRefLocked(w)
 		sp.changedLocked()
 		sp.mu.Unlock()

@@ -86,9 +86,10 @@ func (sp *Super) Run(ctx context.Context) {
 			}
 			sp.cancelPendingUpdate(false, false)
 			sp.stopRouterDebounceTimer()
-			sp.cancelAllWorkerSpawns()
 			sp.cancelAllWorkerRetries()
 			sp.cancelAllWorkerOneShotRetires()
+			sp.stopWorkerSendResumes()
+			sp.cancelAllWorkerSpawns()
 			sp.waitTimerChecks()
 			sp.cancelRouterRetry()
 			// Abort a running index backfill so shutdown never waits on it and a
@@ -1700,7 +1701,7 @@ func (sp *Super) routeQueuedTriggersLocked(plan *tickPlan) {
 					case w.Stopped:
 						sp.discardWorkerTriggerTargetLocked(t, target, timerRunStatusSkipped, "目标任务已停止："+target, now)
 						continue
-					case w.Hibernating:
+					case w.Hibernating || sp.workerSendResuming[target] || sp.isWorkerSpawningLocked(w):
 						continue
 					case w.Ended && !workerCanRestorePane(w):
 						// A completed hibernation requires an explicit resume.
