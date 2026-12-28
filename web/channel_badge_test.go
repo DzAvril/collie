@@ -233,22 +233,23 @@ async function runSuite(label, appPath, panelsPath) {
 
   // 3) Consecutive same-channel burst suppression & reset boundaries + srcSig/msgSig invalidation.
   win.CollieI18n.setLang("zh");
+  const localISO = (d, h, m, s) => new Date(2026, 11, d, h, m, s).toISOString();
   const entries = [
-    { id: "e1", role: "user", at: "2026-12-27T10:00:00Z", channel: "wechat", text: "burst 1" },
-    { id: "e2", role: "user", at: "2026-12-27T10:00:20Z", channel: "wechat", text: "burst 2 (same channel, suppressed)" },
-    { id: "e3", role: "user", at: "2026-12-27T10:00:40Z", channel: "telegram", text: "switch to telegram (shown)" },
-    { id: "e4", role: "collie", at: "2026-12-27T10:01:00Z", text: "collie reply" },
-    { id: "e5", role: "user", at: "2026-12-27T10:01:15Z", channel: "telegram", text: "after reply (shown again)" },
-    { id: "e6", role: "user", at: "2026-12-27T10:20:00Z", channel: "telegram", text: "after >10m time sep (shown again)" },
-    { id: "e7", role: "user", at: "2026-12-27T10:20:10Z", channel: "feishu", source_label: "Bridge · #ops", text: "explicit label (never suppressed)" },
-    { id: "e8", role: "user", at: "2026-12-27T10:20:20Z", channel: "feishu", text: "plain feishu after explicit label (shown)" },
-    { id: "e9", role: "user", at: "2026-12-27T10:20:30Z", channel: "", text: "web ui (no badge)" },
-    { id: "e10", role: "user", at: "2026-12-27T10:20:40Z", channel: "feishu", text: "feishu before visible event (shown)" },
-    { id: "e11", role: "event", at: "2026-12-27T10:20:50Z", text: "worker completed task" },
-    { id: "e12", role: "user", at: "2026-12-27T10:21:00Z", channel: "feishu", text: "feishu after visible event (shown again)" },
-    { id: "e13", role: "user", at: "2026-12-27T10:21:10Z", channel: "feishu", text: "feishu after unread-sep (shown again)" },
-    { id: "e14", role: "user", at: "2026-12-27T23:59:30Z", channel: "telegram", text: "telegram before midnight (shown)" },
-    { id: "e15", role: "user", at: "2026-12-28T00:00:30Z", channel: "telegram", text: "telegram after day-sep (shown again)" },
+    { id: "e1", role: "user", at: localISO(27, 10, 0, 0), channel: "wechat", text: "burst 1" },
+    { id: "e2", role: "user", at: localISO(27, 10, 0, 20), channel: "wechat", text: "burst 2 (same channel, suppressed)" },
+    { id: "e3", role: "user", at: localISO(27, 10, 0, 40), channel: "telegram", text: "switch to telegram (shown)" },
+    { id: "e4", role: "collie", at: localISO(27, 10, 1, 0), text: "collie reply" },
+    { id: "e5", role: "user", at: localISO(27, 10, 1, 15), channel: "telegram", text: "after reply (shown again)" },
+    { id: "e6", role: "user", at: localISO(27, 10, 20, 0), channel: "telegram", text: "after >10m time sep (shown again)" },
+    { id: "e7", role: "user", at: localISO(27, 10, 20, 10), channel: "feishu", source_label: "Bridge · #ops", text: "explicit label (never suppressed)" },
+    { id: "e8", role: "user", at: localISO(27, 10, 20, 20), channel: "feishu", text: "plain feishu after explicit label (shown)" },
+    { id: "e9", role: "user", at: localISO(27, 10, 20, 30), channel: "", text: "web ui (no badge)" },
+    { id: "e10", role: "user", at: localISO(27, 10, 20, 40), channel: "feishu", text: "feishu before visible event (shown)" },
+    { id: "e11", role: "event", at: localISO(27, 10, 20, 50), text: "worker completed task" },
+    { id: "e12", role: "user", at: localISO(27, 10, 21, 0), channel: "feishu", text: "feishu after visible event (shown again)" },
+    { id: "e13", role: "user", at: localISO(27, 10, 21, 10), channel: "feishu", text: "feishu after unread-sep (shown again)" },
+    { id: "e14", role: "user", at: localISO(27, 23, 59, 30), channel: "telegram", text: "telegram before midnight (shown)" },
+    { id: "e15", role: "user", at: localISO(28, 0, 0, 30), channel: "telegram", text: "telegram after day-sep (shown again)" },
   ];
   const buildItems = (list) => {
     const th = CB.computeReplyThreads(list);
@@ -302,7 +303,8 @@ async function runSuite(label, appPath, panelsPath) {
   assert.ok(itemsZh.some((it) => it && it.key === "__unread__"), label + ": unread-sep rendered before e13");
   assert.ok(h13.includes('data-channel="feishu"'), label + ": e13 after unread-sep restores badge");
   assert.ok(h14.includes('data-channel="telegram"'), label + ": e14 telegram before midnight shows badge");
-  assert.ok(itemsZh.some((it) => it && String(it.key || "").startsWith("__day:")), label + ": day-sep rendered before e15");
+  const idx15 = itemsZh.findIndex((it) => it && it.entryId === "e15");
+  assert.ok(idx15 > 0 && String((itemsZh[idx15 - 1] && itemsZh[idx15 - 1].key) || "").startsWith("__day:"), label + ": day-sep rendered immediately before e15");
   assert.ok(h15.includes('data-channel="telegram"'), label + ": e15 after day-sep restores badge");
   CB.setUnreadMarker("");
 
