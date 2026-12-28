@@ -807,3 +807,1477 @@ func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
 	defer sp.mu.Unlock()
 	t.Fatalf("codex --oneshot worker did not auto-hibernate: %+v", sp.st.Workers[w.Name])
 }
+
+func TestVersionedMCPServerNameClassifier(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want bool
+	}{
+		{"bare dotted version", []string{"codebase-memory-mcp-0.13.0"}, true},
+		{"absolute path", []string{"/var/lib/codebase-memory-mcp-0.13.0"}, true},
+		{"v-prefixed version", []string{"foo-mcp-v1.2.3"}, true},
+		{"short mcp base", []string{"mcp-1.2.3"}, true},
+		{"mcp-server base", []string{"foo-mcp-server-1.2.3"}, true},
+		{"serve subcommand", []string{"codebase-memory-mcp-0.13.0", "serve"}, true},
+		{"mcp subcommand", []string{"codebase-memory-mcp-0.13.0", "mcp"}, true},
+		{"mcp serve subcommand", []string{"codebase-memory-mcp-0.13.0", "mcp", "serve"}, true},
+		{"serve with stdio flag", []string{"codebase-memory-mcp-0.13.0", "serve", "--stdio"}, true},
+		{"mcp serve with transport equals stdio", []string{"codebase-memory-mcp-0.13.0", "mcp", "serve", "--transport=stdio"}, true},
+		{"stdio flag", []string{"codebase-memory-mcp-0.13.0", "--stdio"}, true},
+		{"transport stdio", []string{"codebase-memory-mcp-0.13.0", "--transport", "stdio"}, true},
+		{"transport equals stdio", []string{"codebase-memory-mcp-0.13.0", "--transport=stdio"}, true},
+		{"mcp flag", []string{"codebase-memory-mcp-0.13.0", "--mcp"}, true},
+		{"mcp-server flag", []string{"codebase-memory-mcp-0.13.0", "--mcp-server"}, true},
+		{"transport uppercase separated rejected", []string{"codebase-memory-mcp-0.13.0", "--transport", "STDIO"}, false},
+		{"transport uppercase equals rejected", []string{"codebase-memory-mcp-0.13.0", "--transport=STDIO"}, false},
+		{"transport missing value rejected", []string{"codebase-memory-mcp-0.13.0", "--transport"}, false},
+		{"python runtime version", []string{"python-3.12.0"}, false},
+		{"go runtime version", []string{"go-1.26.0"}, false},
+		{"serve help", []string{"codebase-memory-mcp-0.13.0", "serve", "--help"}, false},
+		{"serve version", []string{"codebase-memory-mcp-0.13.0", "serve", "--version"}, false},
+		{"help before transport STDIO", []string{"codebase-memory-mcp-0.13.0", "--help", "--transport", "STDIO"}, false},
+		{"verbose cli transport STDIO", []string{"codebase-memory-mcp-0.13.0", "--verbose", "cli", "--transport", "STDIO"}, false},
+		{"server status", []string{"codebase-memory-mcp-0.13.0", "server", "status"}, false},
+		{"gateway stop", []string{"codebase-memory-mcp-0.13.0", "gateway", "stop"}, false},
+		{"mcp help", []string{"codebase-memory-mcp-0.13.0", "mcp", "--help"}, false},
+		{"mcp serve help", []string{"codebase-memory-mcp-0.13.0", "mcp", "serve", "--help"}, false},
+		{"version before stdio", []string{"codebase-memory-mcp-0.13.0", "--version", "--stdio"}, false},
+		{"stdio before help", []string{"codebase-memory-mcp-0.13.0", "--stdio", "--help"}, false},
+		{"quiet cli stdio", []string{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--stdio"}, false},
+		{"stdio cli check", []string{"codebase-memory-mcp-0.13.0", "--stdio", "cli", "check"}, false},
+		{"config cli transport equals stdio", []string{"codebase-memory-mcp-0.13.0", "--config", "cfg", "cli", "--transport=stdio"}, false},
+		{"one-shot cli subcommand", []string{"codebase-memory-mcp-0.13.0", "cli", "--check"}, false},
+		{"cli subcommand with stdio flag", []string{"codebase-memory-mcp-0.13.0", "cli", "--stdio"}, false},
+		{"mcp nested cli", []string{"codebase-memory-mcp-0.13.0", "mcp", "cli"}, false},
+		{"version flag", []string{"codebase-memory-mcp-0.13.0", "--version"}, false},
+		{"short version flag -V", []string{"codebase-memory-mcp-0.13.0", "-V"}, false},
+		{"short version flag -v", []string{"codebase-memory-mcp-0.13.0", "-v"}, false},
+		{"help flag", []string{"codebase-memory-mcp-0.13.0", "--help"}, false},
+		{"short help flag", []string{"codebase-memory-mcp-0.13.0", "-h"}, false},
+		{"help verb", []string{"codebase-memory-mcp-0.13.0", "help"}, false},
+		{"version verb", []string{"codebase-memory-mcp-0.13.0", "version"}, false},
+		{"serve help verb", []string{"codebase-memory-mcp-0.13.0", "serve", "help"}, false},
+		{"double dash before stdio", []string{"codebase-memory-mcp-0.13.0", "--", "--stdio"}, false},
+		{"serve double dash help", []string{"codebase-memory-mcp-0.13.0", "serve", "--", "--help"}, false},
+		{"stdio trailing double dash", []string{"codebase-memory-mcp-0.13.0", "--stdio", "--"}, false},
+		{"single numeric suffix", []string{"foo-mcp-1"}, false},
+		{"versionless mcp name", []string{"codebase-memory-mcp"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := paneVersionedMCPServerArgv(tc.argv); got != tc.want {
+				t.Fatalf("paneVersionedMCPServerArgv(%q) = %v, want %v", tc.argv, got, tc.want)
+			}
+		})
+	}
+
+	for _, name := range []string{
+		"codebase-memory-mcp-0.13.0",
+		"foo-mcp-v1.2.3",
+		"foo-mcp-server-1.2.3",
+	} {
+		base, ok := versionedMCPBaseName(name)
+		if !ok {
+			t.Fatalf("versionedMCPBaseName(%q) matched=false, want true", name)
+		}
+		if !isMCPName(base) {
+			t.Fatalf("normalized base %q from %q is not an MCP name", base, name)
+		}
+	}
+	for _, name := range []string{"python-3.12.0", "go-1.26.0", "foo-mcp-1", "codebase-memory-mcp"} {
+		if base, ok := versionedMCPBaseName(name); ok {
+			t.Fatalf("versionedMCPBaseName(%q) = %q unexpectedly matched", name, base)
+		}
+	}
+}
+
+func TestPaneWorkDescendantsVersionedMCPServer(t *testing.T) {
+	t.Parallel()
+	srv := &Server{}
+
+	// agentInfo places the recognized native agent at PID 20 beneath the pane
+	// shell (PID 10).
+	agentInfo := func(name string, argv []string) PaneProcessInfo {
+		return PaneProcessInfo{
+			ShellPID:          10,
+			ForegroundGroupID: 20,
+			ForegroundProcesses: []PaneProcess{{
+				PID: 20, Name: name, Argv: slices.Clone(argv),
+			}},
+		}
+	}
+	agentNode := procTreeEntry{PID: 20, PPID: 10, PGID: 20}
+	checkLive := func(info PaneProcessInfo, kind string, nodes []procTreeEntry, args map[int][]string) bool {
+		return srv.paneHasWorkDescendantWithMode(info, kind, nodes, args, true)
+	}
+
+	t.Run("bare versioned server directly under claude is idle", func(t *testing.T) {
+		info := agentInfo("claude", []string{"/usr/local/bin/claude"})
+		nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		args := map[int][]string{
+			20: {"/usr/local/bin/claude"},
+			30: {"/var/lib/codebase-memory-mcp-0.13.0"},
+		}
+		if checkLive(info, "claude", nodes, args) {
+			t.Fatal("versioned MCP server under claude must be exempted")
+		}
+	})
+
+	t.Run("v-prefixed server directly under agy is idle", func(t *testing.T) {
+		info := agentInfo("agy", []string{"/opt/agy/bin/agy", "--model", "demo"})
+		nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		args := map[int][]string{
+			20: {"/opt/agy/bin/agy", "--model", "demo"},
+			30: {"/usr/bin/foo-mcp-v1.2.3"},
+		}
+		if checkLive(info, "agy", nodes, args) {
+			t.Fatal("versioned MCP server under agy must be exempted")
+		}
+	})
+
+	t.Run("node-wrapped claude parent is recognized", func(t *testing.T) {
+		agentArgv := []string{"node", "--no-warnings", "/opt/bin/claude"}
+		info := agentInfo("node", agentArgv)
+		nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		args := map[int][]string{
+			20: agentArgv,
+			30: {"codebase-memory-mcp-0.13.0"},
+		}
+		if checkLive(info, "claude", nodes, args) {
+			t.Fatal("versioned MCP server under node-wrapped claude must be exempted")
+		}
+	})
+
+	t.Run("child job beneath exempted server still counts as active work", func(t *testing.T) {
+		info := agentInfo("claude", []string{"/usr/local/bin/claude"})
+		baseNodes := []procTreeEntry{
+			agentNode,
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		for _, tc := range []struct {
+			name       string
+			serverArgv []string
+		}{
+			{"bare server", []string{"/var/lib/codebase-memory-mcp-0.13.0"}},
+			{"stdio server", []string{"/var/lib/codebase-memory-mcp-0.13.0", "--stdio"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				baseArgs := map[int][]string{
+					20: {"/usr/local/bin/claude"},
+					30: tc.serverArgv,
+				}
+				if checkLive(info, "claude", baseNodes, baseArgs) {
+					t.Fatalf("baseline without child job for %q must be idle", tc.serverArgv)
+				}
+				nodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 30, PGID: 40})
+				args := map[int][]string{
+					20: {"/usr/local/bin/claude"},
+					30: tc.serverArgv,
+					40: {"go", "test", "./..."},
+				}
+				if !checkLive(info, "claude", nodes, args) {
+					t.Fatalf("job spawned beneath %q must remain active work", tc.serverArgv)
+				}
+			})
+		}
+	})
+
+	t.Run("server subcommand and stdio forms are idle under claude", func(t *testing.T) {
+		for _, serverArgv := range [][]string{
+			{"codebase-memory-mcp-0.13.0"},
+			{"codebase-memory-mcp-0.13.0", "serve"},
+			{"codebase-memory-mcp-0.13.0", "mcp"},
+			{"codebase-memory-mcp-0.13.0", "mcp", "serve"},
+			{"codebase-memory-mcp-0.13.0", "serve", "--stdio"},
+			{"codebase-memory-mcp-0.13.0", "mcp", "serve", "--transport=stdio"},
+			{"codebase-memory-mcp-0.13.0", "--stdio"},
+			{"codebase-memory-mcp-0.13.0", "--mcp"},
+			{"codebase-memory-mcp-0.13.0", "--mcp-server"},
+			{"codebase-memory-mcp-0.13.0", "--transport", "stdio"},
+			{"codebase-memory-mcp-0.13.0", "--transport=stdio"},
+		} {
+			t.Run(strings.Join(serverArgv, " "), func(t *testing.T) {
+				info := agentInfo("claude", []string{"claude"})
+				nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+				args := map[int][]string{20: {"claude"}, 30: serverArgv}
+				if checkLive(info, "claude", nodes, args) {
+					t.Fatalf("persistent server form %q falsely counted as active work", serverArgv)
+				}
+			})
+		}
+	})
+
+	t.Run("one-shot and mixed argv forms stay active under claude", func(t *testing.T) {
+		info := agentInfo("claude", []string{"claude"})
+		baseNodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		if checkLive(info, "claude", baseNodes, map[int][]string{20: {"claude"}, 30: {"codebase-memory-mcp-0.13.0"}}) {
+			t.Fatal("baseline bare server under claude must be idle")
+		}
+		for _, extra := range [][]string{
+			{"serve", "--help"},
+			{"serve", "--version"},
+			{"--help", "--transport", "STDIO"},
+			{"--verbose", "cli", "--transport", "STDIO"},
+			{"server", "status"},
+			{"gateway", "stop"},
+			{"mcp", "--help"},
+			{"mcp", "serve", "--help"},
+			{"--version", "--stdio"},
+			{"--stdio", "--help"},
+			{"--quiet", "cli", "--stdio"},
+			{"--stdio", "cli", "check"},
+			{"--config", "cfg", "cli", "--transport=stdio"},
+			{"cli", "check"},
+			{"cli", "--stdio"},
+			{"--version"},
+			{"--help"},
+			{"mcp", "cli"},
+			{"--transport", "STDIO"},
+			{"--transport=STDIO"},
+			{"-h"},
+			{"-V"},
+			{"-v"},
+			{"help"},
+			{"version"},
+			{"serve", "help"},
+			{"mcp", "version"},
+			{"--", "--stdio"},
+			{"serve", "--", "--help"},
+			{"--stdio", "--"},
+			{"--debug", "--transport", "stdio"},
+			{"server"},
+			{"gateway"},
+			{"mcp", "serve", "status"},
+		} {
+			serverArgv := append([]string{"codebase-memory-mcp-0.13.0"}, extra...)
+			t.Run(strings.Join(extra, " "), func(t *testing.T) {
+				args := map[int][]string{20: {"claude"}, 30: serverArgv}
+				if !checkLive(info, "claude", baseNodes, args) {
+					t.Fatalf("one-shot invocation %q must remain active work", serverArgv)
+				}
+			})
+		}
+	})
+
+	t.Run("service flag does not bypass versioned MCP one-shot rejection", func(t *testing.T) {
+		info := agentInfo("claude", []string{"claude"})
+		nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		if checkLive(info, "claude", nodes, map[int][]string{20: {"claude"}, 30: {"codebase-memory-mcp-0.13.0"}}) {
+			t.Fatal("baseline bare server under claude must be idle")
+		}
+		for _, tc := range []struct {
+			name string
+			argv []string
+		}{
+			{"cli with joined service flag", []string{"codebase-memory-mcp-0.13.0", "cli", "--type=service"}},
+			{"cli with split service flag", []string{"codebase-memory-mcp-0.13.0", "cli", "--type", "service"}},
+			{"bare with joined service flag", []string{"codebase-memory-mcp-0.13.0", "--type=service"}},
+			{"bare with split service flag", []string{"codebase-memory-mcp-0.13.0", "--type", "service"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				args := map[int][]string{20: {"claude"}, 30: tc.argv}
+				if !checkLive(info, "claude", nodes, args) {
+					t.Fatalf("%q must remain active work and not be skipped as a service host", tc.argv)
+				}
+			})
+		}
+	})
+
+	t.Run("manual shell foreground leader and background versioned MCP stay active", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			fg   int
+			argv []string
+		}{
+			{"foreground leader bare", 20, []string{"codebase-memory-mcp-0.13.0"}},
+			{"foreground leader cli check", 20, []string{"codebase-memory-mcp-0.13.0", "cli", "check"}},
+			{"background pgid zero bare", 0, []string{"codebase-memory-mcp-0.13.0"}},
+			{"background pgid shell bare", 10, []string{"codebase-memory-mcp-0.13.0"}},
+			{"background pgid zero cli check", 0, []string{"codebase-memory-mcp-0.13.0", "cli", "check"}},
+			{"background pgid shell cli check", 10, []string{"codebase-memory-mcp-0.13.0", "cli", "check"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var fgProcs []PaneProcess
+				if tc.fg == 20 {
+					fgProcs = []PaneProcess{{
+						PID: 20, Name: "codebase-memory-mcp-0.13.0", Argv: slices.Clone(tc.argv),
+					}}
+				}
+				info := PaneProcessInfo{
+					ShellPID:            10,
+					ForegroundGroupID:   tc.fg,
+					ForegroundProcesses: fgProcs,
+				}
+				nodes := []procTreeEntry{{PID: 20, PPID: 10, PGID: 20}}
+				args := map[int][]string{20: tc.argv}
+				if !checkLive(info, "claude", nodes, args) {
+					t.Fatalf("shell-launched %q (fg=%d) must remain active work", tc.argv, tc.fg)
+				}
+			})
+		}
+		// Control: removing the manual process leaves the shell idle.
+		if checkLive(PaneProcessInfo{ShellPID: 10}, "claude", nil, nil) {
+			t.Fatal("empty shell baseline must be idle")
+		}
+	})
+
+	t.Run("foreground group id on MCP child under claude still enforces argv and blocks launcher promotion", func(t *testing.T) {
+		info := PaneProcessInfo{
+			ShellPID:          10,
+			ForegroundGroupID: 30,
+			ForegroundProcesses: []PaneProcess{{
+				PID: 30, Name: "codebase-memory-mcp-0.13.0", Argv: []string{"codebase-memory-mcp-0.13.0"},
+			}},
+		}
+		baseNodes := []procTreeEntry{
+			agentNode,
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		if checkLive(info, "claude", baseNodes, map[int][]string{20: {"claude"}, 30: {"codebase-memory-mcp-0.13.0"}}) {
+			t.Fatal("bare versioned MCP under claude with fg=child must still be idle")
+		}
+		oneShotInfo := PaneProcessInfo{
+			ShellPID:          10,
+			ForegroundGroupID: 30,
+			ForegroundProcesses: []PaneProcess{{
+				PID: 30, Name: "codebase-memory-mcp-0.13.0", Argv: []string{"codebase-memory-mcp-0.13.0", "cli", "check"},
+			}},
+		}
+		if !checkLive(oneShotInfo, "claude", baseNodes, map[int][]string{20: {"claude"}, 30: {"codebase-memory-mcp-0.13.0", "cli", "check"}}) {
+			t.Fatal("one-shot versioned MCP under claude with fg=child must stay active")
+		}
+		withServiceChild := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 30, PGID: 40})
+		if !checkLive(info, "claude", withServiceChild, map[int][]string{
+			20: {"claude"},
+			30: {"codebase-memory-mcp-0.13.0"},
+			40: {"/opt/bin/helper", "--type=service"},
+		}) {
+			t.Fatal("versioned MCP promoted only by ForegroundGroupID must not act as launcher for child service host")
+		}
+	})
+
+	t.Run("recognized agent or bridge child never marks versioned MCP ancestor as verified (P1-B)", func(t *testing.T) {
+		fgFor := func(fg int, nodes []procTreeEntry, args map[int][]string) []PaneProcess {
+			var out []PaneProcess
+			for _, n := range nodes {
+				if n.PGID != fg {
+					continue
+				}
+				argv := args[n.PID]
+				name := ""
+				if len(argv) > 0 {
+					name = paneCommandName(argv[0])
+				}
+				out = append(out, PaneProcess{PID: n.PID, Name: name, Argv: slices.Clone(argv)})
+			}
+			return out
+		}
+		for _, tc := range []struct {
+			name      string
+			kind      string
+			childArgv []string
+		}{
+			{"claude child", "claude", []string{"/usr/local/bin/claude"}},
+			{"codex child", "codex", []string{"/opt/bin/codex"}},
+			{"antigravity child", "agy", []string{"/opt/agy/bin/antigravity"}},
+			{"bridge child", "cursor", []string{"collie", "_bridge", "cursor"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				mcpArgv := []string{"codebase-memory-mcp-0.13.0", "cli", "check"}
+				nodes := []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 20},
+				}
+				args := map[int][]string{20: mcpArgv, 30: tc.childArgv}
+				info := PaneProcessInfo{
+					ShellPID:            10,
+					ForegroundGroupID:   20,
+					ForegroundProcesses: fgFor(20, nodes, args),
+				}
+				if !checkLive(info, tc.kind, nodes, args) {
+					t.Fatalf("one-shot versioned MCP ancestor with %s must stay active", tc.name)
+				}
+				withHelperNodes := append(slices.Clone(nodes), procTreeEntry{PID: 40, PPID: 20, PGID: 20})
+				withHelperArgs := map[int][]string{
+					20: mcpArgv,
+					30: tc.childArgv,
+					40: {"/opt/bin/helper", "--type=service"},
+				}
+				withHelperInfo := PaneProcessInfo{
+					ShellPID:            10,
+					ForegroundGroupID:   20,
+					ForegroundProcesses: fgFor(20, withHelperNodes, withHelperArgs),
+				}
+				if !checkLive(withHelperInfo, tc.kind, withHelperNodes, withHelperArgs) {
+					t.Fatalf("one-shot versioned MCP ancestor with %s and helper --type=service must stay active", tc.name)
+				}
+				withoutChildNodes := []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 40, PPID: 20, PGID: 20},
+				}
+				withoutChildArgs := map[int][]string{
+					20: mcpArgv,
+					40: {"/opt/bin/helper", "--type=service"},
+				}
+				withoutChildInfo := PaneProcessInfo{
+					ShellPID:            10,
+					ForegroundGroupID:   20,
+					ForegroundProcesses: fgFor(20, withoutChildNodes, withoutChildArgs),
+				}
+				if !checkLive(withoutChildInfo, tc.kind, withoutChildNodes, withoutChildArgs) {
+					t.Fatalf("control without %s must also stay active", tc.name)
+				}
+			})
+		}
+
+		// Positive control: a custom profile whose own process matches isAgent
+		// stays verified even if its executable name is versioned-MCP-shaped.
+		const profile = "foo-mcp-1.2"
+		profileSrv := &Server{dataDir: t.TempDir()}
+		writeTestBridgeTUIPlugin(t, profileSrv.dataDir, profile, profile, "claude")
+		nodes := []procTreeEntry{{PID: 20, PPID: 10, PGID: 20}}
+		args := map[int][]string{20: {"/opt/bin/" + profile}}
+		info := PaneProcessInfo{
+			ShellPID:            10,
+			ForegroundGroupID:   20,
+			ForegroundProcesses: fgFor(20, nodes, args),
+		}
+		if profileSrv.paneHasWorkDescendantWithMode(info, profile, nodes, args, true) {
+			t.Fatal("self-identified versioned-MCP-named custom agent must stay idle")
+		}
+	})
+
+	t.Run("ACP bridge data arguments do not promote one-shot tools and confirmed ACP/RPC servers anchor stdio MCP (P1-A, P2-A)", func(t *testing.T) {
+		fgFor := func(fg int, nodes []procTreeEntry, args map[int][]string) []PaneProcess {
+			var out []PaneProcess
+			for _, n := range nodes {
+				if n.PGID != fg {
+					continue
+				}
+				argv := args[n.PID]
+				name := ""
+				if len(argv) > 0 {
+					name = paneCommandName(argv[0])
+				}
+				out = append(out, PaneProcess{PID: n.PID, Name: name, Argv: slices.Clone(argv)})
+			}
+			return out
+		}
+		mkInfo := func(fg int, nodes []procTreeEntry, args map[int][]string) PaneProcessInfo {
+			return PaneProcessInfo{
+				ShellPID:            10,
+				ForegroundGroupID:   fg,
+				ForegroundProcesses: fgFor(fg, nodes, args),
+			}
+		}
+
+		for _, project := range []string{"demo", "acp"} {
+			for _, fg := range []int{20, 30, 40} {
+				name := "fg=" + strconv.Itoa(fg) + " project=" + project
+				t.Run(name, func(t *testing.T) {
+					bridgeArgv := []string{"collie", "_bridge", "cursor"}
+					acpArgv := []string{"/opt/cursor/cursor-agent", "acp"}
+					queryArgv := []string{"codebase-memory-mcp-0.13.0", "cli", "--quiet", "search_graph", "--project", project, "--name-pattern", "^main$"}
+					nodes := []procTreeEntry{
+						{PID: 20, PPID: 10, PGID: 20},
+						{PID: 30, PPID: 20, PGID: 30},
+						{PID: 40, PPID: 30, PGID: 40},
+					}
+					if fg == 20 {
+						nodes[1].PGID = 20
+						nodes[2].PGID = 20
+					} else if fg == 30 {
+						nodes[2].PGID = 30
+					}
+					args := map[int][]string{20: bridgeArgv, 30: acpArgv, 40: queryArgv}
+					if !checkLive(mkInfo(fg, nodes, args), "cursor", nodes, args) {
+						t.Fatalf("query child %q (fg=%d) must remain active work", queryArgv, fg)
+					}
+					// Removing the query node leaves the ACP bridge idle.
+					baseNodes := nodes[:2]
+					baseArgs := map[int][]string{20: bridgeArgv, 30: acpArgv}
+					baseFG := fg
+					if baseFG == 40 {
+						// Verify removing PID 40 cleanly without reusing a deleted PID in ForegroundProcesses.
+						baseFG = 30
+					}
+					if checkLive(mkInfo(baseFG, baseNodes, baseArgs), "cursor", baseNodes, baseArgs) {
+						t.Fatalf("baseline ACP bridge without query node must be idle (fg=%d baseFG=%d)", fg, baseFG)
+					}
+				})
+			}
+		}
+
+		t.Run("double-dash acp argument stays active under bridge", func(t *testing.T) {
+			bridgeArgv := []string{"collie", "_bridge", "cursor"}
+			acpArgv := []string{"/opt/cursor/cursor-agent", "acp"}
+			queryArgv := []string{"codebase-memory-mcp-0.13.0", "cli", "search", "--", "acp"}
+			nodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 30, PPID: 20, PGID: 20},
+				{PID: 40, PPID: 30, PGID: 20},
+			}
+			args := map[int][]string{20: bridgeArgv, 30: acpArgv, 40: queryArgv}
+			if !checkLive(mkInfo(20, nodes, args), "cursor", nodes, args) {
+				t.Fatal("data token acp after -- must not promote command to ACP launcher")
+			}
+			baseNodes := nodes[:2]
+			baseArgs := map[int][]string{20: bridgeArgv, 30: acpArgv}
+			if checkLive(mkInfo(20, baseNodes, baseArgs), "cursor", baseNodes, baseArgs) {
+				t.Fatal("baseline without query child must be idle")
+			}
+		})
+
+		t.Run("versioned ACP server directly under bridge and behind shell wrapper", func(t *testing.T) {
+			for _, wrapped := range []bool{false, true} {
+				name := "direct"
+				if wrapped {
+					name = "shell-wrapped"
+				}
+				t.Run(name, func(t *testing.T) {
+					bridgeArgv := []string{"collie", "_bridge", "foo"}
+					acpArgv := []string{"foo-mcp-1.2", "acp"}
+					var nodes []procTreeEntry
+					args := map[int][]string{20: bridgeArgv}
+					acpPID := 30
+					if wrapped {
+						nodes = []procTreeEntry{
+							{PID: 20, PPID: 10, PGID: 20},
+							{PID: 25, PPID: 20, PGID: 20},
+							{PID: 30, PPID: 25, PGID: 20},
+						}
+						args[25] = []string{"/bin/sh", "/opt/foo/entry.sh"}
+						args[30] = acpArgv
+					} else {
+						nodes = []procTreeEntry{
+							{PID: 20, PPID: 10, PGID: 20},
+							{PID: 30, PPID: 20, PGID: 20},
+						}
+						args[30] = acpArgv
+					}
+					if checkLive(mkInfo(20, nodes, args), "foo", nodes, args) {
+						t.Fatalf("real %s foo-mcp-1.2 acp under bridge must be idle", name)
+					}
+					jobNodes := append(slices.Clone(nodes), procTreeEntry{PID: 40, PPID: acpPID, PGID: 20})
+					jobArgs := map[int][]string{20: bridgeArgv, 30: acpArgv, 40: {"go", "test", "./..."}}
+					if wrapped {
+						jobArgs[25] = args[25]
+					}
+					if !checkLive(mkInfo(20, jobNodes, jobArgs), "foo", jobNodes, jobArgs) {
+						t.Fatalf("ordinary job beneath %s foo-mcp-1.2 acp must stay active", name)
+					}
+					queryArgs := map[int][]string{20: bridgeArgv, 30: acpArgv, 40: {"codebase-memory-mcp-0.13.0", "cli", "--project", "acp"}}
+					if wrapped {
+						queryArgs[25] = args[25]
+					}
+					if !checkLive(mkInfo(20, jobNodes, queryArgs), "foo", jobNodes, queryArgs) {
+						t.Fatalf("query with --project acp beneath %s foo-mcp-1.2 acp must stay active", name)
+					}
+				})
+			}
+		})
+
+		t.Run("shell wrapper under bridge rejects one-shot and mixed ACP flag probes (P1-2)", func(t *testing.T) {
+			bridgeArgv := []string{"collie", "_bridge", "cursor"}
+			shArgv := []string{"/bin/sh", "/opt/cursor/entry.sh"}
+			baseNodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 30, PPID: 20, PGID: 20},
+			}
+			baseArgs := map[int][]string{20: bridgeArgv, 30: shArgv}
+			if checkLive(mkInfo(20, baseNodes, baseArgs), "cursor", baseNodes, baseArgs) {
+				t.Fatal("baseline bridge with shell wrapper must be idle")
+			}
+			for _, badArgv := range [][]string{
+				{"codebase-memory-mcp-0.13.0", "cli", "--quiet", "search_graph", "--project", "acp"},
+				{"codebase-memory-mcp-0.13.0", "cli", "search", "--", "acp"},
+				{"codebase-memory-mcp-0.13.0", "--project", "acp"},
+				{"codebase-memory-mcp-0.13.0", "--project", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "search", "acp"},
+				{"codebase-memory-mcp-0.13.0", "search", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "--", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--mode=rpc"},
+				{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--mode", "rpc"},
+				{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--mode", "text"},
+				{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "--mode", "text"},
+				{"codebase-memory-mcp-0.13.0", "--model", "--acp"},
+				{"codebase-memory-mcp-0.13.0", "--model="},
+				{"codebase-memory-mcp-0.13.0", "--model"},
+				{"codebase-memory-mcp-0.13.0", "--mode"},
+				{"codebase-memory-mcp-0.13.0", "acp", "serve", "cli"},
+				{"codebase-memory-mcp-0.13.0", "acp", "--help"},
+				{"codebase-memory-mcp-0.13.0", "--help", "acp"},
+			} {
+				nodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 30, PGID: 20})
+				args := map[int][]string{20: bridgeArgv, 30: shArgv, 40: badArgv}
+				if !checkLive(mkInfo(20, nodes, args), "cursor", nodes, args) {
+					t.Fatalf("wrapper child %q must stay active", badArgv)
+				}
+			}
+		})
+
+		t.Run("cursor real ACP args do not allow child cli --mode rpc bypass across foreground groups (P1-1, P1-2)", func(t *testing.T) {
+			bridgeArgv := []string{"collie", "_bridge", "cursor"}
+			acpArgv := append([]string{"/opt/cursor/cursor-agent"}, cursorACPArgs(acpBridgeConfig{Bypass: true, Model: "auto"})...)
+			for _, fg := range []int{20, 30, 40} {
+				t.Run("fg="+strconv.Itoa(fg), func(t *testing.T) {
+					nodes := []procTreeEntry{
+						{PID: 20, PPID: 10, PGID: 20},
+						{PID: 30, PPID: 20, PGID: 30},
+						{PID: 40, PPID: 30, PGID: 40},
+					}
+					if fg == 20 {
+						nodes[1].PGID = 20
+						nodes[2].PGID = 20
+					} else if fg == 30 {
+						nodes[2].PGID = 30
+					}
+					args := map[int][]string{
+						20: bridgeArgv,
+						30: acpArgv,
+						40: {"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--mode", "rpc"},
+					}
+					if !checkLive(mkInfo(fg, nodes, args), "cursor", nodes, args) {
+						t.Fatalf("child --quiet cli --mode rpc under real cursor ACP args (fg=%d) must stay active", fg)
+					}
+					baseNodes := nodes[:2]
+					baseArgs := map[int][]string{20: bridgeArgv, 30: acpArgv}
+					baseFG := fg
+					if baseFG == 40 {
+						baseFG = 30
+					}
+					if checkLive(mkInfo(baseFG, baseNodes, baseArgs), "cursor", baseNodes, baseArgs) {
+						t.Fatalf("real cursor ACP bridge without child must be idle (fg=%d baseFG=%d)", fg, baseFG)
+					}
+				})
+			}
+		})
+
+		t.Run("real cursor, omp, and pi arg builders under shell->node wrapper (P1-1, P2-A)", func(t *testing.T) {
+			tmp := t.TempDir()
+			script := filepath.Join(tmp, "entry.js")
+			if err := os.WriteFile(script, []byte("export {};\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				name       string
+				kind       string
+				serverArgs []string
+			}{
+				{"cursor default", "cursor", cursorACPArgs(acpBridgeConfig{})},
+				{"cursor bypass", "cursor", cursorACPArgs(acpBridgeConfig{Bypass: true})},
+				{"cursor model", "cursor", cursorACPArgs(acpBridgeConfig{Model: "auto"})},
+				{"cursor bypass+model", "cursor", cursorACPArgs(acpBridgeConfig{Bypass: true, Model: "auto"})},
+				{"omp default", "omp", ompACPArgs(acpBridgeConfig{})},
+				{"omp bypass", "omp", ompACPArgs(acpBridgeConfig{Bypass: true})},
+				{"omp model", "omp", ompACPArgs(acpBridgeConfig{Model: "auto"})},
+				{"omp bypass+model", "omp", ompACPArgs(acpBridgeConfig{Bypass: true, Model: "auto", Effort: "high"})},
+				{"pi default", "pi", piRPCArgs(acpBridgeConfig{})},
+				{"pi bypass", "pi", piRPCArgs(acpBridgeConfig{Bypass: true})},
+				{"pi model", "pi", piRPCArgs(acpBridgeConfig{Model: "auto"})},
+				{"pi bypass+model", "pi", piRPCArgs(acpBridgeConfig{Bypass: true, Model: "auto", Effort: "high", Resume: "s1"})},
+				{"acp serve with flags", "custom", []string{"acp", "serve", "-y", "--model", "Auto", "--effort", "high", "-C", tmp}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					bridgeArgv := []string{"collie", "_bridge", tc.kind}
+					shArgv := []string{"/bin/sh", "/opt/bridge/entry.sh"}
+					nodeArgv := append([]string{"node", script}, tc.serverArgs...)
+					nodes := []procTreeEntry{
+						{PID: 20, PPID: 10, PGID: 20},
+						{PID: 25, PPID: 20, PGID: 30},
+						{PID: 30, PPID: 25, PGID: 30},
+					}
+					args := map[int][]string{20: bridgeArgv, 25: shArgv, 30: nodeArgv}
+					if checkLive(mkInfo(20, nodes, args), tc.kind, nodes, args) {
+						t.Fatalf("idle %s (%q) must not be reported active", tc.name, nodeArgv)
+					}
+					mcpNodes := append(slices.Clone(nodes), procTreeEntry{PID: 40, PPID: 30, PGID: 30})
+					mcpArgs := map[int][]string{
+						20: bridgeArgv, 25: shArgv, 30: nodeArgv,
+						40: {"codebase-memory-mcp-0.13.0", "--stdio"},
+					}
+					if checkLive(mkInfo(20, mcpNodes, mcpArgs), tc.kind, mcpNodes, mcpArgs) {
+						t.Fatalf("persistent M --stdio beneath %s must be idle", tc.name)
+					}
+					for _, bad := range []struct {
+						label string
+						argv  []string
+					}{
+						{"query", []string{"codebase-memory-mcp-0.13.0", "--quiet", "cli", "--mode", "rpc"}},
+						{"job", []string{"go", "test", "./..."}},
+					} {
+						badArgs := map[int][]string{20: bridgeArgv, 25: shArgv, 30: nodeArgv, 40: bad.argv}
+						if !checkLive(mkInfo(20, mcpNodes, badArgs), tc.kind, mcpNodes, badArgs) {
+							t.Fatalf("%s beneath %s must remain active", bad.label, tc.name)
+						}
+					}
+				})
+			}
+		})
+
+		t.Run("node script index handles -- and repeated --require values", func(t *testing.T) {
+			tmp := t.TempDir()
+			script := filepath.Join(tmp, "app.js")
+			if err := os.WriteFile(script, []byte("export {};\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			bridgeArgv := []string{"collie", "_bridge", "cursor"}
+			shArgv := []string{"/bin/sh", "/opt/cursor/entry.sh"}
+			for _, tc := range []struct {
+				name     string
+				nodeArgv []string
+				wantWork bool
+			}{
+				{"node -- script.js acp", []string{"node", "--", script, "acp"}, false},
+				{"node --require X X acp", []string{"node", "--require", script, script, "acp"}, false},
+				{"node -- script.js -- acp", []string{"node", "--", script, "--", "acp"}, true},
+				{"node -- script.js --quiet cli --acp", []string{"node", "--", script, "--quiet", "cli", "--acp"}, true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					nodes := []procTreeEntry{
+						{PID: 20, PPID: 10, PGID: 20},
+						{PID: 25, PPID: 20, PGID: 30},
+						{PID: 30, PPID: 25, PGID: 30},
+					}
+					args := map[int][]string{20: bridgeArgv, 25: shArgv, 30: tc.nodeArgv}
+					if got := checkLive(mkInfo(20, nodes, args), "cursor", nodes, args); got != tc.wantWork {
+						t.Fatalf("work for %q = %v, want %v", tc.nodeArgv, got, tc.wantWork)
+					}
+				})
+			}
+		})
+
+		t.Run("confirmed node RPC and ACP bridge servers anchor stdio MCP while rejecting queries and jobs (P2-A)", func(t *testing.T) {
+			for _, tc := range []struct {
+				name       string
+				kind       string
+				bridgeArgv []string
+				wrapper    []string
+				serverArgv []string
+			}{
+				{
+					name:       "pi bridge node rpc",
+					kind:       "pi",
+					bridgeArgv: []string{"collie", "_bridge", "pi"},
+					serverArgv: []string{"node", "/opt/bin/cli.js", "--mode", "rpc"},
+				},
+				{
+					name:       "cursor bridge shell node acp",
+					kind:       "cursor",
+					bridgeArgv: []string{"collie", "_bridge", "cursor"},
+					wrapper:    []string{"/bin/sh", "/opt/cursor/entry.sh"},
+					serverArgv: []string{"node", "/opt/bin/index.js", "acp"},
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					nodes := []procTreeEntry{{PID: 20, PPID: 10, PGID: 20}}
+					args := map[int][]string{20: tc.bridgeArgv}
+					parentPID := 20
+					if len(tc.wrapper) > 0 {
+						nodes = append(nodes, procTreeEntry{PID: 25, PPID: 20, PGID: 20})
+						args[25] = tc.wrapper
+						parentPID = 25
+					}
+					nodes = append(nodes, procTreeEntry{PID: 30, PPID: parentPID, PGID: 20})
+					args[30] = tc.serverArgv
+					mcpNodes := append(slices.Clone(nodes), procTreeEntry{PID: 40, PPID: 30, PGID: 20})
+					mcpArgs := map[int][]string{}
+					for k, v := range args {
+						mcpArgs[k] = slices.Clone(v)
+					}
+					mcpArgs[40] = []string{"codebase-memory-mcp-0.13.0", "--stdio"}
+					if checkLive(mkInfo(20, mcpNodes, mcpArgs), tc.kind, mcpNodes, mcpArgs) {
+						t.Fatalf("persistent M --stdio beneath confirmed %s must be idle", tc.name)
+					}
+					for _, bad := range []struct {
+						label string
+						argv  []string
+					}{
+						{"query with project acp", []string{"codebase-memory-mcp-0.13.0", "cli", "--quiet", "search_graph", "--project", "acp"}},
+						{"ordinary job", []string{"go", "test", "./..."}},
+					} {
+						badArgs := map[int][]string{}
+						for k, v := range args {
+							badArgs[k] = slices.Clone(v)
+						}
+						badArgs[40] = bad.argv
+						if !checkLive(mkInfo(20, mcpNodes, badArgs), tc.kind, mcpNodes, badArgs) {
+							t.Fatalf("%s beneath %s must stay active", bad.label, tc.name)
+						}
+					}
+					// User shell under the confirmed ACP/RPC server still breaks the chain.
+					shNodes := append(slices.Clone(nodes),
+						procTreeEntry{PID: 35, PPID: 30, PGID: 20},
+						procTreeEntry{PID: 40, PPID: 35, PGID: 20},
+					)
+					shArgs := map[int][]string{}
+					for k, v := range args {
+						shArgs[k] = slices.Clone(v)
+					}
+					shArgs[35] = []string{"bash", "-c", "codebase-memory-mcp-0.13.0 --stdio"}
+					shArgs[40] = []string{"codebase-memory-mcp-0.13.0", "--stdio"}
+					if !checkLive(mkInfo(20, shNodes, shArgs), tc.kind, shNodes, shArgs) {
+						t.Fatalf("user shell under %s must break versioned MCP exemption", tc.name)
+					}
+					// Shell wrapper itself must NOT satisfy agent ancestry for M --stdio.
+					if len(tc.wrapper) > 0 {
+						directUnderWrapper := []procTreeEntry{
+							{PID: 20, PPID: 10, PGID: 20},
+							{PID: 25, PPID: 20, PGID: 20},
+							{PID: 40, PPID: 25, PGID: 20},
+						}
+						directArgs := map[int][]string{
+							20: tc.bridgeArgv,
+							25: tc.wrapper,
+							40: {"codebase-memory-mcp-0.13.0", "--stdio"},
+						}
+						if !checkLive(mkInfo(20, directUnderWrapper, directArgs), tc.kind, directUnderWrapper, directArgs) {
+							t.Fatalf("M --stdio directly under shell wrapper in %s must stay active", tc.name)
+						}
+					}
+				})
+			}
+		})
+	})
+
+	t.Run("versioned non-MCP commands stay active under claude", func(t *testing.T) {
+		info := agentInfo("claude", []string{"claude"})
+		nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+		if checkLive(info, "claude", nodes, map[int][]string{20: {"claude"}, 30: {"codebase-memory-mcp-0.13.0"}}) {
+			t.Fatal("baseline bare MCP server under claude must be idle")
+		}
+		for _, cmd := range []string{"python-3.12.0", "go-1.26.0"} {
+			t.Run(cmd, func(t *testing.T) {
+				args := map[int][]string{20: {"claude"}, 30: {cmd}}
+				if !checkLive(info, "claude", nodes, args) {
+					t.Fatalf("versioned non-MCP command %q must remain active work", cmd)
+				}
+			})
+		}
+	})
+
+	t.Run("server under plain bash parent stays active", func(t *testing.T) {
+		info := PaneProcessInfo{ShellPID: 10, ForegroundGroupID: 20}
+		nodes := []procTreeEntry{
+			{PID: 20, PPID: 10, PGID: 20},
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		args := map[int][]string{
+			20: {"/bin/bash"},
+			30: {"codebase-memory-mcp-0.13.0"},
+		}
+		if !checkLive(info, "claude", nodes, args) {
+			t.Fatal("versioned MCP server launched by a plain shell must stay active")
+		}
+		if checkLive(info, "claude", nodes[:1], map[int][]string{20: {"/bin/bash"}}) {
+			t.Fatal("baseline plain shell without MCP child must be idle")
+		}
+	})
+
+	t.Run("server directly under pane shell without agent stays active", func(t *testing.T) {
+		info := PaneProcessInfo{ShellPID: 10}
+		nodes := []procTreeEntry{{PID: 30, PPID: 10, PGID: 30}}
+		args := map[int][]string{30: {"codebase-memory-mcp-0.13.0"}}
+		if !checkLive(info, "claude", nodes, args) {
+			t.Fatal("versioned MCP server directly under the pane shell must stay active")
+		}
+		if checkLive(info, "claude", nil, nil) {
+			t.Fatal("empty pane shell baseline must be idle")
+		}
+	})
+
+	t.Run("server behind user bash wrapper stays active", func(t *testing.T) {
+		info := agentInfo("claude", []string{"claude"})
+		// Single-point contrast: direct claude -> M is idle; inserting a
+		// user bash -c wrapper between them breaks the exemption.
+		directNodes := []procTreeEntry{
+			agentNode,
+			{PID: 30, PPID: 20, PGID: 30},
+		}
+		directArgs := map[int][]string{
+			20: {"claude"},
+			30: {"codebase-memory-mcp-0.13.0"},
+		}
+		if checkLive(info, "claude", directNodes, directArgs) {
+			t.Fatal("baseline direct claude -> versioned MCP must be idle")
+		}
+		wrappedNodes := []procTreeEntry{
+			agentNode,
+			{PID: 25, PPID: 20, PGID: 25},
+			{PID: 30, PPID: 25, PGID: 30},
+		}
+		wrappedArgs := map[int][]string{
+			20: {"claude"},
+			25: {"bash", "-c", "codebase-memory-mcp-0.13.0; wait"},
+			30: {"codebase-memory-mcp-0.13.0"},
+		}
+		if !checkLive(info, "claude", wrappedNodes, wrappedArgs) {
+			t.Fatal("user shell wrapper must break the agent-parent exemption")
+		}
+	})
+
+	t.Run("server under ignored wrapper parent stays active conservatively (P2-1)", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			wrapperArgv []string
+			childArgv   []string
+		}{
+			{"npx foo-mcp -> foo-mcp-1.2", []string{"npx", "-y", "foo-mcp"}, []string{"foo-mcp-1.2"}},
+			{"foo-mcp -> versioned mcp", []string{"foo-mcp"}, []string{"codebase-memory-mcp-0.13.0"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				info := agentInfo("claude", []string{"claude"})
+				baseNodes := []procTreeEntry{agentNode, {PID: 25, PPID: 20, PGID: 25}}
+				baseArgs := map[int][]string{20: {"claude"}, 25: tc.wrapperArgv}
+				if checkLive(info, "claude", baseNodes, baseArgs) {
+					t.Fatalf("baseline ignored wrapper %q without versioned child must be idle", tc.wrapperArgv)
+				}
+				nodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 30, PPID: 25, PGID: 30})
+				args := map[int][]string{20: {"claude"}, 25: tc.wrapperArgv, 30: tc.childArgv}
+				if !checkLive(info, "claude", nodes, args) {
+					t.Fatalf("versioned node %q under ignored wrapper %q must stay active conservatively", tc.childArgv, tc.wrapperArgv)
+				}
+			})
+		}
+	})
+
+	t.Run("server under antigravity service-host launcher chain is idle and child job stays active", func(t *testing.T) {
+		info := agentInfo("antigravity", []string{"/opt/agy/bin/antigravity"})
+		baseNodes := []procTreeEntry{
+			agentNode,
+			{PID: 25, PPID: 20, PGID: 25},
+			{PID: 30, PPID: 25, PGID: 30},
+		}
+		baseArgs := map[int][]string{
+			20: {"/opt/agy/bin/antigravity"},
+			25: {"/opt/agy/bin/host", "--type=service"},
+			30: {"/usr/bin/codebase-memory-mcp-0.13.0"},
+		}
+		if checkLive(info, "agy", baseNodes, baseArgs) {
+			t.Fatal("versioned MCP server under an agy launcher chain must be exempted")
+		}
+		jobNodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 25, PGID: 40})
+		jobArgs := map[int][]string{
+			20: {"/opt/agy/bin/antigravity"},
+			25: {"/opt/agy/bin/host", "--type=service"},
+			30: {"/usr/bin/codebase-memory-mcp-0.13.0"},
+			40: {"go", "test", "./..."},
+		}
+		if !checkLive(info, "agy", jobNodes, jobArgs) {
+			t.Fatal("ordinary job under antigravity service host must remain active work")
+		}
+		oneShotArgs := map[int][]string{
+			20: {"/opt/agy/bin/antigravity"},
+			25: {"/opt/agy/bin/host", "--type=service"},
+			30: {"/usr/bin/codebase-memory-mcp-0.13.0", "cli", "--type=service"},
+		}
+		if !checkLive(info, "agy", baseNodes, oneShotArgs) {
+			t.Fatal("one-shot versioned MCP with --type=service under agy host must remain active work")
+		}
+	})
+
+	t.Run("codex direct, node-wrapped, app-server, and code-mode-host boundaries", func(t *testing.T) {
+		t.Run("direct codex", func(t *testing.T) {
+			info := agentInfo("codex", []string{"/opt/bin/codex"})
+			nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+			args := map[int][]string{20: {"/opt/bin/codex"}, 30: {"codebase-memory-mcp-0.13.0"}}
+			if checkLive(info, "codex", nodes, args) {
+				t.Fatal("bare versioned MCP under codex must be idle")
+			}
+		})
+
+		t.Run("node-wrapped codex", func(t *testing.T) {
+			agentArgv := []string{"node", "/opt/bin/codex.js"}
+			info := agentInfo("node", agentArgv)
+			nodes := []procTreeEntry{agentNode, {PID: 30, PPID: 20, PGID: 30}}
+			args := map[int][]string{20: agentArgv, 30: {"codebase-memory-mcp-0.13.0"}}
+			if checkLive(info, "codex", nodes, args) {
+				t.Fatal("bare versioned MCP under node-wrapped codex must be idle")
+			}
+		})
+
+		t.Run("node-wrapped codex launching native codex", func(t *testing.T) {
+			wrapperArgv := []string{"node", "/opt/bin/codex.js"}
+			info := PaneProcessInfo{
+				ShellPID:          10,
+				ForegroundGroupID: 20,
+				ForegroundProcesses: []PaneProcess{{
+					PID: 21, Name: "codex", Argv: []string{"/opt/bin/codex"},
+				}},
+			}
+			nodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 21, PPID: 20, PGID: 20},
+				{PID: 30, PPID: 21, PGID: 30},
+			}
+			args := map[int][]string{
+				20: wrapperArgv,
+				21: {"/opt/bin/codex"},
+				30: {"codebase-memory-mcp-0.13.0"},
+			}
+			if checkLive(info, "codex", nodes, args) {
+				t.Fatal("bare versioned MCP under node->native codex must be idle")
+			}
+		})
+
+		t.Run("codex app-server chain", func(t *testing.T) {
+			for _, tc := range []struct {
+				name    string
+				appArgv []string
+			}{
+				{"native app-server", []string{"/opt/bin/codex", "app-server", "--listen", "unix://"}},
+				{"node app-server", []string{"node", "/opt/bin/codex.js", "app-server", "--listen", "stdio://"}},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					info := agentInfo("codex", []string{"/opt/bin/codex"})
+					baseNodes := []procTreeEntry{
+						agentNode,
+						{PID: 25, PPID: 20, PGID: 25},
+						{PID: 30, PPID: 25, PGID: 30},
+					}
+					baseArgs := map[int][]string{
+						20: {"/opt/bin/codex"},
+						25: tc.appArgv,
+						30: {"codebase-memory-mcp-0.13.0"},
+					}
+					if checkLive(info, "codex", baseNodes, baseArgs) {
+						t.Fatalf("bare versioned MCP under %q must be idle", tc.appArgv)
+					}
+					jobNodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 30, PGID: 40})
+					jobArgs := map[int][]string{
+						20: {"/opt/bin/codex"},
+						25: tc.appArgv,
+						30: {"codebase-memory-mcp-0.13.0"},
+						40: {"go", "test", "./..."},
+					}
+					if !checkLive(info, "codex", jobNodes, jobArgs) {
+						t.Fatalf("child job under %q -> versioned MCP must remain active", tc.appArgv)
+					}
+				})
+			}
+		})
+
+		t.Run("codex-code-mode-host boundary stays active conservatively", func(t *testing.T) {
+			info := agentInfo("codex", []string{"/opt/bin/codex"})
+			baseNodes := []procTreeEntry{agentNode, {PID: 25, PPID: 20, PGID: 25}}
+			baseArgs := map[int][]string{
+				20: {"/opt/bin/codex"},
+				25: {"codex-code-mode-host", "--listen", "grpc+stdio://"},
+			}
+			if checkLive(info, "codex", baseNodes, baseArgs) {
+				t.Fatal("baseline codex-code-mode-host without versioned MCP child must be idle")
+			}
+			nodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 30, PPID: 25, PGID: 30})
+			args := map[int][]string{
+				20: {"/opt/bin/codex"},
+				25: {"codex-code-mode-host", "--listen", "grpc+stdio://"},
+				30: {"codebase-memory-mcp-0.13.0"},
+			}
+			if !checkLive(info, "codex", nodes, args) {
+				t.Fatal("versioned MCP under codex-code-mode-host must remain active conservatively")
+			}
+		})
+	})
+
+	t.Run("unverified foreground wrapper does not bypass versioned MCP parent check", func(t *testing.T) {
+		fgInfo := func(fg int, nodes []procTreeEntry, args map[int][]string) PaneProcessInfo {
+			var fgProcs []PaneProcess
+			for _, n := range nodes {
+				if n.PGID != fg {
+					continue
+				}
+				argv := args[n.PID]
+				name := ""
+				if len(argv) > 0 {
+					name = paneCommandName(argv[0])
+				}
+				fgProcs = append(fgProcs, PaneProcess{PID: n.PID, Name: name, Argv: slices.Clone(argv)})
+			}
+			return PaneProcessInfo{
+				ShellPID:            10,
+				ForegroundGroupID:   fg,
+				ForegroundProcesses: fgProcs,
+			}
+		}
+
+		// Positive control: direct claude -> foo-mcp-1.2 is idle.
+		directNodes := []procTreeEntry{
+			agentNode,
+			{PID: 40, PPID: 20, PGID: 40},
+		}
+		directArgs := map[int][]string{
+			20: {"claude"},
+			40: {"foo-mcp-1.2"},
+		}
+		if checkLive(fgInfo(20, directNodes, directArgs), "claude", directNodes, directArgs) {
+			t.Fatal("direct claude -> foo-mcp-1.2 (fg=20) must be idle")
+		}
+
+		// Child job beneath exempted versioned MCP remains active.
+		childJobNodes := append(slices.Clone(directNodes), procTreeEntry{PID: 50, PPID: 40, PGID: 50})
+		childJobArgs := map[int][]string{
+			20: {"claude"},
+			40: {"foo-mcp-1.2"},
+			50: {"go", "test", "./..."},
+		}
+		if !checkLive(fgInfo(20, childJobNodes, childJobArgs), "claude", childJobNodes, childJobArgs) {
+			t.Fatal("child job beneath foo-mcp-1.2 (fg=20) must remain active")
+		}
+
+		// Unverified python wrapper stays active regardless of foreground group.
+		for _, fg := range []int{20, 30, 40} {
+			t.Run("python wrapper fg="+strconv.Itoa(fg), func(t *testing.T) {
+				nodes := []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 30, PPID: 20, PGID: 30},
+					{PID: 40, PPID: 30, PGID: 40},
+				}
+				args := map[int][]string{
+					20: {"claude"},
+					30: {"python3", "run-job.py"},
+					40: {"foo-mcp-1.2"},
+				}
+				if !checkLive(fgInfo(fg, nodes, args), "claude", nodes, args) {
+					t.Fatalf("unverified python wrapper (fg=%d) must keep versioned MCP active", fg)
+				}
+			})
+		}
+
+		// User shell wrapper with fg=30 stays active.
+		t.Run("shell wrapper fg=30", func(t *testing.T) {
+			nodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 30, PPID: 20, PGID: 30},
+				{PID: 40, PPID: 30, PGID: 40},
+			}
+			args := map[int][]string{
+				20: {"claude"},
+				30: {"bash", "-c", "foo-mcp-1.2; wait"},
+				40: {"foo-mcp-1.2"},
+			}
+			if !checkLive(fgInfo(30, nodes, args), "claude", nodes, args) {
+				t.Fatal("user shell wrapper (fg=30) must keep versioned MCP active")
+			}
+		})
+
+		// Confirmed service host forwards trust across foreground groups,
+		// while a service host under a shell or unverified wrapper stays active.
+		for _, fg := range []int{20, 25} {
+			t.Run("service host fg="+strconv.Itoa(fg), func(t *testing.T) {
+				nodes := []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 25, PPID: 20, PGID: 25},
+					{PID: 30, PPID: 25, PGID: 30},
+				}
+				args := map[int][]string{
+					20: {"/opt/agy/bin/antigravity"},
+					25: {"/opt/agy/bin/host", "--type=service"},
+					30: {"foo-mcp-1.2"},
+				}
+				if checkLive(fgInfo(fg, nodes, args), "agy", nodes, args) {
+					t.Fatalf("confirmed service host under antigravity (fg=%d) must allow versioned MCP", fg)
+				}
+			})
+		}
+		t.Run("service host under plain shell fg=25", func(t *testing.T) {
+			nodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 25, PPID: 20, PGID: 25},
+				{PID: 30, PPID: 25, PGID: 30},
+			}
+			args := map[int][]string{
+				20: {"/bin/bash"},
+				25: {"/opt/agy/bin/host", "--type=service"},
+				30: {"foo-mcp-1.2"},
+			}
+			if !checkLive(fgInfo(25, nodes, args), "agy", nodes, args) {
+				t.Fatal("service host under plain shell (fg=25) must keep versioned MCP active")
+			}
+		})
+		for _, fg := range []int{25, 28} {
+			t.Run("service host under unverified wrapper fg="+strconv.Itoa(fg), func(t *testing.T) {
+				nodes := []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 25, PPID: 20, PGID: 25},
+					{PID: 28, PPID: 25, PGID: 28},
+					{PID: 30, PPID: 28, PGID: 30},
+				}
+				args := map[int][]string{
+					20: {"/opt/agy/bin/antigravity"},
+					25: {"python3", "run-job.py"},
+					28: {"/opt/agy/bin/host", "--type=service"},
+					30: {"foo-mcp-1.2"},
+				}
+				if !checkLive(fgInfo(fg, nodes, args), "agy", nodes, args) {
+					t.Fatalf("service host under unverified wrapper (fg=%d) must keep versioned MCP active", fg)
+				}
+			})
+		}
+
+		// Direct bridge child keeps existing bridge launcher handling.
+		t.Run("direct bridge child stays idle", func(t *testing.T) {
+			nodes := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 30, PPID: 20, PGID: 30},
+			}
+			args := map[int][]string{
+				20: {"collie", "_bridge", "cursor"},
+				30: {"foo-mcp-1.2", "cli", "check"},
+			}
+			if checkLive(fgInfo(20, nodes, args), "cursor", nodes, args) {
+				t.Fatal("direct bridge child must keep existing launcher handling")
+			}
+		})
+
+		// Service-host classification must respect "--" and script entrypoints
+		// so wrapper scripts carrying host-like data tokens stay active.
+		t.Run("data arguments and flags after double dash do not spoof service host", func(t *testing.T) {
+			for _, tc := range []struct {
+				name string
+				argv []string
+				want bool
+			}{
+				{"python double dash type=example control", []string{"python3", "run-job.py", "--", "--type=example"}, false},
+				{"python double dash type=service", []string{"python3", "run-job.py", "--", "--type=service"}, false},
+				{"python double dash split type service", []string{"python3", "run-job.py", "--", "--type", "service"}, false},
+				{"python type=service script flag", []string{"python3", "run-job.py", "--type=service"}, false},
+				{"python input other.js control", []string{"python3", "run-job.py", "--input", "/opt/demo/other.js"}, false},
+				{"python input file_utils_host.js", []string{"python3", "run-job.py", "--input", "/opt/demo/file_utils_host.js"}, false},
+				{"python -c mentioning file_utils_host", []string{"python3", "-c", "print('file_utils_host')"}, false},
+				{"python -m run_job with host input", []string{"python3", "-m", "run_job", "--input", "/opt/demo/file_utils_host.js"}, false},
+				{"node input file_utils_host.js", []string{"node", "/opt/demo/run-job.js", "--input", "/opt/demo/file_utils_host.js"}, false},
+				{"node type=service script flag", []string{"node", "/opt/demo/run-job.js", "--type=service"}, false},
+				{"node double dash type=service", []string{"node", "/opt/demo/run-job.js", "--", "--type=service"}, false},
+				{"node require file_utils_host.js before other script", []string{"node", "--require", "/opt/demo/file_utils_host.js", "/opt/demo/run-job.js"}, false},
+				{"binary double dash type=service", []string{"/opt/agy/bin/host", "--", "--type=service"}, false},
+				{"binary double dash split type service", []string{"/opt/agy/bin/host", "--", "--type", "service"}, false},
+				{"binary type=service with trailing positional script", []string{"/opt/agy/bin/host", "--type=service", "run-job.py"}, false},
+				{"binary conflicting type flag", []string{"/opt/agy/bin/host", "--type=gpu", "--type=service"}, false},
+				{"pypy3 script with type=example control", []string{"pypy3", "run-job.py", "--type=example"}, false},
+				{"pypy3 script with type=service", []string{"pypy3", "run-job.py", "--type=service"}, false},
+				{"pypy3 script with split type service", []string{"pypy3", "run-job.py", "--type", "service"}, false},
+				{"pypy3 attached -mrun_job with type=service", []string{"pypy3", "-mrun_job", "--type=service"}, false},
+				{"pypy3 attached -mrun_job with split type service", []string{"pypy3", "-mrun_job", "--type", "service"}, false},
+				{"pypy3 split -m run_job with type=service", []string{"pypy3", "-m", "run_job", "--type=service"}, false},
+				{"pypy3 attached -mrun_job with type=example control", []string{"pypy3", "-mrun_job", "--type=example"}, false},
+				{"unknown runner short flag with type=service", []string{"custom-runner", "-ejob", "--type=service"}, false},
+				{"unknown runner long flag with type=service", []string{"custom-runner", "--entry=job", "--type=service"}, false},
+				{"unknown runner boolean flag with type=service", []string{"custom-runner", "--verbose", "--type=service"}, false},
+				{"perl script with type=example control", []string{"perl", "run-job.pl", "--type=example"}, false},
+				{"perl script with type=service", []string{"perl", "run-job.pl", "--type=service"}, false},
+				{"unknown runner with positional job and type=service", []string{"custom-runner", "job.txt", "--type=service"}, false},
+				{"bun run script with type=service", []string{"bun", "run", "./run-job.js", "--type=service"}, false},
+				{"bun run script with host input", []string{"bun", "run", "./run-job.js", "--input", "./file_utils_host.js"}, false},
+				{"bun run task name with double dash type=service", []string{"bun", "run", "dev", "--", "--type=service"}, false},
+				{"bun run bare task named file_utils_host", []string{"bun", "run", "file_utils_host"}, false},
+				{"bun run bare filename task file_utils_host.js", []string{"bun", "run", "file_utils_host.js"}, false},
+				{"bun run flag input file_utils_host.js", []string{"bun", "run", "--input", "./file_utils_host.js"}, false},
+				{"bun double dash run file_utils_host.js", []string{"bun", "--", "run", "./file_utils_host.js"}, false},
+				{"real binary file_utils_host", []string{"/opt/demo/file_utils_host"}, true},
+				{"real binary type=service", []string{"/opt/agy/bin/host", "--type=service"}, true},
+				{"real binary flag and type=service", []string{"/opt/agy/bin/host", "--no-sandbox", "--type=service"}, true},
+				{"real binary split type service", []string{"/opt/agy/bin/host", "--type", "service"}, true},
+				{"real node file_utils_host.js with type service", []string{"node", "/opt/demo/file_utils_host.js", "--type", "service"}, true},
+				{"real node double dash file_utils_host.js", []string{"node", "--", "/opt/demo/file_utils_host.js"}, true},
+				{"real bun direct file_utils_host.js", []string{"bun", "./file_utils_host.js"}, true},
+				{"real bun run local file_utils_host.js", []string{"bun", "run", "./file_utils_host.js"}, true},
+				{"real bun run absolute file_utils_host.ts", []string{"bun", "run", "/opt/demo/file_utils_host.ts"}, true},
+				{"real bun run double dash local file_utils_host.js", []string{"bun", "run", "--", "./file_utils_host.js"}, true},
+				{"real python file_utils_host.py", []string{"python3", "/opt/demo/file_utils_host.py"}, true},
+				{"real python -u -W ignore file_utils_host.py", []string{"python3", "-u", "-W", "ignore", "/opt/demo/file_utils_host.py"}, true},
+				{"real python -m file_utils_host", []string{"python3", "-m", "file_utils_host"}, true},
+			} {
+				if got := paneAgentServiceHost(tc.argv); got != tc.want {
+					t.Fatalf("paneAgentServiceHost(%q) = %v, want %v", tc.argv, got, tc.want)
+				}
+			}
+
+			for _, tc := range []struct {
+				name string
+				argv []string
+			}{
+				{"python double dash type=example", []string{"python3", "run-job.py", "--", "--type=example"}},
+				{"python double dash type=service", []string{"python3", "run-job.py", "--", "--type=service"}},
+				{"python double dash split type service", []string{"python3", "run-job.py", "--", "--type", "service"}},
+				{"python type=service", []string{"python3", "run-job.py", "--type=service"}},
+				{"python input other.js", []string{"python3", "run-job.py", "--input", "/opt/demo/other.js"}},
+				{"python input file_utils_host.js", []string{"python3", "run-job.py", "--input", "/opt/demo/file_utils_host.js"}},
+				{"node input file_utils_host.js", []string{"node", "/opt/demo/run-job.js", "--input", "/opt/demo/file_utils_host.js"}},
+				{"node type=service", []string{"node", "/opt/demo/run-job.js", "--type=service"}},
+				{"binary double dash type=service", []string{"/opt/agy/bin/host", "--", "--type=service"}},
+				{"binary type=service trailing positional", []string{"/opt/agy/bin/host", "--type=service", "run-job.py"}},
+				{"pypy3 type=example", []string{"pypy3", "run-job.py", "--type=example"}},
+				{"pypy3 type=service", []string{"pypy3", "run-job.py", "--type=service"}},
+				{"pypy3 split type service", []string{"pypy3", "run-job.py", "--type", "service"}},
+				{"pypy3 attached -mrun_job type=service", []string{"pypy3", "-mrun_job", "--type=service"}},
+				{"pypy3 attached -mrun_job split type service", []string{"pypy3", "-mrun_job", "--type", "service"}},
+				{"pypy3 split -m run_job type=service", []string{"pypy3", "-m", "run_job", "--type=service"}},
+				{"pypy3 attached -mrun_job type=example", []string{"pypy3", "-mrun_job", "--type=example"}},
+				{"custom runner short flag type=service", []string{"custom-runner", "-ejob", "--type=service"}},
+				{"custom runner long flag type=service", []string{"custom-runner", "--entry=job", "--type=service"}},
+				{"perl type=example", []string{"perl", "run-job.pl", "--type=example"}},
+				{"perl type=service", []string{"perl", "run-job.pl", "--type=service"}},
+				{"custom runner job type=service", []string{"custom-runner", "job.txt", "--type=service"}},
+				{"bun run script type=service", []string{"bun", "run", "./run-job.js", "--type=service"}},
+				{"bun run script input file_utils_host.js", []string{"bun", "run", "./run-job.js", "--input", "./file_utils_host.js"}},
+				{"bun run dev double dash type=service", []string{"bun", "run", "dev", "--", "--type=service"}},
+				{"bun run bare filename task file_utils_host.js", []string{"bun", "run", "file_utils_host.js"}},
+			} {
+				for _, fg := range []int{20, 30, 40} {
+					t.Run(tc.name+" fg="+strconv.Itoa(fg), func(t *testing.T) {
+						nodes := []procTreeEntry{
+							{PID: 20, PPID: 10, PGID: 20},
+							{PID: 30, PPID: 20, PGID: 30},
+							{PID: 40, PPID: 30, PGID: 40},
+						}
+						args := map[int][]string{
+							20: {"claude"},
+							30: tc.argv,
+							40: {"foo-mcp-1.2"},
+						}
+						if !checkLive(fgInfo(fg, nodes, args), "claude", nodes, args) {
+							t.Fatalf("wrapper %q (fg=%d) must not spoof service host and must keep versioned MCP active", tc.argv, fg)
+						}
+					})
+				}
+			}
+
+			for _, tc := range []struct {
+				name string
+				argv []string
+			}{
+				{"node file_utils_host.js", []string{"node", "/opt/demo/file_utils_host.js", "--type", "service"}},
+				{"bun direct file_utils_host.js", []string{"bun", "./file_utils_host.js"}},
+				{"bun run file_utils_host.js", []string{"bun", "run", "./file_utils_host.js"}},
+				{"binary file_utils_host", []string{"/opt/demo/file_utils_host"}},
+				{"binary type=service", []string{"/opt/agy/bin/host", "--type=service"}},
+				{"python file_utils_host.py", []string{"python3", "/opt/demo/file_utils_host.py"}},
+			} {
+				t.Run("standalone real "+tc.name+" fg=20", func(t *testing.T) {
+					nodes := []procTreeEntry{
+						{PID: 20, PPID: 10, PGID: 20},
+						{PID: 30, PPID: 20, PGID: 30},
+					}
+					args := map[int][]string{
+						20: {"claude"},
+						30: tc.argv,
+					}
+					if checkLive(fgInfo(20, nodes, args), "claude", nodes, args) {
+						t.Fatalf("standalone real service host %q under claude must be idle", tc.argv)
+					}
+				})
+				for _, fg := range []int{20, 30} {
+					t.Run("real "+tc.name+" fg="+strconv.Itoa(fg), func(t *testing.T) {
+						nodes := []procTreeEntry{
+							{PID: 20, PPID: 10, PGID: 20},
+							{PID: 30, PPID: 20, PGID: 30},
+							{PID: 40, PPID: 30, PGID: 40},
+						}
+						args := map[int][]string{
+							20: {"claude"},
+							30: tc.argv,
+							40: {"foo-mcp-1.2"},
+						}
+						if checkLive(fgInfo(fg, nodes, args), "claude", nodes, args) {
+							t.Fatalf("real service host %q (fg=%d) under claude must allow versioned MCP", tc.argv, fg)
+						}
+					})
+				}
+			}
+		})
+	})
+
+	t.Run("liveFS multi-sidecar tree verifies real files and rejects non-canonical symlink", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlink semantics differ on Windows")
+		}
+		tmp := t.TempDir()
+		realDir := filepath.Join(tmp, "real")
+		bundleDir := filepath.Join(realDir, "agentmemory", "dist")
+		if err := os.MkdirAll(bundleDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		realBundle := filepath.Join(bundleDir, "standalone.mjs")
+		if err := os.WriteFile(realBundle, []byte("export {};\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		linkRoot := filepath.Join(tmp, "valid-link")
+		if err := os.Symlink(realDir, linkRoot); err != nil {
+			t.Skipf("symlink creation unsupported: %v", err)
+		}
+		validEntry := filepath.Join(linkRoot, "agentmemory", "dist", "standalone.mjs")
+
+		badTarget := filepath.Join(tmp, "releases", "rev1", "dist", "standalone.mjs")
+		if err := os.MkdirAll(filepath.Dir(badTarget), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(badTarget, []byte("export {};\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		badEntryDir := filepath.Join(tmp, "bad", "agentmemory", "dist")
+		if err := os.MkdirAll(badEntryDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		badEntry := filepath.Join(badEntryDir, "standalone.mjs")
+		if err := os.Symlink(badTarget, badEntry); err != nil {
+			t.Fatal(err)
+		}
+
+		mcpBin := filepath.Join(tmp, "codebase-memory-mcp-0.13.0")
+		if err := os.WriteFile(mcpBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		info := agentInfo("claude", []string{"/usr/local/bin/claude"})
+		baseNodes := []procTreeEntry{
+			agentNode,
+			{PID: 30, PPID: 20, PGID: 30},
+			{PID: 31, PPID: 20, PGID: 31},
+		}
+		baseArgs := map[int][]string{
+			20: {"/usr/local/bin/claude"},
+			30: {mcpBin},
+			31: {"node", validEntry, "--stdio"},
+		}
+		if checkLive(info, "claude", baseNodes, baseArgs) {
+			t.Fatal("claude with valid symlinked agentmemory and bare versioned MCP must be idle under liveFS=true")
+		}
+
+		badNodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 32, PPID: 20, PGID: 32})
+		badArgs := map[int][]string{
+			20: {"/usr/local/bin/claude"},
+			30: {mcpBin},
+			31: {"node", validEntry, "--stdio"},
+			32: {"node", badEntry, "--stdio"},
+		}
+		if !checkLive(info, "claude", badNodes, badArgs) {
+			t.Fatal("agentmemory symlink resolving to non-canonical path must stay active under liveFS=true")
+		}
+
+		jobUnderMCPNodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 40, PPID: 30, PGID: 40})
+		jobUnderMCPArgs := map[int][]string{
+			20: {"/usr/local/bin/claude"},
+			30: {mcpBin},
+			31: {"node", validEntry, "--stdio"},
+			40: {"go", "test", "./..."},
+		}
+		if !checkLive(info, "claude", jobUnderMCPNodes, jobUnderMCPArgs) {
+			t.Fatal("job beneath versioned MCP in multi-sidecar tree must remain active")
+		}
+
+		jobUnderMemNodes := append(slices.Clone(baseNodes), procTreeEntry{PID: 41, PPID: 31, PGID: 41})
+		jobUnderMemArgs := map[int][]string{
+			20: {"/usr/local/bin/claude"},
+			30: {mcpBin},
+			31: {"node", validEntry, "--stdio"},
+			41: {"go", "test", "./..."},
+		}
+		if !checkLive(info, "claude", jobUnderMemNodes, jobUnderMemArgs) {
+			t.Fatal("job beneath agentmemory in multi-sidecar tree must remain active")
+		}
+	})
+}
