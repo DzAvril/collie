@@ -170,6 +170,7 @@ func (f *flushSigHasher) worker(w *Worker) flushSig {
 	f.writeBool(w.StartupFailed)
 	f.writeBool(w.Keep)
 	f.writeBool(w.OneShot)
+	f.writeBool(w.NoTurnEndWake)
 	f.writeString(w.OriginEntry)
 	f.writeString(cleanTopic(w.Topic))
 	f.writeString(w.Session)

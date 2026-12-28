@@ -829,6 +829,7 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 	effort := fs.String("effort", "", "thinking effort: low | medium | high | xhigh | max ...")
 	sub := fs.Bool("subscribe", false, "route later events of --thread straight to this worker")
 	oneshot := fs.Bool("oneshot", false, "auto-hibernate losslessly shortly after a normal (non-BLOCKED) report; resumable via --resume")
+	noTurnEndWake := fs.Bool("no-turn-end-wake", false, "suppress automatic turn-end router wakes when a turn settles without `collie report`; explicit reports and alerts still wake")
 	resume := fs.String("resume", "", "a stopped worker to carry on from: its computer, directory and conversation")
 	orSend := fs.Bool("or-send", false, "with --resume: send directly if the worker is still online")
 	origin := fs.String("origin", "", "optional trigger or entry id (e.g. t123 or e123) that originated this worker")
@@ -839,7 +840,7 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 			"kind": true, "cwd": true, "thread": true, "name": true, "label": true,
 			"machine": true, "model": true, "effort": true, "resume": true, "origin": true, "re": true, "topic": true,
 		},
-		map[string]bool{"subscribe": true, "oneshot": true, "or-send": true, "h": true, "help": true},
+		map[string]bool{"subscribe": true, "oneshot": true, "no-turn-end-wake": true, "or-send": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
 		return nil, "", err
@@ -890,6 +891,9 @@ func parseSpawnWithWarn(args []string, in io.Reader, tty bool) (map[string]any, 
 		}
 		if f.Name == "oneshot" {
 			body["oneshot"] = *oneshot
+		}
+		if f.Name == "no-turn-end-wake" {
+			body["no_turn_end_wake"] = *noTurnEndWake
 		}
 		if f.Name == "or-send" {
 			body["or_send"] = *orSend

@@ -20,22 +20,23 @@ import (
 
 func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Kind      string  `json:"kind"`
-		Cwd       string  `json:"cwd"`
-		Task      string  `json:"task"`
-		Thread    string  `json:"thread"`
-		Name      string  `json:"name"`
-		Label     string  `json:"label"`
-		By        string  `json:"by"`
-		Machine   *string `json:"machine"`
-		Model     string  `json:"model"`
-		Effort    string  `json:"effort"`
-		Subscribe *bool   `json:"subscribe"`
-		OneShot   bool    `json:"oneshot"`
-		Resume    string  `json:"resume"`  // a stopped worker to carry on from
-		OrSend    bool    `json:"or_send"` // with --resume: send directly if the worker is still online
-		Origin    string  `json:"origin"`  // optional originating trigger or entry id
-		Topic     string  `json:"topic"`   // optional short topic title for thread grouping
+		Kind          string  `json:"kind"`
+		Cwd           string  `json:"cwd"`
+		Task          string  `json:"task"`
+		Thread        string  `json:"thread"`
+		Name          string  `json:"name"`
+		Label         string  `json:"label"`
+		By            string  `json:"by"`
+		Machine       *string `json:"machine"`
+		Model         string  `json:"model"`
+		Effort        string  `json:"effort"`
+		Subscribe     *bool   `json:"subscribe"`
+		OneShot       bool    `json:"oneshot"`
+		NoTurnEndWake *bool   `json:"no_turn_end_wake"`
+		Resume        string  `json:"resume"`  // a stopped worker to carry on from
+		OrSend        bool    `json:"or_send"` // with --resume: send directly if the worker is still online
+		Origin        string  `json:"origin"`  // optional originating trigger or entry id
+		Topic         string  `json:"topic"`   // optional short topic title for thread grouping
 	}
 	if !decode(w, r, &body) {
 		return
@@ -52,6 +53,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Topic = topic
 	session := ""
+	inheritedNoTurnEndWake := false
 	if body.Resume != "" {
 		const maxOrSendAttempts = 2
 		for attempt := 0; attempt < maxOrSendAttempts; attempt++ {
@@ -107,6 +109,7 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 			if body.Thread == "" {
 				body.Thread = old.Thread
 			}
+			inheritedNoTurnEndWake = old.NoTurnEndWake
 			break
 		}
 		if session == "" {
@@ -145,7 +148,11 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	} else if body.Machine != nil {
 		machine = s.machineByName(*body.Machine)
 	}
-	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{oneShot: body.OneShot})
+	noTurnEndWake := inheritedNoTurnEndWake
+	if body.NoTurnEndWake != nil {
+		noTurnEndWake = *body.NoTurnEndWake
+	}
+	wk, started, err := s.sup.spawnWithOptions(body.Kind, body.Cwd, body.Task, body.Thread, body.Name, body.Label, body.By, machine, body.Model, body.Effort, sub, session, body.Origin, body.Topic, spawnOpts{oneShot: body.OneShot, noTurnEndWake: noTurnEndWake})
 	if err != nil {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
@@ -211,6 +218,9 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 	}
 	if wk.OneShot {
 		res["oneshot"] = true
+	}
+	if wk.NoTurnEndWake {
+		res["no_turn_end_wake"] = true
 	}
 	writeJSON(w, 202, res)
 }
@@ -696,6 +706,7 @@ func (sp *Super) resumeHibernatedWorkerForPendingTriggers(old *Worker, task, req
 		model, effort, sub, strings.TrimSpace(old.Session), old.OriginEntry, cleanTopic(old.Topic),
 		spawnOpts{
 			oneShot:            old.OneShot,
+			noTurnEndWake:      old.NoTurnEndWake,
 			requireEndedResume: true,
 			expectedEndedGen:   old.generation,
 			skipBrief:          true,
@@ -739,7 +750,7 @@ func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, s
 	wk, started, err := sp.spawnWithOptions(
 		old.Kind, old.Cwd, text, thread, old.Name, old.Label, by, old.Machine,
 		model, effort, sub, session, old.OriginEntry, cleanTopic(old.Topic),
-		spawnOpts{oneShot: old.OneShot, requireEndedResume: true, expectedEndedGen: old.generation},
+		spawnOpts{oneShot: old.OneShot, noTurnEndWake: old.NoTurnEndWake, requireEndedResume: true, expectedEndedGen: old.generation},
 	)
 	releaseResuming(err)
 	if err != nil {
