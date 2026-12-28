@@ -649,6 +649,16 @@ func resumeWorkerSpawnParams(old *Worker, reqThread string) (thread, model, effo
 	return thread, model, effort, by, sub
 }
 
+func (sp *Super) stopWorkerSendResumes() {
+	if sp == nil {
+		return
+	}
+	sp.mu.Lock()
+	sp.workerSendResumeClosed = true
+	sp.mu.Unlock()
+	sp.workerSendResumeWG.Wait()
+}
+
 func (sp *Super) resumeHibernatedWorkerForPendingTriggers(old *Worker, task, reqThread string, subs []string, hibernatedAt time.Time) {
 	defer sp.workerSendResumeWG.Done()
 	var releaseOnce sync.Once
@@ -744,10 +754,6 @@ func (s *Server) superSendResumeHibernated(w http.ResponseWriter, old *Worker, s
 	select {
 	case err := <-started:
 		if err != nil {
-			sp.mu.Lock()
-			sp.notifyPendingSendResumeFailureLocked(wk, err)
-			sp.changedLocked()
-			sp.mu.Unlock()
 			var he *HerdrError
 			if errors.As(err, &he) && he.Code == "agent_name_taken" {
 				res := map[string]any{

@@ -88,7 +88,7 @@ func (sp *Super) Run(ctx context.Context) {
 			sp.stopRouterDebounceTimer()
 			sp.cancelAllWorkerRetries()
 			sp.cancelAllWorkerOneShotRetires()
-			sp.workerSendResumeWG.Wait()
+			sp.stopWorkerSendResumes()
 			sp.cancelAllWorkerSpawns()
 			sp.waitTimerChecks()
 			sp.cancelRouterRetry()

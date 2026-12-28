@@ -1232,6 +1232,8 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 					}
 					sp.ingestWorkerTriggerLocked(w, workerTriggerStartFailure, trigBody, "启动失败："+errText)
 				}
+			} else if opts.requireEndedResume {
+				sp.notifyPendingSendResumeFailureLocked(w, err)
 			}
 			sp.changedLocked()
 			sp.mu.Unlock()

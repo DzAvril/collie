@@ -925,7 +925,7 @@ func (sp *Super) finalizeHibernatedWorker(ref workerRef, reason string, fault bo
 	}
 	var resumeOld *Worker
 	var resumeTask, resumeThread string
-	if !fault && sp.canAutoResumeWorkerLocked(w) && !sp.workerSendResuming[w.Name] {
+	if !fault && !sp.workerSendResumeClosed && sp.canAutoResumeWorkerLocked(w) && !sp.workerSendResuming[w.Name] {
 		if pending, firstTask, firstThread := sp.pendingQueuedSendTriggersLocked(w.Name); pending > 0 {
 			if sp.workerSendResuming == nil {
 				sp.workerSendResuming = map[string]bool{}

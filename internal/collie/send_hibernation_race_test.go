@@ -27,6 +27,7 @@ type sendRaceMockHerdr struct {
 	blockCreate      chan struct{}
 	createStarted    chan struct{}
 	createOnce       sync.Once
+	createErr        *HerdrError
 	onAgentGet       func(target string)
 	onSendKeys       func(paneID string)
 	onWorkspaceClose func(wsID string)
@@ -59,7 +60,7 @@ func newSendRaceTestEnv(t *testing.T, mock *sendRaceMockHerdr) (*Server, *Super)
 	}
 	t.Cleanup(func() {
 		sp.cancelAllWorkerOneShotRetires()
-		sp.workerSendResumeWG.Wait()
+		sp.stopWorkerSendResumes()
 		sp.cancelAllWorkerSpawns()
 		_ = ln.Close()
 	})
@@ -91,12 +92,18 @@ func newSendRaceTestEnv(t *testing.T, mock *sendRaceMockHerdr) (*Server, *Super)
 						n := mock.wsCreates
 						block := mock.blockCreate
 						started := mock.createStarted
+						createErr := mock.createErr
 						mock.mu.Unlock()
 						if started != nil {
 							mock.createOnce.Do(func() { close(started) })
 						}
 						if block != nil {
 							<-block
+						}
+						if createErr != nil {
+							resp, _ := json.Marshal(map[string]any{"id": req.ID, "ok": false, "error": createErr})
+							_, _ = conn.Write(append(resp, '\n'))
+							continue
 						}
 						wsID := fmt.Sprintf("w-res-%d", n)
 						res = map[string]any{
@@ -1264,4 +1271,444 @@ func TestDeliverToSnapshotFiltersStaleBriefsBeforeSortingAndSlicing(t *testing.T
 	if iBrief < 0 || iF1 < 0 || iF2 < 0 || !(iBrief < iF1 && iF1 < iF2) {
 		t.Fatalf("expected brief < follow1 < follow2, got indices (%d, %d, %d):\n%s", iBrief, iF1, iF2, delivered)
 	}
+}
+
+func TestStopWorkerSendResumesPreventsShutdownAddWaitRace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("closed gate skips post-hibernation auto-resume and archives normally", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		now := time.Now()
+		sp.mu.Lock()
+		wk := &Worker{
+			Name: "wk-shutdown-closed", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+			PaneID: "w-sd:p1", WorkspaceID: "w-sd", Session: "sess-sd-closed",
+			Status: workerStatusDone, ReportAt: now.Add(-time.Minute), CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.installWorkerGenerationLocked(wk)
+		if !sp.beginWorkerHibernationLocked(wk, "sess-sd-closed", false) {
+			sp.mu.Unlock()
+			t.Fatal("beginWorkerHibernationLocked failed")
+		}
+		ref := sp.workerRefLocked(wk)
+		sp.mu.Unlock()
+
+		rec := postSuperSendJSON(srv, map[string]any{"to": "wk-shutdown-closed", "text": "arrived before shutdown"})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("send while hibernating = %d %s, want 202", rec.Code, rec.Body.String())
+		}
+
+		sp.stopWorkerSendResumes()
+
+		if !sp.finalizeHibernatedWorker(ref, "长时间闲置", false, now) {
+			t.Fatal("finalizeHibernatedWorker returned false during shutdown")
+		}
+
+		sp.mu.Lock()
+		resuming := sp.workerSendResuming["wk-shutdown-closed"]
+		cur := sp.st.Workers["wk-shutdown-closed"]
+		ended := cur != nil && cur.Ended && !cur.Hibernating
+		sp.mu.Unlock()
+		if resuming {
+			t.Fatal("workerSendResuming must not be set after stopWorkerSendResumes")
+		}
+		if !ended {
+			t.Fatalf("expected hibernated worker to end cleanly, got %+v", cur)
+		}
+		mock.mu.Lock()
+		creates := mock.wsCreates
+		mock.mu.Unlock()
+		if creates != 0 {
+			t.Fatalf("must not launch new worker after stopWorkerSendResumes, got wsCreates=%d", creates)
+		}
+		endedRec := srv.findEndedByName("wk-shutdown-closed")
+		if endedRec == nil || endedRec.Session != "sess-sd-closed" || endedRec.Reason != "hibernated" {
+			t.Fatalf("expected normal hibernated archive during shutdown, got %+v", endedRec)
+		}
+		// Idempotent second call must return immediately.
+		sp.stopWorkerSendResumes()
+	})
+
+	t.Run("stopWorkerSendResumes waits for in-flight resume while blocking concurrent second Add", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var enterOnce sync.Once
+		now := time.Now()
+		sp.mu.Lock()
+		sp.workerSendResumeHook = func(name string) {
+			if name == "wk-sd-inflight-1" {
+				enterOnce.Do(func() { close(firstEntered) })
+				<-releaseFirst
+			}
+		}
+		mkHibernating := func(name, sess string) workerRef {
+			wk := &Worker{
+				Name: name, Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+				PaneID: "w-" + name + ":p1", WorkspaceID: "w-" + name, Session: sess,
+				Status: workerStatusDone, ReportAt: now.Add(-time.Minute), CreatedAt: now.Add(-5 * time.Minute),
+			}
+			sp.installWorkerGenerationLocked(wk)
+			if !sp.beginWorkerHibernationLocked(wk, sess, false) {
+				t.Fatalf("beginWorkerHibernationLocked(%s) failed", name)
+			}
+			return sp.workerRefLocked(wk)
+		}
+		ref1 := mkHibernating("wk-sd-inflight-1", "sess-sd-if-1")
+		ref2 := mkHibernating("wk-sd-inflight-2", "sess-sd-if-2")
+		sp.mu.Unlock()
+
+		for _, name := range []string{"wk-sd-inflight-1", "wk-sd-inflight-2"} {
+			rec := postSuperSendJSON(srv, map[string]any{"to": name, "text": "pending-" + name})
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("send %s while hibernating = %d %s, want 202", name, rec.Code, rec.Body.String())
+			}
+		}
+
+		// First worker starts auto-resume (WG counter = 1) and pauses in hook.
+		if !sp.finalizeHibernatedWorker(ref1, "长时间闲置", false, now) {
+			t.Fatal("finalizeHibernatedWorker(ref1) returned false")
+		}
+		select {
+		case <-firstEntered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for first auto-resume to enter hook")
+		}
+
+		// Begin shutdown: sets workerSendResumeClosed=true then blocks in WG.Wait().
+		stopDone := make(chan struct{})
+		go func() {
+			defer close(stopDone)
+			sp.stopWorkerSendResumes()
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			sp.mu.Lock()
+			closed := sp.workerSendResumeClosed
+			sp.mu.Unlock()
+			if closed {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		select {
+		case <-stopDone:
+			t.Fatal("stopWorkerSendResumes returned before in-flight auto-resume finished")
+		default:
+		}
+
+		// While stopWorkerSendResumes is actively blocked in Wait(), finalize second worker
+		// concurrently with releasing the first worker (the exact WG Add/Done/Wait hazard).
+		var raceWG sync.WaitGroup
+		raceWG.Add(2)
+		go func() {
+			defer raceWG.Done()
+			if !sp.finalizeHibernatedWorker(ref2, "长时间闲置", false, now) {
+				t.Errorf("finalizeHibernatedWorker(ref2) returned false")
+			}
+		}()
+		go func() {
+			defer raceWG.Done()
+			close(releaseFirst)
+		}()
+		raceWG.Wait()
+
+		select {
+		case <-stopDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for stopWorkerSendResumes to finish")
+		}
+
+		sp.mu.Lock()
+		r1 := sp.workerSendResuming["wk-sd-inflight-1"]
+		r2 := sp.workerSendResuming["wk-sd-inflight-2"]
+		sp.mu.Unlock()
+		if r1 || r2 {
+			t.Fatalf("workerSendResuming not drained: r1=%v r2=%v", r1, r2)
+		}
+		ended2 := srv.findEndedByName("wk-sd-inflight-2")
+		if ended2 == nil || ended2.Session != "sess-sd-if-2" || ended2.Reason != "hibernated" {
+			t.Fatalf("second worker must fall back to normal archive during shutdown, got %+v", ended2)
+		}
+	})
+
+	t.Run("concurrent finalizeHibernatedWorker and stopWorkerSendResumes has zero WaitGroup race", func(t *testing.T) {
+		t.Parallel()
+		for iter := 0; iter < 12; iter++ {
+			mock := &sendRaceMockHerdr{}
+			srv, sp := newSendRaceTestEnv(t, mock)
+
+			now := time.Now()
+			name := fmt.Sprintf("wk-sd-race-%d", iter)
+			sess := fmt.Sprintf("sess-sd-race-%d", iter)
+			sp.mu.Lock()
+			wk := &Worker{
+				Name: name, Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+				PaneID: "w-sd:p1", WorkspaceID: "w-sd", Session: sess,
+				Status: workerStatusDone, ReportAt: now.Add(-time.Minute), CreatedAt: now.Add(-5 * time.Minute),
+			}
+			sp.installWorkerGenerationLocked(wk)
+			if !sp.beginWorkerHibernationLocked(wk, sess, false) {
+				sp.mu.Unlock()
+				t.Fatalf("iter %d: beginWorkerHibernationLocked failed", iter)
+			}
+			ref := sp.workerRefLocked(wk)
+			sp.mu.Unlock()
+
+			rec := postSuperSendJSON(srv, map[string]any{"to": name, "text": "pending before shutdown"})
+			if rec.Code != http.StatusAccepted {
+				t.Fatalf("iter %d: send while hibernating = %d %s, want 202", iter, rec.Code, rec.Body.String())
+			}
+
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				sp.finalizeHibernatedWorker(ref, "长时间闲置", false, now)
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				sp.stopWorkerSendResumes()
+			}()
+			close(start)
+			wg.Wait()
+
+			sp.mu.Lock()
+			stillResuming := sp.workerSendResuming[name]
+			closedFlag := sp.workerSendResumeClosed
+			sp.mu.Unlock()
+			if !closedFlag {
+				t.Fatalf("iter %d: expected workerSendResumeClosed=true", iter)
+			}
+			if stillResuming {
+				t.Fatalf("iter %d: workerSendResuming must be drained after stopWorkerSendResumes", iter)
+			}
+		}
+	})
+
+	t.Run("Super.Run shutdown concurrently racing with background finalizeHibernatedWorker", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{}
+		srv, sp := newSendRaceTestEnv(t, mock)
+		srv.node = true // avoid external update check goroutine during test
+
+		now := time.Now()
+		sp.mu.Lock()
+		wk := &Worker{
+			Name: "wk-run-sd", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+			PaneID: "w-run:p1", WorkspaceID: "w-run", Session: "sess-run-sd",
+			Status: workerStatusDone, ReportAt: now.Add(-time.Minute), CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.installWorkerGenerationLocked(wk)
+		if !sp.beginWorkerHibernationLocked(wk, "sess-run-sd", false) {
+			sp.mu.Unlock()
+			t.Fatal("beginWorkerHibernationLocked failed")
+		}
+		ref := sp.workerRefLocked(wk)
+		sp.mu.Unlock()
+
+		rec := postSuperSendJSON(srv, map[string]any{"to": "wk-run-sd", "text": "queued during run shutdown"})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("send while hibernating = %d %s, want 202", rec.Code, rec.Body.String())
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		runDone := make(chan struct{})
+		go func() {
+			defer close(runDone)
+			sp.Run(ctx)
+		}()
+
+		// Wait until Super.Run enters its live loop.
+		deadline := time.Now().Add(3 * time.Second)
+		for !sp.liveLoopRunning.Load() && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// Simulate an untracked GC goroutine finalizing hibernation concurrently with Super.Run shutdown.
+		start := make(chan struct{})
+		gcDone := make(chan struct{})
+		go func() {
+			defer close(gcDone)
+			<-start
+			sp.finalizeHibernatedWorker(ref, "长时间闲置", false, now)
+		}()
+		close(start)
+		cancel()
+
+		select {
+		case <-runDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for Super.Run to shut down")
+		}
+		select {
+		case <-gcDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for background finalizeHibernatedWorker")
+		}
+
+		sp.mu.Lock()
+		stillResuming := sp.workerSendResuming["wk-run-sd"]
+		closedFlag := sp.workerSendResumeClosed
+		sp.mu.Unlock()
+		if !closedFlag || stillResuming {
+			t.Fatalf("after Super.Run shutdown: closed=%v stillResuming=%v, want true/false", closedFlag, stillResuming)
+		}
+	})
+}
+
+func TestSuperSendAsyncResumeFailureAtomicallyNotifiesBeforeTickIgnoresQueuedSends(t *testing.T) {
+	t.Parallel()
+
+	t.Run("absorbed 202 send always receives start_failed even under tight routeQueuedTriggersLocked contention", func(t *testing.T) {
+		t.Parallel()
+		for iter := 0; iter < 10; iter++ {
+			mock := &sendRaceMockHerdr{
+				blockCreate:   make(chan struct{}),
+				createStarted: make(chan struct{}),
+				createErr:     &HerdrError{Code: "launch_failed", Message: "simulated async launch failure"},
+			}
+			srv, sp := newSendRaceTestEnv(t, mock)
+
+			now := time.Now()
+			name := fmt.Sprintf("wk-asyncfail-%d", iter)
+			sp.mu.Lock()
+			wk := &Worker{
+				Name: name, Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+				Session: fmt.Sprintf("sess-asyncfail-%d", iter),
+				Status:  workerStatusDone, Ended: true, EndedAt: now.Add(-time.Minute),
+				CreatedAt: now.Add(-5 * time.Minute),
+			}
+			sp.installWorkerGenerationLocked(wk)
+			wk.Ended = true
+			wk.EndedAt = now.Add(-time.Minute)
+			wk.Status = workerStatusDone
+			sp.mu.Unlock()
+
+			var rec1 *httptest.ResponseRecorder
+			var caller1WG sync.WaitGroup
+			caller1WG.Add(1)
+			go func() {
+				defer caller1WG.Done()
+				rec1 = postSuperSendJSON(srv, map[string]any{"to": name, "text": "caller-1-initial"})
+			}()
+
+			select {
+			case <-mock.createStarted:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("iter %d: timed out waiting for workspace.create", iter)
+			}
+
+			// Caller 2 gets 202 queued while Caller 1 is waiting on <-started.
+			rec2 := postSuperSendJSON(srv, map[string]any{"to": name, "text": "caller-2-absorbed"})
+			if rec2.Code != http.StatusAccepted {
+				t.Fatalf("iter %d: caller 2 = %d %s, want 202", iter, rec2.Code, rec2.Body.String())
+			}
+
+			// Hammer routeQueuedTriggersLocked continuously across the failure/unlock window
+			// so any non-atomic post-unlock notify would see pending == 0 and silently drop.
+			stopTick := make(chan struct{})
+			var tickWG sync.WaitGroup
+			tickWG.Add(1)
+			go func() {
+				defer tickWG.Done()
+				for {
+					select {
+					case <-stopTick:
+						return
+					default:
+						sp.mu.Lock()
+						plan := tickPlan{}
+						sp.routeQueuedTriggersLocked(&plan)
+						sp.mu.Unlock()
+					}
+				}
+			}()
+
+			close(mock.blockCreate)
+			caller1WG.Wait()
+			close(stopTick)
+			tickWG.Wait()
+
+			if rec1.Code != http.StatusBadGateway || !strings.Contains(rec1.Body.String(), "simulated async launch failure") {
+				t.Fatalf("iter %d: caller 1 = %d %s, want 502 launch_failed", iter, rec1.Code, rec1.Body.String())
+			}
+
+			// Wait for spawnWithOptions defer to clear workerSpawnCancels, then run one final route tick.
+			deadline := time.Now().Add(3 * time.Second)
+			for time.Now().Before(deadline) {
+				sp.mu.Lock()
+				spawning := sp.isWorkerSpawningLocked(sp.st.Workers[name])
+				sp.mu.Unlock()
+				if !spawning {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			sp.mu.Lock()
+			finalPlan := tickPlan{}
+			sp.routeQueuedTriggersLocked(&finalPlan)
+			var failureTrigs []*Trigger
+			for _, tr := range sp.st.Triggers {
+				if tr != nil && tr.Source == "worker" && tr.From == name && tr.Meta[triggerMetaKind] == workerTriggerStartFailure {
+					failureTrigs = append(failureTrigs, tr)
+				}
+			}
+			sp.mu.Unlock()
+
+			if len(failureTrigs) != 1 {
+				t.Fatalf("iter %d: expected exactly 1 workerTriggerStartFailure, got %d (%+v)", iter, len(failureTrigs), failureTrigs)
+			}
+			if !strings.Contains(failureTrigs[0].Text, "1 queued send") || !strings.Contains(failureTrigs[0].Text, "simulated async launch failure") {
+				t.Fatalf("iter %d: unexpected failure trigger text: %q", iter, failureTrigs[0].Text)
+			}
+		}
+	})
+
+	t.Run("solo async resume failure without absorbed sends emits no redundant start_failed trigger", func(t *testing.T) {
+		t.Parallel()
+		mock := &sendRaceMockHerdr{
+			createErr: &HerdrError{Code: "launch_failed", Message: "solo async failure"},
+		}
+		srv, sp := newSendRaceTestEnv(t, mock)
+
+		now := time.Now()
+		sp.mu.Lock()
+		wk := &Worker{
+			Name: "wk-async-solo", Kind: "mocktui", Cwd: sp.dir, Thread: mainThread,
+			Session: "sess-async-solo", Status: workerStatusDone, Ended: true, EndedAt: now.Add(-time.Minute),
+			CreatedAt: now.Add(-5 * time.Minute),
+		}
+		sp.installWorkerGenerationLocked(wk)
+		wk.Ended = true
+		wk.EndedAt = now.Add(-time.Minute)
+		wk.Status = workerStatusDone
+		sp.mu.Unlock()
+
+		rec := postSuperSendJSON(srv, map[string]any{"to": "wk-async-solo", "text": "only caller"})
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("solo async failure = %d %s, want 502", rec.Code, rec.Body.String())
+		}
+
+		sp.mu.Lock()
+		var failureCount int
+		for _, tr := range sp.st.Triggers {
+			if tr != nil && tr.Source == "worker" && tr.From == "wk-async-solo" && tr.Meta[triggerMetaKind] == workerTriggerStartFailure {
+				failureCount++
+			}
+		}
+		sp.mu.Unlock()
+		if failureCount != 0 {
+			t.Fatalf("solo caller already got HTTP 502; expected 0 start_failed triggers, got %d", failureCount)
+		}
+	})
 }
