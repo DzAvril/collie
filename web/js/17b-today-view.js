@@ -38,9 +38,6 @@
   var _todayResizeTimer = 0;
   var _todayAnimState = { recent: null, done: null, timers: null, quiet: null };
   var _todayScrollAnim = null;
-  var _todaySwitchAnim = null;
-  var _todaySwitchGen = 0;
-  var _todayInAnimRAF = 0;
   var _todayNeedsBatchDepth = 0;
   var _todayNeedsBatchVal = null;
   var _todayCapsBatch = null;
@@ -2307,84 +2304,14 @@
     }
   }
 
-  function isTodaySwitchAnimating(el = null) {
-    const st = _todaySwitchAnim;
-    if (!st) return false;
-    if (!el) return true;
-    return el === st.todayEl || el === st.mainSc || el === $("#super-thread");
-  }
-
   function cancelTodaySwitchAnim(opts = null) {
-    _todaySwitchGen++;
-    const st = _todaySwitchAnim;
-    _todaySwitchAnim = null;
-    if (st) {
-      if (st.timer) clearTimeout(st.timer);
-      if (st.onEnd && st.watchEl) {
-        st.watchEl.removeEventListener?.("animationend", st.onEnd);
-        st.watchEl.removeEventListener?.("animationcancel", st.onEnd);
-      }
-      st.vCollieEl?.classList?.remove?.("is-today-switching");
-      st.todayEl?.classList?.remove?.("is-today-exiting", "is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-      st.mainSc?.classList?.remove?.("is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-    } else {
-      $("#v-collie")?.classList?.remove?.("is-today-switching");
-      todayPaneEl?.classList?.remove?.("is-today-exiting", "is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-      const sc = typeof viewScroller === "function" ? viewScroller("collie") : null;
-      sc?.classList?.remove?.("is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-    }
+    $("#v-collie")?.classList?.remove?.("is-today-switching");
+    todayPaneEl?.classList?.remove?.("is-today-exiting");
     if (!opts?.skipFinalizeHidden && todayPaneEl && !todayPaneEl.classList?.contains?.("is-mn-out") && !todayPaneEl.classList?.contains?.("is-edge-dragging")) {
       const wantHidden = !todayViewActive;
       todayPaneEl.hidden = wantHidden;
       setTodayPaneA11yHidden(wantHidden);
     }
-  }
-
-  function playTodayCrossSwitch(dir, vCollieEl, mainSc) {
-    cancelTodaySwitchAnim({ skipFinalizeHidden: true });
-    if (typeof cancelAllMobNavAnims === "function") cancelAllMobNavAnims({ skipTodaySwitch: true });
-    if (!vCollieEl || !todayPaneEl || !mainSc || !narrow() || (typeof gmLive === "function" && !gmLive())) {
-      if (todayPaneEl) {
-        const wantHidden = !todayViewActive;
-        todayPaneEl.hidden = wantHidden;
-        setTodayPaneA11yHidden(wantHidden);
-      }
-      return false;
-    }
-    const gen = ++_todaySwitchGen;
-    const isToToday = dir === "to-today";
-    const todayCls = isToToday ? "is-mn-tab-back" : "is-mn-tab-fwd-out";
-    const mainCls = isToToday ? "is-mn-tab-back-out" : "is-mn-tab-fwd";
-    const watchEl = isToToday ? todayPaneEl : mainSc;
-    const watchAnim = isToToday ? "mn-tab-back" : "mn-tab-fwd";
-    vCollieEl.classList?.add?.("is-today-switching");
-    todayPaneEl.hidden = false;
-    todayPaneEl.classList?.remove?.("is-today-in");
-    if (isToToday) {
-      todayPaneEl.classList?.remove?.("is-today-exiting");
-      setTodayPaneA11yHidden(false);
-    } else {
-      todayPaneEl.classList?.add?.("is-today-exiting");
-      setTodayPaneA11yHidden(true);
-    }
-    todayPaneEl.classList?.add?.(todayCls);
-    mainSc.classList?.add?.(mainCls);
-    const st = { gen, dir, vCollieEl, todayEl: todayPaneEl, mainSc, watchEl, timer: 0, onEnd: null };
-    const finish = () => {
-      if (_todaySwitchAnim !== st || _todaySwitchGen !== gen) return;
-      cancelTodaySwitchAnim();
-    };
-    st.onEnd = (ev) => {
-      if (_todaySwitchAnim !== st || _todaySwitchGen !== gen) return;
-      if (ev && ev.target && ev.target !== watchEl) return;
-      if (ev?.animationName && ev.animationName !== watchAnim) return;
-      finish();
-    };
-    watchEl.addEventListener?.("animationend", st.onEnd);
-    watchEl.addEventListener?.("animationcancel", st.onEnd);
-    st.timer = setTimeout(finish, 300);
-    _todaySwitchAnim = st;
-    return true;
   }
 
   function enterTodayView(dateStr = "", opts = {}) {
@@ -2463,7 +2390,7 @@
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     const box = $("#super-thread");
-    const wantPairedPop = !wasActive && !opts.immediate && fromTopic && narrow()
+    const wantPairedPop = !wasActive && !opts.immediate && fromTopic && !!opts.swipeFrom && narrow()
       && (opts.navKind == null || opts.navKind === "pop")
       && !!box && typeof playMobNavPairAnim === "function"
       && (typeof gmLive !== "function" || gmLive());
@@ -2479,7 +2406,7 @@
     if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
     todayPaneEl.hidden = false;
     setTodayPaneA11yHidden(false);
-    const navKind = opts.navKind || (fromTopic ? "pop" : "tab-back");
+    todayPaneEl.classList?.remove?.("is-today-in");
     const jumpBtn = $("#super-jump");
     if (jumpBtn) jumpBtn.hidden = true;
     if (typeof ScrollController !== "undefined") {
@@ -2507,49 +2434,23 @@
       }
     }
     let pairedPopStarted = false;
-    if (!wasActive && !opts.immediate) {
-      if (narrow() && wantPairedPop && box) {
-        todayPaneEl.classList?.remove?.("is-today-in");
-        pairedPopStarted = playMobNavPairAnim({
-          inEl: todayPaneEl,
-          inKind: "pop",
-          outEl: box,
-          outKind: "pop-out",
-          sc: mainSc,
-          outScrollTop: oldTopicTop,
-          scH: oldScH,
-          skipTodaySwitch: true,
-          swipeFrom: opts.swipeFrom || null,
-          onOutCleanup: (el) => {
-            vCollieEl?.classList?.remove?.("is-today-switching");
-            try { el.scrollTop = 0; } catch {}
-          },
-        });
-      } else if (narrow() && !fromTopic && navKind === "tab-back" && mainSc && (typeof gmLive !== "function" || gmLive())) {
-        playTodayCrossSwitch("to-today", vCollieEl, mainSc);
-      } else if (narrow() && typeof playMobNavAnim === "function") {
-        todayPaneEl.classList?.remove?.("is-today-in");
-        playMobNavAnim(todayPaneEl, navKind);
-      } else if (!narrow()) {
-        if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
-        if (todayPaneEl.classList?.contains?.("is-today-in")) {
-          todayPaneEl.classList.remove("is-today-in");
-          if (typeof requestAnimationFrame === "function") {
-            let ran = false;
-            const id = requestAnimationFrame(() => {
-              ran = true;
-              _todayInAnimRAF = 0;
-              if (todayViewActive && todayPaneEl && !todayPaneEl.hidden) todayPaneEl.classList?.add?.("is-today-in");
-            });
-            if (!ran) _todayInAnimRAF = id;
-          } else {
-            todayPaneEl.classList?.add?.("is-today-in");
-          }
-        } else {
-          todayPaneEl.classList?.add?.("is-today-in");
-        }
-      }
-    } else if (opts.immediate && typeof cancelMobNavAnim === "function") {
+    if (!wasActive && !opts.immediate && narrow() && wantPairedPop && box) {
+      pairedPopStarted = playMobNavPairAnim({
+        inEl: todayPaneEl,
+        inKind: "pop",
+        outEl: box,
+        outKind: "pop-out",
+        sc: mainSc,
+        outScrollTop: oldTopicTop,
+        scH: oldScH,
+        skipTodaySwitch: true,
+        swipeFrom: opts.swipeFrom || null,
+        onOutCleanup: (el) => {
+          vCollieEl?.classList?.remove?.("is-today-switching");
+          try { el.scrollTop = 0; } catch {}
+        },
+      });
+    } else if (typeof cancelMobNavAnim === "function") {
       cancelMobNavAnim(todayPaneEl);
       if (box) cancelMobNavAnim(box);
     }
@@ -2679,7 +2580,6 @@
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
     return withTodayNeedsBatch(() => {
-      if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
       if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
       dismissTodaySentHint();
       if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
@@ -2740,22 +2640,7 @@
       if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
       setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
-    const wantCrossExit = !opts.enteringTopic && !opts.keepPaneForPush && !opts.immediate && opts.rerender !== false && view === "collie"
-      && narrow() && (typeof gmLive !== "function" || gmLive()) && !!todayPaneEl && !!preSc;
-    if (opts.keepPaneForPush && todayPaneEl) {
-      todayPaneEl.classList?.remove?.("is-today-in", "is-today-exiting");
-      todayPaneEl.hidden = false;
-      setTodayPaneA11yHidden(true);
-      todayPaneEl.classList?.add?.("is-mn-out");
-      if (todayPaneEl.style) {
-        todayPaneEl.style.setProperty?.("--mn-top", "0px");
-        if (preScH > 0) todayPaneEl.style.setProperty?.("--mn-h", `${Math.round(preScH)}px`);
-      }
-    } else if (wantCrossExit) {
-      const box = $("#super-thread");
-      if (typeof cancelTfAnim === "function") cancelTfAnim(box);
-      playTodayCrossSwitch("to-main", vCollieEl, preSc);
-    } else if (todayPaneEl) {
+    if (todayPaneEl) {
       todayPaneEl.hidden = true;
       setTodayPaneA11yHidden(true);
       todayPaneEl.classList?.remove?.("is-today-in", "is-today-exiting");
@@ -2770,15 +2655,8 @@
       _todaySavedMainPos = null;
       const deferMenu = !opts.immediate;
       const box = $("#super-thread");
-      if (!wantCrossExit) {
-        if (!opts.immediate) {
-          if (!narrow() && typeof playTfAnim === "function") {
-            playTfAnim(box, "is-tf-exit", 140);
-          }
-        } else if (typeof cancelMobNavAnim === "function") {
-          cancelMobNavAnim(box);
-        }
-      }
+      if (typeof cancelTfAnim === "function") cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
       if (canFastRestore) {
         // Main chat DOM and scrollTop were never disturbed — only reconcile ScrollController state & badges.
         const sc = preSc || viewScroller("collie");

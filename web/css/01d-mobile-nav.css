@@ -3,22 +3,6 @@
    desktop topbar capsules, or >=761px Notebook layout. Consumes global --glass-* tokens
    with clean native surface fallbacks and monotonic reduced-transparency / forced-colors order. */
 
-@keyframes mn-tab-fwd {
-  from { opacity: 0; transform: translate3d(22px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes mn-tab-fwd-out {
-  from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(-16px, 0, 0); }
-}
-@keyframes mn-tab-back {
-  from { opacity: 0; transform: translate3d(-22px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes mn-tab-back-out {
-  from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(16px, 0, 0); }
-}
 @keyframes mn-push {
   from { opacity: .28; transform: translate3d(18px, 0, 0); }
   to { opacity: 1; transform: translate3d(0, 0, 0); }

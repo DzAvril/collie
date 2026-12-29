@@ -161,15 +161,8 @@
           }
         }
       }
-      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet);
+      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet), hasBlockedWorker = !!topic.stuck;
       const activeWorkers = resolveTopicActiveWorkers(topic.active_workers), hasActiveWorker = activeWorkers.length > 0;
-      const hasBlockedWorker = !!topic.stuck || activeWorkers.some((w) => {
-        if (!isWorkerStuckStatus(w)) return false;
-        if (w.status !== "blocked") return true;
-        const liveAg = w.name ? agentByName.get(w.name) : null;
-        const supW = w.name ? workerByName.get(w.name) : null;
-        return typeof resolveBlockedDialogKind !== "function" || resolveBlockedDialogKind(liveAg, supW || w) !== "router";
-      });
       const hasCollieBusy = !!topic.router_busy, waitingTimerNextRun = validWaitingTimerTime(topic.waiting_timer_next_run);
       const hasWaitingTimer = !!topic.has_waiting_timer && !!waitingTimerNextRun;
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
@@ -786,35 +779,8 @@
     box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
     if (box?.dataset) delete box.dataset.tf;
   }
-  function playTfAnim(box, cls, dur) {
-    const hadSame = !!(cls && box?.classList && (box.classList.contains(cls) || _tfA?.c === cls));
+  function playTfAnim(box) {
     cancelTfAnim(box);
-    if (!box?.classList || !cls || !gmLive()) return;
-    const st = _tfA = { c: cls, r: 0, t: 0 };
-    const go = () => {
-      if (_tfA !== st) return;
-      st.r = 0;
-      box.classList.remove("is-tf-prep");
-      if (box.dataset) delete box.dataset.tf;
-      if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
-      box.classList.add(cls);
-      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 40);
-    };
-    if (hadSame && typeof requestAnimationFrame === "function") {
-      if (box.dataset) box.dataset.tf = cls;
-      box.classList.add("is-tf-prep");
-      let r1 = 0;
-      const id1 = requestAnimationFrame(() => {
-        r1 = 1;
-        if (_tfA !== st) return;
-        st.r = 0;
-        if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
-        let r2 = 0;
-        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
-        if (!r2 && _tfA === st) st.r = id2;
-      });
-      if (!r1 && _tfA === st) st.r = id1;
-    } else go();
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
@@ -2075,17 +2041,13 @@
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
     const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
-    const oldScH = sc ? sc.clientHeight : 0;
-    const wantPairedPush = wasToday && !opts.immediate && narrow()
-      && typeof playMobNavPairAnim === "function"
-      && (typeof gmLive !== "function" || gmLive());
     _topicFilterOrigin = wasToday ? "today" : "";
     if (wasToday) {
       if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
         _topicFilterSavedMainPos = _todaySavedMainPos;
       }
       if (typeof exitTodayView === "function") {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate, keepPaneForPush: wantPairedPush });
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
       }
     } else if (prev !== canonRoot && typeof _todaySavedScrollPos !== "undefined") {
       _todaySavedScrollPos = null;
@@ -2094,7 +2056,6 @@
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 140;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -2112,57 +2073,17 @@
     syncTopicStageUI(info, null, opts.immediate ? { immediate: true } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (typeof wireMobTopicEdgeSwipe === "function") wireMobTopicEdgeSwipe();
-    let pairedPushStarted = false;
     if (view === "collie") {
       flushParkedSuperRows(true);
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       const box = $("#super-thread");
-      if (!opts.immediate && cls) {
-        if (narrow() && typeof playMobNavAnim === "function") {
-          cancelTfAnim(box);
-          const tp = $("#today-pane");
-          if (wantPairedPush && tp && box && typeof playMobNavPairAnim === "function") {
-            pairedPushStarted = playMobNavPairAnim({
-              inEl: box,
-              inKind: "push",
-              outEl: tp,
-              outKind: "push-out",
-              sc,
-              outScrollTop: 0,
-              scH: oldScH,
-              onOutCleanup: (el) => {
-                try { el.scrollTop = 0; } catch {}
-                if (typeof todayViewActive === "undefined" || !todayViewActive) el.hidden = true;
-                el.removeAttribute?.("aria-hidden");
-                if ("inert" in el) el.inert = false;
-              },
-            });
-          } else {
-            playMobNavAnim(box, "push");
-          }
-        } else {
-          playTfAnim(box, cls, dur);
-        }
-      } else {
-        cancelTfAnim(box);
-        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
-      }
+      cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
-    }
-    if (wantPairedPush && !pairedPushStarted) {
-      const tp = $("#today-pane");
-      if (tp) {
-        tp.classList?.remove?.("is-mn-out", "is-mn-push-out");
-        if (tp.style) { tp.style.removeProperty?.("--mn-top"); tp.style.removeProperty?.("--mn-h"); }
-        try { tp.scrollTop = 0; } catch {}
-        tp.removeAttribute?.("aria-hidden");
-        if ("inert" in tp) tp.inert = false;
-        if (typeof todayViewActive === "undefined" || !todayViewActive) tp.hidden = true;
-      }
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
@@ -2322,17 +2243,8 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      if (!opts.immediate) {
-        if (narrow() && typeof playMobNavAnim === "function") {
-          cancelTfAnim(box);
-          playMobNavAnim(box, "pop");
-        } else {
-          playTfAnim(box, "is-tf-exit", 140);
-        }
-      } else {
-        cancelTfAnim(box);
-        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
-      }
+      cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
       if (typeof cancelMobNavAnim === "function") cancelMobNavAnim($("#super-thread"));

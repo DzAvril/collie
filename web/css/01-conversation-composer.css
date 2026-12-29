@@ -6320,9 +6320,6 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
       radial-gradient(50% 280px at 88% 4%, color-mix(in oklab, var(--sem-ok-dot) 2.8%, transparent), transparent 70%);
   }
 }
-@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }
-.today-pane.is-today-in { animation: today-fade-in .14s ease-out; }
-
 /* Pure-Typography Editorial Masthead (Collie main sans-serif, zero box emblem) */
 .td-head {
   display: flex;
@@ -7515,7 +7512,6 @@ html.is-idle .td-live-upd::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .today-pane.is-today-in { animation: none; }
   .td-live-upd::after { animation: none; opacity: 0; }
   :is(.td-nav-btn, .td-nav-today, .td-filter-pill, .td-mark-read-btn, .td-ask-btn, .td-ask-arrow, .td-row, .td-done-card, .td-quote-btn, .td-art-chip, .td-timer-row, .td-more-btn, .td-more-chev, .td-collapse-btn, .td-quiet-btn, .td-quiet-more-row, .td-anim-host, .td-anim-in, .td-anim-out, .td-stream-node, .td-live-flip, .td-live-in, .td-live-fade, .td-live-upd, .td-need-stray-btn, .td-need-opt) { transition: none; }
   .td-nav-btn:not([aria-disabled="true"]):active { scale: none; }

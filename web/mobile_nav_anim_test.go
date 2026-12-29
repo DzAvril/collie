@@ -36,19 +36,11 @@ func TestMobileNavViewTransitions(t *testing.T) {
 		for _, want := range []string{
 			".mob-seg-thumb {",
 			"#v-collie.is-mob-home-bar .mob-seg-tabs.is-gliding .mob-seg-tab[aria-selected=\"true\"] {",
-			"@keyframes mn-tab-fwd {",
-			"@keyframes mn-tab-fwd-out {",
-			"@keyframes mn-tab-back {",
-			"@keyframes mn-tab-back-out {",
 			"@keyframes mn-push {",
 			"@keyframes mn-pop {",
 			"@keyframes mn-day-prev {",
 			"@keyframes mn-day-next {",
 			"@media (prefers-reduced-motion: no-preference) {",
-			":is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-fwd { animation: mn-tab-fwd 210ms cubic-bezier(.22, 1, .36, 1) both; }",
-			":is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-fwd-out { animation: mn-tab-fwd-out 210ms cubic-bezier(.22, 1, .36, 1) both; }",
-			":is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-back { animation: mn-tab-back 210ms cubic-bezier(.22, 1, .36, 1) both; }",
-			":is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-back-out { animation: mn-tab-back-out 210ms cubic-bezier(.22, 1, .36, 1) both; }",
 			"#super-thread.is-mn-push { animation: mn-push 210ms var(--ease-out-expo) backwards; }",
 			":is(#super-thread, #today-pane).is-mn-pop { animation: mn-pop 200ms var(--ease-out-expo) backwards; }",
 			"#td-body.is-mn-day-prev { animation: mn-day-prev 160ms var(--ease-out-expo) backwards; }",
@@ -57,6 +49,16 @@ func TestMobileNavViewTransitions(t *testing.T) {
 		} {
 			if !strings.Contains(css, want) {
 				t.Fatalf("%s missing mobile nav animation CSS contract %q", label, want)
+			}
+		}
+		for _, removed := range []string{
+			"@keyframes mn-tab-fwd {",
+			"@keyframes mn-tab-fwd-out {",
+			"@keyframes mn-tab-back {",
+			"@keyframes mn-tab-back-out {",
+		} {
+			if strings.Contains(css, removed) {
+				t.Fatalf("%s must not retain peer tab slide animation %q", label, removed)
 			}
 		}
 		// Blocker 1: gliding active-tab transparency must beat dark-theme rules in both specificity and source order,
@@ -517,16 +519,16 @@ async function runAll() {
       E.T.setBooted(true);
       E.T.renderTodayView(E.todayPayload);
 
-      // Today -> Main Chat (left -> right dual-layer cross-transition)
+      // Today -> Main Chat (instant content switch + crisp topbar capsule thumb glide)
       E.scroller.scrollTop = 510;
       E.tapSeg("chat");
       assert.equal(E.T.getTodayActive(), false, label + ": tapping 主对话 exits Today");
-      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": Today -> Main marks #v-collie.is-today-switching");
-      assert.equal(E.getEl("#today-pane").hidden, false, label + ": Today -> Main keeps #today-pane mounted during exit");
-      assert.equal(E.getEl("#today-pane").classList.contains("is-today-exiting"), true, label + ": Today -> Main marks #today-pane.is-today-exiting");
-      assert.equal(E.getEl("#today-pane").inert, true, label + ": exiting #today-pane is immediately inert");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": Today -> Main plays is-mn-tab-fwd on main viewer layer");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-fwd-out"], label + ": Today -> Main plays is-mn-tab-fwd-out on #today-pane");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": Today -> Main switches instantaneously without is-today-switching");
+      assert.equal(E.getEl("#today-pane").hidden, true, label + ": Today -> Main hides #today-pane immediately without waiting on animationend");
+      assert.equal(E.getEl("#today-pane").classList.contains("is-today-exiting"), false, label + ": Today -> Main adds zero is-today-exiting");
+      assert.equal(E.getEl("#today-pane").inert, true, label + ": hidden #today-pane is immediately inert");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": Today -> Main adds zero view slide animation on scroller");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": Today -> Main adds zero view slide animation on #today-pane");
       assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), false, label + ": mobile tab switch skips desktop is-tf-exit");
       assert.equal(E.thumbAnims.length, 1, label + ": Today -> Main glides #mob-seg-thumb once");
       assert.equal(E.segEl.classList.contains("is-gliding"), true, label + ": #mob-home-seg marks is-gliding during thumb glide");
@@ -539,39 +541,29 @@ async function runAll() {
       E.tapSeg("chat");
       assert.equal(E.thumbAnims.length, 1, label + ": tapping active tab again does not re-glide thumb");
 
-      // Bubbled child animationend must NOT clear scroller prematurely
-      E.scroller.dispatch("animationend", { target: makeEl("child-row"), animationName: "cm-receipt-in" });
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": child animationend must be ignored");
-
-      // Matching self animationend + thumb finish clean up all classes & inline styles
-      E.scroller.dispatch("animationend", { animationName: "mn-tab-fwd" });
+      // Thumb finish cleans up glide styles
       E.thumbAnims[0].finish();
-      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": self animationend removes is-mn-tab-fwd");
-      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": self animationend clears is-today-switching");
-      assert.equal(E.getEl("#today-pane").hidden, true, label + ": self animationend hides #today-pane");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": thumb finish clears is-gliding");
       assert.equal(E.thumbEl.hidden, true, label + ": thumb finish hides #mob-seg-thumb");
       assert.equal(E.thumbEl.style.left, "", label + ": thumb finish clears inline left");
       assert.equal(E.thumbEl.style.width, "", label + ": thumb finish clears inline width");
       assert.equal(E.thumbEl.style.transform, "", label + ": thumb finish clears inline transform");
 
-      // Main Chat -> Today (right -> left dual-layer cross-transition; main scrollTop preserved untouched!)
+      // Main Chat -> Today (instant content switch + main scrollTop preserved untouched!)
       E.scroller.scrollTop = 510;
       E.tapSeg("today");
       assert.equal(E.T.getTodayActive(), true, label + ": tapping 今日 enters Today");
       assert.equal(E.scroller.scrollTop, 510, label + ": Main -> Today NEVER resets main chat scrollTop to 0");
-      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": Main -> Today marks #v-collie.is-today-switching");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-back"], label + ": Main -> Today plays is-mn-tab-back");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-back-out"], label + ": Main -> Today plays is-mn-tab-back-out on main viewer layer");
-      assert.equal(E.getEl("#today-pane").classList.contains("is-today-in"), false, label + ": mobile tab switch skips desktop is-today-in");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": Main -> Today switches instantaneously");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": Main -> Today adds zero view slide animation");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": Main -> Today adds zero view slide animation on scroller");
+      assert.equal(E.getEl("#today-pane").classList.contains("is-today-in"), false, label + ": Main -> Today adds zero is-today-in");
       assert.equal(E.thumbAnims.length, 2, label + ": Main -> Today glides #mob-seg-thumb");
       assert.ok(E.thumbAnims[1].keyframes[0].transform.startsWith("translate3d(56.0px"), label + ": Main -> Today thumb starts at right tab (+56px)");
-      E.getEl("#today-pane").dispatch("animationend", { animationName: "mn-tab-back" });
       E.thumbAnims[1].finish();
-      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": Main -> Today animationend clears is-today-switching");
     }
 
-    // ─── Case 3: Today -> Topic push, Topic -> Today pop + exact scroll & date restoration ───
+    // ─── Case 3: Today <-> Topic & Main <-> Topic instant switch + exact scroll & date restoration ───
     {
       const E = bootEnv(label, srcPath, { width: 390 });
       E.T.setBooted(false);
@@ -584,7 +576,7 @@ async function runAll() {
       E.scroller.scrollTop = 640;
       tdPane.scrollTop = 420;
 
-      // Tap a Today topic row -> paired push animation, NO spurious capsule thumb glide
+      // Tap a Today topic row -> instant switch, NO spurious capsule thumb glide
       const thumbBefore = E.thumbAnims.length;
       const fakeRow = { dataset: { tdOpen: "1", tdRoot: "e10", tdLatest: "e11", tdTopic: "Query Planner" } };
       tdPane.dispatch("click", {
@@ -592,16 +584,16 @@ async function runAll() {
       });
       assert.equal(E.T.getTodayActive(), false, label + ": tapping topic row exits Today");
       assert.equal(E.T.getActiveThreadRoot(), "e10", label + ": tapping topic row opens topic e10");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-push"], label + ": entering topic plays is-mn-push");
+      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": tapping topic switches instantaneously without is-mn-push");
       assert.equal(E.thumbAnims.length, thumbBefore, label + ": entering topic from Today must NOT falsely glide capsule thumb");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), false, label + ": topic view hides mobile home bar");
 
-      // Tap < (#tsb-mob-back) -> paired pop back to Today AND restore todayPane.scrollTop=420 without jumping to 0
+      // Tap < (#tsb-mob-back) -> instant return to Today AND restore todayPane.scrollTop=420 without jumping to 0
       E.scroller.scrollTop = 90;
       E.getEl("#tsb-mob-back").dispatch("click");
       assert.equal(E.T.getTodayActive(), true, label + ": < returns to Today");
       assert.equal(E.T.getActiveThreadRoot(), null, label + ": < clears activeThreadRoot");
-      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"], label + ": returning to Today plays is-mn-pop");
+      assert.deepEqual(activeMnClasses(tdPane), [], label + ": tapping < returns instantaneously without is-mn-pop");
       assert.equal(tdPane.scrollTop, 420, label + ": returning to Today synchronously restores todayPane.scrollTop=420");
       assert.equal(E.thumbAnims.length, thumbBefore, label + ": returning from topic to Today must NOT spuriously glide thumb");
       await new Promise((r) => setImmediate(r));
@@ -619,12 +611,12 @@ async function runAll() {
         target: { closest: (s) => (s === ".td-row[data-td-open]" ? ydayRow : null) },
       });
       assert.equal(E.T.getActiveThreadRoot(), "e20");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-push"]);
+      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), []);
       E.getEl("#tsb-mob-back").dispatch("click");
       assert.equal(E.T.getTodayActive(), true);
       assert.equal(E.T.getTodayDate(), "2026-12-25", label + ": returning from Yesterday topic restores 2026-12-25");
       assert.equal(tdPane.scrollTop, 310, label + ": returning from Yesterday topic restores todayPane.scrollTop=310");
-      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"]);
+      assert.deepEqual(activeMnClasses(tdPane), []);
 
       // Next-day button -> plays is-mn-day-next and resets scrollTop to 0
       E.getEl("#td-next-btn").dataset.tdDate = "2026-12-26";
@@ -632,7 +624,7 @@ async function runAll() {
       assert.deepEqual(activeMnClasses(E.getEl("#td-body")), ["is-mn-day-next"], label + ": next-day button plays is-mn-day-next");
       assert.equal(tdPane.scrollTop, 0, label + ": switching date resets todayPane.scrollTop to 0");
 
-      // Browser Back (route() from topic back to #/collie?view=today) also pops and restores scrollTop
+      // Browser Back (route() from topic back to #/collie?view=today) also returns instantaneously and restores scrollTop
       await new Promise((r) => setImmediate(r));
       tdPane.scrollTop = 360;
       tdPane.dispatch("click", {
@@ -642,16 +634,16 @@ async function runAll() {
       E.ctx.location.hash = "#/collie?view=today";
       E.T.route();
       assert.equal(E.T.getTodayActive(), true, label + ": hash/popstate back returns to Today");
-      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"], label + ": hash/popstate back plays is-mn-pop");
+      assert.deepEqual(activeMnClasses(tdPane), [], label + ": hash/popstate back switches instantaneously");
       assert.equal(tdPane.scrollTop, 360, label + ": hash/popstate back restores todayPane.scrollTop=360");
 
-      // Main Chat -> Topic -> < back to Main Chat plays push then pop on #super-thread
+      // Main Chat -> Topic -> < back to Main Chat switches instantaneously
       E.tapSeg("chat");
       E.T.enterTopicFilter("e10", "e11", "e11", { fallbackTopic: "Query Planner" });
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-push"], label + ": Main -> Topic plays is-mn-push");
+      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": Main -> Topic switches instantaneously");
       E.getEl("#tsb-mob-back").dispatch("click");
       assert.equal(E.T.getActiveThreadRoot(), null, label + ": < exits topic back to Main Chat");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-pop"], label + ": Topic -> Main plays is-mn-pop");
+      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": Topic -> Main switches instantaneously");
     }
 
     // ─── Case 4: Rapid tap interruption, double-rAF replay, fallback timer, & park cleanup ───
@@ -664,27 +656,26 @@ async function runAll() {
       E.T.setBooted(true);
       await E.T.loadTodayView("");
 
-      // Rapidly toggle 主对话 -> 今日 -> 主对话 mid-animation
+      // Rapidly toggle 主对话 -> 今日 -> 主对话 mid-thumb-glide
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"]);
+      assert.deepEqual(activeMnClasses(E.scroller), []);
       const firstThumb = E.thumbAnims[0];
       assert.equal(firstThumb.canceled, false);
 
       E.tapSeg("today");
       assert.equal(firstThumb.canceled, true, label + ": rapid tap cancels previous thumb WAAPI animation");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-back-out"], label + ": rapid tap flips main scroller to back-out");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-back"], label + ": rapid tap starts new #today-pane anim");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": rapid tap stays instant on scroller");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": rapid tap stays instant on #today-pane");
 
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-fwd-out"], label + ": second rapid tap flips #today-pane to fwd-out");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": second rapid tap restarts main viewer anim");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": second rapid tap stays instant on #today-pane");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": second rapid tap stays instant on scroller");
 
-      // Fallback timer cleans up even without animationend
+      // Fallback timer cleans up thumb glide cleanly
       E.flushTimersByMs(320);
-      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": fallback timer cleans up is-mn-tab-fwd");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": fallback timer cleans up is-gliding");
       assert.equal(E.thumbEl.hidden, true, label + ": fallback timer hides #mob-seg-thumb");
-      assert.equal(E.scroller.listenerCount("animationend"), 0, label + ": animationend listener detached on cleanup");
+      assert.equal(E.scroller.listenerCount("animationend"), 0, label + ": zero animationend listeners left on scroller");
 
       // Same-class rapid double-tap on ‹ 昨天 stages double-rAF replay without sticking
       E.tapSeg("today");
@@ -705,13 +696,11 @@ async function runAll() {
       assert.deepEqual(activeMnClasses(E.getEl("#td-body")), [], label + ": setCollieParked(true) clears active mobile nav anim");
       assert.equal(E.T.isMobNavAnimating(E.getEl("#td-body")), false);
 
-      // Resizing across >760px mid-animation cancels both content anim and thumb glide cleanly
+      // Resizing across >760px mid-thumb-glide cancels thumb glide cleanly
       E.T.setCollieParked(false);
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"]);
       assert.equal(E.segEl.classList.contains("is-gliding"), true);
       E.setViewport(1280);
-      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": desktop resize cancels active mobile nav anim");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": desktop resize stops thumb glide");
       assert.equal(E.thumbEl.hidden, true, label + ": desktop resize hides #mob-seg-thumb");
 
@@ -785,15 +774,15 @@ async function runAll() {
       E.T.setView("collie");
 
       E.T.enterTodayView("");
-      assert.equal(E.getEl("#today-pane").classList.contains("is-today-in"), true, label + ": desktop Today keeps .is-today-in");
+      assert.equal(E.getEl("#today-pane").classList.contains("is-today-in"), false, label + ": desktop Today switches instantaneously without .is-today-in");
       assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": desktop Today adds zero is-mn-* classes");
 
       E.T.enterTopicFilter("e10", "e11", "e11", { fallbackTopic: "Query Planner" });
-      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), true, label + ": desktop topic keeps .is-tf-enter");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), false, label + ": desktop topic switches instantaneously without .is-tf-enter");
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop topic adds zero is-mn-* classes");
 
       E.T.exitTopicFilter();
-      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), true, label + ": desktop topic exit keeps .is-tf-exit");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), false, label + ": desktop topic exit switches instantaneously without .is-tf-exit");
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop topic exit adds zero is-mn-* classes");
       assert.equal(E.thumbAnims.length, 0, label + ": desktop never runs mobile thumb glide");
     }

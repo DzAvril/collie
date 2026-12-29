@@ -26,12 +26,7 @@ func TestViewSwitchTextJumpStabilityGuards(t *testing.T) {
 		for _, want := range []string{
 			// 1. Primary views and automation sub-panels use pure opacity settle (zero translate3d).
 			":is(.view, .side).is-gm-in, #auto-body.is-gm-panel-in > * { animation: gm-swap .14s ease-out; }",
-			// 2. Main <-> Topic thread switches use pure opacity settle without translate.
-			"#super-thread:is(.is-tf-prep, .is-tf-enter, .is-tf-exit, .is-tf-swap) { will-change: opacity; }",
-			"@keyframes tf-enter { from { opacity: .45; } to { opacity: 1; } }",
-			"@keyframes tf-exit { from { opacity: .45; } to { opacity: 1; } }",
-			"@keyframes tf-swap { from { opacity: .45; } to { opacity: 1; } }",
-			// 3. Constant font-weight across inactive/active states on tabs, segments, topbar pills, peer tabs, notebook slash tabs.
+			// 2. Constant font-weight across inactive/active states on tabs, segments, topbar pills, peer tabs, notebook slash tabs.
 			".tabs button { flex: none; border: 0; background: transparent; padding: 6px 12px; border-radius: 8px; color: var(--fg-2); font-size: 13px; font-weight: 500; white-space: nowrap; }",
 			".tabs button.on { background: var(--st-tint-strong); color: var(--fg); }",
 			".seg button { display: inline-flex; align-items: center; height: 26px; border: 0; background: transparent; padding: 0 11px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--fg-2); white-space: nowrap; transition: background-color .12s ease, color .12s ease; }",
@@ -54,6 +49,10 @@ func TestViewSwitchTextJumpStabilityGuards(t *testing.T) {
 			".seg button.on { background: var(--st-tint-strong); color: var(--fg); font-weight: 550;",
 			".np-slash-tab[aria-selected=\"true\"] { color: var(--fg); font-weight: 600; }",
 			".peer-tabs [role=\"tab\"][aria-selected=\"true\"] { color: var(--pm-fg, var(--fg)); font-weight: 500; }",
+			"@keyframes tf-enter",
+			"@keyframes tf-exit",
+			"@keyframes tf-swap",
+			"@keyframes today-fade-in",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must not reintroduce active-state font-weight jump rule %q", label, forbidden)

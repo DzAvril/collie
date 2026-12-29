@@ -518,11 +518,7 @@
   #v-collie.is-edge-swiping #super-jump { opacity: 0; pointer-events: none; }
 
   @media (prefers-reduced-motion: no-preference) {
-    :is(#v-collie > .viewer.chatbg, #super-thread, #today-pane, #td-body):is(.is-mn-tab-fwd, .is-mn-tab-fwd-out, .is-mn-tab-back, .is-mn-tab-back-out, .is-mn-push, .is-mn-pop, .is-mn-push-out, .is-mn-pop-out, .is-mn-day-prev, .is-mn-day-next) { will-change: transform, opacity; }
-    :is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-fwd { animation: mn-tab-fwd 210ms cubic-bezier(.22, 1, .36, 1) both; }
-    :is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-fwd-out { animation: mn-tab-fwd-out 210ms cubic-bezier(.22, 1, .36, 1) both; }
-    :is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-back { animation: mn-tab-back 210ms cubic-bezier(.22, 1, .36, 1) both; }
-    :is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-back-out { animation: mn-tab-back-out 210ms cubic-bezier(.22, 1, .36, 1) both; }
+    :is(#v-collie > .viewer.chatbg, #super-thread, #today-pane, #td-body):is(.is-mn-push, .is-mn-pop, .is-mn-push-out, .is-mn-pop-out, .is-mn-day-prev, .is-mn-day-next) { will-change: transform, opacity; }
     #super-thread.is-mn-push { animation: mn-push 210ms var(--ease-out-expo) backwards; }
     :is(#super-thread, #today-pane).is-mn-pop { animation: mn-pop 200ms var(--ease-out-expo) backwards; }
     #super-thread.is-mn-push.is-mn-over { animation: mn-push-over var(--mn-dur, 220ms) var(--ease-out-expo) both; }

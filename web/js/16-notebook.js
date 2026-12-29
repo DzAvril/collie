@@ -29,7 +29,8 @@
   var notesWbExpanded = new Set();
   var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
   var _npWbTimersOpen = store.get("notesWbTimersOpen", false) === true;
-  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastSuperCompH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  var _lastSuperCompH = 0;
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
   let _lastNpExpandedSig = "", _lastNpRefSig = "";

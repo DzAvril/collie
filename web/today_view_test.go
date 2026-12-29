@@ -173,8 +173,6 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 	for _, pair := range [][2]string{{"web/app.css", appCSS}, {"docs/demo/app.css", string(demoCSSBytes)}} {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
-			"@keyframes today-fade-in { from { opacity: .45; } to { opacity: 1; } }",
-			".today-pane.is-today-in { animation: today-fade-in .14s ease-out; }",
 			"#v-collie.is-today-view #super-jump { display: none; }",
 			"#v-collie.is-today-view #open-today-btn { display: none; }",
 			"#v-collie.has-notes:not(.notes-left) .topic-crumb",
@@ -289,16 +287,8 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 				}
 			}
 		}
-		kfIdx := strings.Index(src, "@keyframes today-fade-in")
-		if kfIdx >= 0 {
-			end := strings.IndexByte(src[kfIdx:], '\n')
-			line := src[kfIdx:]
-			if end > 0 {
-				line = src[kfIdx : kfIdx+end]
-			}
-			if strings.Contains(line, "translate") || strings.Contains(line, "transform") {
-				t.Fatalf("%s @keyframes today-fade-in must use pure opacity without translate/transform: %s", label, line)
-			}
+		if strings.Contains(src, "@keyframes today-fade-in") || strings.Contains(src, ".today-pane.is-today-in") {
+			t.Fatalf("%s must not retain Today view fade-in transition (instant switch)", label)
 		}
 	}
 	if !strings.Contains(string(demoJSBytes), "enterTodayView") {
@@ -962,7 +952,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(superThread.getAttribute("aria-hidden"), "true", "entering Today marks #super-thread aria-hidden for accessibility");
   assert.equal(superThread.inert, true, "entering Today marks #super-thread inert while hidden via content-visibility");
   assert.equal(todayPane.hidden, false);
-  assert.equal(todayPane.classList.contains("is-today-in"), true);
+  assert.equal(todayPane.classList.contains("is-today-in"), false, "entering Today switches instantaneously without .is-today-in");
   assert.equal(tcTodayBtn.classList.contains("is-selected"), true);
   assert.equal(tcMainBtn.classList.contains("is-selected"), false);
   assert.equal(openTodayBtnEl.hidden, true, "header Today button hides inside Today view");

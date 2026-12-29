@@ -12721,18 +12721,12 @@
 
   // ── 1) GPU Mobile Navigation Transitions ──
   var MOB_NAV_CLASSES = [
-    "is-mn-tab-fwd", "is-mn-tab-fwd-out",
-    "is-mn-tab-back", "is-mn-tab-back-out",
     "is-mn-push", "is-mn-push-out",
     "is-mn-pop", "is-mn-pop-out",
     "is-mn-over", "is-mn-under", "is-mn-out",
     "is-mn-day-prev", "is-mn-day-next",
   ];
   var MOB_NAV_CFG = {
-    "tab-fwd": { cls: "is-mn-tab-fwd", anim: "mn-tab-fwd", dur: 210 },
-    "tab-fwd-out": { cls: "is-mn-tab-fwd-out", anim: "mn-tab-fwd-out", dur: 210 },
-    "tab-back": { cls: "is-mn-tab-back", anim: "mn-tab-back", dur: 210 },
-    "tab-back-out": { cls: "is-mn-tab-back-out", anim: "mn-tab-back-out", dur: 210 },
     "push": { cls: "is-mn-push", anim: "mn-push", dur: 220 },
     "push-out": { cls: "is-mn-push-out", anim: "mn-push-out", dur: 220 },
     "pop": { cls: "is-mn-pop", anim: "mn-pop", dur: 220 },
@@ -58804,7 +58798,8 @@
   var notesWbExpanded = new Set();
   var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
   var _npWbTimersOpen = store.get("notesWbTimersOpen", false) === true;
-  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastSuperCompH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  var _lastSuperCompH = 0;
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
   let _lastNpExpandedSig = "", _lastNpRefSig = "";
@@ -60853,15 +60848,8 @@
           }
         }
       }
-      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet);
+      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet), hasBlockedWorker = !!topic.stuck;
       const activeWorkers = resolveTopicActiveWorkers(topic.active_workers), hasActiveWorker = activeWorkers.length > 0;
-      const hasBlockedWorker = !!topic.stuck || activeWorkers.some((w) => {
-        if (!isWorkerStuckStatus(w)) return false;
-        if (w.status !== "blocked") return true;
-        const liveAg = w.name ? agentByName.get(w.name) : null;
-        const supW = w.name ? workerByName.get(w.name) : null;
-        return typeof resolveBlockedDialogKind !== "function" || resolveBlockedDialogKind(liveAg, supW || w) !== "router";
-      });
       const hasCollieBusy = !!topic.router_busy, waitingTimerNextRun = validWaitingTimerTime(topic.waiting_timer_next_run);
       const hasWaitingTimer = !!topic.has_waiting_timer && !!waitingTimerNextRun;
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
@@ -61478,35 +61466,8 @@
     box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
     if (box?.dataset) delete box.dataset.tf;
   }
-  function playTfAnim(box, cls, dur) {
-    const hadSame = !!(cls && box?.classList && (box.classList.contains(cls) || _tfA?.c === cls));
+  function playTfAnim(box) {
     cancelTfAnim(box);
-    if (!box?.classList || !cls || !gmLive()) return;
-    const st = _tfA = { c: cls, r: 0, t: 0 };
-    const go = () => {
-      if (_tfA !== st) return;
-      st.r = 0;
-      box.classList.remove("is-tf-prep");
-      if (box.dataset) delete box.dataset.tf;
-      if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
-      box.classList.add(cls);
-      st.t = setTimeout(() => { if (_tfA === st) cancelTfAnim(box); }, dur + 40);
-    };
-    if (hadSame && typeof requestAnimationFrame === "function") {
-      if (box.dataset) box.dataset.tf = cls;
-      box.classList.add("is-tf-prep");
-      let r1 = 0;
-      const id1 = requestAnimationFrame(() => {
-        r1 = 1;
-        if (_tfA !== st) return;
-        st.r = 0;
-        if (box.isConnected === false || !gmLive()) { cancelTfAnim(box); return; }
-        let r2 = 0;
-        const id2 = requestAnimationFrame(() => { r2 = 1; go(); });
-        if (!r2 && _tfA === st) st.r = id2;
-      });
-      if (!r1 && _tfA === st) st.r = id1;
-    } else go();
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
@@ -62767,17 +62728,13 @@
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
     const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
-    const oldScH = sc ? sc.clientHeight : 0;
-    const wantPairedPush = wasToday && !opts.immediate && narrow()
-      && typeof playMobNavPairAnim === "function"
-      && (typeof gmLive !== "function" || gmLive());
     _topicFilterOrigin = wasToday ? "today" : "";
     if (wasToday) {
       if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
         _topicFilterSavedMainPos = _todaySavedMainPos;
       }
       if (typeof exitTodayView === "function") {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate, keepPaneForPush: wantPairedPush });
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
       }
     } else if (prev !== canonRoot && typeof _todaySavedScrollPos !== "undefined") {
       _todaySavedScrollPos = null;
@@ -62786,7 +62743,6 @@
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
-    const cls = prev === canonRoot ? "" : (prev ? "is-tf-swap" : "is-tf-enter"), dur = 140;
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
     if (prev !== canonRoot) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
@@ -62804,57 +62760,17 @@
     syncTopicStageUI(info, null, opts.immediate ? { immediate: true } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (typeof wireMobTopicEdgeSwipe === "function") wireMobTopicEdgeSwipe();
-    let pairedPushStarted = false;
     if (view === "collie") {
       flushParkedSuperRows(true);
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       const box = $("#super-thread");
-      if (!opts.immediate && cls) {
-        if (narrow() && typeof playMobNavAnim === "function") {
-          cancelTfAnim(box);
-          const tp = $("#today-pane");
-          if (wantPairedPush && tp && box && typeof playMobNavPairAnim === "function") {
-            pairedPushStarted = playMobNavPairAnim({
-              inEl: box,
-              inKind: "push",
-              outEl: tp,
-              outKind: "push-out",
-              sc,
-              outScrollTop: 0,
-              scH: oldScH,
-              onOutCleanup: (el) => {
-                try { el.scrollTop = 0; } catch {}
-                if (typeof todayViewActive === "undefined" || !todayViewActive) el.hidden = true;
-                el.removeAttribute?.("aria-hidden");
-                if ("inert" in el) el.inert = false;
-              },
-            });
-          } else {
-            playMobNavAnim(box, "push");
-          }
-        } else {
-          playTfAnim(box, cls, dur);
-        }
-      } else {
-        cancelTfAnim(box);
-        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
-      }
+      cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
-    }
-    if (wantPairedPush && !pairedPushStarted) {
-      const tp = $("#today-pane");
-      if (tp) {
-        tp.classList?.remove?.("is-mn-out", "is-mn-push-out");
-        if (tp.style) { tp.style.removeProperty?.("--mn-top"); tp.style.removeProperty?.("--mn-h"); }
-        try { tp.scrollTop = 0; } catch {}
-        tp.removeAttribute?.("aria-hidden");
-        if ("inert" in tp) tp.inert = false;
-        if (typeof todayViewActive === "undefined" || !todayViewActive) tp.hidden = true;
-      }
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
@@ -63014,17 +62930,8 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      if (!opts.immediate) {
-        if (narrow() && typeof playMobNavAnim === "function") {
-          cancelTfAnim(box);
-          playMobNavAnim(box, "pop");
-        } else {
-          playTfAnim(box, "is-tf-exit", 140);
-        }
-      } else {
-        cancelTfAnim(box);
-        if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
-      }
+      cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));
       if (typeof cancelMobNavAnim === "function") cancelMobNavAnim($("#super-thread"));
@@ -63871,9 +63778,6 @@
   var _todayResizeTimer = 0;
   var _todayAnimState = { recent: null, done: null, timers: null, quiet: null };
   var _todayScrollAnim = null;
-  var _todaySwitchAnim = null;
-  var _todaySwitchGen = 0;
-  var _todayInAnimRAF = 0;
   var _todayNeedsBatchDepth = 0;
   var _todayNeedsBatchVal = null;
   var _todayCapsBatch = null;
@@ -66140,84 +66044,14 @@
     }
   }
 
-  function isTodaySwitchAnimating(el = null) {
-    const st = _todaySwitchAnim;
-    if (!st) return false;
-    if (!el) return true;
-    return el === st.todayEl || el === st.mainSc || el === $("#super-thread");
-  }
-
   function cancelTodaySwitchAnim(opts = null) {
-    _todaySwitchGen++;
-    const st = _todaySwitchAnim;
-    _todaySwitchAnim = null;
-    if (st) {
-      if (st.timer) clearTimeout(st.timer);
-      if (st.onEnd && st.watchEl) {
-        st.watchEl.removeEventListener?.("animationend", st.onEnd);
-        st.watchEl.removeEventListener?.("animationcancel", st.onEnd);
-      }
-      st.vCollieEl?.classList?.remove?.("is-today-switching");
-      st.todayEl?.classList?.remove?.("is-today-exiting", "is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-      st.mainSc?.classList?.remove?.("is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-    } else {
-      $("#v-collie")?.classList?.remove?.("is-today-switching");
-      todayPaneEl?.classList?.remove?.("is-today-exiting", "is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-      const sc = typeof viewScroller === "function" ? viewScroller("collie") : null;
-      sc?.classList?.remove?.("is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out");
-    }
+    $("#v-collie")?.classList?.remove?.("is-today-switching");
+    todayPaneEl?.classList?.remove?.("is-today-exiting");
     if (!opts?.skipFinalizeHidden && todayPaneEl && !todayPaneEl.classList?.contains?.("is-mn-out") && !todayPaneEl.classList?.contains?.("is-edge-dragging")) {
       const wantHidden = !todayViewActive;
       todayPaneEl.hidden = wantHidden;
       setTodayPaneA11yHidden(wantHidden);
     }
-  }
-
-  function playTodayCrossSwitch(dir, vCollieEl, mainSc) {
-    cancelTodaySwitchAnim({ skipFinalizeHidden: true });
-    if (typeof cancelAllMobNavAnims === "function") cancelAllMobNavAnims({ skipTodaySwitch: true });
-    if (!vCollieEl || !todayPaneEl || !mainSc || !narrow() || (typeof gmLive === "function" && !gmLive())) {
-      if (todayPaneEl) {
-        const wantHidden = !todayViewActive;
-        todayPaneEl.hidden = wantHidden;
-        setTodayPaneA11yHidden(wantHidden);
-      }
-      return false;
-    }
-    const gen = ++_todaySwitchGen;
-    const isToToday = dir === "to-today";
-    const todayCls = isToToday ? "is-mn-tab-back" : "is-mn-tab-fwd-out";
-    const mainCls = isToToday ? "is-mn-tab-back-out" : "is-mn-tab-fwd";
-    const watchEl = isToToday ? todayPaneEl : mainSc;
-    const watchAnim = isToToday ? "mn-tab-back" : "mn-tab-fwd";
-    vCollieEl.classList?.add?.("is-today-switching");
-    todayPaneEl.hidden = false;
-    todayPaneEl.classList?.remove?.("is-today-in");
-    if (isToToday) {
-      todayPaneEl.classList?.remove?.("is-today-exiting");
-      setTodayPaneA11yHidden(false);
-    } else {
-      todayPaneEl.classList?.add?.("is-today-exiting");
-      setTodayPaneA11yHidden(true);
-    }
-    todayPaneEl.classList?.add?.(todayCls);
-    mainSc.classList?.add?.(mainCls);
-    const st = { gen, dir, vCollieEl, todayEl: todayPaneEl, mainSc, watchEl, timer: 0, onEnd: null };
-    const finish = () => {
-      if (_todaySwitchAnim !== st || _todaySwitchGen !== gen) return;
-      cancelTodaySwitchAnim();
-    };
-    st.onEnd = (ev) => {
-      if (_todaySwitchAnim !== st || _todaySwitchGen !== gen) return;
-      if (ev && ev.target && ev.target !== watchEl) return;
-      if (ev?.animationName && ev.animationName !== watchAnim) return;
-      finish();
-    };
-    watchEl.addEventListener?.("animationend", st.onEnd);
-    watchEl.addEventListener?.("animationcancel", st.onEnd);
-    st.timer = setTimeout(finish, 300);
-    _todaySwitchAnim = st;
-    return true;
   }
 
   function enterTodayView(dateStr = "", opts = {}) {
@@ -66296,7 +66130,7 @@
     if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
     if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     const box = $("#super-thread");
-    const wantPairedPop = !wasActive && !opts.immediate && fromTopic && narrow()
+    const wantPairedPop = !wasActive && !opts.immediate && fromTopic && !!opts.swipeFrom && narrow()
       && (opts.navKind == null || opts.navKind === "pop")
       && !!box && typeof playMobNavPairAnim === "function"
       && (typeof gmLive !== "function" || gmLive());
@@ -66312,7 +66146,7 @@
     if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
     todayPaneEl.hidden = false;
     setTodayPaneA11yHidden(false);
-    const navKind = opts.navKind || (fromTopic ? "pop" : "tab-back");
+    todayPaneEl.classList?.remove?.("is-today-in");
     const jumpBtn = $("#super-jump");
     if (jumpBtn) jumpBtn.hidden = true;
     if (typeof ScrollController !== "undefined") {
@@ -66340,49 +66174,23 @@
       }
     }
     let pairedPopStarted = false;
-    if (!wasActive && !opts.immediate) {
-      if (narrow() && wantPairedPop && box) {
-        todayPaneEl.classList?.remove?.("is-today-in");
-        pairedPopStarted = playMobNavPairAnim({
-          inEl: todayPaneEl,
-          inKind: "pop",
-          outEl: box,
-          outKind: "pop-out",
-          sc: mainSc,
-          outScrollTop: oldTopicTop,
-          scH: oldScH,
-          skipTodaySwitch: true,
-          swipeFrom: opts.swipeFrom || null,
-          onOutCleanup: (el) => {
-            vCollieEl?.classList?.remove?.("is-today-switching");
-            try { el.scrollTop = 0; } catch {}
-          },
-        });
-      } else if (narrow() && !fromTopic && navKind === "tab-back" && mainSc && (typeof gmLive !== "function" || gmLive())) {
-        playTodayCrossSwitch("to-today", vCollieEl, mainSc);
-      } else if (narrow() && typeof playMobNavAnim === "function") {
-        todayPaneEl.classList?.remove?.("is-today-in");
-        playMobNavAnim(todayPaneEl, navKind);
-      } else if (!narrow()) {
-        if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
-        if (todayPaneEl.classList?.contains?.("is-today-in")) {
-          todayPaneEl.classList.remove("is-today-in");
-          if (typeof requestAnimationFrame === "function") {
-            let ran = false;
-            const id = requestAnimationFrame(() => {
-              ran = true;
-              _todayInAnimRAF = 0;
-              if (todayViewActive && todayPaneEl && !todayPaneEl.hidden) todayPaneEl.classList?.add?.("is-today-in");
-            });
-            if (!ran) _todayInAnimRAF = id;
-          } else {
-            todayPaneEl.classList?.add?.("is-today-in");
-          }
-        } else {
-          todayPaneEl.classList?.add?.("is-today-in");
-        }
-      }
-    } else if (opts.immediate && typeof cancelMobNavAnim === "function") {
+    if (!wasActive && !opts.immediate && narrow() && wantPairedPop && box) {
+      pairedPopStarted = playMobNavPairAnim({
+        inEl: todayPaneEl,
+        inKind: "pop",
+        outEl: box,
+        outKind: "pop-out",
+        sc: mainSc,
+        outScrollTop: oldTopicTop,
+        scH: oldScH,
+        skipTodaySwitch: true,
+        swipeFrom: opts.swipeFrom || null,
+        onOutCleanup: (el) => {
+          vCollieEl?.classList?.remove?.("is-today-switching");
+          try { el.scrollTop = 0; } catch {}
+        },
+      });
+    } else if (typeof cancelMobNavAnim === "function") {
       cancelMobNavAnim(todayPaneEl);
       if (box) cancelMobNavAnim(box);
     }
@@ -66512,7 +66320,6 @@
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
     return withTodayNeedsBatch(() => {
-      if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
       if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
       dismissTodaySentHint();
       if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
@@ -66573,22 +66380,7 @@
       if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
       setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
-    const wantCrossExit = !opts.enteringTopic && !opts.keepPaneForPush && !opts.immediate && opts.rerender !== false && view === "collie"
-      && narrow() && (typeof gmLive !== "function" || gmLive()) && !!todayPaneEl && !!preSc;
-    if (opts.keepPaneForPush && todayPaneEl) {
-      todayPaneEl.classList?.remove?.("is-today-in", "is-today-exiting");
-      todayPaneEl.hidden = false;
-      setTodayPaneA11yHidden(true);
-      todayPaneEl.classList?.add?.("is-mn-out");
-      if (todayPaneEl.style) {
-        todayPaneEl.style.setProperty?.("--mn-top", "0px");
-        if (preScH > 0) todayPaneEl.style.setProperty?.("--mn-h", `${Math.round(preScH)}px`);
-      }
-    } else if (wantCrossExit) {
-      const box = $("#super-thread");
-      if (typeof cancelTfAnim === "function") cancelTfAnim(box);
-      playTodayCrossSwitch("to-main", vCollieEl, preSc);
-    } else if (todayPaneEl) {
+    if (todayPaneEl) {
       todayPaneEl.hidden = true;
       setTodayPaneA11yHidden(true);
       todayPaneEl.classList?.remove?.("is-today-in", "is-today-exiting");
@@ -66603,15 +66395,8 @@
       _todaySavedMainPos = null;
       const deferMenu = !opts.immediate;
       const box = $("#super-thread");
-      if (!wantCrossExit) {
-        if (!opts.immediate) {
-          if (!narrow() && typeof playTfAnim === "function") {
-            playTfAnim(box, "is-tf-exit", 140);
-          }
-        } else if (typeof cancelMobNavAnim === "function") {
-          cancelMobNavAnim(box);
-        }
-      }
+      if (typeof cancelTfAnim === "function") cancelTfAnim(box);
+      if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
       if (canFastRestore) {
         // Main chat DOM and scrollTop were never disturbed — only reconcile ScrollController state & badges.
         const sc = preSc || viewScroller("collie");

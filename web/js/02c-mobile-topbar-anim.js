@@ -365,18 +365,12 @@
 
   // ── 1) GPU Mobile Navigation Transitions ──
   var MOB_NAV_CLASSES = [
-    "is-mn-tab-fwd", "is-mn-tab-fwd-out",
-    "is-mn-tab-back", "is-mn-tab-back-out",
     "is-mn-push", "is-mn-push-out",
     "is-mn-pop", "is-mn-pop-out",
     "is-mn-over", "is-mn-under", "is-mn-out",
     "is-mn-day-prev", "is-mn-day-next",
   ];
   var MOB_NAV_CFG = {
-    "tab-fwd": { cls: "is-mn-tab-fwd", anim: "mn-tab-fwd", dur: 210 },
-    "tab-fwd-out": { cls: "is-mn-tab-fwd-out", anim: "mn-tab-fwd-out", dur: 210 },
-    "tab-back": { cls: "is-mn-tab-back", anim: "mn-tab-back", dur: 210 },
-    "tab-back-out": { cls: "is-mn-tab-back-out", anim: "mn-tab-back-out", dur: 210 },
     "push": { cls: "is-mn-push", anim: "mn-push", dur: 220 },
     "push-out": { cls: "is-mn-push-out", anim: "mn-push-out", dur: 220 },
     "pop": { cls: "is-mn-pop", anim: "mn-pop", dur: 220 },

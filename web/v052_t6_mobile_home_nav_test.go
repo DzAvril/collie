@@ -692,8 +692,11 @@ async function runAll() {
 
     E.T.exitTodayView({ immediate: true, skipHash: true, rerender: false });
     E.T.enterTodayView("", { fromTopicReturn: true, navKind: "pop", skipHash: true });
-    assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": B3 Topic->Today paired pop adds .is-today-switching");
-    assert.equal(sc.classList.contains("is-mn-layer-over"), true, label + ": B3 Topic->Today paired pop elevates .viewer.chatbg above #today-pane.is-mn-under");
+    assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": B3 tap Topic->Today switches instantaneously without .is-today-switching");
+    E.T.exitTodayView({ immediate: true, skipHash: true, rerender: false });
+    E.T.enterTodayView("", { fromTopicReturn: true, navKind: "pop", skipHash: true, swipeFrom: { x: 120, vw: 390, dur: 160 } });
+    assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": B3 edge-swipe Topic->Today paired pop adds .is-today-switching");
+    assert.equal(sc.classList.contains("is-mn-layer-over"), true, label + ": B3 edge-swipe Topic->Today paired pop elevates .viewer.chatbg above #today-pane.is-mn-under");
     E.T.cancelAllMobNavAnims();
     assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": B3 paired pop cleanup clears .is-today-switching");
 
