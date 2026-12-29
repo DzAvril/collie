@@ -2795,7 +2795,7 @@
             ScrollController.readingPosition = { atBottom: true, scrollTop: curTop };
             if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
             if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: curTop });
-            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
+            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom({ dist: preScDist });
           }
           if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 320 });
         }

@@ -417,6 +417,8 @@
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
+    const rootScroll = $("#mob-sheet-root-scroll");
+    const preRootTop = want && rootScroll ? (rootScroll.scrollTop || 0) : 0;
     const closeGen = ++_mobDrawerCloseGen;
     clearMobileDrawerMotion(appEl, sideEl);
     mobDrawerOpen = want;
@@ -449,27 +451,24 @@
         }, 280);
       }
       if (typeof syncElVH === "function") syncElVH(sideEl);
-      if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+      const thOpen = $("#toasts");
+      if (thOpen?.children?.length > 0 && typeof syncToastTopOffset === "function") syncToastTopOffset(thOpen);
       expandMobileEngineeringGroups();
       if (Array.isArray(opts.restoreStack) && opts.restoreStack.length > 0) {
         applyMobSheetStackState(opts.restoreStack, { immediate: true, keepSubScroll: true });
       } else {
         resetMobSheetStack({ immediate: true });
       }
-      const rootScroll = $("#mob-sheet-root-scroll");
       if (rootScroll) {
+        let targetTop = 0;
         if (typeof opts.scrollTop === "number") {
           _mobDrawerSavedScroll = Math.max(0, Math.round(opts.scrollTop));
-          rootScroll.scrollTop = _mobDrawerSavedScroll;
+          targetTop = _mobDrawerSavedScroll;
         } else if (opts.keepScroll) {
-          if (wasOpen && rootScroll.scrollTop > 0) {
-            _mobDrawerSavedScroll = Math.max(0, Math.round(rootScroll.scrollTop));
-          } else {
-            rootScroll.scrollTop = Math.max(0, Number(_mobDrawerSavedScroll) || 0);
-          }
-        } else {
-          rootScroll.scrollTop = 0;
+          if (wasOpen && preRootTop > 0) _mobDrawerSavedScroll = Math.round(preRootTop);
+          targetTop = Math.max(0, Number(_mobDrawerSavedScroll) || 0);
         }
+        if (preRootTop !== targetTop) rootScroll.scrollTop = targetTop;
       }
       if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (backBtn) backBtn.hidden = false;
@@ -492,12 +491,13 @@
       return;
     }
 
-    if (wasOpen || opts.keepScroll) {
+    if (opts.keepScroll) {
       saveMobileDrawerScroll();
     }
     _mobModalDedupDepth = 0;
     appEl.classList.remove("mob-drawer-open");
-    if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+    const thClose = $("#toasts");
+    if (thClose?.children?.length > 0 && typeof syncToastTopOffset === "function") syncToastTopOffset(thClose);
     if (mainEl) {
       if ("inert" in mainEl) mainEl.inert = false;
       mainEl.removeAttribute?.("aria-hidden");

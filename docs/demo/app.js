@@ -12430,26 +12430,25 @@
 
   function captureMobSegGeomForNextSync() {
     const seg = $("#mob-home-seg");
-    if (!seg || seg.hidden || !narrow()) { _mobSegCapturedGeom = null; return; }
-    const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
-    const tab = isToday ? $("#mob-seg-today") : $("#mob-seg-chat");
-    const w = tab?.offsetWidth || 0;
-    _mobSegCapturedGeom = w > 0 ? { isToday, left: tab.offsetLeft || 0, width: w } : null;
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    if (!seg || seg.hidden || !narrow() || !tabToday || !tabChat) { _mobSegCapturedGeom = null; return null; }
+    const snap = {
+      todayL: tabToday.offsetLeft || 0,
+      todayW: tabToday.offsetWidth || 0,
+      chatL: tabChat.offsetLeft || 0,
+      chatW: tabChat.offsetWidth || 0,
+    };
+    _mobSegCapturedGeom = snap;
+    return snap;
   }
 
-  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl, deferMeasure = false) {
-    stopMobSegThumbGlide();
-    if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
-    if (typeof thumbEl.animate !== "function") return false;
-    const startGlide = () => {
-      _mobSegThumbMeasureRAF = 0;
-      if (!narrow() || (typeof gmLive === "function" && !gmLive()) || segEl.hidden) { stopMobSegThumbGlide(); return false; }
-      const nextWidth = nextEl.offsetWidth || 0;
-      const nextLeft = nextEl.offsetLeft || 0;
-      if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) {
-        stopMobSegThumbGlide();
-        return false;
-      }
+  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl, preNextLeft = -1, preNextWidth = -1, deferMeasure = false) {
+    const startGlide = (nextLeft, nextWidth) => {
+      stopMobSegThumbGlide();
+      if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive()) || segEl.hidden) return false;
+      if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
+      if (typeof thumbEl.animate !== "function") return false;
       const dx = prevLeft - nextLeft;
       const sx = prevWidth / nextWidth;
       thumbEl.hidden = false;
@@ -12478,17 +12477,22 @@
         return false;
       }
     };
+    if (preNextWidth > 0) return startGlide(preNextLeft, preNextWidth);
     if (deferMeasure && typeof requestAnimationFrame === "function") {
-      thumbEl.hidden = false;
-      if (thumbEl.style) {
-        thumbEl.style.left = `${prevLeft}px`;
-        thumbEl.style.width = `${prevWidth}px`;
-      }
-      segEl.classList?.add?.("is-gliding");
-      _mobSegThumbMeasureRAF = requestAnimationFrame(startGlide);
+      stopMobSegThumbGlide();
+      let ran = false;
+      const id = requestAnimationFrame(() => {
+        ran = true;
+        _mobSegThumbMeasureRAF = 0;
+        if (!segEl || segEl.hidden || !nextEl || nextEl.isConnected === false) return;
+        startGlide(nextEl.offsetLeft || 0, nextEl.offsetWidth || 0);
+      });
+      if (!ran) _mobSegThumbMeasureRAF = id;
       return true;
     }
-    return startGlide();
+    const nextWidth = nextEl?.offsetWidth || 0;
+    const nextLeft = nextEl?.offsetLeft || 0;
+    return startGlide(nextLeft, nextWidth);
   }
 
   function wireMobileHomeTopbarEvents() {
@@ -12629,16 +12633,25 @@
     const captured = _mobSegCapturedGeom;
     _mobSegCapturedGeom = null;
     const wantGlide = !opts?.immediate && showHomeBar && !!prevSeg?.show && prevSeg.isToday !== isToday && narrow() && (typeof gmLive !== "function" || gmLive());
-    let prevLeft = 0, prevWidth = 0;
+    let prevLeft = 0, prevWidth = 0, nextLeft = -1, nextWidth = -1;
     const dotChanging = !!((todayDot && todayDot.hidden !== !todayDotKind) || (chatDot && chatDot.hidden !== !chatDotWarn));
     if (wantGlide) {
-      if (captured && captured.isToday === prevSeg.isToday && captured.width > 0) {
-        prevLeft = captured.left;
-        prevWidth = captured.width;
+      if (captured) {
+        prevLeft = prevSeg.isToday ? captured.todayL : captured.chatL;
+        prevWidth = prevSeg.isToday ? captured.todayW : captured.chatW;
+        if (!dotChanging) {
+          nextLeft = isToday ? captured.todayL : captured.chatL;
+          nextWidth = isToday ? captured.todayW : captured.chatW;
+        }
       } else {
         const prevTab = prevSeg.isToday ? tabToday : tabChat;
+        const nextTab = isToday ? tabToday : tabChat;
         prevLeft = prevTab?.offsetLeft || 0;
         prevWidth = prevTab?.offsetWidth || 0;
+        if (!dotChanging) {
+          nextLeft = nextTab?.offsetLeft || 0;
+          nextWidth = nextTab?.offsetWidth || 0;
+        }
       }
     } else if (!showHomeBar || opts?.immediate) {
       stopMobSegThumbGlide();
@@ -12646,9 +12659,10 @@
 
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
     if (drawerBtn) {
-      drawerBtn.hidden = !showHomeBar;
+      if (drawerBtn.hidden !== !showHomeBar) drawerBtn.hidden = !showHomeBar;
       drawerBtn.classList?.toggle?.("has-cnt", showHomeBar && drawerRunN > 0);
-      drawerBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+      const expStr = isOpen ? "true" : "false";
+      if (drawerBtn.getAttribute?.("aria-expanded") !== expStr) drawerBtn.setAttribute("aria-expanded", expStr);
       if (showHomeBar) {
         const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
         const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
@@ -12658,44 +12672,51 @@
       }
     }
     if (drawerDot) {
-      drawerDot.hidden = !showHomeBar || !drawerDotKind;
-      drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      const ddHid = !showHomeBar || !drawerDotKind;
+      const ddCls = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      if (drawerDot.hidden !== ddHid) drawerDot.hidden = ddHid;
+      if (drawerDot.className !== ddCls) drawerDot.className = ddCls;
     }
     if (drawerCnt) {
-      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
-      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
-      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      const dcHid = !showHomeBar || !(drawerRunN > 0);
+      const dcTxt = drawerRunN > 0 ? String(drawerRunN) : "";
+      const dcCls = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      if (drawerCnt.hidden !== dcHid) drawerCnt.hidden = dcHid;
+      if (drawerCnt.textContent !== dcTxt) drawerCnt.textContent = dcTxt;
+      if (drawerCnt.className !== dcCls) drawerCnt.className = dcCls;
     }
-    if (segEl) segEl.hidden = !showHomeBar;
+    if (segEl && segEl.hidden !== !showHomeBar) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {
       const todayLbl = tx("today.tab", "今日");
       const chatLbl = tx("topic.mainAnchor", "主对话");
       const todayLblEl = tabToday.querySelector?.(".mob-seg-lbl");
       const chatLblEl = tabChat.querySelector?.(".mob-seg-lbl");
-      if (todayLblEl && todayLblEl.dataset) todayLblEl.dataset.lbl = todayLbl;
-      if (chatLblEl && chatLblEl.dataset) chatLblEl.dataset.lbl = chatLbl;
-      tabToday.classList.toggle("is-selected", isToday);
-      tabToday.setAttribute("aria-selected", isToday ? "true" : "false");
-      tabToday.tabIndex = isToday ? 0 : -1;
-      if (isToday) tabToday.setAttribute("focusgroupstart", "");
-      else tabToday.removeAttribute("focusgroupstart");
-      tabChat.classList.toggle("is-selected", !isToday);
-      tabChat.setAttribute("aria-selected", !isToday ? "true" : "false");
-      tabChat.tabIndex = !isToday ? 0 : -1;
-      if (!isToday) tabChat.setAttribute("focusgroupstart", "");
-      else tabChat.removeAttribute("focusgroupstart");
+      if (todayLblEl?.dataset && todayLblEl.dataset.lbl !== todayLbl) todayLblEl.dataset.lbl = todayLbl;
+      if (chatLblEl?.dataset && chatLblEl.dataset.lbl !== chatLbl) chatLblEl.dataset.lbl = chatLbl;
+      for (const [tab, on] of [[tabToday, isToday], [tabChat, !isToday]]) {
+        tab.classList.toggle("is-selected", on);
+        const selStr = on ? "true" : "false";
+        if (tab.getAttribute?.("aria-selected") !== selStr) tab.setAttribute("aria-selected", selStr);
+        const ti = on ? 0 : -1;
+        if (tab.tabIndex !== ti) tab.tabIndex = ti;
+        if (on) { if (!tab.hasAttribute?.("focusgroupstart")) tab.setAttribute("focusgroupstart", ""); }
+        else if (tab.hasAttribute?.("focusgroupstart")) tab.removeAttribute("focusgroupstart");
+      }
       if (todayDot) {
-        todayDot.hidden = !todayDotKind;
-        todayDot.className = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        const tdHid = !todayDotKind;
+        const tdCls = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        if (todayDot.hidden !== tdHid) todayDot.hidden = tdHid;
+        if (todayDot.className !== tdCls) todayDot.className = tdCls;
       }
       if (chatDot) {
-        chatDot.hidden = !chatDotWarn;
-        chatDot.className = "mob-seg-dot is-warn";
+        const cdHid = !chatDotWarn;
+        if (chatDot.hidden !== cdHid) chatDot.hidden = cdHid;
+        if (chatDot.className !== "mob-seg-dot is-warn") chatDot.className = "mob-seg-dot is-warn";
       }
     }
     _mobSegLast = narrow() ? { show: showHomeBar, isToday } : null;
     if (wantGlide && thumbEl && tabToday && tabChat) {
-      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat, dotChanging);
+      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat, nextLeft, nextWidth, dotChanging);
     }
   }
 
@@ -13381,6 +13402,8 @@
     const canOpen = narrow() && !!document.body?.classList?.contains?.("show-main");
     const want = canOpen && !!next;
     const wasOpen = mobDrawerOpen || appEl.classList.contains("mob-drawer-open");
+    const rootScroll = $("#mob-sheet-root-scroll");
+    const preRootTop = want && rootScroll ? (rootScroll.scrollTop || 0) : 0;
     const closeGen = ++_mobDrawerCloseGen;
     clearMobileDrawerMotion(appEl, sideEl);
     mobDrawerOpen = want;
@@ -13413,27 +13436,24 @@
         }, 280);
       }
       if (typeof syncElVH === "function") syncElVH(sideEl);
-      if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+      const thOpen = $("#toasts");
+      if (thOpen?.children?.length > 0 && typeof syncToastTopOffset === "function") syncToastTopOffset(thOpen);
       expandMobileEngineeringGroups();
       if (Array.isArray(opts.restoreStack) && opts.restoreStack.length > 0) {
         applyMobSheetStackState(opts.restoreStack, { immediate: true, keepSubScroll: true });
       } else {
         resetMobSheetStack({ immediate: true });
       }
-      const rootScroll = $("#mob-sheet-root-scroll");
       if (rootScroll) {
+        let targetTop = 0;
         if (typeof opts.scrollTop === "number") {
           _mobDrawerSavedScroll = Math.max(0, Math.round(opts.scrollTop));
-          rootScroll.scrollTop = _mobDrawerSavedScroll;
+          targetTop = _mobDrawerSavedScroll;
         } else if (opts.keepScroll) {
-          if (wasOpen && rootScroll.scrollTop > 0) {
-            _mobDrawerSavedScroll = Math.max(0, Math.round(rootScroll.scrollTop));
-          } else {
-            rootScroll.scrollTop = Math.max(0, Number(_mobDrawerSavedScroll) || 0);
-          }
-        } else {
-          rootScroll.scrollTop = 0;
+          if (wasOpen && preRootTop > 0) _mobDrawerSavedScroll = Math.round(preRootTop);
+          targetTop = Math.max(0, Number(_mobDrawerSavedScroll) || 0);
         }
+        if (preRootTop !== targetTop) rootScroll.scrollTop = targetTop;
       }
       if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (backBtn) backBtn.hidden = false;
@@ -13456,12 +13476,13 @@
       return;
     }
 
-    if (wasOpen || opts.keepScroll) {
+    if (opts.keepScroll) {
       saveMobileDrawerScroll();
     }
     _mobModalDedupDepth = 0;
     appEl.classList.remove("mob-drawer-open");
-    if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+    const thClose = $("#toasts");
+    if (thClose?.children?.length > 0 && typeof syncToastTopOffset === "function") syncToastTopOffset(thClose);
     if (mainEl) {
       if ("inert" in mainEl) mainEl.inert = false;
       mainEl.removeAttribute?.("aria-hidden");
@@ -66559,7 +66580,7 @@
             ScrollController.readingPosition = { atBottom: true, scrollTop: curTop };
             if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
             if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: curTop });
-            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
+            if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom({ dist: preScDist });
           }
           if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 320 });
         }

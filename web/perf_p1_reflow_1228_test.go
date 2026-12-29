@@ -445,7 +445,7 @@ for (const [label, srcPath] of [["web/app.js", process.argv[1]], ["docs/demo/app
     // 4) Blocker 4 regression: returning from a topic to Today when previous Today scroller DOM was
     //    shorter (clamping pre-render scrollTop=600 -> 0) must still restore scrollTop=600 after DOM rebuild!
     {
-      const tdSc = env.scroller;
+      const tdSc = env.todayPane;
       const tdListRecent = env.getEl("td-list-recent");
       // Simulate short/empty pre-render scroller that clamps scrollTop to 0 until renderTodayView populates rows.
       tdSc.scrollHeight = tdSc.clientHeight;
