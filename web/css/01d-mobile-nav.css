@@ -51,7 +51,7 @@
     --super-comp-h: calc(90px + max(12px, env(safe-area-inset-bottom, 0px)));
   }
   #v-collie > .viewer.chatbg:not(.has-onb-shell) {
-    --super-tail-clearance: calc(var(--super-comp-h, 102px) + 20px);
+    --super-tail-clearance: calc(var(--super-comp-h, 102px) + var(--mob-pend-clearance, 0px) + 20px);
   }
   #v-collie > .viewer.chatbg.has-onb-shell {
     padding-bottom: var(--super-comp-h, 102px);
@@ -554,6 +554,9 @@
       scroll-padding-top: calc(var(--collie-top-h) + 18px);
       scroll-padding-bottom: calc(var(--super-comp-h, 102px) + 30px);
     }
+    #v-collie.is-mob-home-bar:where(:not(.has-peer-req-bar)) > .viewer.chatbg {
+      scroll-padding-bottom: calc(var(--super-comp-h, 102px) + var(--mob-pend-clearance, 0px) + 30px);
+    }
     #v-collie.is-mob-home-bar:where(:not(.has-peer-req-bar)) > #today-pane {
       padding-top: calc(var(--collie-top-h) + 18px);
     }
@@ -677,6 +680,9 @@
       grid-row: 2 / 3;
       scroll-padding-top: 16px;
     }
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .viewer.chatbg:not(.has-onb-shell) {
+      --super-tail-clearance: calc(var(--mob-pend-clearance, 0px) + 10px);
+    }
     #v-collie.is-mob-home-bar > #today-pane { padding-top: 16px; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .viewer.chatbg > #super-thread { padding-top: 22px; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top,
@@ -719,6 +725,7 @@
     .mob-seg-dot { background: Highlight; border-color: Highlight; box-shadow: none; forced-color-adjust: none; }
     .mob-dog-ring-fill { stroke: Highlight; forced-color-adjust: none; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > :is(.viewer.chatbg, #today-pane) { grid-row: 2 / 3; scroll-padding-top: 16px; }
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: calc(var(--mob-pend-clearance, 0px) + 10px); }
     #v-collie.is-mob-home-bar > #today-pane { padding-top: 16px; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .viewer.chatbg > #super-thread { padding-top: 22px; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top,

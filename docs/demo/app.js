@@ -36559,7 +36559,20 @@
     if (!canExpand) pendingOpen = false;
     wrap.hidden = false;
     wrap.classList.toggle("open", pendingOpen);
-    $("#v-collie")?.classList?.add?.("has-mob-pending");
+    const colEl = $("#v-collie");
+    const hadMobPending = !!colEl?.classList?.contains?.("has-mob-pending");
+    colEl?.classList?.add?.("has-mob-pending");
+    if (!hadMobPending && view === "collie" && !(typeof todayViewActive !== "undefined" && todayViewActive)
+      && typeof requestAnimationFrame === "function" && typeof ScrollController !== "undefined"
+      && ScrollController.canFollowContentBottom()) {
+      requestAnimationFrame(() => {
+        if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
+        const sc = $("#super-thread")?.parentElement || colEl?.querySelector?.(".viewer.chatbg");
+        if (sc && typeof ScrollController?.restoreGeometry === "function" && ScrollController.canFollowContentBottom()) {
+          ScrollController.restoreGeometry(sc, { atBottom: true });
+        }
+      });
+    }
 
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
     const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.blockedKind || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
