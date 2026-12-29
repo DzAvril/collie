@@ -2618,9 +2618,7 @@
   document.addEventListener("pointerdown", (e) => {
     if (pickOpen && !pickPop.contains(e.target) && !pickOpen._pick.contains(e.target)) closePick();
   }, true);
-  addEventListener("resize", () => positionPick());
-  window.visualViewport?.addEventListener("resize", () => positionPick());
-  window.visualViewport?.addEventListener("scroll", () => positionPick());
+  bindVPEvents(rafThrottle(() => { if (pickOpen && !pickPop.hidden) positionPick(); }));
   document.addEventListener("scroll", (e) => {
     if (!pickOpen || pickPop.hidden || pickPop.classList.contains("sheet")) return;
     if (pickPop.contains(e.target)) return;
@@ -3060,9 +3058,7 @@
   document.addEventListener("pointerdown", (e) => {
     if (dirCtx && !dirPop.contains(e.target) && !dirCtx.wrap.contains(e.target)) closeDirPick(false);
   }, true);
-  addEventListener("resize", () => positionDirPop());
-  window.visualViewport?.addEventListener("resize", () => positionDirPop());
-  window.visualViewport?.addEventListener("scroll", () => positionDirPop());
+  bindVPEvents(rafThrottle(() => { if (dirCtx && !dirPop.hidden) positionDirPop(); }));
   document.addEventListener("scroll", (e) => {
     if (!dirCtx || dirPop.hidden || dirPop.classList.contains("sheet")) return;
     if (dirPop.contains(e.target)) return;

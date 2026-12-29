@@ -2422,9 +2422,12 @@
     _collieLayoutPending.notebookScrollEdge = false;
 
     // ── READ PHASE: gather all layout metrics before any DOM write ──
-    let topH = 0;
+    let topH = 0, compH = 0;
     if (needTopH) {
       topH = Math.round($("#v-collie .collie-top")?.offsetHeight || 0);
+      compH = typeof measureSuperCompBottomOccupancy === "function"
+        ? measureSuperCompBottomOccupancy($("#v-collie"), $("#super-composer"))
+        : Math.ceil($("#super-composer")?.offsetHeight || 0);
     }
     let preRead = null;
     if (anchorJob && view === "collie" && anchorJob.scroller) {
@@ -2449,8 +2452,8 @@
     if (needTopH && topH > 0 && typeof syncCollieTopHeight === "function") {
       syncCollieTopHeight(topH);
     }
-    if (needTopH && typeof syncSuperCompHeight === "function") {
-      syncSuperCompHeight();
+    if (needTopH && compH > 0 && typeof syncSuperCompHeight === "function") {
+      syncSuperCompHeight(compH, { noPin: true });
     }
     if (npEdgeMore !== null && typeof writeNotebookScrollEdge === "function") {
       writeNotebookScrollEdge(npEdgeMore);

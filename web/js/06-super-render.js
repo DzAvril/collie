@@ -2295,7 +2295,6 @@
           if (sub && !sub.classList.contains("flash")) sub.classList.add("flash");
         }
       }
-      if (typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       const preferTailRich = !!(ctx.forceBottom || ctx.atBottom);
       const deferRich = !!(ctx.opts?.deferMenu || ctx.opts?.deferRichLayout);
       if (typeof syncVisibleRichLayoutInSuperThread === "function" && !deferRich) {
@@ -2321,7 +2320,6 @@
       syncActiveFileMarks(box, ctx.openFilePathNow);
       syncCitePillMarks(box);
       syncActiveThreadMarks(ctx.knownThreadInfo, { skipMenu: true });
-      if (typeof syncTopicStageUI === "function") syncTopicStageUI(ctx.knownThreadInfo);
       if (!needScrollWork && !(ctx.scrollLock && ctx.newExternalArrivals > 0)) {
         updateSuperJump();
         return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };

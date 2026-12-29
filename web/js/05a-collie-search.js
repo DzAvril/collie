@@ -360,21 +360,14 @@
       });
     };
 
-    let searchCloseTimer = 0, searchInputLastFocusedAt = 0;
+    let searchCloseTimer = 0, searchOpenRAF = 0, searchInputLastFocusedAt = 0;
     let searchKeyNavAt = 0, lastSearchHoverX = NaN, lastSearchHoverY = NaN;
-    const cancelPendingSearchClose = () => {
-      if (searchCloseTimer) { clearTimeout(searchCloseTimer); searchCloseTimer = 0; }
-      wrap?.removeAttribute?.("data-closing");
-    };
+    const cancelPendingSearchOpen = () => { if (searchOpenRAF) { cancelAnimationFrame?.(searchOpenRAF); searchOpenRAF = 0; } };
+    const cancelPendingSearchClose = () => { if (searchCloseTimer) { clearTimeout(searchCloseTimer); searchCloseTimer = 0; } wrap?.removeAttribute?.("data-closing"); };
     const waitCloseAnims = (anims, onDone) => {
       if (!anims.length) { onDone(); return; }
       let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (searchCloseTimer) { clearTimeout(searchCloseTimer); searchCloseTimer = 0; }
-        onDone();
-      };
+      const finish = () => { if (done) return; done = true; if (searchCloseTimer) { clearTimeout(searchCloseTimer); searchCloseTimer = 0; } onDone(); };
       searchCloseTimer = setTimeout(finish, 240);
       Promise.allSettled(anims.map((a) => a.finished)).then(finish);
     };
@@ -400,6 +393,7 @@
       if (!wrap || !input || !btn) return;
       const opts = (arg && typeof arg === "object") ? arg : { selectExisting: !!arg };
       const wasHidden = !superSearchOpen || wrap.hidden || wrap.hasAttribute?.("data-closing");
+      cancelPendingSearchOpen();
       const nextScope = opts.scope === "topic" ? "topic" : opts.scope === "mine" ? "mine" : (wasHidden ? "all" : searchScopeMode);
       const scopeChanged = nextScope !== searchScopeMode;
       if (wasHidden) resetPagination({ clearTimeline: true });
@@ -417,27 +411,30 @@
       syncSearchScopeUI();
       revealSearchOverlay(wasHidden);
       if (opts.selectExisting && !wasHidden && input.value) input.select();
-      const q = input.value.trim();
       if (clearBtn) clearBtn.hidden = !input.value.length;
-      if (q) {
-        if (!scopeChanged && searchScopeMode === searchLastScope && q === searchQuery && !searchPending && (searchFlat.length || !panel.hidden)) showSearchPanel();
-        else {
-          renderSearchResults(q, [], 0, false, { pendingRemote: true, topics: null, workers: null, memories: null, nextCursor: "" });
-          runSuperSearch(q);
+      const populateList = () => {
+        if (!superSearchOpen) return;
+        const curQ = input.value.trim();
+        if (curQ) {
+          if (!scopeChanged && searchScopeMode === searchLastScope && curQ === searchQuery && !searchPending && (searchFlat.length || !panel.hidden)) showSearchPanel();
+          else { renderSearchResults(curQ, [], 0, false, { pendingRemote: true, topics: null, workers: null, memories: null, nextCursor: "" }); runSuperSearch(curQ); }
+        } else {
+          renderSearchResults("", [], 0, false, { topics: null, workers: null, memories: null, nextCursor: "" });
+          if (searchScopeMode !== "topic" && !timeline.loaded) runSuperSearch("");
         }
-      } else {
-        renderSearchResults("", [], 0, false, { topics: null, workers: null, memories: null, nextCursor: "" });
-        if (searchScopeMode !== "topic" && !timeline.loaded) runSuperSearch("");
-      }
-      ensureHistoryLoaded();
-      if (!_srchP() && typeof ensureAppPanelsLoaded === "function") {
-        ensureAppPanelsLoaded().then(() => {
-          if (superSearchOpen) renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { topics: searchTopics, workers: searchWorkers, memories: searchMemories, pendingRemote: searchPending, nextCursor: searchNextCursor });
-        });
-      }
+        ensureHistoryLoaded();
+        if (!_srchP() && typeof ensureAppPanelsLoaded === "function") ensureAppPanelsLoaded().then(() => { if (superSearchOpen) renderSearchResults(searchQuery, searchHits, searchTotal, searchHasMore, { topics: searchTopics, workers: searchWorkers, memories: searchMemories, pendingRemote: searchPending, nextCursor: searchNextCursor }); });
+      };
+      if (wasHidden && typeof requestAnimationFrame === "function" && !document.hidden) {
+        const openSeq = searchSeq;
+        let ran = 0;
+        const rafId = requestAnimationFrame(() => { ran = 1; searchOpenRAF = 0; if (superSearchOpen && openSeq === searchSeq) populateList(); });
+        if (!ran) searchOpenRAF = rafId;
+      } else populateList();
     };
     const closeSuperSearch = (refocus = false) => {
       if (!wrap || !input || !btn) return;
+      cancelPendingSearchOpen();
       clearTimeout(searchTimer);
       searchAbort?.abort();
       resetPagination();
@@ -521,6 +518,7 @@
     };
 
     const setSearchScope = (nextScope, { focusInput = true } = {}) => {
+      cancelPendingSearchOpen();
       const next = (nextScope === "topic" || nextScope === "mine") ? nextScope : "all";
       if (next === searchScopeMode) { if (focusInput) input?.focus({ preventScroll: true }); return; }
       clearTimeout(searchTimer);
@@ -587,6 +585,7 @@
 
     const searchIme = trackIME(input);
     const scheduleSearchInput = () => {
+      cancelPendingSearchOpen();
       const raw = input.value;
       if (clearBtn) clearBtn.hidden = !raw.length;
       clearTimeout(searchTimer);
@@ -633,7 +632,8 @@
         const cs = typeof getComputedStyle === "function" ? getComputedStyle(cur) : null;
         if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse")) return false;
       }
-      return true;
+      const r = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      return !(r && (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.left >= (innerWidth || 9999)));
     };
     const visibleSearchTrigger = () => {
       const appEl = $("#app"), w = typeof innerWidth === "number" ? innerWidth : 0;

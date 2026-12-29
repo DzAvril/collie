@@ -666,7 +666,7 @@
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
   }
-  function flushPostGlideRichSync() {
+  function flushPostGlideRichSync(opts) {
     if (_tablePending.size) {
       if (_tableBatchRAF && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(_tableBatchRAF); _tableBatchRAF = 0; }
       const batch = [..._tablePending];
@@ -695,6 +695,10 @@
       const entries = [..._pendingHtmlCardHeights.entries()];
       _pendingHtmlCardHeights.clear();
       for (const [rec, h] of entries) applyHtmlCardHeight(rec, h, { skipStick: true });
+    }
+    if (view === "collie" && !opts?.skipChromeMeasure) {
+      if (typeof syncCollieTopHeight === "function") syncCollieTopHeight();
+      if (typeof syncSuperCompHeight === "function") syncSuperCompHeight();
     }
     flushDeferredToastOffset();
   }
@@ -863,6 +867,9 @@
       const headFrom = fromMainW - toMainW;
       const notesFrom = hasLeftDock ? (fromDock - toDock) : 0;
       const resizeThreadEl = view === "collie" && sc?.style ? sc : null;
+      const resizeTodayEl = (view === "collie" && typeof todayViewActive !== "undefined" && todayViewActive && $("#today-pane")?.style)
+        ? $("#today-pane")
+        : null;
       const resizeProseEl = threadWidthChanged && view === "collie" && $("#super-thread")?.style ? $("#super-thread") : null;
       const resizeNotesEl = (Math.abs(notesFrom) >= 0.5 && view === "collie" && $("#notes-pane")?.style) ? $("#notes-pane") : null;
       const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
@@ -901,6 +908,9 @@
         if (resizeThreadEl && Math.abs(chatFrom) >= 0.25) {
           resizeThreadEl.style.transform = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
         }
+        if (resizeTodayEl && Math.abs(chatFrom) >= 0.25) {
+          resizeTodayEl.style.transform = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
+        }
         if (resizeNotesEl) {
           resizeNotesEl.style.transform = `translate3d(${(notesFrom * inv).toFixed(2)}px, 0, 0)`;
         }
@@ -932,6 +942,7 @@
         }
         if (headActsEl?.style) headActsEl.style.transform = "";
         if (resizeThreadEl) resizeThreadEl.style.transform = "";
+        if (resizeTodayEl) resizeTodayEl.style.transform = "";
         if (resizeNotesEl) {
           resizeNotesEl.style.transform = "";
           resizeNotesEl.style.transition = "";
@@ -950,6 +961,10 @@
         if (snap && onDone) onDone();
         if (collieLayoutLock && (!lockSnap || collieLayoutLock.snap === lockSnap)) {
           cancelCollieLayoutLock();
+        }
+        if (view === "collie") {
+          if (typeof syncCollieTopHeight === "function") syncCollieTopHeight();
+          if (typeof syncSuperCompHeight === "function") syncSuperCompHeight();
         }
         flushDeferredToastOffset();
         const runDeferredTail = () => {
@@ -1011,8 +1026,13 @@
     const lockSnap = sc ? (passedSnap || collieLayoutLock?.snap || captureColliePos(sc)) : null;
     const superThreadEl = view === "collie" ? $("#super-thread") : null;
     const superWorkingEl = view === "collie" ? $("#super-working") : null;
+    const todayActiveGlide = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const todayPaneGlideEl = (view === "collie" && todayActiveGlide) ? $("#today-pane") : null;
+    const todayShiftEls = todayPaneGlideEl
+      ? [todayPaneGlideEl.querySelector?.(".td-head"), $("#td-body")].filter((e) => e?.style)
+      : [];
     const threadEls = view === "collie"
-      ? [superThreadEl, superWorkingEl].filter((e) => e?.style)
+      ? [superThreadEl, superWorkingEl, ...todayShiftEls].filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
@@ -1049,6 +1069,7 @@
       colEl.style.setProperty("--drawer-comp-w", compStr);
       if (superThreadEl?.style) superThreadEl.style.setProperty("--drawer-col-cap", capStr);
       if (superWorkingEl?.style) superWorkingEl.style.setProperty("--drawer-col-cap", capStr);
+      if (todayPaneGlideEl?.style) todayPaneGlideEl.style.setProperty("--drawer-col-cap", capStr);
       if (compEl?.style) compEl.style.setProperty("--drawer-comp-w", compStr);
       colEl.classList.add("has-drawer-col-cap");
     };
@@ -1060,6 +1081,7 @@
       colEl.style.removeProperty("--drawer-comp-w");
       if (superThreadEl?.style) superThreadEl.style.removeProperty("--drawer-col-cap");
       if (superWorkingEl?.style) superWorkingEl.style.removeProperty("--drawer-col-cap");
+      if (todayPaneGlideEl?.style) todayPaneGlideEl.style.removeProperty("--drawer-col-cap");
       if (compEl?.style) compEl.style.removeProperty("--drawer-comp-w");
     };
     if (kind === "open") {
@@ -1260,6 +1282,10 @@
       }
       if (collieLayoutLock && (!lockSnap || collieLayoutLock.snap === lockSnap)) {
         cancelCollieLayoutLock();
+      }
+      if (view === "collie") {
+        if (typeof syncCollieTopHeight === "function") syncCollieTopHeight();
+        if (typeof syncSuperCompHeight === "function") syncSuperCompHeight();
       }
       flushDeferredToastOffset();
       const runDeferredTail = () => {
@@ -1805,7 +1831,7 @@
       clearSheetDismissMotion(drawerEl);
       if (wasClosing && !isAnyMobileSheetAnimating()) {
         flushDeferredSheetUpdates();
-        if (!isLayoutGliding()) flushPostGlideRichSync();
+        if (!isLayoutGliding()) flushPostGlideRichSync({ skipChromeMeasure: true });
       }
     }
     if (scrimEl) {
@@ -1882,7 +1908,7 @@
       const flush = () => {
         if (!isAnyMobileSheetAnimating()) {
           flushDeferredSheetUpdates();
-          if (!isLayoutGliding()) flushPostGlideRichSync();
+          if (!isLayoutGliding()) flushPostGlideRichSync({ skipChromeMeasure: true });
         }
       };
       if (opts?.deferFlush) setTimeout(flush, 24);
@@ -3613,8 +3639,15 @@
     if (sideColChanges) parkOffscreenSuperRows(sc);
     const stageCollieClose = want && view === "collie" && !!sc?.style && !nextLeftNotesDocked;
     const planAExpand = !want && view === "collie" && !!sc?.style;
+    const todayActiveSide = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const todayPaneSideEl = (view === "collie" && todayActiveSide) ? $("#today-pane") : null;
+    const todaySideEls = todayPaneSideEl
+      ? ((stageCollieClose || planAExpand)
+        ? [todayPaneSideEl]
+        : [todayPaneSideEl.querySelector?.(".td-head"), $("#td-body")])
+      : [];
     const threadEls = view === "collie"
-      ? ((stageCollieClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")]).filter((e) => e?.style)
+      ? [...((stageCollieClose || planAExpand) ? [sc] : [$("#super-thread"), $("#super-working")]), ...todaySideEls].filter((e) => e?.style)
       : [];
     const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
     const activeViewEl = $(".view:not([hidden]):not(.is-parked)") || col;

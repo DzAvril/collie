@@ -507,6 +507,7 @@
       wrap.classList.remove("open");
       $("#v-collie")?.classList?.remove?.("has-mob-pending");
       listEl.hidden = true;
+      if (listEl.style) listEl.style.maxHeight = "";
       if (pendingListSig !== "") listEl.innerHTML = "";
       pendingBarSig = pendingListSig = "";
       if (!opts.skipJump) updateSuperJump();
@@ -525,6 +526,7 @@
       syncPendingToggleExpanded(bar, false);
       closePendingMoreMenu();
       listEl.hidden = true;
+      if (listEl.style) listEl.style.maxHeight = "";
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
       if (!opts.skipJump) updateSuperJump();
       if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
@@ -608,9 +610,11 @@
         syncPendingMorePopoverEvents();
       }
       listEl.hidden = false;
+      if (typeof scheduleSyncComposerPopovers === "function") scheduleSyncComposerPopovers();
     } else {
       closePendingMoreMenu();
       listEl.hidden = true;
+      if (listEl.style) listEl.style.maxHeight = "";
       if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
     }
     if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();

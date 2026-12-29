@@ -163,6 +163,9 @@
     }, true);
 
     if (sc && typeof ResizeObserver === "function") {
+      const scheduleReconcileCollie = rafThrottle(() => {
+        if (view === "collie" && !isLayoutGliding() && !isKbFlipActive()) reconcileCollieGeometry();
+      });
       const observer = new ResizeObserver((entries) => {
         if (view !== "collie" || isLayoutGliding() || isKbFlipActive()) return;
         const scResized = !Array.isArray(entries) || entries.some((e) => e?.target === sc);
@@ -171,6 +174,7 @@
           || olderBusy || newerBusy || vvTransitioning)) {
           return;
         }
+        if (vvTransitioning) { scheduleReconcileCollie(); return; }
         reconcileCollieGeometry();
       });
       observer.observe(sc);

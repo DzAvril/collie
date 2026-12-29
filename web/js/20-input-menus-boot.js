@@ -3373,26 +3373,31 @@
     const val = v || (typeof window !== "undefined" && window.innerHeight > 0 ? window.innerHeight + "px" : "");
     if (el && val) setVHProp(el, val);
   }
-  function syncVHConsumers(v) {
+  function syncVHConsumers(v, opts = null) {
     if (!v) return;
+    const activeOnly = !!opts?.activeOnly;
     for (const sel of [
       ".side",
       "#super-input", "#input", "#x-input", "#wd-input",
       "#file-view", "#worker-drawer", "#notes-pane",
       "#super-search", "#super-search-card", "#super-search-list",
       "#login", "#quota-popover", "#collie-head-pop", "#side-plugins-pop", "#hub-switch-pop", "#pending-list", "#cite-suggest",
-      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu",
-    ]) setVHProp($(sel), v);
-    setVHProp(pickPop, v);
-    setVHProp(dirPop, v);
+      "#wd-topic-menu", "#wd-more-menu", "#tsb-more-menu", "#msg-more-menu",
+    ]) {
+      const el = $(sel);
+      if (activeOnly && el?.hidden) continue;
+      setVHProp(el, v);
+    }
+    if (!activeOnly || !pickPop?.hidden) setVHProp(pickPop, v);
+    if (!activeOnly || !dirPop?.hidden) setVHProp(dirPop, v);
     const lb = $("#lightbox");
-    if (lb) {
+    if (lb && (!activeOnly || lb.open)) {
       setVHProp(lb, v);
       setVHProp($(".lb-img", lb), v);
       setVHProp($(".lb-svg", lb), v);
     }
     if (typeof document?.querySelectorAll === "function") {
-      for (const dlg of document.querySelectorAll("dialog")) setVHProp(dlg, v);
+      for (const dlg of document.querySelectorAll(activeOnly ? "dialog[open]" : "dialog")) setVHProp(dlg, v);
     }
     if ($("#file-view") && !$("#file-view").hidden) {
       setVHProp($("#file-view")?.querySelector?.(".att-video-el"), v);
@@ -3412,7 +3417,7 @@
   }
   const setRootVH = (v, opts = {}) => {
     if (!opts.consumersOnly) setVHProp(document.documentElement, v);
-    syncVHConsumers(v);
+    syncVHConsumers(v, opts);
   };
   function syncRootVHNow(force = false) {
     if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
@@ -3477,6 +3482,7 @@
     vvTransitioning = false;
     clearVVMoving();
     syncRootVHNow();
+    if (narrow()) syncMobileOverlayInsets(lastVTop || "0px", lastKbBottom || "0px");
     if (deferredViewportMask && !isKbFlipActive()) {
       const pending = deferredViewportMask;
       deferredViewportMask = 0;
@@ -3485,6 +3491,10 @@
     if (view === "collie" && !isKbFlipActive() && typeof syncSuperCompHeight === "function") {
       syncSuperCompHeight();
     }
+    if (typeof reanchorCollieOnViewportChange === "function" && view === "collie" && !isKbFlipActive()) {
+      reanchorCollieOnViewportChange();
+    }
+    scheduleSyncComposerPopovers();
     ensureInlineVisibleAfterViewportSettle();
   }
   function noteViewportHeightTick() {
@@ -3506,6 +3516,7 @@
       if (vvTransitioning) endViewportTransition();
       else {
         syncRootVHNow();
+        scheduleSyncComposerPopovers();
         ensureInlineVisibleAfterViewportSettle();
       }
     }, 130);
@@ -3717,7 +3728,7 @@
           rootVHSyncPending = false;
           const consumersOnly = !isInitial && !widthChanged && !modeChg && nextIsKbOpen;
           if (!consumersOnly) rootVHStale = false;
-          setRootVH(nextVH, { consumersOnly });
+          setRootVH(nextVH, { consumersOnly, activeOnly: vvTransitioning });
         } else {
           if ((kbOpenChg && !nextIsKbOpen) || (!nextIsKbOpen && Math.abs(deltaH) > 24)) {
             rootVHStale = true;
@@ -3760,7 +3771,7 @@
         if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
         rootVHSyncPending = false;
         const consumersOnly = !isInitial && !baseChg && !modeChg && ov;
-        setRootVH(ov ? nextVH : (nextBaseH + "px"), { consumersOnly });
+        setRootVH(ov ? nextVH : (nextBaseH + "px"), { consumersOnly, activeOnly: vvTransitioning });
       }
       if (vhChanged) {
         if (activeWorkerKey) syncStartupBriefVH($("#wd-thread"), nextVH);
@@ -3783,6 +3794,7 @@
     }
     if (!isInitial && (vhChanged || vtopChanged || kbChg || curNarrowScrollY > 0)) {
       activeJump?.scheduleRecheck?.();
+      scheduleSyncComposerPopovers();
     }
 
     // 3) Post-layout pin phase (deferred to next clean frame; zero forced reflow).
@@ -3793,8 +3805,11 @@
           markProgrammaticScroll(140);
           for (const { el } of pinTargets) {
             if (!el.isConnected) continue;
-            const sh = el.scrollHeight;
-            if (sh - el.scrollTop - el.clientHeight > 1) el.scrollTop = sh;
+            const sh = el.scrollHeight, ch = el.clientHeight;
+            if (sh - el.scrollTop - ch > 1) {
+              if (el === colSc) ScrollController.snapToBottom(el, 140, sh, ch);
+              else el.scrollTop = sh;
+            }
           }
         }
         if (screenPinned) { fitTerm(); term?.scrollToBottom?.(); }
@@ -6653,15 +6668,18 @@
     return { vpLeft, vpTop, vpW, vpH, safeTop };
   }
 
-  function syncComposerPopoverBounds(pop) {
+  function syncComposerPopoverBounds(pop, opts = null) {
     if (!pop || pop.hidden || !pop.style) return;
     const { vpH, safeTop } = readComposerVP();
     const anchor = $("#super-composer")?.querySelector?.(".cbox") || $("#super-composer") || pop.parentElement;
     const ar = anchor?.getBoundingClientRect?.();
-    const avail = ar && ar.top > safeTop ? Math.floor(ar.top - safeTop - 10) : Math.floor(vpH * 0.45);
+    const coarse = narrow() || (typeof isCoarsePrimary === "function" && isCoarsePrimary());
+    const avail = ar && ar.top > safeTop ? Math.floor(ar.top - safeTop - (coarse ? 6 : 10)) : Math.floor(vpH * 0.45);
     const compact = vpH <= 540 || avail <= 220;
-    pop.classList?.toggle?.("is-compact", compact);
-    const cap = Math.min(compact ? 220 : 292, Math.max(112, avail));
+    if (!opts?.skipCompact) pop.classList?.toggle?.("is-compact", compact);
+    const maxCap = typeof opts?.maxCap === "number" ? opts.maxCap : (compact ? 220 : 292);
+    const minCap = typeof opts?.minCap === "number" ? opts.minCap : 112;
+    const cap = Math.min(maxCap, Math.max(minCap, avail));
     pop.style.maxHeight = cap + "px";
   }
 
@@ -6678,10 +6696,22 @@
       if (citeSuggestState.floating) repositionFloatingRefSuggestIfOpen();
       else syncComposerPopoverBounds(pop);
     }
-    const sm = $("#slash-menu");
-    if (sm && !sm.hidden) syncComposerPopoverBounds(sm);
+    if (citeSuggestState?.activeMenuKind === "slash") {
+      const sm = $("#slash-menu");
+      if (sm && !sm.hidden) syncComposerPopoverBounds(sm);
+    }
+    const pl = $("#pending-list");
+    if (typeof pendingOpen !== "undefined" && pendingOpen && pl && !pl.hidden) {
+      const coarse = narrow() || (typeof isCoarsePrimary === "function" && isCoarsePrimary());
+      syncComposerPopoverBounds(pl, { skipCompact: true, maxCap: coarse ? 380 : 340, minCap: 44 });
+    }
   }
-  const scheduleSyncComposerPopovers = typeof rafThrottle === "function" ? rafThrottle(syncOpenComposerPopovers) : syncOpenComposerPopovers;
+  var _runSyncComposerPopovers = null;
+  function scheduleSyncComposerPopovers() {
+    if (citeSuggestState?.open || (typeof pendingOpen !== "undefined" && pendingOpen) || citeSuggestState?.activeMenuKind === "slash") {
+      (_runSyncComposerPopovers || (_runSyncComposerPopovers = typeof rafThrottle === "function" ? rafThrottle(syncOpenComposerPopovers) : syncOpenComposerPopovers))();
+    }
+  }
 
   function positionFloatingRefSuggest(pop, anchorEl) {
     if (!pop || !anchorEl || typeof anchorEl.getBoundingClientRect !== "function") return;

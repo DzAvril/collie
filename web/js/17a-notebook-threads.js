@@ -161,8 +161,15 @@
           }
         }
       }
-      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet), hasBlockedWorker = !!topic.stuck;
+      const pending = !!pendingKind, isPinned = isTopicRowPinned(th, topic, pinSet);
       const activeWorkers = resolveTopicActiveWorkers(topic.active_workers), hasActiveWorker = activeWorkers.length > 0;
+      const hasBlockedWorker = !!topic.stuck || activeWorkers.some((w) => {
+        if (!isWorkerStuckStatus(w)) return false;
+        if (w.status !== "blocked") return true;
+        const liveAg = w.name ? agentByName.get(w.name) : null;
+        const supW = w.name ? workerByName.get(w.name) : null;
+        return typeof resolveBlockedDialogKind !== "function" || resolveBlockedDialogKind(liveAg, supW || w) !== "router";
+      });
       const hasCollieBusy = !!topic.router_busy, waitingTimerNextRun = validWaitingTimerTime(topic.waiting_timer_next_run);
       const hasWaitingTimer = !!topic.has_waiting_timer && !!waitingTimerNextRun;
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;

@@ -687,7 +687,7 @@
         msgStateRevealTimer = 0;
         syncMsgStateTracking(sup, true);
         if (view === "collie") renderSuper({ busyTimer: true });
-        if (typeof syncTopicStageUI === "function") syncTopicStageUI();
+        else if (typeof syncTopicStageUI === "function") syncTopicStageUI();
       }, soonestDelay);
     }
   }
@@ -1058,8 +1058,10 @@
       if (typeof retryBrokenThumbs === "function") retryBrokenThumbs("sse-online");
     }
     if (booted && !cachePreAuth) {
-      try { if (view === "collie") renderSuper({ busyTimer: true }); } catch {}
-      try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+      try {
+        if (view === "collie") renderSuper({ busyTimer: true });
+        else if (typeof syncTopicStageUI === "function") syncTopicStageUI();
+      } catch {}
       try { renderCollieThreadsMenu?.(); } catch {}
     }
   }
@@ -2499,7 +2501,7 @@
     if (typeof getComputedStyle !== "function") return false;
     const probe = document.createElement("div");
     if (!probe?.style || typeof document.body.appendChild !== "function") return false;
-    probe.style.cssText = "transition: display 1s allow-discrete !important; display: block;";
+    probe.style.cssText = "position:fixed;contain:strict;visibility:hidden;pointer-events:none;transition:display 1s allow-discrete !important;display:block;";
     document.body.appendChild(probe);
     getComputedStyle(probe).display;
     probe.style.display = "none";
@@ -4449,9 +4451,7 @@
       box._keyedMap = nodeMap;
       if (box.children.length) box.innerHTML = "";
     }
-    const sideCollapsedHidden = box.id !== "rail-live"
-      && !!$(".app")?.classList?.contains?.("side-collapsed")
-      && !$(".app")?.classList?.contains?.("side-open");
+    const sideCollapsedHidden = box.id !== "rail-live" && isSidePanelHidden();
     if (items.length > 250 || nodeMap.size > 250) { box._keyedMap = null; box._html = fullHtml; box.innerHTML = fullHtml; return true; }
     const anim = !!(mode && ready && !box.hidden && !sideCollapsedHidden && gmLive());
     const prevTops = anim ? gmSnap(nodeMap.values()) : 0;
