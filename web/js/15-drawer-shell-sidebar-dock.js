@@ -2210,6 +2210,7 @@
   }
   function closeFilePane(opts = {}) {
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
+    if (typeof stopLoadedFileRefresh === "function") stopLoadedFileRefresh();
     stopPreviewMedia(pane);
     const appEl = $("#app");
     const hadFile = !!appEl?.classList?.contains("has-file");

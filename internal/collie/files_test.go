@@ -619,3 +619,155 @@ func TestReadFileAsVideoRangeAndNodeForwarding(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestReadFileTextETagNotModifiedAndRemoteForwarding(t *testing.T) {
+	t.Parallel()
+	hubHome := t.TempDir()
+	nodeHome := t.TempDir()
+
+	localPath := filepath.Join(hubHome, "notes.md")
+	if err := os.WriteFile(localPath, []byte("# Notes V1\n\ninitial line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	remotePath := filepath.Join(nodeHome, "remote.md")
+	if err := os.WriteFile(remotePath, []byte("# Remote V1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	nodeSrv := &Server{home: nodeHome, node: true, web: fstest.MapFS{}}
+	nodeHTTP := httptest.NewServer(nodeSrv.NodeRoutes())
+	defer nodeHTTP.Close()
+	nodeURL, _ := url.Parse(nodeHTTP.URL)
+
+	herdr := newHerdr(filepath.Join(hubHome, "missing.sock"), "hub", hubHome)
+	herdr.attach(&Machine{
+		ID:     "mac",
+		Name:   "mac",
+		Home:   nodeHome,
+		Online: true,
+		client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				cp := req.Clone(req.Context())
+				cp.URL.Scheme = nodeURL.Scheme
+				cp.URL.Host = nodeURL.Host
+				cp.RequestURI = ""
+				return http.DefaultTransport.RoundTrip(cp)
+			}),
+		},
+	})
+
+	hubSrv := &Server{
+		herdr: herdr,
+		token: "secret-tok",
+		home:  hubHome,
+		web:   fstest.MapFS{"index.html": {Data: []byte("ok")}, "app.js": {Data: []byte("")}, "app.css": {Data: []byte("")}},
+	}
+	handler := hubSrv.Routes()
+
+	doReq := func(method, target string, extraHeaders map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, nil)
+		if _, hasAuth := extraHeaders["Authorization"]; !hasAuth && method != http.MethodOptions {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: "secret-tok"})
+		}
+		for k, v := range extraHeaders {
+			if v != "" {
+				req.Header.Set(k, v)
+			}
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Local text/Markdown file emits ETag + no-store and honors If-None-Match -> 304 with empty body.
+	r1 := doReq(http.MethodGet, "/api/file?path=~/notes.md", nil)
+	if r1.Code != http.StatusOK {
+		t.Fatalf("initial GET status=%d body=%s", r1.Code, r1.Body.String())
+	}
+	etag1 := r1.Header().Get("ETag")
+	if etag1 == "" {
+		t.Fatal("initial GET missing ETag header")
+	}
+	if cc := r1.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", cc)
+	}
+	if r1.Header().Get("X-File-Kind") != "text" || r1.Body.String() != "# Notes V1\n\ninitial line\n" {
+		t.Fatalf("initial GET unexpected kind=%q body=%q", r1.Header().Get("X-File-Kind"), r1.Body.String())
+	}
+
+	r304 := doReq(http.MethodGet, "/api/file?path=~/notes.md", map[string]string{"If-None-Match": etag1})
+	if r304.Code != http.StatusNotModified {
+		t.Fatalf("unchanged If-None-Match status=%d, want 304", r304.Code)
+	}
+	if r304.Body.Len() != 0 {
+		t.Fatalf("304 response must have empty body, got %d bytes", r304.Body.Len())
+	}
+	if r304.Header().Get("ETag") != etag1 {
+		t.Fatalf("304 ETag=%q, want %q", r304.Header().Get("ETag"), etag1)
+	}
+
+	// HEAD request returns 200 with ETag and 0 body bytes.
+	rHead := doReq(http.MethodHead, "/api/file?path=~/notes.md", nil)
+	if rHead.Code != http.StatusOK || rHead.Body.Len() != 0 || rHead.Header().Get("ETag") != etag1 {
+		t.Fatalf("HEAD status=%d len=%d etag=%q", rHead.Code, rHead.Body.Len(), rHead.Header().Get("ETag"))
+	}
+
+	// 2. Updating the file invalidates ETag and returns 200 with new body + new ETag.
+	if err := os.WriteFile(localPath, []byte("# Notes V2\n\nupdated paragraph\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r2 := doReq(http.MethodGet, "/api/file?path=~/notes.md", map[string]string{"If-None-Match": etag1})
+	if r2.Code != http.StatusOK {
+		t.Fatalf("updated file status=%d, want 200", r2.Code)
+	}
+	etag2 := r2.Header().Get("ETag")
+	if etag2 == "" || etag2 == etag1 {
+		t.Fatalf("updated file ETag=%q must differ from %q", etag2, etag1)
+	}
+	if r2.Body.String() != "# Notes V2\n\nupdated paragraph\n" {
+		t.Fatalf("updated body=%q", r2.Body.String())
+	}
+	r2NotMod := doReq(http.MethodGet, "/api/file?path=~/notes.md", map[string]string{"If-None-Match": etag2})
+	if r2NotMod.Code != http.StatusNotModified || r2NotMod.Body.Len() != 0 {
+		t.Fatalf("second 304 check status=%d len=%d", r2NotMod.Code, r2NotMod.Body.Len())
+	}
+
+	// 3. Remote node forwarding preserves If-None-Match, ETag, and 304 zero-body behavior.
+	rem1 := doReq(http.MethodGet, "/api/file?path=~/remote.md&machine=mac", nil)
+	if rem1.Code != http.StatusOK || rem1.Body.String() != "# Remote V1\n" {
+		t.Fatalf("remote initial status=%d body=%q", rem1.Code, rem1.Body.String())
+	}
+	remEtag1 := rem1.Header().Get("ETag")
+	if remEtag1 == "" {
+		t.Fatal("remote initial GET missing ETag")
+	}
+	rem304 := doReq(http.MethodGet, "/api/file?path=~/remote.md&machine=mac", map[string]string{"If-None-Match": remEtag1})
+	if rem304.Code != http.StatusNotModified || rem304.Body.Len() != 0 {
+		t.Fatalf("remote 304 status=%d len=%d", rem304.Code, rem304.Body.Len())
+	}
+	if err := os.WriteFile(remotePath, []byte("# Remote V2\n\nmore lines\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rem2 := doReq(http.MethodGet, "/api/file?path=~/remote.md&machine=mac", map[string]string{"If-None-Match": remEtag1})
+	if rem2.Code != http.StatusOK || rem2.Body.String() != "# Remote V2\n\nmore lines\n" {
+		t.Fatalf("remote updated status=%d body=%q", rem2.Code, rem2.Body.String())
+	}
+	if rem2.Header().Get("ETag") == "" || rem2.Header().Get("ETag") == remEtag1 {
+		t.Fatalf("remote updated ETag=%q must differ from %q", rem2.Header().Get("ETag"), remEtag1)
+	}
+
+	// 4. Multi-Hub CORS exposes ETag and permits If-None-Match.
+	corsRec := doReq(http.MethodGet, "/api/file?path=~/notes.md", map[string]string{
+		"Authorization": "Bearer secret-tok",
+		"Origin":        "http://other-hub.local:7788",
+	})
+	if exp := corsRec.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(exp, "ETag") {
+		t.Fatalf("Access-Control-Expose-Headers=%q, want ETag", exp)
+	}
+	optRec := doReq(http.MethodOptions, "/api/file?path=~/notes.md", map[string]string{
+		"Origin": "http://other-hub.local:7788",
+	})
+	if optRec.Code != http.StatusNoContent || !strings.Contains(optRec.Header().Get("Access-Control-Allow-Headers"), "If-None-Match") {
+		t.Fatalf("CORS preflight code=%d allow=%q", optRec.Code, optRec.Header().Get("Access-Control-Allow-Headers"))
+	}
+}

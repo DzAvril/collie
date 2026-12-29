@@ -248,6 +248,364 @@
     else run();
     return true;
   }
+  const FILE_REFRESH_LOCAL_MS = 2500;
+  const FILE_REFRESH_REMOTE_MS = 3500;
+  const FILE_REFRESH_LARGE_MS = 4000;
+  const FILE_REFRESH_MAX_BACKOFF_MS = 30000;
+  const FILE_REFRESH_EMPTY_CONFIRM_MS = 400;
+  const FILE_REFRESH_SCROLL_DEFER_MS = 350;
+  const FILE_REFRESH_FOCUS_MIN_GAP_MS = 800;
+
+  let fvRefreshTimer = 0;
+  let fvRefreshFlushTimer = 0;
+  let fvRefreshAbort = null;
+  let fvRefreshInFlight = false;
+  let fvRefreshRunSeq = 0;
+  let fvRefreshErrCount = 0;
+  let fvRefreshLastAt = 0;
+  let fvPendingRefresh = null;
+  let fvLastUserScrollAt = 0;
+  let fvProgrammaticScrollUntil = 0;
+
+  function canAutoRefreshFile() {
+    if (typeof window !== "undefined" && window.__collieDemo) return false;
+    if (typeof document !== "undefined" && document.hidden) return false;
+    if (typeof isLoginVisible === "function" && isLoginVisible()) return false;
+    const pane = $("#file-view");
+    if (!pane || pane.hidden) return false;
+    const appEl = $("#app");
+    if (appEl?.classList && !appEl.classList.contains("has-file")) return false;
+    const cur = __S.fvCur;
+    return !!(cur && cur.kind === "text" && cur.reqPath);
+  }
+  function nextFileRefreshDelay(cur) {
+    if (!cur) return FILE_REFRESH_LOCAL_MS;
+    if (cur._emptyPending) return FILE_REFRESH_EMPTY_CONFIRM_MS;
+    let base = FILE_REFRESH_LOCAL_MS;
+    if (cur.truncated || (cur.size || 0) >= 512 * 1024) base = FILE_REFRESH_LARGE_MS;
+    else if (cur.machine || hubOf(cur.machine || "")) base = FILE_REFRESH_REMOTE_MS;
+    if (fvRefreshErrCount > 0) {
+      return Math.min(FILE_REFRESH_MAX_BACKOFF_MS, base * Math.pow(2, Math.min(fvRefreshErrCount, 4)));
+    }
+    return base;
+  }
+  function pauseFileAutoRefresh() {
+    fvRefreshRunSeq++;
+    if (fvRefreshTimer) { clearTimeout(fvRefreshTimer); fvRefreshTimer = 0; }
+    if (fvRefreshFlushTimer) { clearTimeout(fvRefreshFlushTimer); fvRefreshFlushTimer = 0; }
+    if (fvRefreshAbort) {
+      const ac = fvRefreshAbort;
+      fvRefreshAbort = null;
+      try { ac.abort(); } catch {}
+    }
+    fvRefreshInFlight = false;
+  }
+  function stopFileAutoRefresh() {
+    pauseFileAutoRefresh();
+    fvRefreshErrCount = 0;
+    fvPendingRefresh = null;
+  }
+  function hasSelectionInEl(el) {
+    if (!el || typeof window === "undefined" || typeof window.getSelection !== "function") return false;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !String(sel)) return false;
+    const a = sel.anchorNode, f = sel.focusNode;
+    return (!!a && typeof el.contains === "function" && el.contains(a))
+      || (!!f && typeof el.contains === "function" && el.contains(f));
+  }
+  function shouldDeferFileDomApply(body) {
+    if (!body) return false;
+    if (hasSelectionInEl(body)) return true;
+    const sinceScroll = Date.now() - fvLastUserScrollAt;
+    return fvLastUserScrollAt > 0 && sinceScroll >= 0 && sinceScroll < FILE_REFRESH_SCROLL_DEFER_MS;
+  }
+  function captureFileScrollAnchor(body) {
+    if (!body) return null;
+    const prevTop = Math.max(0, Number(body.scrollTop) || 0);
+    const prevLeft = Math.max(0, Number(body.scrollLeft) || 0);
+    const snap = { top: prevTop, left: prevLeft, block: null };
+    if (prevTop <= 2 || typeof body.getBoundingClientRect !== "function") return snap;
+    const root = body.querySelector?.("#fv-code-src");
+    if (!root || !root.classList?.contains?.("fv-md") || typeof root.querySelectorAll !== "function") return snap;
+    const bRect = body.getBoundingClientRect();
+    if (!bRect || !(bRect.height > 0)) return snap;
+    const blocks = [...(root.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, pre, blockquote, table, .rv-card") || [])];
+    if (!blocks.length) return snap;
+    let varied = false;
+    let firstTop = null;
+    for (const el of blocks) {
+      if (typeof el.getBoundingClientRect !== "function") continue;
+      const r = el.getBoundingClientRect();
+      if (firstTop === null) firstTop = r.top;
+      else if (Math.abs(r.top - firstTop) > 1) { varied = true; break; }
+    }
+    if (!varied) return snap;
+    const seenCounts = new Map();
+    for (const el of blocks) {
+      if (typeof el.getBoundingClientRect !== "function") continue;
+      const r = el.getBoundingClientRect();
+      if (!(r.height > 0)) continue;
+      const tag = String(el.tagName || "").toUpperCase();
+      const sel = el.classList?.contains?.("rv-card") ? ".rv-card" : tag.toLowerCase();
+      const key = tag + ":" + normalizeMdAnchorText(el.textContent || "").slice(0, 120);
+      const nth = seenCounts.get(key) || 0;
+      seenCounts.set(key, nth + 1);
+      if (r.bottom > bRect.top + 4) {
+        if (key.length > tag.length + 1) {
+          snap.block = { sel, key, nth, offset: r.top - bRect.top };
+        }
+        break;
+      }
+    }
+    return snap;
+  }
+  function restoreFileScrollAnchor(body, snap, seq) {
+    if (!body || !snap) return;
+    const apply = () => {
+      if (seq !== __S.fileSeq || !body) return;
+      fvProgrammaticScrollUntil = Date.now() + 140;
+      let targetTop = snap.top;
+      if (snap.block && typeof body.getBoundingClientRect === "function") {
+        const root = body.querySelector?.("#fv-code-src");
+        const bRect = body.getBoundingClientRect();
+        if (root && bRect && bRect.height > 0 && typeof root.querySelectorAll === "function") {
+          const blocks = [...(root.querySelectorAll(snap.block.sel) || [])];
+          let seenCount = 0, match = null;
+          for (const el of blocks) {
+            const key = String(el.tagName || "").toUpperCase() + ":" + normalizeMdAnchorText(el.textContent || "").slice(0, 120);
+            if (key !== snap.block.key) continue;
+            if (seenCount === snap.block.nth) { match = el; break; }
+            seenCount++;
+          }
+          if (match && typeof match.getBoundingClientRect === "function") {
+            const r = match.getBoundingClientRect();
+            if (r.height > 0) {
+              const delta = (r.top - bRect.top) - snap.block.offset;
+              targetTop = Math.max(0, Math.round((body.scrollTop || 0) + delta));
+            }
+          }
+        }
+      }
+      const hasBounds = body.scrollHeight > 0 && body.clientHeight > 0;
+      const maxTop = hasBounds ? Math.max(0, body.scrollHeight - body.clientHeight) : targetTop;
+      body.scrollTop = Math.max(0, Math.min(targetTop, maxTop));
+      body.scrollLeft = Math.max(0, snap.left);
+    };
+    apply();
+    if (typeof requestAnimationFrame === "function" && (snap.top > 0 || snap.left > 0)) {
+      requestAnimationFrame(() => {
+        if (seq !== __S.fileSeq) return;
+        if (fvLastUserScrollAt <= 0 || Date.now() - fvLastUserScrollAt > 120) apply();
+      });
+    }
+  }
+  function applyRefreshedFileContent(seq, cur, f, nextText) {
+    if (seq !== __S.fileSeq || __S.fvCur !== cur) return;
+    const pane = $("#file-view");
+    if (!pane || pane.hidden) return;
+    const body = $("#fv-body");
+    if (!body) return;
+
+    const usedPath = cur.reqPath;
+    const nextSize = Number(f.size) || 0;
+    const nextTruncated = nextSize > (f.blob?.size || 0);
+    const nextCut = nextTruncated
+      ? `<p class="fv-note muted">${esc(tx("file.truncatedPreview", "文件有 {size}，这里只预览前 1 MB（点右上角下载可获取完整原件）。", { size: fmtSize(nextSize) }))}</p>`
+      : "";
+    const prevPreviewText = cur.previewText !== undefined ? cur.previewText : cur.rawText;
+    const prevTruncated = !!cur.truncated;
+
+    cur.size = nextSize;
+    cur.blob = f.blob;
+    cur.previewText = nextText;
+    cur.rawText = nextText;
+    cur.truncated = nextTruncated;
+    cur.cutHtml = nextCut;
+    cur._emptyPending = false;
+    if (f.path) cur.path = f.path;
+    if (f.etag) cur.etag = f.etag;
+
+    const where = (__S.state.machines || []).length > 1 || cur.machine ? machineName(cur.machine) + " · " : "";
+    const dispPath = cur.path || usedPath;
+    const pathEl = $("#fv-path");
+    if (pathEl) {
+      pathEl.textContent = where + dispPath + " · " + fmtSize(nextSize);
+      pathEl.title = dispPath;
+    }
+    const dlBtn = $("#fv-dl");
+    if (dlBtn) dlBtn.hidden = !(nextSize <= FILE_DL_MAX);
+
+    if (nextText === prevPreviewText && nextTruncated === prevTruncated) {
+      if (nextTruncated) {
+        const noteEl = body.querySelector?.("p.fv-note.muted");
+        if (noteEl) {
+          noteEl.textContent = tx("file.truncatedPreview", "文件有 {size}，这里只预览前 1 MB（点右上角下载可获取完整原件）。", { size: fmtSize(nextSize) });
+        }
+      }
+      return;
+    }
+
+    const scrollSnap = captureFileScrollAnchor(body);
+    const prevCsvWrap = cur.isCsv && cur.viewMode !== "raw" ? body.querySelector?.(".csv-wrap") : null;
+    const csvScrollTop = prevCsvWrap ? Math.max(0, Number(prevCsvWrap.scrollTop) || 0) : 0;
+    const csvScrollLeft = prevCsvWrap ? Math.max(0, Number(prevCsvWrap.scrollLeft) || 0) : 0;
+
+    stopPreviewMedia(body);
+    if (cur.isCsv) {
+      cur.csvParsed = null;
+      renderDelimitedStage("fv", cur, body, nextCut);
+      if (cur.viewMode !== "raw" && (csvScrollTop > 0 || csvScrollLeft > 0)) {
+        const nextCsvWrap = body.querySelector?.(".csv-wrap");
+        if (nextCsvWrap) {
+          nextCsvWrap.scrollTop = csvScrollTop;
+          nextCsvWrap.scrollLeft = csvScrollLeft;
+        }
+      }
+      restoreFileScrollAnchor(body, scrollSnap, seq);
+      return;
+    }
+    if (MD_EXT.test(usedPath) && cur.viewMode !== "raw") {
+      body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
+      body.innerHTML = `<div class="msg assistant fv-md" id="fv-code-src">${md(nextText, { basePath: dispPath })}</div>${nextCut}`;
+      hydrateRichContent(body, { skipScrollPin: true });
+      restoreFileScrollAnchor(body, scrollSnap, seq);
+      return;
+    }
+    body.classList.remove("is-code", "is-html", "is-csv", "is-video", "is-audio");
+    renderCodeBody(body, usedPath, nextText, nextCut, "fv-code-src", false);
+    restoreFileScrollAnchor(body, scrollSnap, seq);
+  }
+  function schedulePendingFileFlush() {
+    if (!fvPendingRefresh) return;
+    if (fvRefreshFlushTimer) { clearTimeout(fvRefreshFlushTimer); fvRefreshFlushTimer = 0; }
+    const body = $("#fv-body");
+    if (!canAutoRefreshFile() || fvPendingRefresh.seq !== __S.fileSeq || fvPendingRefresh.cur !== __S.fvCur) {
+      fvPendingRefresh = null;
+      return;
+    }
+    if (!shouldDeferFileDomApply(body)) {
+      const pending = fvPendingRefresh;
+      fvPendingRefresh = null;
+      applyRefreshedFileContent(pending.seq, pending.cur, pending.file, pending.text);
+      return;
+    }
+    if (!hasSelectionInEl(body)) {
+      const wait = Math.max(60, FILE_REFRESH_SCROLL_DEFER_MS - Math.max(0, Date.now() - fvLastUserScrollAt) + 30);
+      let schedulingSync = true;
+      let firedSync = false;
+      fvRefreshFlushTimer = setTimeout(() => {
+        fvRefreshFlushTimer = 0;
+        if (schedulingSync) { firedSync = true; return; }
+        schedulePendingFileFlush();
+      }, wait);
+      schedulingSync = false;
+      if (firedSync) fvRefreshFlushTimer = 0;
+    }
+  }
+  async function pollCurFileRefresh(seq, cur) {
+    if (seq !== __S.fileSeq || __S.fvCur !== cur || !canAutoRefreshFile()) return;
+    if (fvRefreshInFlight) return;
+    const runId = ++fvRefreshRunSeq;
+    const ac = typeof AbortController === "function" ? new AbortController() : null;
+    fvRefreshAbort = ac;
+    fvRefreshInFlight = true;
+    fvRefreshLastAt = Date.now();
+    let stopLoop = false;
+    try {
+      const sendEtag = cur._emptyPending ? "" : (cur.etag || "");
+      const res = await fetchFile(cur.reqPath, cur.machine || "", cur.relQS || "", {
+        ifNoneMatch: sendEtag,
+        signal: ac?.signal,
+        silentAuth: true,
+      });
+      if (runId !== fvRefreshRunSeq || seq !== __S.fileSeq || __S.fvCur !== cur || !canAutoRefreshFile()) return;
+      if (!res) {
+        fvRefreshErrCount++;
+        return;
+      }
+      if (res.notModified) {
+        if (res.etag) cur.etag = res.etag;
+        cur._emptyPending = false;
+        fvRefreshErrCount = 0;
+        return;
+      }
+      if (res.kind !== "text") {
+        fvRefreshErrCount++;
+        return;
+      }
+      const nextText = await res.blob.text();
+      if (runId !== fvRefreshRunSeq || seq !== __S.fileSeq || __S.fvCur !== cur || !canAutoRefreshFile()) return;
+      fvRefreshErrCount = 0;
+      const prevPreviewText = cur.previewText !== undefined ? cur.previewText : (cur.rawText || "");
+      if (nextText === "" && prevPreviewText.length > 0 && !cur._emptyPending) {
+        cur._emptyPending = true;
+        return;
+      }
+      cur._emptyPending = false;
+      if (res.etag) cur.etag = res.etag;
+      if (nextText === prevPreviewText) {
+        fvPendingRefresh = null;
+        applyRefreshedFileContent(seq, cur, res, nextText);
+        return;
+      }
+      const body = $("#fv-body");
+      if (shouldDeferFileDomApply(body)) {
+        fvPendingRefresh = { seq, cur, file: res, text: nextText };
+        schedulePendingFileFlush();
+        return;
+      }
+      fvPendingRefresh = null;
+      applyRefreshedFileContent(seq, cur, res, nextText);
+    } catch (err) {
+      if (err?.name === "AbortError" || ac?.signal?.aborted) return;
+      if (runId !== fvRefreshRunSeq || seq !== __S.fileSeq || __S.fvCur !== cur) return;
+      if (err?.authRequired) {
+        stopLoop = true;
+        return;
+      }
+      fvRefreshErrCount++;
+    } finally {
+      if (runId === fvRefreshRunSeq) {
+        if (fvRefreshAbort === ac) fvRefreshAbort = null;
+        fvRefreshInFlight = false;
+        if (!stopLoop && seq === __S.fileSeq && __S.fvCur === cur && canAutoRefreshFile()) {
+          scheduleFileAutoRefresh();
+        }
+      }
+    }
+  }
+  function scheduleFileAutoRefresh({ immediate = false } = {}) {
+    if (!canAutoRefreshFile()) {
+      pauseFileAutoRefresh();
+      return;
+    }
+    if (fvRefreshInFlight) return;
+    if (fvRefreshTimer) {
+      if (!immediate) return;
+      clearTimeout(fvRefreshTimer);
+      fvRefreshTimer = 0;
+    }
+    const seq = __S.fileSeq;
+    const cur = __S.fvCur;
+    const delay = immediate ? 0 : nextFileRefreshDelay(cur);
+    let schedulingSync = true;
+    let firedSync = false;
+    fvRefreshTimer = setTimeout(() => {
+      fvRefreshTimer = 0;
+      if (schedulingSync) { firedSync = true; return; }
+      pollCurFileRefresh(seq, cur);
+    }, delay);
+    schedulingSync = false;
+    if (firedSync) fvRefreshTimer = 0;
+  }
+  function startFileAutoRefresh(seq) {
+    if (seq !== __S.fileSeq) return;
+    fvRefreshErrCount = 0;
+    fvPendingRefresh = null;
+    fvRefreshLastAt = Date.now();
+    scheduleFileAutoRefresh();
+  }
+
   function applyFileScroll(bodyEl, seqId, opts = {}) {
     if (!bodyEl) return;
     if (opts.anchor && !opts.restoringFileNav) {
@@ -256,12 +614,14 @@
     const top = opts.restoringFileNav ? Math.max(0, Number(opts.restoreScrollTop) || 0) : 0;
     const left = opts.restoringFileNav ? Math.max(0, Number(opts.restoreScrollLeft) || 0) : 0;
     if (opts.restoringFileNav || !opts.preResetScroll) {
+      fvProgrammaticScrollUntil = Date.now() + 140;
       bodyEl.scrollTop = top;
       bodyEl.scrollLeft = left;
     }
     if (opts.restoringFileNav && (top > 0 || left > 0) && typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
         if (seqId === __S.fileSeq && bodyEl) {
+          fvProgrammaticScrollUntil = Date.now() + 140;
           bodyEl.scrollTop = top;
           bodyEl.scrollLeft = left;
         }
@@ -485,10 +845,12 @@
         if (effAnchor && !opts.forceReload && __S.fvCur.kind === "text" && MD_EXT.test(curMdPath) && body?.querySelector?.("#fv-code-src")) {
           showFilePane(opts);
           applyFileScroll(body, __S.fileSeq, { ...opts, anchor: effAnchor });
+          scheduleFileAutoRefresh({ immediate: true });
           return;
         }
         if (opts.fromFileNav) {
-          if (body) body.scrollTop = 0;
+          if (body) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; }
+          scheduleFileAutoRefresh({ immediate: true });
           return;
         }
       }
@@ -507,6 +869,7 @@
       __S.fileNavStack = [];
     }
     const seq = ++__S.fileSeq;
+    stopFileAutoRefresh();
     __S.fvCur = null;
     __S.fvLastReqPath = primaryPath;
     __S.fvLastMachine = opts.machine || "";
@@ -630,7 +993,7 @@
     if (__S.fileUrl) URL.revokeObjectURL(__S.fileUrl), __S.fileUrl = "";
     const canDl = f.size <= FILE_DL_MAX;
     const wHref = wideFileHash(usedPath, f.machine || "");
-    __S.fvCur = { reqPath: usedPath, path: f.path, machine: f.machine || "", kind: f.kind, size: f.size, blob: f.blob, rawText: "", truncated: false };
+    __S.fvCur = { reqPath: usedPath, path: f.path, machine: f.machine || "", relQS: f.resolvedPath ? "" : relQS, kind: f.kind, size: f.size, etag: f.etag || "", blob: f.blob, rawText: "", previewText: "", truncated: false };
     __S.fvLastReqPath = f.path || usedPath;
     __S.fvLastMachine = f.machine || "";
     if (f.kind === "image") {
@@ -649,6 +1012,7 @@
     if (seq !== __S.fileSeq) return;
     const truncated = f.size > f.blob.size;
     __S.fvCur.rawText = text;
+    __S.fvCur.previewText = text;
     __S.fvCur.truncated = truncated;
     const cut = truncated ? `<p class="fv-note muted">${esc(tx("file.truncatedPreview", "文件有 {size}，这里只预览前 1 MB（点右上角下载可获取完整原件）。", { size: fmtSize(f.size) }))}</p>` : "";
     __S.fvCur.cutHtml = cut;
@@ -663,6 +1027,7 @@
       renderDelimitedStage("fv", __S.fvCur, body, cut);
       applyFileScroll(body, seq, opts);
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
+      startFileAutoRefresh(seq);
       return;
     }
     if (MD_EXT.test(usedPath)) {
@@ -671,18 +1036,20 @@
         ? findSmartProgressAnchor(text)
         : null;
       const effAnchor = opts.anchor || autoAnchor;
-      if (!opts.restoringFileNav && !effAnchor) { body.scrollTop = 0; body.scrollLeft = 0; }
+      if (!opts.restoringFileNav && !effAnchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
       body.innerHTML = `<div class="msg assistant fv-md" id="fv-code-src">${md(text, { basePath: f.path || usedPath })}</div>${cut}`;
       hydrateRichContent(body);
       applyFileScroll(body, seq, { ...opts, ...(effAnchor ? { anchor: effAnchor } : {}), preResetScroll: !opts.restoringFileNav && !effAnchor });
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
+      startFileAutoRefresh(seq);
       return;
     }
-    if (!opts.restoringFileNav && !opts.anchor) { body.scrollTop = 0; body.scrollLeft = 0; }
+    if (!opts.restoringFileNav && !opts.anchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
     const lang = renderCodeBody(body, usedPath, text, cut, "fv-code-src", false);
     syncFileBar("fv", { langLabel: lang ? lang.label : "", copyable: true, copyTitle: tx("file.copyAll", "复制全文"), downloadable: canDl, wideHref: wHref });
     applyFileScroll(body, seq, { ...opts, preResetScroll: !opts.restoringFileNav && !opts.anchor });
     if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
+    startFileAutoRefresh(seq);
   }
   async function openWideFile(rawQuery, restore = null) {
     const q = new URLSearchParams(String(rawQuery || "").replace(/^\?/, ""));
@@ -950,6 +1317,32 @@
   }
   bindDelimitedControls("fv", () => __S.fvCur, "#fv-body");
   bindDelimitedControls("rv", () => __S.rvCur, "#rv-body");
+  $("#fv-body")?.addEventListener("scroll", () => {
+    const now = Date.now();
+    if (now < fvProgrammaticScrollUntil) return;
+    fvLastUserScrollAt = now;
+    if (fvPendingRefresh) schedulePendingFileFlush();
+  }, { passive: true });
+  document.addEventListener?.("selectionchange", () => {
+    if (!fvPendingRefresh) return;
+    schedulePendingFileFlush();
+  });
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.hidden) {
+      pauseFileAutoRefresh();
+    } else if (canAutoRefreshFile()) {
+      if (fvPendingRefresh) schedulePendingFileFlush();
+      scheduleFileAutoRefresh({ immediate: true });
+    }
+  });
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("focus", () => {
+      if (!canAutoRefreshFile()) return;
+      if (Date.now() - fvRefreshLastAt >= FILE_REFRESH_FOCUS_MIN_GAP_MS) {
+        scheduleFileAutoRefresh({ immediate: true });
+      }
+    });
+  }
   $("#rv-home")?.addEventListener("click", (ev) => {
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
     if (__S.navCur > 0) {

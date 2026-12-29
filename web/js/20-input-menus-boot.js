@@ -4938,6 +4938,9 @@
   function cancelPendingLazyFileOpen() {
     _viewerFileActionSeq++;
   }
+  function stopLoadedFileRefresh() {
+    _viewerApi?.stopFileRefresh?.();
+  }
   function cancelPendingLazyLightboxOpen() {
     _viewerLightboxActionSeq++;
   }
@@ -4949,10 +4952,10 @@
         authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates,
         buildSandboxedCardSrcdoc, cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry,
         closeFilePane, collectNotebookImageGallery, currentDrawerHistoryDepth, currentVisualTheme,
-        detectCodeLang, esc, evictThumbsLRU, fetchHtmlFile, fileContextMachine,
+        detectCodeLang, esc, evictThumbsLRU, fetchFile, fetchHtmlFile, fileContextMachine,
         fileTries, findFile,
         fmtSize, goBack, highlightCode, htmlFileURL, hubOf, hydrateRichContent, imgMime,
-        isDrawerHistorySyncEnabled, isStandaloneMode, lbTabProtected, lightbox, machineName,
+        isDrawerHistorySyncEnabled, isLoginVisible, isStandaloneMode, lbTabProtected, lightbox, machineName,
         markProgrammaticScroll, md, narrow, openSandboxedHtmlWindow, parseDelimitedTable,
         probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq, scroller,
         seen, serializeSvgForExport, showFilePane, showLogin, stopPreviewMedia, supportsTopLayerExit,

@@ -6,4 +6,5 @@
     openLightboxFromTrigger,
     closeLightbox,
     fetchFullTextForCopy,
+    stopFileRefresh: stopFileAutoRefresh,
   };

@@ -1768,7 +1768,7 @@
       }
     }
     if (!isRemoteHub) {
-      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400 && res.status !== 304)) {
         throw makeGatewayAuthError(res);
       }
       if (res.status === 403 && !isLocalAuth403(res)) {
@@ -50227,8 +50227,24 @@
     const thumbW = isImg && opts && Number(opts.thumbW) > 0 ? Math.round(Number(opts.thumbW)) : 0;
     const q = `/api/file?path=${encodeURIComponent(path)}${machine ? "&machine=" + encodeURIComponent(machine) : ""}${isImg ? "&as=image" : ""}${thumbW ? "&w=" + thumbW : ""}${relQS}`;
     const r = routeReq(q);
-    const res = await authFetch(r.url, { headers: r.hub ? { Authorization: "Bearer " + r.hub.token } : {}, credentials: r.hub ? "omit" : "same-origin" }, !!r.hub);
-    if (res.status === 401 && !r.hub) { showLogin(); throw new Error("unauthorized"); }
+    const headers = r.hub ? { Authorization: "Bearer " + r.hub.token } : {};
+    if (opts?.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
+    const reqInit = { headers, credentials: r.hub ? "omit" : "same-origin" };
+    if (opts?.signal) reqInit.signal = opts.signal;
+    const res = await authFetch(r.url, reqInit, !!r.hub);
+    if (res.status === 304) {
+      return { notModified: true, etag: res.headers?.get?.("ETag") || opts?.ifNoneMatch || "", machine };
+    }
+    if (res.status === 401 && !r.hub) {
+      if (opts?.silentAuth) {
+        const err = new Error("unauthorized");
+        err.status = 401;
+        err.authRequired = true;
+        throw err;
+      }
+      showLogin();
+      throw new Error("unauthorized");
+    }
     if (res.status === 404) {
       let body = null;
       try { body = await res.json(); } catch {}
@@ -50263,6 +50279,7 @@
     return { kind: res.headers.get("X-File-Kind"), size: +res.headers.get("X-File-Size") || 0,
       path: filePathHeader(res, "X-File-Path") || path,
       resolvedPath: filePathHeader(res),
+      etag: res.headers?.get?.("ETag") || "",
       isThumb, thumbMime, origW, origH,
       blob: await res.blob(), machine };
   }
@@ -55592,6 +55609,7 @@
   }
   function closeFilePane(opts = {}) {
     if (typeof cancelPendingLazyFileOpen === "function") cancelPendingLazyFileOpen();
+    if (typeof stopLoadedFileRefresh === "function") stopLoadedFileRefresh();
     stopPreviewMedia(pane);
     const appEl = $("#app");
     const hadFile = !!appEl?.classList?.contains("has-file");
@@ -75867,6 +75885,9 @@
   function cancelPendingLazyFileOpen() {
     _viewerFileActionSeq++;
   }
+  function stopLoadedFileRefresh() {
+    _viewerApi?.stopFileRefresh?.();
+  }
   function cancelPendingLazyLightboxOpen() {
     _viewerLightboxActionSeq++;
   }
@@ -75878,10 +75899,10 @@
         authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates,
         buildSandboxedCardSrcdoc, cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry,
         closeFilePane, collectNotebookImageGallery, currentDrawerHistoryDepth, currentVisualTheme,
-        detectCodeLang, esc, evictThumbsLRU, fetchHtmlFile, fileContextMachine,
+        detectCodeLang, esc, evictThumbsLRU, fetchFile, fetchHtmlFile, fileContextMachine,
         fileTries, findFile,
         fmtSize, goBack, highlightCode, htmlFileURL, hubOf, hydrateRichContent, imgMime,
-        isDrawerHistorySyncEnabled, isStandaloneMode, lbTabProtected, lightbox, machineName,
+        isDrawerHistorySyncEnabled, isLoginVisible, isStandaloneMode, lbTabProtected, lightbox, machineName,
         markProgrammaticScroll, md, narrow, openSandboxedHtmlWindow, parseDelimitedTable,
         probeVideoFile, pushDrawerHistoryDepth, restoreSimpleScroll, routeReq, scroller,
         seen, serializeSvgForExport, showFilePane, showLogin, stopPreviewMedia, supportsTopLayerExit,

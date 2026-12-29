@@ -1765,7 +1765,7 @@
       }
     }
     if (!isRemoteHub) {
-      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400 && res.status !== 304)) {
         throw makeGatewayAuthError(res);
       }
       if (res.status === 403 && !isLocalAuth403(res)) {

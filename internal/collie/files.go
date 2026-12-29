@@ -284,6 +284,16 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	if as == "image" {
 		limit = fileImageMax
 	}
+	etag := fileImageETag(p, fi, 0, "raw:"+as)
+	h := w.Header()
+	h.Set("ETag", etag)
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-File-Size", strconv.FormatInt(fi.Size(), 10))
+	h.Set("X-File-Path", url.PathEscape(s.tilde(p)))
+	if etagMatches(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	b, _ := io.ReadAll(io.LimitReader(f, limit))
 	kind := "text"
 	if as == "image" {
@@ -294,15 +304,13 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	if kind == "image" && fi.Size() > limit {
 		kind, b = "binary", nil
 	}
-	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", "attachment")
 	h.Set("Content-Security-Policy", "sandbox")
-	h.Set("Cache-Control", "no-store")
 	h.Set("X-File-Kind", kind)
-	h.Set("X-File-Size", strconv.FormatInt(fi.Size(), 10))
-	h.Set("X-File-Path", url.PathEscape(s.tilde(p)))
-	w.Write(b)
+	if r.Method != http.MethodHead {
+		w.Write(b)
+	}
 }
 
 // tryRemoteDownloadFile looks across connected online nodes when a direct
