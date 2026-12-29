@@ -40860,8 +40860,11 @@
       : stQuotaErr ? tx("worker.quotaLimit", "额度已满")
       : formatWorkerRetryStatusLabel(stVal, stRetries, true);
     st.className = "status " + stVal + stModCls;
-    st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}`;
+    const headTimeInfo = (isKnown || v.is_agent) && typeof formatWorkerStatusTime === "function"
+      ? formatWorkerStatusTime({ status: stVal, isLive: !curW?.ended, activePane: v, supW: curW }, { msgs: $("#thread")?._msgs || null })
+      : null;
+    st.title = [stErr ? `${stText}：${stErr}` : stText, headTimeInfo?.tip || ""].filter(Boolean).join(" · ");
+    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}${headTimeInfo?.html ? `<span class="wd-status-sep" aria-hidden="true">·</span>${headTimeInfo.html}` : ""}`;
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();
       const th = $("#thread");
@@ -47755,7 +47758,7 @@
       const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.msg.text || ""}` : ""];
       for (const it of turn.rawItems) {
         const m = it.msg;
-        parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
+        parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.started_at || 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
       }
       return parts.join("|");
     } catch {
@@ -48263,6 +48266,9 @@
     if (step.kind === "read-group") {
       const isOpen = tlState.openGroupIds?.has?.(step.id);
       const durStr = step.durationMs > 0 ? tlFormatDurMs(step.durationMs) : "";
+      const grpTsHtml = (step.items?.[0]?.startedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+        ? renderWorkerStepTimeHtml(step.items[0].startedAt, "tl-step-ts")
+        : "";
       const rowsHtml = step.items.map((it) => {
         const itDur = it.durationMs > 0 ? tlFormatDurMs(it.durationMs) : "";
         return `<div class="read-group-item"><span class="read-group-path">${esc(it.verb)} ${esc(it.target || it.cmd || "")}</span>${itDur ? `<span class="read-group-meta">${esc(itDur)}</span>` : ""}</div>`;
@@ -48270,7 +48276,7 @@
       return `<div class="tl-step is-read-group${isOpen ? " is-group-open" : ""}" data-group-id="${esc(step.id)}">`
         + `<button type="button" class="tl-group-btn" data-toggle-read-group="${esc(step.id)}" aria-expanded="${isOpen ? "true" : "false"}">`
         + `<span class="tl-node" aria-hidden="true"><span class="tl-dot"></span></span>`
-        + `<span class="tl-main"><span class="tl-line"><span class="tl-verb">${esc(step.verb)}</span>${step.target ? `<span class="tl-target">${esc(step.target)}</span>` : ""}${durStr ? `<span class="tl-dur">${esc(durStr)}</span>` : ""}${tlChevronSvg()}</span></span>`
+        + `<span class="tl-main"><span class="tl-line"><span class="tl-verb">${esc(step.verb)}</span>${step.target ? `<span class="tl-target">${esc(step.target)}</span>` : ""}${durStr ? `<span class="tl-dur">${esc(durStr)}</span>` : ""}${grpTsHtml}${tlChevronSvg()}</span></span>`
         + `</button>`
         + `<div class="tl-det-shell"><div class="tl-det-clip"><div class="tl-detail"><div class="read-group-list">${rowsHtml}</div></div></div></div>`
         + `</div>`;
@@ -48316,6 +48322,9 @@
       if (formattedDur) durHtml = `<span class="tl-dur">${esc(formattedDur)}</span>`;
     }
 
+    const stepTsHtml = (step.startedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+      ? renderWorkerStepTimeHtml(step.startedAt, "tl-step-ts")
+      : "";
     const whisperHtml = isRunning
       ? `<div class="tl-whisper${isThought ? "" : " is-mono"}"${step.whisper ? "" : " hidden"}>${esc(step.whisper)}</div>`
       : "";
@@ -48327,7 +48336,7 @@
         + `<div class="tl-main"><div class="tl-line">`
         + `<span class="tl-verb">${esc(step.verb)}</span>`
         + (step.target ? `<span class="${targetCls}"${step.fullTarget && step.fullTarget !== step.target ? ` title="${esc(step.fullTarget)}"` : ""}>${esc(step.target)}</span>` : "")
-        + badgeHtml + durHtml
+        + badgeHtml + durHtml + stepTsHtml
         + `</div>${whisperHtml}</div>`
         + `</div></div>`;
     }
@@ -48372,7 +48381,7 @@
       + `<div class="tl-main"><div class="tl-line">`
       + `<span class="tl-verb">${esc(step.verb)}</span>`
       + (step.target ? `<span class="${targetCls}"${step.fullTarget && step.fullTarget !== step.target ? ` title="${esc(step.fullTarget)}"` : ""}>${esc(step.target)}</span>` : "")
-      + badgeHtml + durHtml + tlChevronSvg()
+      + badgeHtml + durHtml + stepTsHtml + tlChevronSvg()
       + `</div>${whisperHtml}</div>`
       + `</summary><div class="tl-det-shell"><div class="tl-det-clip">${detailHtml}</div></div></details></div>`;
   }
@@ -48380,6 +48389,15 @@
     if (!steps.length) return "";
     const errCount = steps.filter((s) => s.error).length;
     const sumDurMs = steps.reduce((acc, s) => acc + (s.durationMs > 0 ? s.durationMs : 0), 0);
+    let segFirstStartedAt = 0;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].startedAt > 0 && (!segFirstStartedAt || steps[i].startedAt < segFirstStartedAt)) {
+        segFirstStartedAt = steps[i].startedAt;
+      }
+    }
+    const segTsHtml = (segFirstStartedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+      ? renderWorkerStepTimeHtml(segFirstStartedAt, "tl-ts")
+      : "";
     const countsText = tlSemanticCounts(steps);
     const warnHtml = errCount
       ? `<span class="tl-done-warn">· ${esc(errCount === 1 ? tx("tl.errOne", "1 处异常") : tx("tl.errCount", "{n} 处异常", { n: errCount }))}</span>`
@@ -48428,7 +48446,7 @@
         + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isOpen ? "true" : "false"}" title="${esc(summaryText)}">`
         + `<span class="tl-cap-ico" aria-hidden="true">${capIconHtml}</span>`
         + `<span class="tl-cap-main"><span class="tl-cap-summary" title="${esc(summaryText)}">${esc(summaryText)}</span>${warnHtml}</span>`
-        + `<span class="tl-cap-right">${tlChevronSvg()}</span>`
+        + `<span class="tl-cap-right">${segTsHtml}${tlChevronSvg()}</span>`
         + `</button>`
         + `<div class="tl-ticker-shell" aria-hidden="true"><div class="tl-ticker-clip"><div class="tl-ticker-viewport"></div></div></div>`
         + `<div class="tl-rail-shell"${isOpen ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail"${lazyAttr}>${railInnerHtml}</div></div></div>`
@@ -48530,7 +48548,7 @@
       + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isExpanded ? "true" : "false"}"${headTitle ? ` title="${esc(headTitle)}"` : ""}>`
       + `<span class="tl-cap-ico" aria-hidden="true"><span class="tl-spin"></span></span>`
       + `<span class="tl-cap-main"><span class="shimmer-phrase">${esc(phasePhrase)}</span>${liveSummaryHtml}${warnHtml}</span>`
-      + `<span class="tl-cap-right">${durHtml}${tlChevronSvg()}</span>`
+      + `<span class="tl-cap-right">${durHtml}${segTsHtml}${tlChevronSvg()}</span>`
       + `</button>`
       + `<div class="tl-ticker-shell"><div class="tl-ticker-clip"><div class="tl-ticker-viewport" data-toggle-capsule="${esc(segKey)}" title="${esc(tx("tl.expandRailTitle", "点击展开完整执行轨"))}">${tickerRows}</div></div></div>`
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
@@ -48678,7 +48696,10 @@
         const bodyHtml = isStreamingReply
           ? md(rm.text, { noCache: true, streaming: true })
           : md(rm.text);
-        partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${bodyHtml}</div>`);
+        const msgTsHtml = (rm.started_at > 0 && typeof renderWorkerStepTimeHtml === "function")
+          ? renderWorkerStepTimeHtml(rm.started_at, "msg-step-ts")
+          : "";
+        partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}${msgTsHtml ? " has-step-ts" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${msgTsHtml}${bodyHtml}</div>`);
       }
     }
 
@@ -49761,6 +49782,231 @@
     return !!h && NON_URL_HOST_EXT_RE.test(h);
   }
 
+  // ───────────────────────────── Worker Detail Status & Transcript Timestamps
+  // Compact zero-line-height-inflation time helpers shared by Worker Drawer,
+  // standalone agent detail header, and worker execution timeline.
+
+  var WORKER_STALE_ACTIVE_MS = 120 * 1000;
+
+  function parseWorkerTimeMs(v) {
+    if (v == null || v === "" || v === false) return 0;
+    if (typeof v === "number") {
+      if (!Number.isFinite(v) || v <= 0) return 0;
+      return v < 1e11 ? Math.round(v * 1000) : Math.round(v);
+    }
+    if (v instanceof Date) {
+      const t = v.getTime();
+      return Number.isFinite(t) && t > 0 ? t : 0;
+    }
+    const s = String(v).trim();
+    if (!s) return 0;
+    if (/^\d+(?:\.\d+)?$/.test(s)) {
+      const n = Number(s);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return n < 1e11 ? Math.round(n * 1000) : Math.round(n);
+    }
+    const t = Date.parse(s);
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  }
+
+  function pad2Time(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function fmtWorkerDurCompact(ms) {
+    const safe = Math.max(0, Number(ms) || 0);
+    const totalMin = Math.floor(safe / 60000);
+    if (totalMin < 1) return "<1m";
+    if (totalMin < 60) return `${totalMin}m`;
+    const totalHours = Math.floor(totalMin / 60);
+    const remMin = totalMin % 60;
+    if (totalHours < 24) return remMin > 0 ? `${totalHours}h ${remMin}m` : `${totalHours}h`;
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  }
+
+  function fmtWorkerClock(ms, nowMs = Date.now(), withSec = false) {
+    const t = parseWorkerTimeMs(ms);
+    if (!t) return "";
+    const d = new Date(t);
+    const now = new Date(nowMs);
+    const hhmm = `${pad2Time(d.getHours())}:${pad2Time(d.getMinutes())}${withSec ? ":" + pad2Time(d.getSeconds()) : ""}`;
+    const sameDay = d.getFullYear() === now.getFullYear()
+      && d.getMonth() === now.getMonth()
+      && d.getDate() === now.getDate();
+    if (sameDay) return hhmm;
+    const mmdd = `${pad2Time(d.getMonth() + 1)}-${pad2Time(d.getDate())}`;
+    if (d.getFullYear() === now.getFullYear()) return `${mmdd} ${hhmm}`;
+    return `${d.getFullYear()}-${mmdd} ${hhmm}`;
+  }
+
+  function fmtWorkerStepClock(ms, nowMs = Date.now()) {
+    const t = parseWorkerTimeMs(ms);
+    if (!t) return null;
+    const d = new Date(t);
+    const hhmm = `${pad2Time(d.getHours())}:${pad2Time(d.getMinutes())}`;
+    let iso = "";
+    try { iso = d.toISOString(); } catch {}
+    return {
+      ms: t,
+      hhmm,
+      iso,
+      fullTitle: fmtWorkerClock(t, nowMs, true),
+    };
+  }
+
+  function renderWorkerStepTimeHtml(startedAtMs, cls = "tl-step-ts", nowMs = Date.now()) {
+    const info = fmtWorkerStepClock(startedAtMs, nowMs);
+    if (!info) return "";
+    return `<time class="${esc(cls)}"${info.iso ? ` datetime="${esc(info.iso)}"` : ""} title="${esc(info.fullTitle)}">${esc(info.hhmm)}</time>`;
+  }
+
+  function latestWorkerTranscriptActiveMs(msgs) {
+    if (!Array.isArray(msgs) || !msgs.length) return 0;
+    let best = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (!m) continue;
+      const st = parseWorkerTimeMs(m.started_at);
+      if (!st) continue;
+      const dur = Number(m.duration_ms);
+      const cand = (Number.isFinite(dur) && dur > 0 && dur < 24 * 3600 * 1000) ? (st + Math.round(dur)) : st;
+      if (cand > best) best = cand;
+    }
+    return best;
+  }
+
+  function earliestWorkerTranscriptStartMs(msgs) {
+    if (!Array.isArray(msgs) || !msgs.length) return 0;
+    for (let i = 0; i < msgs.length; i++) {
+      const st = parseWorkerTimeMs(msgs[i]?.started_at);
+      if (st) return st;
+    }
+    return 0;
+  }
+
+  function resolveWorkerTimeBounds(ctx, msgs = null) {
+    const supW = ctx?.supW || null;
+    const pane = ctx?.activePane || null;
+    const past = ctx?.past || null;
+    const live = ctx?.lastLive || null;
+    const status = String(ctx?.status || supW?.status || pane?.status || "").toLowerCase();
+    const isEnded = !!(
+      supW?.ended
+      || supW?.hibernating
+      || ctx?.archived
+      || status === "done"
+      || status === "hibernated"
+      || status === "error"
+      || status === "failed"
+      || status === "gone"
+      || status === "stopped"
+      || status === "idle"
+    );
+    const isRunning = !isEnded && (
+      status === "working"
+      || status === "waiting"
+      || status === "starting"
+      || status === "retrying"
+      || status === "blocked"
+    );
+
+    const startMs = parseWorkerTimeMs(supW?.created_at)
+      || parseWorkerTimeMs(pane?.created_at)
+      || parseWorkerTimeMs(pane?.started)
+      || parseWorkerTimeMs(past?.created_at)
+      || earliestWorkerTranscriptStartMs(msgs);
+
+    const latestMsgMs = latestWorkerTranscriptActiveMs(msgs);
+    const activeCandidates = [
+      parseWorkerTimeMs(supW?.last_active_at),
+      parseWorkerTimeMs(pane?.last_active_at),
+      parseWorkerTimeMs(live?.last_active_at),
+      parseWorkerTimeMs(supW?.report_at),
+      parseWorkerTimeMs(supW?.updated_at),
+      parseWorkerTimeMs(pane?.updated),
+      latestMsgMs,
+    ].filter((n) => n > 0);
+    const lastActiveMs = activeCandidates.length ? Math.max(...activeCandidates) : 0;
+
+    const endMs = parseWorkerTimeMs(supW?.ended_at)
+      || parseWorkerTimeMs(past?.ended)
+      || parseWorkerTimeMs(supW?.idle_since)
+      || parseWorkerTimeMs(supW?.report_done_at)
+      || parseWorkerTimeMs(supW?.report_at)
+      || latestMsgMs;
+
+    return { startMs, lastActiveMs, endMs, isRunning, isEnded };
+  }
+
+  function formatWorkerStatusTime(ctx, opts = null) {
+    if (!ctx) return null;
+    const nowMs = typeof opts?.nowMs === "number" && Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
+    const { startMs, lastActiveMs, endMs, isRunning, isEnded } = resolveWorkerTimeBounds(ctx, opts?.msgs || null);
+
+    if (isRunning) {
+      if (!startMs) return null;
+      const elapsedMs = Math.max(0, nowMs - startMs);
+      const dur = fmtWorkerDurCompact(elapsedMs);
+      const mainText = tx("worker.timeRan", "已跑 {dur}", { dur });
+      const idleGap = lastActiveMs > 0 ? Math.max(0, nowMs - lastActiveMs) : 0;
+      const isStale = lastActiveMs > 0 && idleGap > WORKER_STALE_ACTIVE_MS;
+      const staleText = isStale
+        ? tx("worker.timeActiveAgo", "{ago} 前活跃", { ago: fmtWorkerDurCompact(idleGap) })
+        : "";
+      const startTip = fmtWorkerClock(startMs, nowMs, false);
+      const tip = lastActiveMs > 0
+        ? tx("worker.timeTipRunningActive", "启动 {start} · 最近活跃 {active}", {
+            start: startTip,
+            active: fmtWorkerClock(lastActiveMs, nowMs, false),
+          })
+        : tx("worker.timeTipRunning", "启动 {start}", { start: startTip });
+      const extraHtml = staleText
+        ? `<span class="wd-time-extra"><span class="wd-status-sep" aria-hidden="true">·</span><span class="wd-time-stale">${esc(staleText)}</span></span>`
+        : "";
+      return {
+        isRunning: true,
+        isStale,
+        text: staleText ? `${mainText} · ${staleText}` : mainText,
+        tip,
+        html: `<span class="wd-status-time${isStale ? " is-stale" : ""}" title="${esc(tip)}"><span class="wd-time-main">${esc(mainText)}</span>${extraHtml}</span>`,
+      };
+    }
+
+    if (isEnded) {
+      if (!endMs) return null;
+      const endClock = fmtWorkerClock(endMs, nowMs, false);
+      let endIso = "";
+      try { endIso = new Date(endMs).toISOString(); } catch {}
+      if (startMs > 0 && endMs >= startMs) {
+        const dur = fmtWorkerDurCompact(endMs - startMs);
+        const mainText = tx("worker.timeTook", "耗时 {dur}", { dur });
+        const tip = tx("worker.timeTipEnded", "{start} – {end}（耗时 {dur}）", {
+          start: fmtWorkerClock(startMs, nowMs, false),
+          end: endClock,
+          dur,
+        });
+        return {
+          isRunning: false,
+          isStale: false,
+          text: `${mainText} · ${endClock}`,
+          tip,
+          html: `<span class="wd-status-time" title="${esc(tip)}"><span class="wd-time-main">${esc(mainText)}</span><span class="wd-time-extra"><span class="wd-status-sep" aria-hidden="true">·</span><time class="wd-time-end"${endIso ? ` datetime="${esc(endIso)}"` : ""}>${esc(endClock)}</time></span></span>`,
+        };
+      }
+      const tip = tx("worker.timeTipEndedOnly", "结束于 {end}", { end: endClock });
+      return {
+        isRunning: false,
+        isStale: false,
+        text: endClock,
+        tip,
+        html: `<span class="wd-status-time" title="${esc(tip)}"><time class="wd-time-main wd-time-end"${endIso ? ` datetime="${esc(endIso)}"` : ""}>${esc(endClock)}</time></span>`,
+      };
+    }
+
+    return null;
+  }
   const HL_MAX_BYTES = 200 * 1024, HL_MAX_LINES = 5000;
   const LANG_LABELS = {
     go: "Go", py: "Python", js: "JavaScript", ts: "TypeScript", jsx: "JSX", tsx: "TSX",
@@ -76566,7 +76812,7 @@
         extractCleanIntent, extractHtmlDataImages, extractWorkerTargetFromEl, find,
         findCachedPrefixOverlap, findWorkerForPane, finishDrawerGlide, firstCleanThreadLine,
         flushPendingUnreadAnchor, flushThreadStreamPacer, formatRunModelDisplay,
-        formatWorkerRetryStatusLabel, getHistIndex, getThreadEarlierCache, getWorkerLookup,
+        formatWorkerRetryStatusLabel, formatWorkerStatusTime, getHistIndex, getThreadEarlierCache, getWorkerLookup,
         hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker,
         isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg,
         isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible,

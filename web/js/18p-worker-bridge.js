@@ -19,7 +19,7 @@
     esc, extractCleanIntent, extractHtmlDataImages, extractWorkerTargetFromEl, find, 
     findCachedPrefixOverlap, findWorkerForPane, finishDrawerGlide, firstCleanThreadLine, 
     flushPendingUnreadAnchor, flushThreadStreamPacer, formatRunModelDisplay, 
-    formatWorkerRetryStatusLabel, getHistIndex, getThreadEarlierCache, getWorkerLookup, 
+    formatWorkerRetryStatusLabel, formatWorkerStatusTime, getHistIndex, getThreadEarlierCache, getWorkerLookup, 
     hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker, 
     isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg, 
     isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible, 

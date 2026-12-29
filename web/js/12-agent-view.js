@@ -56,8 +56,11 @@
       : stQuotaErr ? tx("worker.quotaLimit", "额度已满")
       : formatWorkerRetryStatusLabel(stVal, stRetries, true);
     st.className = "status " + stVal + stModCls;
-    st.title = stErr ? `${stText}：${stErr}` : "";
-    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}`;
+    const headTimeInfo = (isKnown || v.is_agent) && typeof formatWorkerStatusTime === "function"
+      ? formatWorkerStatusTime({ status: stVal, isLive: !curW?.ended, activePane: v, supW: curW }, { msgs: $("#thread")?._msgs || null })
+      : null;
+    st.title = [stErr ? `${stText}：${stErr}` : stText, headTimeInfo?.tip || ""].filter(Boolean).join(" · ");
+    st.innerHTML = `<span class="dot ${esc(stVal + stModCls)}" aria-hidden="true"></span>${esc(stText)}${headTimeInfo?.html ? `<span class="wd-status-sep" aria-hidden="true">·</span>${headTimeInfo.html}` : ""}`;
     if (view === "pane" && (curW?.ended || stVal === "gone" || stVal === "stopped" || stVal === "failed" || (!v.is_agent && !isKnown))) {
       clearDetailLive();
       const th = $("#thread");

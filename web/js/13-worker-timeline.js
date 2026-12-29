@@ -176,7 +176,7 @@
       const parts = [turn.id, turn.status, turn.isRetrying ? "r" : "", segSig, turn.user ? `${turn.user.index}:${turn.user.msg.text || ""}` : ""];
       for (const it of turn.rawItems) {
         const m = it.msg;
-        parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
+        parts.push(`${it.index}:${m.kind}:${m.phase || ""}:${m.status || ""}:${m.step_id || ""}:${m.name || ""}:${m.error ? 1 : 0}:${m.truncated ? 1 : 0}:${m.started_at || 0}:${m.duration_ms || 0}:${(m.text || "").length}:${(m.input || "").length}:${(m.detail || "").length}:${(m.summary || "").length}:${(m.output || "").length}:${(m.diff || "").length}`);
       }
       return parts.join("|");
     } catch {
@@ -684,6 +684,9 @@
     if (step.kind === "read-group") {
       const isOpen = tlState.openGroupIds?.has?.(step.id);
       const durStr = step.durationMs > 0 ? tlFormatDurMs(step.durationMs) : "";
+      const grpTsHtml = (step.items?.[0]?.startedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+        ? renderWorkerStepTimeHtml(step.items[0].startedAt, "tl-step-ts")
+        : "";
       const rowsHtml = step.items.map((it) => {
         const itDur = it.durationMs > 0 ? tlFormatDurMs(it.durationMs) : "";
         return `<div class="read-group-item"><span class="read-group-path">${esc(it.verb)} ${esc(it.target || it.cmd || "")}</span>${itDur ? `<span class="read-group-meta">${esc(itDur)}</span>` : ""}</div>`;
@@ -691,7 +694,7 @@
       return `<div class="tl-step is-read-group${isOpen ? " is-group-open" : ""}" data-group-id="${esc(step.id)}">`
         + `<button type="button" class="tl-group-btn" data-toggle-read-group="${esc(step.id)}" aria-expanded="${isOpen ? "true" : "false"}">`
         + `<span class="tl-node" aria-hidden="true"><span class="tl-dot"></span></span>`
-        + `<span class="tl-main"><span class="tl-line"><span class="tl-verb">${esc(step.verb)}</span>${step.target ? `<span class="tl-target">${esc(step.target)}</span>` : ""}${durStr ? `<span class="tl-dur">${esc(durStr)}</span>` : ""}${tlChevronSvg()}</span></span>`
+        + `<span class="tl-main"><span class="tl-line"><span class="tl-verb">${esc(step.verb)}</span>${step.target ? `<span class="tl-target">${esc(step.target)}</span>` : ""}${durStr ? `<span class="tl-dur">${esc(durStr)}</span>` : ""}${grpTsHtml}${tlChevronSvg()}</span></span>`
         + `</button>`
         + `<div class="tl-det-shell"><div class="tl-det-clip"><div class="tl-detail"><div class="read-group-list">${rowsHtml}</div></div></div></div>`
         + `</div>`;
@@ -737,6 +740,9 @@
       if (formattedDur) durHtml = `<span class="tl-dur">${esc(formattedDur)}</span>`;
     }
 
+    const stepTsHtml = (step.startedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+      ? renderWorkerStepTimeHtml(step.startedAt, "tl-step-ts")
+      : "";
     const whisperHtml = isRunning
       ? `<div class="tl-whisper${isThought ? "" : " is-mono"}"${step.whisper ? "" : " hidden"}>${esc(step.whisper)}</div>`
       : "";
@@ -748,7 +754,7 @@
         + `<div class="tl-main"><div class="tl-line">`
         + `<span class="tl-verb">${esc(step.verb)}</span>`
         + (step.target ? `<span class="${targetCls}"${step.fullTarget && step.fullTarget !== step.target ? ` title="${esc(step.fullTarget)}"` : ""}>${esc(step.target)}</span>` : "")
-        + badgeHtml + durHtml
+        + badgeHtml + durHtml + stepTsHtml
         + `</div>${whisperHtml}</div>`
         + `</div></div>`;
     }
@@ -793,7 +799,7 @@
       + `<div class="tl-main"><div class="tl-line">`
       + `<span class="tl-verb">${esc(step.verb)}</span>`
       + (step.target ? `<span class="${targetCls}"${step.fullTarget && step.fullTarget !== step.target ? ` title="${esc(step.fullTarget)}"` : ""}>${esc(step.target)}</span>` : "")
-      + badgeHtml + durHtml + tlChevronSvg()
+      + badgeHtml + durHtml + stepTsHtml + tlChevronSvg()
       + `</div>${whisperHtml}</div>`
       + `</summary><div class="tl-det-shell"><div class="tl-det-clip">${detailHtml}</div></div></details></div>`;
   }
@@ -801,6 +807,15 @@
     if (!steps.length) return "";
     const errCount = steps.filter((s) => s.error).length;
     const sumDurMs = steps.reduce((acc, s) => acc + (s.durationMs > 0 ? s.durationMs : 0), 0);
+    let segFirstStartedAt = 0;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].startedAt > 0 && (!segFirstStartedAt || steps[i].startedAt < segFirstStartedAt)) {
+        segFirstStartedAt = steps[i].startedAt;
+      }
+    }
+    const segTsHtml = (segFirstStartedAt > 0 && typeof renderWorkerStepTimeHtml === "function")
+      ? renderWorkerStepTimeHtml(segFirstStartedAt, "tl-ts")
+      : "";
     const countsText = tlSemanticCounts(steps);
     const warnHtml = errCount
       ? `<span class="tl-done-warn">· ${esc(errCount === 1 ? tx("tl.errOne", "1 处异常") : tx("tl.errCount", "{n} 处异常", { n: errCount }))}</span>`
@@ -849,7 +864,7 @@
         + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isOpen ? "true" : "false"}" title="${esc(summaryText)}">`
         + `<span class="tl-cap-ico" aria-hidden="true">${capIconHtml}</span>`
         + `<span class="tl-cap-main"><span class="tl-cap-summary" title="${esc(summaryText)}">${esc(summaryText)}</span>${warnHtml}</span>`
-        + `<span class="tl-cap-right">${tlChevronSvg()}</span>`
+        + `<span class="tl-cap-right">${segTsHtml}${tlChevronSvg()}</span>`
         + `</button>`
         + `<div class="tl-ticker-shell" aria-hidden="true"><div class="tl-ticker-clip"><div class="tl-ticker-viewport"></div></div></div>`
         + `<div class="tl-rail-shell"${isOpen ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail"${lazyAttr}>${railInnerHtml}</div></div></div>`
@@ -951,7 +966,7 @@
       + `<button type="button" class="tl-cap-head" data-toggle-capsule="${esc(segKey)}" aria-expanded="${isExpanded ? "true" : "false"}"${headTitle ? ` title="${esc(headTitle)}"` : ""}>`
       + `<span class="tl-cap-ico" aria-hidden="true"><span class="tl-spin"></span></span>`
       + `<span class="tl-cap-main"><span class="shimmer-phrase">${esc(phasePhrase)}</span>${liveSummaryHtml}${warnHtml}</span>`
-      + `<span class="tl-cap-right">${durHtml}${tlChevronSvg()}</span>`
+      + `<span class="tl-cap-right">${durHtml}${segTsHtml}${tlChevronSvg()}</span>`
       + `</button>`
       + `<div class="tl-ticker-shell"><div class="tl-ticker-clip"><div class="tl-ticker-viewport" data-toggle-capsule="${esc(segKey)}" title="${esc(tx("tl.expandRailTitle", "点击展开完整执行轨"))}">${tickerRows}</div></div></div>`
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
@@ -1099,7 +1114,10 @@
         const bodyHtml = isStreamingReply
           ? md(rm.text, { noCache: true, streaming: true })
           : md(rm.text);
-        partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${bodyHtml}</div>`);
+        const msgTsHtml = (rm.started_at > 0 && typeof renderWorkerStepTimeHtml === "function")
+          ? renderWorkerStepTimeHtml(rm.started_at, "msg-step-ts")
+          : "";
+        partsHtml.push(`<div class="msg assistant${isInterim ? " is-interim" : ""}${msgTsHtml ? " has-step-ts" : ""}" data-seg-key="${segKey}" data-anchor-key="${esc(repAnchor)}">${msgTsHtml}${bodyHtml}</div>`);
       }
     }
 

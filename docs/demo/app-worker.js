@@ -22,7 +22,7 @@ window.__collieRegisterWorker = function(__H) {
     esc, extractCleanIntent, extractHtmlDataImages, extractWorkerTargetFromEl, find, 
     findCachedPrefixOverlap, findWorkerForPane, finishDrawerGlide, firstCleanThreadLine, 
     flushPendingUnreadAnchor, flushThreadStreamPacer, formatRunModelDisplay, 
-    formatWorkerRetryStatusLabel, getHistIndex, getThreadEarlierCache, getWorkerLookup, 
+    formatWorkerRetryStatusLabel, formatWorkerStatusTime, getHistIndex, getThreadEarlierCache, getWorkerLookup, 
     hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker, 
     isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg, 
     isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible, 
@@ -185,6 +185,25 @@ window.__collieRegisterWorker = function(__H) {
     return first.length > 28 ? first.slice(0, 28).trimEnd() + "…" : first;
   }
   let wdLastStatusCtx = null;
+  let wdStatusTimeTick = 0;
+  function stopWdStatusTimeTick() {
+    if (wdStatusTimeTick) { clearInterval(wdStatusTimeTick); wdStatusTimeTick = 0; }
+  }
+  function syncWdStatusTimeTick(running) {
+    if (!running || !__S.activeWorkerKey || !wdDrawer || wdDrawer.hidden) {
+      stopWdStatusTimeTick();
+      return;
+    }
+    if (!wdStatusTimeTick) {
+      wdStatusTimeTick = setInterval(() => {
+        if (!__S.activeWorkerKey || !wdDrawer || wdDrawer.hidden || !wdLastStatusCtx) {
+          stopWdStatusTimeTick();
+          return;
+        }
+        syncWdStatusLine(wdLastStatusCtx);
+      }, 30000);
+    }
+  }
   let wdComposerCtrl = null;
   let wdSize = { cols: 0, rows: 0 };
   let wdPrevScreenLines = null;
@@ -1803,7 +1822,14 @@ window.__collieRegisterWorker = function(__H) {
     if (machLabel) {
       parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span><span class="wd-status-machine">${esc(machLabel)}</span>`);
     }
-    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip, machLabel].filter(Boolean).join(" · ");
+    const timeInfo = typeof formatWorkerStatusTime === "function"
+      ? formatWorkerStatusTime({ ...ctx, lastLive: __S.wdLastLive }, { msgs: wdThreadEl?._msgs || null })
+      : null;
+    if (timeInfo?.html) {
+      parts.push(`<span class="wd-status-sep" aria-hidden="true">·</span>${timeInfo.html}`);
+    }
+    if (typeof syncWdStatusTimeTick === "function") syncWdStatusTimeTick(!!timeInfo?.isRunning);
+    const tip = [stLabel, showErr ? String(lastErr).replace(/\s+/g, " ").trim() : "", badge.tip, machLabel, timeInfo?.tip || ""].filter(Boolean).join(" · ");
     if (wdStatusEl.title !== tip) wdStatusEl.title = tip;
     setHTML(wdStatusEl, `<span class="${esc(dotCls)}" aria-hidden="true"></span><span class="wd-status-txt">${parts.join("")}</span>`);
     syncWdErrBanner(ctx);
@@ -1904,6 +1930,7 @@ window.__collieRegisterWorker = function(__H) {
     const ms = __S.state.machines || [];
     const machineLabel = wdDrawerMachineLabel(mach, ms);
     wdLastStatusCtx = { status, isLive, activePane, supW, lastErr, retryCount, kind, archived: !!(__S.wdArchiveOnly && !supW), aborted, machineLabel };
+    wdLastStatusCtx.past = past;
     syncWdStatusLine(wdLastStatusCtx);
     renderWdPeekNote();
     const rawCwd = activePane?.cwd || supW?.cwd || past?.cwd || "";
@@ -2121,6 +2148,7 @@ window.__collieRegisterWorker = function(__H) {
         wdThreadEl._renderedCacheKey = cacheKey;
         wdThreadEl._rawMsgsSig = rawSig;
       }
+      if (wdLastStatusCtx) syncWdStatusLine(wdLastStatusCtx);
       if (deferDesktopBackfill && wdThreadEl._chunking && wdDrawer) {
         wdDrawer._onDesktopGlideSettled = () => {
           if (!alive()) return;
@@ -2990,6 +3018,7 @@ window.__collieRegisterWorker = function(__H) {
       wdDrawer._onSlideSettled = null;
       wdDrawer._onPrepFrame = null;
       clearWdSwitchFade(wdThreadEl);
+      stopWdStatusTimeTick();
       disarmInterrupt("worker");
       disarmInterrupt("worker-more");
       closeWdMoreMenu();
@@ -3165,6 +3194,7 @@ window.__collieRegisterWorker = function(__H) {
     }
     wdDrawer._onDesktopGlideSettled = null;
 
+    stopWdStatusTimeTick();
     disarmInterrupt("worker");
     disarmInterrupt("worker-more");
     __S.closeTermLinkMenu?.();
