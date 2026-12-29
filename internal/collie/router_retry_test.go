@@ -554,8 +554,9 @@ func TestRouterRetryCancelledOnNewHumanMessageAndHoldsBackgroundTriggers(t *test
 	t.Cleanup(sp.cancelRouterRetry)
 	sp.routerQuickRetryWaits = []time.Duration{time.Hour}
 
-	// Trigger silent retry wait.
+	// Trigger silent retry wait on the active agy router without a pending engine switch.
 	sp.mu.Lock()
+	sp.st.Settings.RouterKind = "agy"
 	sp.routerAskedAt = time.Now().Add(-10 * time.Second)
 	sp.mu.Unlock()
 	sp.routerSettled(ctx, "w1:p1")
