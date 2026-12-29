@@ -314,6 +314,7 @@ func TestScreenClassifierPropertyMutualExclusion(t *testing.T) {
 			"Working…", "Worked for 5s", "1 background task running", "· 1 shell · ↓ to manage",
 			"· 1 subagent · /agents", "● Agent(worker: demo)  Editing · 10s",
 			"● Swarm(demo)  Done · alt+x dismiss", "● Swarm(demo)  post · 3 posts · alt+s board",
+			"● Swarm(Very long title…", "> Summary:", "| 1 subagent | ok |",
 			"Press Enter to continue", "bypass permissions on", "85% context left",
 			"user@host:~$ ", "Booting", "中文", "🚀", "\n", " ", "  ", "\t", "",
 		}
@@ -484,7 +485,11 @@ func TestScreenClassifierPropertyRegressions(t *testing.T) {
 		t.Parallel()
 		for _, screen := range []string{
 			"| Item | Status |\n| 1 subagent | ok |\n",
+			"> Summary:\n| 1 subagent | ok |\n",
+			"> Captured tray:\n● Agent(worker: demo) finished.\n",
+			"> Summary:\n· 1 subagent\n",
 			"Summary:\n1. Spawned 2 subagents earlier.\n",
+			"1 background task running\n>\n  ● Swarm(Very long title…\n",
 			"● Agent(worker: demo) finished.\n──────────────────────────────────────────────────────\n>\n──────────────────────────────────────────────────────\n? for shortcuts      Gemini Neon · high\n",
 		} {
 			r := scPropClassify(screen)
