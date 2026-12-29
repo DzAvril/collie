@@ -32962,7 +32962,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie:where(:not(.has-peer-req-bar)) > :is(.viewer.chatbg, #today-pane) {
     grid-row: 1 / 4;
     scroll-padding-top: calc(var(--collie-top-h, var(--head-h, 60px)) + 16px);
-    scroll-padding-bottom: calc(var(--super-comp-h, 114px) + 26px);
+    scroll-padding-bottom: calc(var(--super-comp-h, 114px) + var(--mob-pend-clearance, 0px) + 26px);
   }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered)::before,
   #v-collie:where(:not(.has-peer-req-bar))::before,
@@ -33378,7 +33378,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   }
   #v-collie > .collie-top::after { display: block; }
   #v-collie > .viewer.chatbg > #super-thread { padding-top: 32px; }
-  #v-collie > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: 10px; }
+  #v-collie > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: calc(var(--mob-pend-clearance, 0px) + 10px); }
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }
