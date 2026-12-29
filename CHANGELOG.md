@@ -4,6 +4,80 @@ All notable changes to Collie are documented in this file. Each release includes
 
 ---
 
+## v0.5.2 (2026-12-29)
+
+### Highlights
+
+- **Harness Concurrency, Safety Refusal Guardrails & Ops Resilience (`internal/collie/{super_router.go,router_fallback.go,super_watchdog.go,worker_content_block.go,worker_oneshot.go,worker_gc.go,worker_process.go,super_worker_runtime.go,superapi_workers.go,service_restart.go,peer_migrate.go}`)**:
+  - Integrated the 120 s oneshot warm grace window (with immediate `mem_guard` memory-pressure skip), 8 KiB handoff safety ceiling, fast-fail on `413` / encrypted-reasoning / deterministic model configuration errors (PR `#68`), warm idle/done `spawn --resume` implicit send with override conflict guards, `show --source full`, lock-free `topicWindowEntries`, and consistent closed-topic revival.
+  - Hardened Router safety-refusal handling (including Claude / Opus `stop_reason=refusal`, content-filtering banners, and `refusal_fallback_prompt` dialogs): stops silent-acking or retrying inside a polluted session, automatically cold-switches to a configured fallback engine in a fresh session with a 2 m anti-oscillation guard (or closes the session and surfaces an actionable switch/clean-retry card), and forwards `--fallback-model` cleanly.
+  - Added `collie service restart` and `collie restart` with managed-session guardrails (PR `#74`), HMAC-SHA256 signed Hub address migration/rebind (`POST /api/super/peers/migrate`, `POST /api/peer/rebind`, `collie peer migrate`), multi-address authenticating-gateway fallback for peers, hardened `memory_io` peer restore, dynamic `models_command` `default_model` precedence bound to Hub shutdown context, and compact hardware telemetry on the Computers card (`GET /api/devices`).
+  - Merged 9 community PRs: `@HayesYu` (`#58`), `@DzAvril` (`#61`, `#63`, `#66`), `@MarvelXXX` (`#65`, `#67` with `JohnXu`), and `@lanthree` (`#69`, `#70`, `#71`) covering overlapped `agent_launch_pending` renames, atomic send across hibernation/resume, built-in IM channel badges, versioned MCP sidecar & ACP child classification, opt-in `no_turn_end_wake`, 6 s remote worker probe budgets, CLI quota/model command overrides, Today CLI auth-error archiving, and web UI polish.
+- **Sidebar Search Keeping Notebook Open, Today Unread Filtering & Workspace Polish (`web/{index.html,css/*,js/*,share-card.*}`, `internal/collie/files.go`, `docs/demo/`)**:
+  - Moved desktop and iPad search triggers into the sidebar (`#side-search-btn`) and collapsed rail (`#rail-search-btn`), reclaiming topbar width while keeping the wide-viewport Notebook open without hiding or twitching when Search opens or closes (`Cmd/Ctrl+K` guarded against unbooted/login states).
+  - Upgraded the **Today** view with a clear unread visual hierarchy, unread-only filter bar (`#td-unread-filter`), unread-first folding, retry-safe scoped mark-all-read that preserves non-unread pending/need cards, persistent unread return anchor across jumps, and staying in Today after sending with a restrained inline view hint.
+  - Added Pal Circles (**Squads**) in the `@` mention picker, structured metadata SSOT persistence for Tab `--suggest` across external interruptions, `ETag`/`304`-backed live auto-refresh for side-expanded Markdown/text drawers, elapsed/ended duration and step `HH:MM` timestamps in worker details, streaming dragged-video uploads with a unified attachment upload state machine, and lazy **Share Card v3** aligned 1:1 with `00-tokens-layout.css` (with subtle adjacent same-speaker dividers and timestamps).
+- **Mobile 3-Island Topbar, 100dvh Full-Screen Secondary Page & Thinking-Row Clearance (`web/css/{01d-mobile-nav.css,01e-mobile-drawer.css}`, `web/js/{02b-mobile-home.js,02c-mobile-topbar-anim.js,02d-mobile-nav-router.js,02e-mobile-edge-swipe.js,06a-pending-queue.js}`, `docs/demo/`)**:
+  - Re-architected the `<=760px` mobile header into a 3-island topbar (inline vector dog badge with status dot and dynamic running badge, tap/keyboard-only `Today | Main` segmented capsule, and Notes + Search capsule that shrinks cleanly into a centered `40x40` circular search pill with zero dead zone when Notebook is open), promoted `#today-pane` to an independent scroll layer, replaced the legacy bottom sheet with a solid `100dvh` full-screen secondary page on a unified single history stack (`MobileOverlayRouter`) with strict back-only edge swipe, and normalized cold-launch topic routes to Main Chat.
+  - Kept the mobile thinking row clear above the floating pending bar via `--mob-pend-clearance` in `--super-tail-clearance` and `scroll-padding-bottom` with async bottom-pin restore, and restored mobile/iPad keyboard viewport bounds.
+- **Instant View Switching, Zero-Reflow Scrolling & Slimmed `/api/super` / SSE Payloads (`internal/collie/{superapi.go,state_broadcaster.go}`, `web/js/*`, `web/css/*`, `docs/demo/`)**:
+  - Made `Main` / `Today` / `Topic` view switches instantaneous without transition lag, eliminated P1 forced synchronous reflows across `ScrollController`, topic switches, Today transitions, theme switches, and mobile topbar updates, removed `#v-collie` `:has()` and root `--vh` cascades, backed `--suggest` visibility with `IntersectionObserver`, and held the first-screen 5-file gzip bundle within the `960 KiB` gate (`957.97 KiB` gzBest / `960.00 KiB` gzDef).
+  - Slimmed default `/api/super` and SSE payloads by clipping overlong active worker fields (`*_clipped` flags with lossless on-demand hydration via `/api/super/worker/{name}`, `/api/super/show/{name}`, or `?workers=all`), omitting unchanged `topic_read_cursors` and `ui_prefs` in SSE frames, and decoupling `delegate_decision` updates.
+
+### Features
+
+- **Sidebar/Rail Search & Wide Notebook Stability**: move desktop/iPad search entry into `#side-search-btn` and `#rail-search-btn` with `Cmd/Ctrl+K` auth guards (`3958f544`), and keep wide desktop `#notes-pane` open while Search opens/closes (`a1baa8ff`).
+- **Today Unread Hierarchy, Filter Bar & Stay-in-Today**: add distinct unread tokens, unread-only filter bar (`#td-unread-filter`), unread-first folding, and retry-safe scoped mark-all-read preserving non-unread need cards (`3e08445f`); preserve unread return anchor across jumps and stay in Today after sending with an inline view hint (`5136a12b`).
+- **Mobile 3-Island Topbar & 100dvh Secondary Page**: refactor `<=760px` home topbar, `#today-pane` independent scroll layer, solid `100dvh` secondary page, unified single history stack (`MobileOverlayRouter`), and back-only right-edge swipe (`95796b79`, `48be3418`, `a1baa8ff`).
+- **CLI Service Restart & Signed Peer Hub Migration**: add `collie service restart` / `collie restart` with managed-session guardrails (PR `#74`, `bc4cc171`), HMAC-SHA256 signed Hub address rebind/migrate (`POST /api/super/peers/migrate`, `POST /api/peer/rebind`, `collie peer migrate`) and hardened `memory_io` restore (`07fde48c`), and opt-in `no_turn_end_wake` worker flag (PR `#66` by `@DzAvril`, `8effe900`).
+- **Built-In IM Channel Badges, Pal Circles `@` Picker & Computers Telemetry**: derive localized built-in IM channel badges (`feishu`, `wechat`, `telegram`) from `Entry.Channel` with burst dedup and search-hit display (PR `#63` by `@DzAvril`, `fc536e17`, `eb7d1135`, `6406a913`); show Pal Circles (Squads) above Pals in the `@` mention picker (`8c2181b5`); expose compact hardware metadata on the Computers card (`6f693558`).
+- **Worker Timing, Live File Auto-Refresh, Share Card v3 & Structured `--suggest`**: show elapsed/ended duration and step `HH:MM` timestamps in worker detail (`85f83c60`, `9e0b9f1d`), auto-refresh side-expanded Markdown/text drawers via strong `/api/file` `ETag`/`304` (`a48ba2de`), integrate lazy Share Card v3 aligned 1:1 with `00-tokens-layout.css` plus subtle adjacent same-speaker dividers and timestamps (`db88764d`, `5d697116`, `26ee46fb`), persist Tab `--suggest` across external interruptions via structured Entry metadata (`3b0d1900`), and add positive plain-speech router guidance with a 12-case ablation suite (`1cfba848`).
+
+### Bug Fixes
+
+- **Safety Refusal & Model Fail-Fast Guardrails**: prevent silent-ack on Claude/Opus safety refusals, cold-switch to clean fallback sessions, forward `--fallback-model`, and detect `refusal_fallback_prompt` dialogs (`4256d3e9`); fail fast on deterministic model config errors and restart directly on faulted same-engine model switches (PR `#68`, `91d77ced`, `f21c5119`).
+- **Overlapped Router Rename, Hibernation Send Races & Remote Probe Budget**: wait out `agent_launch_pending` during overlapped canonical router renames (PR `#58` by `@HayesYu`, `0a14fc9a`), absorb `POST /api/super/send` atomically across hibernation and resume transitions and close shutdown WaitGroup races (PR `#61` by `@DzAvril`, `204e91f7`, `c9692c2f`, `348f9887`), recognize versioned MCP sidecars and harden ACP child & verbose `-v` checks (PR `#65` by `@MarvelXXX`, `21d38304`, `15155992`, `f3c16dc0`), and give remote worker probes a 6 s budget with post-read watchdog timestamps (PR `#67` by `@MarvelXXX` & `JohnXu`, `9710e6f8`).
+- **Quota/Model Overrides, Peer Gateway Fallback & Plugin Shutdown**: honor engine command overrides across CLI quota probes and `agy` model discovery (PR `#69` by `@lanthree`, `76e69d41`), archive recovered standalone router CLI auth errors out of Today pending (PR `#70` by `@lanthree`, `b2025f4f`), prefer dynamic `models_command` `default_model` and bind plugin model probes to Hub shutdown context (`6e12a2f4`), and fall back past authenticating reverse proxies across multi-addr peer requests (`150f7a71`).
+- **Mobile Clearance, Keyboard Bounds, Auth Reload & Desktop Polish**: keep mobile thinking row clear above the floating pending bar (`4970d760`), shrink mobile right topbar pill cleanly to a centered `40x40` search button when Notebook is open (`a1baa8ff`), restore mobile/iPad keyboard bounds, `ScrollController.applyPin`, Today glide, and dedup guards (`dc143c12`), fix Track 6 cold-launch topic landing and nav/layering races (`48be3418`), strip URL hash across gateway auth reload and restore on boot (PR `#75`, `a1201074`), inherit chat font size in worker prose and align quota/launcher icons (PR `#71` by `@lanthree`, `4ce554c6`), remove `is-side-trig` hijack on collapsed sidebar topbar status click (`a946102d`), restore SWR/error topbar refresh and unread anchor top padding (`b60ed934`), and enforce epoch floor on worker timestamps (`9e0b9f1d`).
+
+### Performance & Refactors
+
+- **Instant View Switching & Zero-Reflow Rendering**: remove transition lag on `Main`/`Today`/`Topic` switches (`dde9faea`), eliminate P1 forced synchronous reflows across `ScrollController`, Today, theme switch, and mobile topbar while fixing Today topic-return scroll clamp (`57696b2c`, `3334ec32`), replace `#v-collie` `:has()` and root `--vh` cascades, and back `--suggest` visibility with `IntersectionObserver` (`616db473`).
+- **`/api/super` & SSE Payload Slimming**: clip overlong active worker fields in default `/api/super` and SSE frames with lossless on-demand hydration, omit unchanged `topic_read_cursors`/`ui_prefs` in SSE frames, and decouple `delegate_decision` updates (`97283ec9`).
+- **Harness & Upload Refactors**: integrate 120 s warm grace, 8 KiB handoff ceiling, fast-fail, warm resume implicit send, and lock-free `topicWindowEntries` (`47cf498b`); stream dragged videos and unify composer/decision attachment upload state machines (`fbf61db9`).
+
+### Client / API Changes
+
+- **Peer Address Migration & Rebind (`POST /api/super/peers/migrate`, `POST /api/peer/rebind`, `collie peer migrate`, `memory_io`) — additive, backward compatible**:
+  - Adds owner-only `POST /api/super/peers/migrate` (`{retry?, addr?, addrs?}`) and peer-authenticated `POST /api/peer/rebind` (HMAC-SHA256 signed `{hub_id, addrs, ts, nonce, sig}`), plus CLI `collie peer migrate [--retry] [--addr <new_url>] [--json]`.
+  - Memory import responses add optional `peers_imported` (`int`) and `announce_suggested` (`bool`).
+- **Slimmed `/api/super` & SSE Frames (`GET /api/super`, `/api/super/events`) — additive, backward compatible**:
+  - Default `GET /api/super` and SSE `super` frames clip overlong active `Worker` summary fields (`task`, `last_report`, `last_error`, `note`) and set optional `task_clipped`, `last_report_clipped`, `last_error_clipped`, and `note_clipped` booleans; `/api/super/worker/{name}`, `/api/super/show/{name}`, and `GET /api/super?workers=all` remain 100% lossless for on-demand hydration.
+  - SSE `super` frames add optional `topic_read_cursors_unchanged: bool` and `ui_prefs_unchanged: bool` omission markers; clients should preserve previously received `topic_read_cursors` / `ui_prefs` when `true` while still applying top-level `delegate_decision` independently.
+- **Worker Spawn & No-Turn-End-Wake (`POST /api/super/spawn`, `Worker`, `collie show`) — additive, backward compatible**:
+  - `POST /api/super/spawn` accepts optional `no_turn_end_wake: bool` (persisted as `Worker.no_turn_end_wake,omitempty`; PR `#66`) to suppress automatic turn-end fallback router wakes on normal turns without a closing report while keeping explicit reports and error/blocked/watchdog escalations intact.
+  - `POST /api/super/spawn` with `resume` against a warm idle/done worker now performs an implicit send when no conflicting overrides are supplied; `collie show` supports `--source full`.
+- **File Conditional Polling (`GET /api/file`) — additive, backward compatible**:
+  - Serves strong `ETag` headers and honors `If-None-Match` with `304 Not Modified` for conditional polling of expanded Markdown/text drawers.
+- **Devices Hardware Telemetry (`GET /api/devices`) — additive, backward compatible**:
+  - Adds optional cached hardware summary fields per device: `cpus`, `mem_avail_bytes`, `mem_pressure`, `overloaded`, and `active_agents`.
+- **Today & Search Metadata (`GET /api/super/today`, `GET /api/super/search`) — additive, backward compatible**:
+  - Today item `reason_kind` adds `"recovered"` for recovered standalone router CLI auth errors (PR `#70`).
+  - `SearchHit` adds optional `channel` (`string`, normalized built-in IM channel key; PR `#63`).
+- **CLI Service Restart (`collie service restart`, `collie restart`) — additive, backward compatible**:
+  - Adds `collie service restart [--service auto|hub|node|all] [--dry-run] [--json]` and top-level alias `collie restart` (PR `#74`).
+- **Breaking changes**: None.
+
+### Community Contributors
+
+Thanks to everyone who contributed PRs to `v0.5.2`:
+- `@HayesYu` — PR `#58`
+- `@DzAvril` — PR `#61`, `#63`, `#66`
+- `@MarvelXXX` & `JohnXu` — PR `#65`, `#67`
+- `@lanthree` — PR `#69`, `#70`, `#71`
+
+---
+
 ## v0.5.1 (2026-12-27)
 
 ### Highlights
