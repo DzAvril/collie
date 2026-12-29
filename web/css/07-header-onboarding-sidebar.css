@@ -3608,3 +3608,9 @@ img.av-bitmap { object-fit: cover; }
     }
   }
 }
+
+/* Desktop (>1000px) & iPad (761-1000px): move search trigger into sidebar & rail */
+@media (min-width: 761px) {
+  #v-collie .d-head-acts .icon-btn.super-search-trig { display: none; }
+  #v-collie .topic-crumb { --tc-r: 104px; }
+}

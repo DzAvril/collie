@@ -15796,7 +15796,7 @@
     }, true);
     // Opening the other top-right surfaces must dismiss the head pop first.
     document.addEventListener("click", (e) => {
-      if (e.target && e.target.closest && e.target.closest("#super-search-btn")) {
+      if (e.target && e.target.closest && e.target.closest("#super-search-btn, #side-search-btn, #rail-search-btn")) {
         closeCollieHeadPop();
       }
     }, true);
@@ -23057,7 +23057,9 @@
     let searchWorkers = null, searchMemories = null, searchRemoteTopics = null, searchPending = false, searchLastScope = "all";
     let searchNextCursor = "", searchMoreLoading = false, searchMoreAbort = null;
     let timeline = { items: [], cursor: "", hasMore: false, loaded: false };
-    const btn = $("#super-search-btn"), kbdEl = $("#super-search-kbd"), wrap = $("#super-search"), card = $("#super-search-card"), input = $("#super-search-input");
+    const btn = $("#super-search-btn"), kbdEl = $("#super-search-kbd"), sideBtn = $("#side-search-btn"), sideKbdEl = $("#side-search-kbd"), railBtn = $("#rail-search-btn");
+    const searchTrigs = [btn, sideBtn, railBtn].filter(Boolean);
+    const wrap = $("#super-search"), card = $("#super-search-card"), input = $("#super-search-input");
     const scopeTabsWrap = $("#super-search-scopes");
     const getScopeTabs = () => Array.from(scopeTabsWrap?.querySelectorAll?.("[data-ss-scope]") || []);
     const clearBtn = $("#super-search-clear"), closeBtn = $("#super-search-close");
@@ -23065,11 +23067,15 @@
     const headEl = $("#super-search-head"), listEl = $("#super-search-list"), hintEl = $("#super-search-hint");
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
 
+    const setSearchTrigsOpen = (open) => searchTrigs.forEach((t) => { t.classList.toggle("on", open); t.setAttribute("aria-expanded", String(open)); });
     const syncSearchBtnTitle = () => {
-      if (kbdEl) kbdEl.textContent = isMac ? "⌘K" : "Ctrl K";
-      if (btn && matchMedia("(pointer: fine)").matches) {
-        btn.title = tx("collie.searchShortcut", "搜索对话 ({key})", { key: isMac ? "⌘K" : "Ctrl+K" });
-      }
+      const kbdShort = isMac ? "⌘K" : "Ctrl K", kbdTitle = isMac ? "⌘K" : "Ctrl+K";
+      if (kbdEl) kbdEl.textContent = kbdShort;
+      if (sideKbdEl) sideKbdEl.textContent = kbdShort;
+      const fullTip = tx("collie.searchShortcut", "搜索对话 ({key})", { key: kbdTitle });
+      if (btn && matchMedia("(pointer: fine)").matches) btn.title = fullTip;
+      if (sideBtn) sideBtn.title = fullTip;
+      if (railBtn) railBtn.title = `${tx("tl.verbSearch", "搜索")} ${kbdTitle}`;
     };
     const syncSearchScopeUI = () => {
       const isTopic = searchScopeMode === "topic";
@@ -23407,8 +23413,7 @@
       if (typeof syncRootVHNow === "function") syncRootVHNow();
       if (typeof flushParkedSuperRows === "function") flushParkedSuperRows();
       wrap.hidden = false;
-      btn.classList.add("on");
-      btn.setAttribute("aria-expanded", "true");
+      setSearchTrigsOpen(true);
       syncNotebookVisibility();
       input.focus({ preventScroll: true });
       if (wasHidden) { searchTasksExpanded = false; searchTopicsExpanded = false; }
@@ -23471,14 +23476,13 @@
         searchTopicsExpanded = false;
         syncSearchScopeUI();
       }
-      btn.classList.remove("on");
-      btn.setAttribute("aria-expanded", "false");
+      setSearchTrigsOpen(false);
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-activedescendant");
       syncNotebookVisibility();
       if (refocus && view === "collie") {
         if (shouldAutoFocusInput()) $("#super-input")?.focus({ preventScroll: true });
-        else btn.focus({ preventScroll: true });
+        else visibleSearchTrigger()?.focus?.({ preventScroll: true });
       } else if (document.activeElement === input) {
         input.blur();
       }
@@ -23645,11 +23649,38 @@
         targetTab.focus?.({ preventScroll: true });
       }
     });
-    btn?.addEventListener("click", (e) => {
+    const isFocusableSearchTrig = (el) => {
+      if (!el || el.hidden || el.disabled) return false;
+      for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+        if (cur.hidden || cur.inert || cur.getAttribute?.("aria-hidden") === "true") return false;
+        const cs = typeof getComputedStyle === "function" ? getComputedStyle(cur) : null;
+        if (cs && (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse")) return false;
+      }
+      return true;
+    };
+    const visibleSearchTrigger = () => {
+      const appEl = $("#app"), w = typeof innerWidth === "number" ? innerWidth : 0;
+      if (!(w > 760 || (!w && !narrow()))) return btn;
+      const overlay = (typeof getViewportSnap === "function" && getViewportSnap().overlaySide) || (w >= 761 && w <= 1000);
+      const sideOpen = !!appEl?.classList?.contains?.("side-overlay-open");
+      const railActive = overlay ? !sideOpen : (!!appEl?.classList?.contains?.("side-collapsed") && !sideOpen);
+      const order = railActive ? [railBtn, sideBtn, btn] : [sideBtn, railBtn, btn];
+      return order.find(isFocusableSearchTrig) || order[0] || btn;
+    };
+    const ensureCollieSearchRoute = (closeOverlay) => {
+      if (closeOverlay && drawerShell().sidebarOverlayOpen) drawerShell().closeSidebarOverlay?.();
+      if (view !== "collie") { location.hash = "#/collie"; if (view !== "collie" && typeof route === "function") route(); }
+    };
+    const onSearchTrigClick = (e, fromSide = false) => {
       e.preventDefault();
-      if (!superSearchOpen || wrap.hidden || wrap.hasAttribute?.("data-closing")) openSuperSearch(false);
-      else closeSuperSearch(true);
-    });
+      if (fromSide && drawerShell().sidebarOverlayOpen) drawerShell().closeSidebarOverlay?.();
+      if (!superSearchOpen || wrap.hidden || wrap.hasAttribute?.("data-closing")) {
+        if (fromSide) ensureCollieSearchRoute(false);
+        openSuperSearch(false);
+      } else closeSuperSearch(true);
+    };
+    btn?.addEventListener("click", (e) => onSearchTrigClick(e, false));
+    for (const t of [sideBtn, railBtn]) t?.addEventListener("click", (e) => onSearchTrigClick(e, true));
     clearBtn?.addEventListener("click", () => {
       clearTimeout(searchTimer);
       searchAbort?.abort();
@@ -23766,12 +23797,20 @@
     });
     document.addEventListener("mousedown", (e) => {
       if (!superSearchOpen || !wrap || wrap.hidden || wrap.hasAttribute?.("data-closing")) return;
-      if ((card && card.contains(e.target)) || btn?.contains(e.target)) return;
+      if ((card && card.contains(e.target)) || searchTrigs.some((t) => t.contains(e.target))) return;
       closeSuperSearch(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (view !== "collie" || document.querySelector("dialog[open]")) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") { e.preventDefault(); openSuperSearch(true); return; }
+      if (document.querySelector("dialog[open]")) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+        if (e.ctrlKey && !e.metaKey && e.target?.closest?.(".xterm")) return;
+        if (!booted || (typeof isLoginVisible === "function" && isLoginVisible()) || $("#app")?.hidden) return;
+        e.preventDefault();
+        ensureCollieSearchRoute(true);
+        openSuperSearch(true);
+        return;
+      }
+      if (view !== "collie") return;
       if (e.key === "Escape" && superSearchOpen && wrap && !wrap.hidden && !wrap.hasAttribute?.("data-closing") && !e.isComposing && e.keyCode !== 229) {
         if (pickOpen || pendingOpen) return;
         e.preventDefault();
@@ -23779,12 +23818,8 @@
       }
     });
   }
-  function hideSearchPanel() {
-    window.__collieHideSearchPanel?.();
-  }
-  function openSuperSearchForTopics() {
-    openSuperSearchForTopicsFn?.();
-  }
+  function hideSearchPanel() { window.__collieHideSearchPanel?.(); }
+  function openSuperSearchForTopics() { openSuperSearchForTopicsFn?.(); }
   // ───────────────────────────── Collie main conversation: initial anchor & in-place DOM patch
   function cancelInitialAnchor() {
     if (!ScrollController.initialAnchor) return;

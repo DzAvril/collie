@@ -2619,7 +2619,7 @@
     }, true);
     // Opening the other top-right surfaces must dismiss the head pop first.
     document.addEventListener("click", (e) => {
-      if (e.target && e.target.closest && e.target.closest("#super-search-btn")) {
+      if (e.target && e.target.closest && e.target.closest("#super-search-btn, #side-search-btn, #rail-search-btn")) {
         closeCollieHeadPop();
       }
     }, true);
