@@ -1,67 +1,91 @@
 /* ─── Apple 2027 Liquid Glass Optical Material Layer ───
    Pure optical material layer overlaid cleanly atop release/v0.5.2-clean-v2.
    Two-tier glass architecture:
-     Tier 1 (translucent refractive): desktop & mobile topbar capsules, floating composer,
-       pending decision bar, jump-to-bottom lens, floating @/#/context menus.
+     Tier 1 (translucent refractive): desktop & mobile topbar capsules (strictly unified 36px on desktop),
+       floating composer, calibrated pending decision bar, jump-to-bottom lens, floating @/#/context menus.
      Tier 2 (high-readability thick frosted, ~89% opacity): floating Notebook (#notes-pane),
        Ctrl+K search command palette (.ss-card), <dialog> sheets, header popovers & drawers.
-   100% derived from :root / dark semantic glass tokens; zero root :has() or container-type. */
+   Desktop left sidebar unified via semantic luminous translucent tokens (6-coat & light/dark safe).
+   Zero top/bottom fade scrims so content glides crisply behind glass islands; zero root :has() or container-type. */
 
 :root {
   --in-oklab: ;
-  --glass-blur: blur(22px) saturate(198%) brightness(1.04);
-  --glass-blur-pill: blur(20px) saturate(204%) brightness(1.05);
+  --glass-blur: blur(24px) saturate(196%) brightness(1.04);
+  --glass-blur-pill: blur(28px) saturate(204%) brightness(1.07);
+  --glass-blur-bar: blur(28px) saturate(196%) brightness(1.05);
   --glass-blur-thick: blur(30px) saturate(188%) brightness(1.02);
-  --glass-bg: color-mix(in oklab, var(--bg) 58%, transparent);
-  --glass-bg-pill: color-mix(in oklab, var(--bg) 64%, transparent);
-  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 80%, transparent);
-  --glass-bg-lens: color-mix(in oklab, var(--bg) 76%, transparent);
-  --glass-bg-menu: color-mix(in oklab, var(--bg) 76%, transparent);
-  --glass-bg-thick: color-mix(in oklab, var(--bg) 89%, transparent);
-  --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 60%, transparent);
-  --glass-thumb-bg: color-mix(in oklab, var(--bg) 94%, transparent);
-  --glass-rim: color-mix(in oklab, var(--fg) 10%, rgba(255, 255, 255, .78));
-  --glass-rim-strong: color-mix(in oklab, var(--fg) 15%, rgba(255, 255, 255, .86));
-  --glass-rim-focus: color-mix(in oklab, var(--fg) 24%, rgba(255, 255, 255, .92));
-  --glass-focus-ring: color-mix(in oklab, var(--fg) 9%, transparent);
-  --glass-row-hover: color-mix(in oklab, var(--fg) 5.5%, transparent);
+  --glass-bg: color-mix(in oklab, var(--bg) 68%, transparent);
+  --glass-bg-pill: color-mix(in oklab, var(--bg) 77%, transparent);
+  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 88%, transparent);
+  --glass-bg-bar: color-mix(in oklab, var(--bg) 83%, transparent);
+  --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 90%, transparent);
+  --glass-bg-lens: color-mix(in oklab, var(--bg) 82%, transparent);
+  --glass-bg-menu: color-mix(in oklab, var(--bg) 80%, transparent);
+  --glass-bg-thick: color-mix(in oklab, var(--bg) 90%, transparent);
+  --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 56%, transparent);
+  --glass-thumb-bg: color-mix(in oklab, var(--bg) 96%, transparent);
+  --glass-rim: color-mix(in oklab, var(--fg) 5.5%, transparent);
+  --glass-rim-strong: color-mix(in oklab, var(--fg) 8.5%, transparent);
+  --glass-rim-focus: color-mix(in oklab, var(--fg) 9.5%, transparent);
+  --glass-focus-ring: color-mix(in oklab, var(--fg) 3.5%, transparent);
+  --glass-ink-soft: color-mix(in oklab, var(--fg) 82%, transparent);
+  --glass-ink-sub: color-mix(in oklab, var(--fg) 68%, transparent);
+  --glass-row-hover: color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-row-active: color-mix(in oklab, var(--fg) 8.5%, transparent);
-  --glass-sheen: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .68) 0%, rgba(255, 255, 255, .20) 24%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .18) 100%);
-  --glass-sheen-hover: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .82) 0%, rgba(255, 255, 255, .28) 28%, rgba(255, 255, 255, .02) 62%, rgba(255, 255, 255, .22) 100%);
-  --glass-sheen-thick: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .48) 0%, rgba(255, 255, 255, .10) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .10) 100%);
+  --glass-sheen: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .74) 0%, rgba(255, 255, 255, .20) 24%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .20) 100%);
+  --glass-sheen-hover: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .88) 0%, rgba(255, 255, 255, .28) 28%, rgba(255, 255, 255, .02) 60%, rgba(255, 255, 255, .24) 100%);
+  --glass-sheen-thick: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .56) 0%, rgba(255, 255, 255, .12) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .12) 100%);
   --glass-shadow:
-    inset 0 1.25px 0 rgba(255, 255, 255, .96),
-    inset 0 -0.5px 0 rgba(17, 17, 17, .07),
-    inset 0 0 0 0.5px rgba(255, 255, 255, .52),
-    0 1px 2px rgba(0, 0, 0, .045),
-    0 8px 24px rgba(0, 0, 0, .08),
-    0 20px 44px -14px rgba(0, 0, 0, .065);
+    inset 0 1.25px 0 rgba(255, 255, 255, .98),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .64),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 3.5%, transparent),
+    0 1px 2px color-mix(in oklab, var(--fg) 4.5%, transparent),
+    0 10px 28px -4px color-mix(in oklab, var(--fg) 8%, transparent),
+    0 24px 52px -14px color-mix(in oklab, var(--fg) 7%, transparent);
   --glass-shadow-pill:
-    inset 0 1.25px 0 rgba(255, 255, 255, .96),
-    inset 0 -0.5px 0 rgba(17, 17, 17, .075),
-    inset 0 0 0 0.5px rgba(255, 255, 255, .54),
-    0 1px 2.5px rgba(0, 0, 0, .05),
-    0 6px 20px rgba(0, 0, 0, .075);
+    inset 0 1.25px 0 rgba(255, 255, 255, .98),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .68),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 4%, transparent),
+    0 1px 2.5px color-mix(in oklab, var(--fg) 5%, transparent),
+    0 6px 20px -2px color-mix(in oklab, var(--fg) 7.5%, transparent),
+    0 16px 34px -10px color-mix(in oklab, var(--fg) 5.5%, transparent);
   --glass-shadow-hover:
     inset 0 1.25px 0 rgba(255, 255, 255, 1),
-    inset 0 -0.5px 0 rgba(17, 17, 17, .085),
-    inset 0 0 0 0.5px rgba(255, 255, 255, .66),
-    0 2px 5px rgba(0, 0, 0, .06),
-    0 10px 28px rgba(0, 0, 0, .10);
+    inset 0 0 0 0.75px rgba(255, 255, 255, .80),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 4.5%, transparent),
+    0 2px 5px color-mix(in oklab, var(--fg) 6%, transparent),
+    0 12px 32px -4px color-mix(in oklab, var(--fg) 10%, transparent),
+    0 26px 54px -14px color-mix(in oklab, var(--fg) 7.5%, transparent);
   --glass-shadow-thick:
-    inset 0 1px 0 rgba(255, 255, 255, .86),
-    inset 0 -0.5px 0 rgba(17, 17, 17, .06),
-    inset 0 0 0 0.5px rgba(255, 255, 255, .40),
-    0 2px 6px rgba(0, 0, 0, .05),
-    0 14px 36px rgba(0, 0, 0, .105),
-    0 28px 56px -16px rgba(0, 0, 0, .085);
+    inset 0 1px 0 rgba(255, 255, 255, .94),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .48),
+    inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 3.5%, transparent),
+    0 2px 6px color-mix(in oklab, var(--fg) 4.5%, transparent),
+    0 16px 40px -6px color-mix(in oklab, var(--fg) 10%, transparent),
+    0 32px 64px -16px color-mix(in oklab, var(--fg) 8%, transparent);
   --glass-thumb-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 4.5%, transparent),
+    0 1px 3px color-mix(in oklab, var(--fg) 8%, transparent),
+    0 4px 12px -2px color-mix(in oklab, var(--fg) 6%, transparent);
+  --glass-side-bg: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--bg-2) 64%, var(--bg)) 0%, color-mix(in oklab, var(--bg-2) 44%, var(--bg)) 100%);
+  --glass-side-edge: color-mix(in oklab, var(--fg) 5.5%, transparent);
+  --glass-side-sep: color-mix(in oklab, var(--fg) 5%, transparent);
+  --glass-side-surface: color-mix(in oklab, var(--bg) 82%, transparent);
+  --glass-side-surface-hover: color-mix(in oklab, var(--bg) 94%, transparent);
+  --glass-side-hover: color-mix(in oklab, var(--fg) 4.2%, transparent);
+  --glass-side-ico-bg: color-mix(in oklab, var(--bg) 88%, transparent);
+  --glass-side-pill-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .98),
-    inset 0 -0.5px 0 rgba(17, 17, 17, .06),
-    0 1px 3px rgba(0, 0, 0, .085),
-    0 3px 10px rgba(0, 0, 0, .055);
-  --glass-mist-top: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--bg) 70%, transparent) 0%, color-mix(in oklab, var(--bg) 22%, transparent) 46%, transparent 100%);
-  --glass-mist-bottom: linear-gradient(0deg var(--in-oklab), color-mix(in oklab, var(--bg) 76%, transparent) 0%, color-mix(in oklab, var(--bg) 24%, transparent) 48%, transparent 100%);
+    inset 0 0 0 0.5px rgba(255, 255, 255, .68),
+    0 0 0 0.5px color-mix(in oklab, var(--fg) 5%, transparent),
+    0 1px 2.5px color-mix(in oklab, var(--fg) 4.5%, transparent),
+    0 5px 14px -3px color-mix(in oklab, var(--fg) 6%, transparent);
+  --glass-side-search-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .94),
+    inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 3%, transparent),
+    0 1px 2px color-mix(in oklab, var(--fg) 3.5%, transparent),
+    0 4px 12px -3px color-mix(in oklab, var(--fg) 4.5%, transparent);
   --glass-scrim: rgba(15, 15, 18, .12);
 }
 @supports (background: linear-gradient(in oklab, white, black)) {
@@ -70,25 +94,30 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-    --glass-blur-pill: blur(22px) saturate(198%) brightness(1.18);
+    --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
+    --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
     --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
-    --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 60%, transparent));
-    --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 64%, transparent));
-    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 76%, transparent));
-    --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 72%, transparent));
-    --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 78%, transparent));
+    --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
+    --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
+    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
+    --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
+    --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
+    --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
+    --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
     --glass-bg-thick: color-mix(in oklab, var(--fg) 3.5%, color-mix(in oklab, var(--bg-2) 89%, transparent));
     --glass-bg-thick-sub: color-mix(in oklab, var(--bg-3) 58%, transparent);
     --glass-thumb-bg: color-mix(in oklab, var(--fg) 19%, color-mix(in oklab, var(--bg-3) 84%, transparent));
-    --glass-rim: rgba(255, 255, 255, .165);
-    --glass-rim-strong: rgba(255, 255, 255, .23);
+    --glass-rim: rgba(255, 255, 255, .155);
+    --glass-rim-strong: rgba(255, 255, 255, .22);
     --glass-rim-focus: rgba(255, 255, 255, .32);
     --glass-focus-ring: rgba(255, 255, 255, .09);
+    --glass-ink-soft: color-mix(in oklab, var(--fg) 74%, transparent);
+    --glass-ink-sub: color-mix(in oklab, var(--fg) 68%, transparent);
     --glass-row-hover: rgba(255, 255, 255, .075);
     --glass-row-active: rgba(255, 255, 255, .125);
-    --glass-sheen: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .05) 24%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .048) 100%);
-    --glass-sheen-hover: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .24) 0%, rgba(255, 255, 255, .08) 28%, rgba(255, 255, 255, .01) 62%, rgba(255, 255, 255, .065) 100%);
-    --glass-sheen-thick: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .115) 0%, rgba(255, 255, 255, .03) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .034) 100%);
+    --glass-sheen: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .05) 24%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .048) 100%);
+    --glass-sheen-hover: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .24) 0%, rgba(255, 255, 255, .08) 28%, rgba(255, 255, 255, .01) 62%, rgba(255, 255, 255, .065) 100%);
+    --glass-sheen-thick: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .115) 0%, rgba(255, 255, 255, .03) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .034) 100%);
     --glass-shadow:
       inset 0 1px 0 rgba(255, 255, 255, .25),
       inset 0 -0.5px 0 rgba(255, 255, 255, .06),
@@ -119,32 +148,52 @@
       inset 0 -0.5px 0 rgba(0, 0, 0, .30),
       0 1px 3px rgba(0, 0, 0, .38),
       0 4px 12px rgba(0, 0, 0, .28);
-    --glass-mist-top: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--bg) 68%, transparent) 0%, color-mix(in oklab, var(--bg) 20%, transparent) 46%, transparent 100%);
-    --glass-mist-bottom: linear-gradient(0deg var(--in-oklab), color-mix(in oklab, var(--bg) 74%, transparent) 0%, color-mix(in oklab, var(--bg) 22%, transparent) 48%, transparent 100%);
+    --glass-side-bg: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--fg) 2%, var(--bg-2)) 0%, color-mix(in oklab, var(--bg-2) 68%, var(--bg)) 100%);
+    --glass-side-edge: rgba(255, 255, 255, .07);
+    --glass-side-sep: rgba(255, 255, 255, .055);
+    --glass-side-surface: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 74%, transparent));
+    --glass-side-surface-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 82%, transparent));
+    --glass-side-hover: rgba(255, 255, 255, .05);
+    --glass-side-ico-bg: color-mix(in oklab, var(--fg) 6%, var(--bg-3));
+    --glass-side-pill-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .20),
+      inset 0 -0.5px 0 rgba(255, 255, 255, .04),
+      inset 0 0 0 0.5px rgba(255, 255, 255, .08),
+      0 2px 6px rgba(0, 0, 0, .26),
+      0 8px 20px -6px rgba(0, 0, 0, .34);
+    --glass-side-search-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .15),
+      inset 0 -0.5px 0 rgba(255, 255, 255, .03),
+      0 1px 4px rgba(0, 0, 0, .24);
     --glass-scrim: rgba(0, 0, 0, .38);
   }
 }
 :root[data-theme="dark"] {
   --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-  --glass-blur-pill: blur(22px) saturate(198%) brightness(1.18);
+  --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
+  --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
   --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
-  --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 60%, transparent));
-  --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 64%, transparent));
-  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 76%, transparent));
-  --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 72%, transparent));
-  --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 78%, transparent));
+  --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
+  --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
+  --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
+  --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
+  --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
   --glass-bg-thick: color-mix(in oklab, var(--fg) 3.5%, color-mix(in oklab, var(--bg-2) 89%, transparent));
   --glass-bg-thick-sub: color-mix(in oklab, var(--bg-3) 58%, transparent);
   --glass-thumb-bg: color-mix(in oklab, var(--fg) 19%, color-mix(in oklab, var(--bg-3) 84%, transparent));
-  --glass-rim: rgba(255, 255, 255, .165);
-  --glass-rim-strong: rgba(255, 255, 255, .23);
+  --glass-rim: rgba(255, 255, 255, .155);
+  --glass-rim-strong: rgba(255, 255, 255, .22);
   --glass-rim-focus: rgba(255, 255, 255, .32);
   --glass-focus-ring: rgba(255, 255, 255, .09);
+  --glass-ink-soft: color-mix(in oklab, var(--fg) 74%, transparent);
+  --glass-ink-sub: color-mix(in oklab, var(--fg) 68%, transparent);
   --glass-row-hover: rgba(255, 255, 255, .075);
   --glass-row-active: rgba(255, 255, 255, .125);
-  --glass-sheen: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .05) 24%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .048) 100%);
-  --glass-sheen-hover: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .24) 0%, rgba(255, 255, 255, .08) 28%, rgba(255, 255, 255, .01) 62%, rgba(255, 255, 255, .065) 100%);
-  --glass-sheen-thick: linear-gradient(168deg var(--in-oklab), rgba(255, 255, 255, .115) 0%, rgba(255, 255, 255, .03) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .034) 100%);
+  --glass-sheen: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .17) 0%, rgba(255, 255, 255, .05) 24%, rgba(255, 255, 255, 0) 58%, rgba(255, 255, 255, .048) 100%);
+  --glass-sheen-hover: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .24) 0%, rgba(255, 255, 255, .08) 28%, rgba(255, 255, 255, .01) 62%, rgba(255, 255, 255, .065) 100%);
+  --glass-sheen-thick: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .115) 0%, rgba(255, 255, 255, .03) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .034) 100%);
   --glass-shadow:
     inset 0 1px 0 rgba(255, 255, 255, .25),
     inset 0 -0.5px 0 rgba(255, 255, 255, .06),
@@ -175,52 +224,98 @@
     inset 0 -0.5px 0 rgba(0, 0, 0, .30),
     0 1px 3px rgba(0, 0, 0, .38),
     0 4px 12px rgba(0, 0, 0, .28);
-  --glass-mist-top: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--bg) 68%, transparent) 0%, color-mix(in oklab, var(--bg) 20%, transparent) 46%, transparent 100%);
-  --glass-mist-bottom: linear-gradient(0deg var(--in-oklab), color-mix(in oklab, var(--bg) 74%, transparent) 0%, color-mix(in oklab, var(--bg) 22%, transparent) 48%, transparent 100%);
+  --glass-side-bg: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--fg) 2%, var(--bg-2)) 0%, color-mix(in oklab, var(--bg-2) 68%, var(--bg)) 100%);
+  --glass-side-edge: rgba(255, 255, 255, .07);
+  --glass-side-sep: rgba(255, 255, 255, .055);
+  --glass-side-surface: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 74%, transparent));
+  --glass-side-surface-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 82%, transparent));
+  --glass-side-hover: rgba(255, 255, 255, .05);
+  --glass-side-ico-bg: color-mix(in oklab, var(--fg) 6%, var(--bg-3));
+  --glass-side-pill-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .20),
+    inset 0 -0.5px 0 rgba(255, 255, 255, .04),
+    inset 0 0 0 0.5px rgba(255, 255, 255, .08),
+    0 2px 6px rgba(0, 0, 0, .26),
+    0 8px 20px -6px rgba(0, 0, 0, .34);
+  --glass-side-search-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .15),
+    inset 0 -0.5px 0 rgba(255, 255, 255, .03),
+    0 1px 4px rgba(0, 0, 0, .24);
   --glass-scrim: rgba(0, 0, 0, .38);
 }
 
+/* ── Desktop Topbar Single-Row Left Capsule Structure (strictly aligned with center & right 36px capsules) ── */
+@media (min-width: 761px) {
+  #v-collie #collie-head-btn {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 36px;
+    min-height: 36px;
+    margin-left: 0;
+    padding: 0 11px 0 13px;
+    box-sizing: border-box;
+    border-radius: 999px;
+  }
+  #v-collie #collie-head-btn .chp-top {
+    min-height: 0;
+    gap: 5.5px;
+  }
+  #v-collie #collie-head-btn .plan-title {
+    font-size: 13.5px;
+    line-height: 1;
+  }
+  #v-collie #collie-head-btn #collie-head-human {
+    font-size: 12px;
+    line-height: 1;
+  }
+  #v-collie #collie-head-btn .chp-state-hit:not(.is-term-trig) #collie-head-human {
+    color: var(--glass-ink-soft);
+  }
+  #v-collie #collie-head-btn .chp-sub,
+  #v-collie.is-topic-filtered #collie-head-btn .chp-sub {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    min-height: 0;
+    gap: 0;
+  }
+  #v-collie #collie-head-btn .chp-sub > :is(.chp-eng, .chp-model, .chp-effort) {
+    display: none;
+  }
+  #v-collie #collie-head-btn .hdr-chev {
+    width: 11px;
+    height: 11px;
+    color: var(--glass-ink-sub);
+    opacity: .85;
+  }
+}
+
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  /* ── 1) Unified Scroll Flow-Through Behind Topbar & Floating Composer ── */
+  /* ── 1) Unified Scroll Flow-Through Behind Topbar & Floating Composer (Zero Top/Bottom Fade Scrims) ── */
   #v-collie:where(:not(.has-peer-req-bar)) > :is(.viewer.chatbg, #today-pane) {
     grid-row: 1 / 4;
     scroll-padding-top: calc(var(--collie-top-h, var(--head-h, 60px)) + 16px);
     scroll-padding-bottom: calc(var(--super-comp-h, 114px) + 26px);
   }
-  #v-collie:where(:not(.has-peer-req-bar))::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: calc(var(--collie-top-h, var(--head-h, 60px)) + 18px);
-    z-index: 3;
-    pointer-events: none;
-    background: var(--glass-mist-top);
-  }
-  #v-collie:where(:not(.has-peer-req-bar))::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: calc(var(--super-comp-h, 114px) * 0.36);
-    z-index: 3;
-    pointer-events: none;
-    background: var(--glass-mist-bottom);
+  #v-collie:is(.is-mob-home-bar, .is-topic-filtered)::before,
+  #v-collie:where(:not(.has-peer-req-bar))::before,
+  #v-collie:where(:not(.has-peer-req-bar))::after,
+  #v-collie:where(:not(.has-peer-req-bar)) > .collie-top::after {
+    content: none;
+    display: none;
   }
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top {
     background: transparent;
     pointer-events: none;
   }
-  #v-collie:where(:not(.has-peer-req-bar)) > .collie-top::after { display: none; }
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head { background: transparent; }
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head > :is(.d-title, .topic-crumb, .d-head-acts, .icon-btn, .mob-seg-tabs),
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > :is(.peer-req-bar, .topic-merge-hint, .tsb-more-pop, .tc-ctx-pop, .msg-more-pop, .tsb-rename-err) {
     pointer-events: auto;
   }
 
-  /* Desktop top & tail clearance so first/last content never sits occluded while mid-scroll glides right under glass */
+  /* Desktop top & tail clearance so first/last content never sits occluded while mid-scroll glides crisply under glass */
   @media (min-width: 761px) {
     #v-collie:where(:not(.has-peer-req-bar)) > .viewer.chatbg > #super-thread {
       padding-top: calc(var(--collie-top-h, var(--head-h, 60px)) + 26px);
@@ -236,11 +331,8 @@
       padding-bottom: var(--super-comp-h, 114px);
     }
 
-    /* ── 2) Tier 1: Desktop Floating Liquid Glass Topbar Capsules ── */
+    /* ── 2) Tier 1: Desktop Floating Liquid Glass Topbar Capsules (36px strict unison) ── */
     #v-collie #collie-head-btn {
-      margin-left: 0;
-      padding: 4px 13px 4px 12px;
-      border-radius: 18px;
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen), var(--glass-bg-pill);
       box-shadow: var(--glass-shadow-pill);
@@ -258,7 +350,9 @@
     }
     #v-collie .d-head > .topic-crumb:not([hidden]) {
       height: 36px;
+      min-height: 36px;
       padding: 3px 4px;
+      box-sizing: border-box;
       border-radius: 999px;
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen), var(--glass-bg-pill);
@@ -273,6 +367,9 @@
       box-shadow: var(--glass-shadow-hover);
     }
     #v-collie .d-head > .topic-crumb .tc-track { padding-inline-end: 0; }
+    #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected) {
+      color: var(--glass-ink-soft);
+    }
     #v-collie .d-head > .topic-crumb .tc-thumb,
     #v-collie .d-head > .topic-crumb .tc-seg-item.is-selected {
       background: var(--glass-sheen-hover), var(--glass-thumb-bg);
@@ -291,11 +388,12 @@
       height: 36px;
       min-block-size: 36px;
       padding: 0 13px;
+      box-sizing: border-box;
       border-radius: 999px;
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen), var(--glass-bg-pill);
       box-shadow: var(--glass-shadow-pill);
-      color: var(--fg-2);
+      color: var(--glass-ink-soft);
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
@@ -308,8 +406,8 @@
       color: var(--fg);
     }
     #v-collie .d-head > .d-head-acts .tsb-more-btn {
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       border-radius: 999px;
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen), var(--glass-bg-pill);
@@ -321,6 +419,72 @@
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
+    }
+
+    /* ── 2b) Unified Translucent Desktop Left Sidebar (same optical DNA, 0 layout delta) ── */
+    .side {
+      background: var(--glass-side-bg);
+      border-right-color: var(--glass-side-edge);
+    }
+    .side-scroll {
+      border-top-color: var(--glass-side-sep);
+    }
+    .side-foot {
+      background: transparent;
+      border-top-color: var(--glass-side-sep);
+    }
+    .side .sr-sep {
+      background: var(--glass-side-sep);
+    }
+    .side .side-search-trig {
+      border-radius: 11px;
+      border: 1px solid var(--glass-rim);
+      background: var(--glass-sheen-thick), var(--glass-side-surface);
+      box-shadow: var(--glass-side-search-shadow);
+      transition: background-color 150ms ease, border-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+    }
+    .side .side-search-trig:is(:hover, :focus-visible, .on, [aria-expanded="true"]) {
+      border-color: var(--glass-rim-strong);
+      background: var(--glass-sheen), var(--glass-side-surface-hover);
+      box-shadow: var(--glass-side-pill-shadow);
+      color: var(--fg);
+    }
+    .side :is(.nav-item, .item) {
+      border-radius: 12px;
+      transition: background-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+    }
+    .side :is(.nav-item, .item):not(.active):hover {
+      background: var(--glass-side-hover);
+    }
+    .side :is(.nav-item, .item).active {
+      background: var(--glass-sheen-thick), var(--glass-side-surface);
+      box-shadow: var(--glass-side-pill-shadow);
+      color: var(--fg);
+    }
+    .side .nav-ico {
+      border-color: var(--glass-rim);
+      background: var(--glass-side-ico-bg);
+    }
+    .side .sr-btn:not(.active, .on):hover,
+    .side .sf-btn:not(.active):hover,
+    .side .brand-toggle:hover {
+      background: var(--glass-side-hover);
+    }
+    .side .sr-btn:is(.active, .on),
+    .side .sr-agent.active:not(.is-error),
+    .side .sf-btn.active {
+      background: var(--glass-sheen-thick), var(--glass-side-surface);
+      box-shadow: var(--glass-side-pill-shadow);
+      color: var(--fg);
+    }
+  }
+  @media (min-width: 761px) and (max-width: 1000px) {
+    .app > .side .side-full {
+      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      border-right-color: var(--glass-rim-strong);
+      box-shadow: var(--glass-shadow-thick);
+      -webkit-backdrop-filter: var(--glass-blur-thick);
+      backdrop-filter: var(--glass-blur-thick);
     }
   }
 
@@ -335,6 +499,10 @@
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
       transform: translateZ(0);
+    }
+    #v-collie.is-mob-home-bar .mob-seg-tab:not([aria-selected="true"]),
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) {
+      color: var(--glass-ink-soft);
     }
     #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:is(:focus-visible, [aria-expanded="true"]) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
@@ -353,7 +521,7 @@
     }
   }
 
-  /* ── 4) Tier 1: Floating Composer Shell + Pending Bar + Jump Lens ── */
+  /* ── 4) Tier 1: Floating Composer Shell + Calibrated Pending Bar + Jump Lens ── */
   #v-collie #super-composer {
     background: transparent;
     pointer-events: none;
@@ -381,7 +549,7 @@
   #v-collie #super-composer .cbox:focus-within {
     border-color: var(--glass-rim-focus);
     background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
-    box-shadow: var(--glass-shadow-hover), 0 0 0 3px var(--glass-focus-ring);
+    box-shadow: var(--glass-shadow-hover), 0 0 0 2px var(--glass-focus-ring);
   }
   #v-collie #super-composer .cbox .send {
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28), 0 2px 8px rgba(0, 0, 0, .18);
@@ -389,17 +557,23 @@
   #v-collie #super-composer .pending-bar {
     border-radius: 14px;
     border: 1px solid var(--glass-rim);
-    background: var(--glass-sheen), var(--glass-bg-pill);
+    background: var(--glass-sheen), var(--glass-bg-bar);
     box-shadow: var(--glass-shadow-pill);
-    -webkit-backdrop-filter: var(--glass-blur-pill);
-    backdrop-filter: var(--glass-blur-pill);
+    -webkit-backdrop-filter: var(--glass-blur-bar);
+    backdrop-filter: var(--glass-blur-bar);
     isolation: isolate;
     transform: translateZ(0);
+  }
+  #v-collie #super-composer .pending-bar .pending-sum {
+    color: var(--glass-ink-soft);
+  }
+  #v-collie #super-composer .pending-bar .pending-more {
+    color: var(--glass-ink-sub);
   }
   #v-collie #super-composer .pending-bar:hover,
   #v-collie #super-composer .pending-wrap.open .pending-bar {
     border-color: var(--glass-rim-strong);
-    background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
+    background: var(--glass-sheen-hover), var(--glass-bg-bar-hover);
     box-shadow: var(--glass-shadow-hover);
   }
   #v-collie #super-composer .super-jump,
@@ -420,10 +594,10 @@
   }
   #v-collie #super-composer :is(.sel-quote-bar, .chat-undo-bar) {
     border: 1px solid var(--glass-rim-strong);
-    background: var(--glass-sheen), var(--glass-bg-pill);
+    background: var(--glass-sheen), var(--glass-bg-bar);
     box-shadow: var(--glass-shadow-pill);
-    -webkit-backdrop-filter: var(--glass-blur-pill);
-    backdrop-filter: var(--glass-blur-pill);
+    -webkit-backdrop-filter: var(--glass-blur-bar);
+    backdrop-filter: var(--glass-blur-bar);
     isolation: isolate;
   }
 
@@ -501,26 +675,12 @@
       border-bottom-color: var(--glass-rim);
     }
   }
-
-  /* Subtle unified sidebar search pill sheen */
-  .side-search-trig {
-    border: 1px solid var(--glass-rim);
-    background: var(--glass-sheen-thick), color-mix(in oklab, var(--bg) 56%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .48), 0 1px 2px rgba(0, 0, 0, .03);
-  }
-  :root[data-theme="dark"] .side-search-trig {
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 1px 2px rgba(0, 0, 0, .22);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .side-search-trig {
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 1px 2px rgba(0, 0, 0, .22);
-    }
-  }
 }
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
 @media (prefers-reduced-motion: reduce) {
-  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, #super-composer .cbox, .pending-bar) {
+  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, #super-composer .cbox, .pending-bar),
+  .side :is(.side-search-trig, .nav-item, .item) {
     transition: none;
   }
 }
@@ -528,11 +688,13 @@
   :root {
     --glass-bg: color-mix(in oklab, var(--bg) 88%, transparent);
     --glass-bg-pill: color-mix(in oklab, var(--bg) 90%, transparent);
+    --glass-bg-bar: color-mix(in oklab, var(--bg) 93%, transparent);
     --glass-bg-lens: color-mix(in oklab, var(--bg) 94%, transparent);
     --glass-bg-menu: color-mix(in oklab, var(--bg) 94%, transparent);
     --glass-bg-thick: color-mix(in oklab, var(--bg) 96%, transparent);
     --glass-rim: var(--line-2);
     --glass-rim-strong: var(--fg-3);
+    --glass-side-edge: var(--line-2);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -552,6 +714,11 @@
   #v-collie > .viewer.chatbg > #super-thread { padding-top: 32px; }
   #v-collie > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: 10px; }
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
+  .side { background: var(--bg-2); border-right-color: var(--line); }
+  .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }
+  .side :is(.nav-item, .item).active,
+  .side .sr-btn:is(.active, .on),
+  .side .sf-btn.active { background: var(--st-tint-strong); box-shadow: none; }
   #v-collie #collie-head-btn,
   #v-collie .d-head > .topic-crumb,
   #v-collie .d-head > .d-head-acts > :is(.head-text-btn, .tsb-more-btn),
@@ -585,6 +752,15 @@
   #v-collie #super-composer {
     background: Canvas;
     pointer-events: auto;
+  }
+  .side,
+  .side .side-search-trig,
+  .side :is(.nav-item, .item).active,
+  .side .sr-btn:is(.active, .on),
+  .side .sf-btn.active {
+    background: Canvas;
+    border-color: ButtonBorder;
+    box-shadow: none;
   }
   #v-collie #collie-head-btn,
   #v-collie .d-head > .topic-crumb,
