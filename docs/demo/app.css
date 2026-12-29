@@ -97,8 +97,6 @@
   --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 11%, transparent);
   --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 9%, transparent);
-  --tc-recent-border: color-mix(in oklab, var(--fg) 15%, transparent);
-  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 26%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 50%, var(--fg-2));
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
@@ -174,6 +172,9 @@
   --ease-out-expo: cubic-bezier(.22, 1, .36, 1);
   --ease-ink: cubic-bezier(.24, .86, .34, 1);
   --ease-send: cubic-bezier(.2, .9, .3, 1.02);
+  --glass-ease-in: cubic-bezier(.22, 1, .36, 1);
+  --glass-ease-out: cubic-bezier(.32, .72, 0, 1);
+  --glass-ease-press: cubic-bezier(.2, .9, .3, 1.04);
   --drawer-default-w: clamp(440px, 34vw, 540px);
   --col: clamp(780px, calc(480px + 20.8333vw), 880px); /* continuous conversation column width */
   --head-h: 60px;
@@ -301,8 +302,6 @@
     --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
     --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
     --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
-    --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
-    --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
     --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
     --like-fg: #ff85a8;
     --like-fg-hover: #ff9ab7;
@@ -433,8 +432,6 @@
   --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
   --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
-  --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
-  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
   --like-fg: #ff85a8;
   --like-fg-hover: #ff9ab7;
@@ -2154,6 +2151,26 @@ html.is-idle .working-row .wk-t {
 .menu {
   position: absolute; right: 0; top: 40px; z-index: var(--z-menu); min-width: 190px; padding: 6px;
   background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+  transform-origin: top right;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+  .menu[hidden] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
 }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 8px; transition: background-color .12s ease, color .12s ease; }
 .menu button:hover { background: var(--st-tint); }
@@ -5764,29 +5781,32 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     transition-behavior: allow-discrete;
   }
   .ss-card {
+    transform-origin: top center;
     transition:
-      opacity 190ms ease-out,
-      transform 210ms cubic-bezier(.32, .72, 0, 1);
+      opacity 220ms var(--glass-ease-in),
+      transform 220ms var(--glass-ease-in);
   }
   .ss-panel {
     transition:
-      opacity 160ms ease-out,
-      transform 190ms cubic-bezier(.32, .72, 0, 1);
+      opacity 160ms var(--glass-ease-in),
+      transform 190ms var(--glass-ease-in);
   }
   @starting-style {
     .super-search { opacity: 0; }
-    .ss-card { opacity: 0; transform: translate3d(0, -14px, 0) scale(.975); }
+    .ss-card { opacity: 0; transform: translate3d(0, -10px, 0) scale(.985); }
     .ss-panel { opacity: 0; transform: translate3d(0, -6px, 0); }
   }
   .super-search:where([hidden], [data-closing]) {
     opacity: 0;
     pointer-events: none;
-    transition-duration: 180ms;
+    transition-duration: 160ms;
+    transition-timing-function: var(--glass-ease-out);
   }
   .super-search:where([hidden], [data-closing]) .ss-card {
     opacity: 0;
-    transform: translate3d(0, -10px, 0) scale(.98);
-    transition-duration: 170ms;
+    transform: translate3d(0, -10px, 0) scale(.985);
+    transition-duration: 160ms;
+    transition-timing-function: var(--glass-ease-out);
   }
 }
 .ss-bar { flex: none; padding: 0; }
@@ -6159,28 +6179,28 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   transition:
     display 140ms,
     visibility 140ms,
-    opacity 170ms var(--ease-out-expo),
-    translate 180ms var(--ease-out-expo),
-    scale 180ms var(--ease-out-expo),
+    opacity 170ms var(--glass-ease-in),
+    translate 180ms var(--glass-ease-in),
+    scale 160ms var(--glass-ease-press),
     border-color .15s,
     background .15s,
-    color .15s,
-    box-shadow .15s;
+    color .15s;
   transition-behavior: allow-discrete;
 }
 @starting-style {
   .super-jump {
     opacity: 0;
     translate: -50% 7px;
-    scale: .92;
+    scale: .94;
   }
 }
 .super-jump:where([hidden], [data-closing]) {
   opacity: 0;
   translate: -50% 7px;
-  scale: .92;
+  scale: .94;
   pointer-events: none;
-  transition-duration: 140ms;
+  transition-duration: 130ms;
+  transition-timing-function: var(--glass-ease-out);
 }
 .super-jump[hidden] { display: none; }
 :root[data-theme="dark"] .super-jump {
@@ -6382,10 +6402,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 #v-collie.is-inline-focus #super-jump {
   opacity: 0;
   translate: -50% 7px;
-  scale: .92;
+  scale: .94;
   pointer-events: none;
   visibility: hidden;
-  transition-duration: 140ms;
+  transition-duration: 130ms;
+  transition-timing-function: var(--glass-ease-out);
 }
 #v-collie.is-inline-focus #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
   opacity: 1;
@@ -6395,7 +6416,18 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   visibility: visible;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .super-jump:active { scale: .93; }
+  .super-jump:active {
+    scale: .95;
+    transition:
+      display 140ms,
+      visibility 140ms,
+      opacity 170ms var(--glass-ease-in),
+      translate 180ms var(--glass-ease-in),
+      scale 80ms ease-out,
+      border-color .15s,
+      background .15s,
+      color .15s;
+  }
   .super-jump.nudge-a .sj-badge { animation: cm-badge-pop-a 190ms var(--ease-out-expo); }
   .super-jump.nudge-b .sj-badge { animation: cm-badge-pop-b 190ms var(--ease-out-expo); }
   .super-jump.nudge-a svg { animation: cm-arrow-nod-a 240ms var(--ease-out-expo); }
@@ -6440,7 +6472,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     .super-jump {
       opacity: 0;
       translate: -50% 7px;
-      scale: .92;
+      scale: .94;
     }
     .super-jump.stage-return {
       opacity: 0;
@@ -6461,10 +6493,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   #super-composer:has(#super-input:focus, #re-draft:not([hidden])) > #super-jump:not(.has-lock-new, .has-unread, .stage-unread) {
     opacity: 0;
     translate: -50% 7px;
-    scale: .92;
+    scale: .94;
     pointer-events: none;
     visibility: hidden;
-    transition-duration: 140ms;
+    transition-duration: 130ms;
+    transition-timing-function: var(--glass-ease-out);
   }
   #super-composer:has(#super-input:focus, #re-draft:not([hidden])) > #pending-wrap:not(.open) {
     display: none;
@@ -6639,6 +6672,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   padding: 4px; border: 1px solid var(--pin-list-line); border-radius: 9px;
   background: var(--pin-list-bg); box-shadow: var(--pin-list-shadow); color: var(--fg);
   min-inline-size: 118px;
+  transform-origin: bottom right;
 }
 @supports (position-area: block-end) {
   .pending-more-menu[popover] {
@@ -6665,11 +6699,41 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .pending-list-rows {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px;
 }
-@keyframes pending-up {
-  from { opacity: 0; transform: translateY(4px) scale(.985); }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .pending-list { animation: pending-up .14s ease-out; }
+  .pending-list {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
+  .pending-list:where([hidden], [data-closing]) {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .pending-more-menu[popover] {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .pending-more-menu[popover]:is(:popover-open, .\:popover-open),
+  .pending-more-menu.is-fallback-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
   .pending-more:active, .pending-done:active, .pq-opt:active { transform: scale(.96); }
 }
 .pending-item {
@@ -6820,15 +6884,36 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cite-suggest.is-floating[data-placement="top"] {
   transform-origin: bottom center;
 }
-@keyframes cite-suggest-up {
-  from { opacity: 0; transform: translateY(4px); }
-}
-@keyframes cite-suggest-down {
-  from { opacity: 0; transform: translateY(-4px); }
+.cite-suggest:not(.is-floating) {
+  transform-origin: bottom center;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cite-suggest { animation: cite-suggest-up .12s var(--ease-out-expo); }
-  .cite-suggest.is-floating[data-placement="bottom"] { animation: cite-suggest-down .12s var(--ease-out-expo); }
+  .cite-suggest {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
+  .cite-suggest.is-floating[data-placement="bottom"] {
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+  .cite-suggest[hidden] {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .cite-suggest.is-floating[data-placement="bottom"][hidden] {
+    transform: translate3d(0, -5px, 0) scale(.985);
+  }
 }
 .cite-suggest-sec {
   padding: 4px 9px 2px;
@@ -6965,7 +7050,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 :is(.cite-suggest.is-compact, #app.is-kb-open .cite-suggest) .cite-suggest-item .cs-sum { font-size: 11.5px; }
 @media (prefers-reduced-motion: reduce) {
   .cite-suggest,
-  .cite-suggest.is-floating[data-placement="bottom"] { animation: none; }
+  .cite-suggest.is-floating[data-placement="bottom"] { transition: none; animation: none; }
   .cite-suggest-item, .cite-suggest-item .cs-ico { transition: none; }
 }
 @media (forced-colors: active) {
@@ -7821,6 +7906,18 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   width: 372px; max-width: calc(100vw - 24px); box-shadow: var(--pin-list-shadow);
   background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 16px;
   font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+  transform-origin: top center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ma-panel {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
 }
 .ma-panel header, .ma-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ma-panel header { padding: 12px 12px 10px 18px; }
@@ -8029,7 +8126,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 160ms var(--glass-ease-press);
 }
 .tc-pin-item { max-width: 144px; }
 @media (hover: hover) {
@@ -8041,6 +8138,12 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .tc-seg-item:not(.is-selected):active {
   background: var(--tc-pill-bg);
   color: var(--fg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tc-seg-item:active {
+    scale: .97;
+    transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 80ms ease-out;
+  }
 }
 .tc-seg-item.is-selected {
   background: var(--tc-pill-bg);
@@ -8099,23 +8202,15 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   background: var(--tc-recent-sep-bg);
 }
 
-/* Restrained visual cue for the single persistent recent-unpinned slot (hairline dashed border + subtle clock icon) */
+/* Restrained visual cue for the single persistent recent-unpinned slot (left hairline separator + subtle clock icon, zero dashed border) */
 .tc-pin-item.is-recent {
   padding: 0 10px;
-  border: 1px dashed var(--tc-recent-border);
+  border: none;
   color: var(--fg-2);
-  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
-}
-@media (hover: hover) {
-  .tc-pin-item.is-recent:not(.is-selected):hover {
-    border-color: var(--tc-recent-border-hover);
-    background: var(--tc-hover-bg);
-    color: var(--fg);
-  }
 }
 .tc-pin-item.is-recent.is-selected {
   background: var(--tc-pill-bg);
-  border: 1px dashed var(--tc-recent-border-hover);
+  border: none;
   color: var(--fg);
 }
 .tc-track.is-gliding .tc-pin-item.is-recent.is-selected {
@@ -8266,11 +8361,31 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .tc-ctx-pop[popover] {
   position: fixed; inset: auto; margin: 0;
   min-width: 132px; z-index: var(--z-header-pop);
+  transform-origin: top left;
 }
-.msg-more-pop[popover] { min-width: 144px; }
+.msg-more-pop[popover] { min-width: 144px; transform-origin: top right; }
 .tc-ctx-pop[popover]::backdrop { display: none; }
 .tc-ctx-pop[popover]:is(:popover-open, .\:popover-open),
 .tc-ctx-pop.is-open { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .tc-ctx-pop[popover] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .tc-ctx-pop[popover]:is(:popover-open, .\:popover-open),
+  .tc-ctx-pop.is-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+}
 @supports not selector(:popover-open) { :is(.tsb-more-pop, .tc-ctx-pop)[popover]:not(.\:popover-open):not(.is-open) { display: none; } }
 @supports (position-area: block-end) { .tsb-more-btn { anchor-name: --tsb-more-anchor; } }
 .tsb-more-list { display: flex; flex-direction: column; gap: 1px; }
@@ -8401,12 +8516,11 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.tc-seg-item, .tc-pin-dot, .tc-recent-ico, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
+  .tc-seg-item:active { scale: none; }
 }
 @media (forced-colors: active) {
   .topic-crumb { border: 0; background: transparent; }
   .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; background: transparent; color: Highlight; }
-  .tc-pin-item.is-recent { border: 1px dashed ButtonBorder; }
-  .tc-pin-item.is-recent.is-selected { border-color: Highlight; }
   .tc-sep { background: GrayText; }
   .tc-pin-dot, .tsb-dot { background: Highlight; forced-color-adjust: none; }
   .topic-crumb[data-drop]::after { background: Highlight; }
@@ -10113,11 +10227,11 @@ html.is-idle .td-live-upd::after {
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 140ms ease, box-shadow 180ms ease, color 140ms ease, transform 220ms var(--ease-out-expo);
+    transition: background-color 140ms ease, color 140ms ease, transform 160ms var(--glass-ease-press);
   }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn[hidden] { display: none; }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn.has-cnt { width: auto; padding: 0 12px 0 8px; }
-  #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active { transform: scale(.93); }
+  #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active { transform: scale(.96); transition: background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out; }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
 
   .mob-dog-ring-wrap { position: relative; width: 40px; height: 40px; flex: none; display: grid; place-items: center; pointer-events: none; }
@@ -10212,7 +10326,7 @@ html.is-idle .td-live-upd::after {
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: color 140ms ease;
+    transition: color 140ms ease, transform 160ms var(--glass-ease-press);
   }
   .mob-seg-lbl { display: inline-grid; place-items: center; }
   .mob-seg-lbl::after { content: attr(data-lbl); grid-area: 1 / 1; font-weight: 600; height: 0; visibility: hidden; overflow: hidden; pointer-events: none; user-select: none; }
@@ -10281,14 +10395,14 @@ html.is-idle .td-live-upd::after {
     flex: none;
     opacity: 1;
     visibility: visible;
+    transform: scale(1);
     clip-path: inset(-6px 0);
-    interpolate-size: allow-keywords;
-    transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms, background-color 140ms ease, color 140ms ease;
+    transition: opacity 150ms var(--glass-ease-in), transform 150ms var(--glass-ease-in), visibility 0ms, background-color 140ms ease, color 140ms ease;
   }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn:where(:active, .on) { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot { position: static; width: 5.5px; height: 5.5px; margin: 0; box-shadow: none; flex: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot.is-unread-only { width: 4.5px; height: 4.5px; }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms linear 160ms; }
+  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 150ms var(--glass-ease-out), transform 150ms var(--glass-ease-out), visibility 0ms linear 150ms; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered).no-notes-anim #open-notes-btn { transition: none; }
   #v-collie.is-mob-home-bar #super-search-btn {
     width: 32px;
@@ -10407,11 +10521,9 @@ html.is-idle .td-live-upd::after {
       color: var(--fg);
     }
     #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active {
-      background: var(--glass-bg, var(--bg-3));
-      box-shadow: var(--glass-thumb-shadow, none);
       color: var(--fg);
-      transform: scale(.93);
-      transition-duration: 90ms;
+      transform: scale(.96);
+      transition: background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out;
     }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) { color: color-mix(in oklab, var(--fg) 84%, transparent); }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts #open-notes-btn:where(:active, .on) { background: var(--glass-thumb-bg, var(--bg)); box-shadow: var(--glass-thumb-shadow, var(--shadow)); color: var(--fg); }
@@ -11074,7 +11186,7 @@ html.is-idle .td-live-upd::after {
     #today-pane.is-mn-pop.is-mn-under { animation: mn-pop-under var(--mn-dur, 220ms) var(--ease-out-expo) both; }
     #td-body.is-mn-day-prev { animation: mn-day-prev 160ms var(--ease-out-expo) backwards; }
     #td-body.is-mn-day-next { animation: mn-day-next 160ms var(--ease-out-expo) backwards; }
-    #v-collie.is-mob-home-bar .mob-seg-tab:active { transform: scale(.97); }
+    #v-collie.is-mob-home-bar .mob-seg-tab:active { transform: scale(.97); transition: color 80ms ease-out, transform 80ms ease-out; }
   }
 
   /* ─── Mobile Quick Search Keyboard & Short-Viewport Fit ─── */
@@ -11164,21 +11276,21 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: 195ms;
-  transition-timing-function: cubic-bezier(.36, 0, .66, 1);
+  transition-duration: 160ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
-    transform: translate3d(0, 12px, 0) scale(.985);
+    transform: translate3d(0, 10px, 0) scale(.985);
   }
 }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop {
   background-color: rgba(10, 10, 12, .34);
   opacity: 0;
   transition-property: opacity, display, overlay;
-  transition-duration: 185ms;
-  transition-timing-function: cubic-bezier(.36, 0, .66, 1);
+  transition-duration: 150ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 :root[data-theme="dark"] dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop { background-color: rgba(0, 0, 0, .58); }
@@ -11187,17 +11299,17 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop {
 }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
   opacity: 1;
-  transition-duration: .24s;
-  transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+  transition-duration: 220ms;
+  transition-timing-function: var(--glass-ease-in);
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
-    @starting-style { transform: translate3d(0, 12px, 0) scale(.985); }
+    @starting-style { transform: translate3d(0, 10px, 0) scale(.985); }
   }
   &::backdrop {
     opacity: 1;
-    transition-duration: .24s;
-    transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+    transition-duration: 220ms;
+    transition-timing-function: var(--glass-ease-in);
     @starting-style { opacity: 0; }
   }
 }
@@ -11944,17 +12056,25 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   .wd-topic-pop[popover],
   .tsb-more-pop[popover],
   .msg-more-pop[popover] {
+    transform-origin: top right;
     opacity: 0;
-    transition: opacity .12s ease, display .12s, overlay .12s;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
     transition-behavior: allow-discrete;
   }
   .wd-more-pop[popover]:is(:popover-open, .\:popover-open),
   .wd-topic-pop[popover]:is(:popover-open, .\:popover-open),
   .tsb-more-pop[popover]:is(:popover-open, .\:popover-open),
   .msg-more-pop[popover]:is(:popover-open, .\:popover-open) {
-    opacity: 1; transition-duration: .10s;
-    will-change: opacity;
-    @starting-style { opacity: 0; }
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    will-change: opacity, transform;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
   }
 }
 @supports (position-area: block-end) {
@@ -13668,7 +13788,11 @@ dialog.lightbox.is-zoomed .lb-img, dialog.lightbox.is-zoomed .lb-svg { cursor: g
 dialog.lightbox.is-dragging .lb-img, dialog.lightbox.no-anim .lb-img,
 dialog.lightbox.is-dragging .lb-svg, dialog.lightbox.no-anim .lb-svg { transition: none; }
 dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
-@media (prefers-reduced-motion: reduce) { .lb-img, .lb-svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .lb-img, .lb-svg, .lb-btn, .lb-nav { transition: none; }
+  .lb-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+  .lb-nav:active:not(:disabled) { transform: translateY(-50%); }
+}
 .lb-status {
   display: inline-flex; align-items: center; gap: 10px; max-width: min(420px, 86vw);
   padding: 12px 18px; border-radius: 12px;
@@ -16487,8 +16611,8 @@ dialog.mem-io-sheet {
   overflow: hidden;
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 160ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -16498,8 +16622,8 @@ dialog.mem-io-sheet::backdrop {
   background-color: rgba(10, 10, 12, .34);
   opacity: 0;
   transition-property: opacity, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 150ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 :root[data-theme="dark"] dialog.mem-io-sheet::backdrop { background-color: rgba(0, 0, 0, .58); }
@@ -16509,6 +16633,8 @@ dialog.mem-io-sheet::backdrop {
 :is(dialog.mem-io-sheet[open]):where(:not([data-closing])) {
   display: flex; flex-direction: column;
   opacity: 1;
+  transition-duration: 220ms;
+  transition-timing-function: var(--glass-ease-in);
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
@@ -16516,6 +16642,8 @@ dialog.mem-io-sheet::backdrop {
   }
   &::backdrop {
     opacity: 1;
+    transition-duration: 220ms;
+    transition-timing-function: var(--glass-ease-in);
     @starting-style { opacity: 0; }
   }
 }
@@ -16743,8 +16871,8 @@ dialog.tm-sheet {
   overflow: hidden;
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 160ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -16754,8 +16882,8 @@ dialog.tm-sheet::backdrop {
   background-color: rgba(10, 10, 12, .34);
   opacity: 0;
   transition-property: opacity, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 150ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 :root[data-theme="dark"] dialog.tm-sheet::backdrop { background-color: rgba(0, 0, 0, .58); }
@@ -16765,6 +16893,8 @@ dialog.tm-sheet::backdrop {
 :is(dialog.tm-sheet[open]):where(:not([data-closing])) {
   display: flex; flex-direction: column;
   opacity: 1;
+  transition-duration: 220ms;
+  transition-timing-function: var(--glass-ease-in);
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
@@ -16772,6 +16902,8 @@ dialog.tm-sheet::backdrop {
   }
   &::backdrop {
     opacity: 1;
+    transition-duration: 220ms;
+    transition-timing-function: var(--glass-ease-in);
     @starting-style { opacity: 0; }
   }
 }
@@ -18350,8 +18482,8 @@ dialog.int-sheet {
   font-family: var(--sans);
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 160ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 dialog.int-sheet[data-modal-kind="plugin-install"],
@@ -18375,8 +18507,8 @@ dialog.int-sheet::backdrop {
   background-color: rgba(10, 10, 12, .34);
   opacity: 0;
   transition-property: opacity, display, overlay;
-  transition-duration: .18s;
-  transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+  transition-duration: 150ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 :root[data-theme="dark"] dialog.int-sheet::backdrop { background-color: rgba(0, 0, 0, .58); }
@@ -18386,6 +18518,8 @@ dialog.int-sheet::backdrop {
 :is(dialog.int-sheet[open]):where(:not([data-closing])) {
   display: flex; flex-direction: column;
   opacity: 1;
+  transition-duration: 220ms;
+  transition-timing-function: var(--glass-ease-in);
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
@@ -18393,6 +18527,8 @@ dialog.int-sheet::backdrop {
   }
   &::backdrop {
     opacity: 1;
+    transition-duration: 220ms;
+    transition-timing-function: var(--glass-ease-in);
     @starting-style { opacity: 0; }
   }
 }
@@ -21299,7 +21435,7 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input { height: 20p
   transform-origin: right top;
   opacity: 1;
   visibility: visible;
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: translate3d(0, 0, 0);
 }
 :root[data-theme="dark"] .notepane {
   --np-bg: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
@@ -21320,7 +21456,7 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input { height: 20p
 .notepane.is-hidden {
   opacity: 0;
   visibility: hidden;
-  transform: translate3d(10px, 0, 0) scale(.988);
+  transform: translate3d(10px, 0, 0);
   pointer-events: none;
 }
 @supports (content-visibility: hidden) and (not (-webkit-touch-callout: none)) {
@@ -21372,32 +21508,31 @@ dialog.int-sheet[data-modal-kind="peers"] .pm-line1 .pm-note-input { height: 20p
   .np-sec-panel.is-mode-entering { animation: np-mode-enter 220ms var(--np-ease-fade); }
   .is-np-reveal { animation: np-reveal 250ms var(--np-ease-fade) var(--stagger, 0ms) backwards; }
   .notepane {
-    will-change: transform, opacity;
     transition:
-      opacity 220ms var(--np-ease-close),
-      transform 260ms var(--np-ease-close),
-      visibility 0ms linear 260ms,
-      content-visibility 0ms linear 260ms allow-discrete;
+      opacity 160ms var(--glass-ease-out),
+      transform 180ms var(--glass-ease-out),
+      visibility 0ms linear 180ms,
+      content-visibility 0ms linear 180ms allow-discrete;
   }
-  .notepane .np-body { transition: opacity 180ms var(--np-ease-close); }
+  .notepane .np-body { transition: opacity 150ms var(--glass-ease-out); }
   .notepane:not(.is-hidden) {
     transition:
-      opacity 300ms var(--np-ease),
-      transform 360ms var(--np-ease),
+      opacity 200ms var(--glass-ease-in),
+      transform 240ms var(--glass-ease-in),
       visibility 0ms,
       content-visibility 0ms allow-discrete;
   }
   .notepane:not(.is-hidden) .np-body {
-    transition: opacity 280ms var(--np-ease);
+    transition: opacity 200ms var(--glass-ease-in);
   }
   .notepane.is-handoff-in:not(.is-hidden) {
     transition:
-      opacity 300ms var(--np-ease) 55ms,
-      transform 360ms var(--np-ease) 55ms,
+      opacity 200ms var(--glass-ease-in) 55ms,
+      transform 240ms var(--glass-ease-in) 55ms,
       visibility 0ms;
   }
   .notepane.is-handoff-in:not(.is-hidden) .np-body {
-    transition: opacity 280ms var(--np-ease) 55ms;
+    transition: opacity 200ms var(--glass-ease-in) 55ms;
   }
 }
 @keyframes np-mode-enter {
@@ -22040,7 +22175,7 @@ html.is-idle .np-skel-bar { animation: none; }
     transform-origin: left top;
   }
   #v-collie.notes-left .notepane.is-hidden {
-    transform: translate3d(-10px, 0, 0) scale(.988);
+    transform: translate3d(-10px, 0, 0);
   }
   .app #v-collie.has-notes.notes-left :is(#super-thread, #super-working),
   .app #v-collie.has-notes.notes-left #today-pane {
@@ -22130,20 +22265,20 @@ html.is-idle .np-skel-bar { animation: none; }
   }
 }
 @keyframes np-slot-exit-right {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(8px, 0, 0) scale(.988); }
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(8px, 0, 0); }
 }
 @keyframes np-slot-exit-left {
-  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  to { opacity: 0; transform: translate3d(-8px, 0, 0) scale(.988); }
+  from { opacity: 1; transform: translate3d(0, 0, 0); }
+  to { opacity: 0; transform: translate3d(-8px, 0, 0); }
 }
 @keyframes np-slot-enter-left {
-  from { opacity: 0; transform: translate3d(-10px, 0, 0) scale(.988); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @keyframes np-slot-enter-right {
-  from { opacity: 0; transform: translate3d(10px, 0, 0) scale(.988); }
-  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 @media (min-width: 1280px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   #v-collie.is-notes-shifting:not(.no-notes-anim) .thread,
@@ -27336,9 +27471,9 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 
 /* ── Trigger: two-line decoupled header tracks ── */
 #v-collie .chp-title { display: flex; align-items: center; min-width: 0; overflow: visible; }
-#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; flex: 0 1 auto; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale .1s ease-out; }
+#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; flex: 0 1 auto; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale 160ms var(--glass-ease-press); }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)), #collie-head-btn[aria-expanded="true"] { background: var(--bg-2); }
-#collie-head-btn:active { scale: .985; }
+#collie-head-btn:active { scale: .97; transition: background-color 80ms ease-out, scale 80ms ease-out; }
 #collie-head-btn:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
 .chp-top { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 18px; }
 .chp-state-hit { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
@@ -27419,13 +27554,27 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
     from { opacity: 0; }
     to { opacity: 1; }
   }
+  .chp-pop[popover] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
   .chp-pop:is(:popover-open, .chp-fallback-open) {
-    animation: chp-pop-in .12s ease-out both;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
   }
   .chp-pop.is-maint-anim .chp-maint-list { animation: chp-eng-menu-in .14s var(--ease-out-expo) both; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chp-pop:is(:popover-open, .chp-fallback-open) { animation: none; }
+  .chp-pop[popover],
+  .chp-pop:is(:popover-open, .chp-fallback-open) { animation: none; transition: none; transform: none; }
 }
 
 @supports (position-area: block-end) {
@@ -27828,8 +27977,9 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   :is(.chp-maint-sum, .chp-maint-btn) { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.chp-maint-sum, .chp-maint-btn), .chp-maint-sum::after, .chp-maint-btn.is-nav::after, .is-maint-open .chp-maint-lbl::before { transition: none; }
-  .chp-maint-btn:active { transform: none; }
+  :is(.chp-maint-sum, .chp-maint-btn), .chp-maint-sum::after, .chp-maint-btn.is-nav::after, .is-maint-open .chp-maint-lbl::before,
+  .chp-pop :is(.model-opt, .eff-opt, .pop-btn) { transition: none; }
+  .chp-pop :is(.model-opt, .eff-opt, .pop-btn, .chp-maint-btn):active { transform: none; }
 }
 
 /* Phone: keep the pop within the viewport and give the action full width. */
@@ -33068,8 +33218,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
-      transition: background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease, scale 120ms var(--ease-out-expo);
+      transition: background-color 160ms ease, border-color 160ms ease, scale 160ms var(--glass-ease-press);
     }
     #v-collie #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)),
     #v-collie #collie-head-btn[aria-expanded="true"] {
@@ -33089,7 +33238,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transition: border-color 160ms ease, box-shadow 180ms ease, opacity 220ms var(--ease-out-expo), translate 220ms var(--ease-out-expo), display 220ms;
+      transition: border-color 160ms ease, opacity 220ms var(--glass-ease-in), translate 220ms var(--glass-ease-in), display 220ms;
     }
     #v-collie .d-head > .topic-crumb:not([hidden]):hover {
       border-color: var(--glass-rim-strong);
@@ -33126,7 +33275,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), scale 160ms var(--glass-ease-press);
     }
     #v-collie .d-head > .d-head-acts > :is(.head-text-btn.notes-head-btn, .head-text-btn.today-head-btn):is(:hover:not(.is-card-open), .on) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
@@ -33143,11 +33292,27 @@ html.is-composer-focus #super-thread .tl-spin::after {
       box-shadow: var(--glass-shadow-pill);
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
+      isolation: isolate;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, scale 160ms var(--glass-ease-press);
     }
     #v-collie .d-head > .d-head-acts .tsb-more-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #v-collie #collie-head-btn:active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, scale 80ms ease-out;
+      }
+      #v-collie .d-head > .d-head-acts > :is(.head-text-btn.notes-head-btn:not(.is-card-open), .head-text-btn.today-head-btn):active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, color 80ms ease-out, opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), scale 80ms ease-out;
+      }
+      #v-collie .d-head > .d-head-acts .tsb-more-btn:active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, color 80ms ease-out, scale 80ms ease-out;
+      }
     }
 
     /* ── 2b) Unified Translucent Desktop Left Sidebar (same optical DNA, 0 layout delta) ── */
@@ -33170,7 +33335,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen-thick), var(--glass-side-surface);
       box-shadow: var(--glass-side-search-shadow);
-      transition: background-color 150ms ease, border-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+      transition: background-color 150ms ease, border-color 150ms ease, color 140ms ease;
     }
     .side .side-search-trig:is(:hover, :focus-visible, .on, [aria-expanded="true"]) {
       border-color: var(--glass-rim-strong);
@@ -33180,7 +33345,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     }
     .side :is(.nav-item, .item) {
       border-radius: 12px;
-      transition: background-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+      transition: background-color 150ms ease, color 140ms ease;
     }
     .side :is(.nav-item, .item):not(.active):hover {
       background: var(--glass-side-hover);
@@ -33227,7 +33392,6 @@ html.is-composer-focus #super-thread .tl-spin::after {
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
     }
     #v-collie.is-mob-home-bar .mob-seg-tab:not([aria-selected="true"]),
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) {
@@ -33268,8 +33432,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     isolation: isolate;
-    transform: translateZ(0);
-    transition: border-color 160ms ease, background-color 160ms ease, box-shadow 200ms ease;
+    transition: border-color 160ms ease, background-color 160ms ease;
   }
   #v-collie #super-composer .cbox:hover {
     border-color: var(--glass-rim-strong);
@@ -33291,7 +33454,6 @@ html.is-composer-focus #super-thread .tl-spin::after {
     -webkit-backdrop-filter: var(--glass-blur-bar);
     backdrop-filter: var(--glass-blur-bar);
     isolation: isolate;
-    transform: translateZ(0);
   }
   #v-collie #super-composer .pending-bar .pending-sum {
     color: var(--glass-ink-soft);
@@ -33408,9 +33570,12 @@ html.is-composer-focus #super-thread .tl-spin::after {
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
 @media (prefers-reduced-motion: reduce) {
-  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, #super-composer .cbox, .pending-bar),
+  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item, #super-composer .cbox, .pending-bar),
   .side :is(.side-search-trig, .nav-item, .item) {
     transition: none;
+  }
+  #v-collie :is(#collie-head-btn, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item):active {
+    scale: none;
   }
 }
 @media (prefers-contrast: more) {

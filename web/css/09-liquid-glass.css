@@ -339,8 +339,7 @@
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
-      transition: background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease, scale 120ms var(--ease-out-expo);
+      transition: background-color 160ms ease, border-color 160ms ease, scale 160ms var(--glass-ease-press);
     }
     #v-collie #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)),
     #v-collie #collie-head-btn[aria-expanded="true"] {
@@ -360,7 +359,7 @@
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transition: border-color 160ms ease, box-shadow 180ms ease, opacity 220ms var(--ease-out-expo), translate 220ms var(--ease-out-expo), display 220ms;
+      transition: border-color 160ms ease, opacity 220ms var(--glass-ease-in), translate 220ms var(--glass-ease-in), display 220ms;
     }
     #v-collie .d-head > .topic-crumb:not([hidden]):hover {
       border-color: var(--glass-rim-strong);
@@ -397,7 +396,7 @@
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), scale 160ms var(--glass-ease-press);
     }
     #v-collie .d-head > .d-head-acts > :is(.head-text-btn.notes-head-btn, .head-text-btn.today-head-btn):is(:hover:not(.is-card-open), .on) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
@@ -414,11 +413,27 @@
       box-shadow: var(--glass-shadow-pill);
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
+      isolation: isolate;
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, scale 160ms var(--glass-ease-press);
     }
     #v-collie .d-head > .d-head-acts .tsb-more-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #v-collie #collie-head-btn:active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, scale 80ms ease-out;
+      }
+      #v-collie .d-head > .d-head-acts > :is(.head-text-btn.notes-head-btn:not(.is-card-open), .head-text-btn.today-head-btn):active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, color 80ms ease-out, opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), scale 80ms ease-out;
+      }
+      #v-collie .d-head > .d-head-acts .tsb-more-btn:active {
+        scale: .97;
+        transition: background-color 80ms ease-out, border-color 80ms ease-out, color 80ms ease-out, scale 80ms ease-out;
+      }
     }
 
     /* ── 2b) Unified Translucent Desktop Left Sidebar (same optical DNA, 0 layout delta) ── */
@@ -441,7 +456,7 @@
       border: 1px solid var(--glass-rim);
       background: var(--glass-sheen-thick), var(--glass-side-surface);
       box-shadow: var(--glass-side-search-shadow);
-      transition: background-color 150ms ease, border-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+      transition: background-color 150ms ease, border-color 150ms ease, color 140ms ease;
     }
     .side .side-search-trig:is(:hover, :focus-visible, .on, [aria-expanded="true"]) {
       border-color: var(--glass-rim-strong);
@@ -451,7 +466,7 @@
     }
     .side :is(.nav-item, .item) {
       border-radius: 12px;
-      transition: background-color 150ms ease, box-shadow 170ms ease, color 140ms ease;
+      transition: background-color 150ms ease, color 140ms ease;
     }
     .side :is(.nav-item, .item):not(.active):hover {
       background: var(--glass-side-hover);
@@ -498,7 +513,6 @@
       -webkit-backdrop-filter: var(--glass-blur-pill);
       backdrop-filter: var(--glass-blur-pill);
       isolation: isolate;
-      transform: translateZ(0);
     }
     #v-collie.is-mob-home-bar .mob-seg-tab:not([aria-selected="true"]),
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) {
@@ -539,8 +553,7 @@
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     isolation: isolate;
-    transform: translateZ(0);
-    transition: border-color 160ms ease, background-color 160ms ease, box-shadow 200ms ease;
+    transition: border-color 160ms ease, background-color 160ms ease;
   }
   #v-collie #super-composer .cbox:hover {
     border-color: var(--glass-rim-strong);
@@ -562,7 +575,6 @@
     -webkit-backdrop-filter: var(--glass-blur-bar);
     backdrop-filter: var(--glass-blur-bar);
     isolation: isolate;
-    transform: translateZ(0);
   }
   #v-collie #super-composer .pending-bar .pending-sum {
     color: var(--glass-ink-soft);
@@ -679,9 +691,12 @@
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
 @media (prefers-reduced-motion: reduce) {
-  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, #super-composer .cbox, .pending-bar),
+  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item, #super-composer .cbox, .pending-bar),
   .side :is(.side-search-trig, .nav-item, .item) {
     transition: none;
+  }
+  #v-collie :is(#collie-head-btn, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item):active {
+    scale: none;
   }
 }
 @media (prefers-contrast: more) {

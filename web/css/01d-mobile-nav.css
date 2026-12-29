@@ -329,11 +329,11 @@
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: background-color 140ms ease, box-shadow 180ms ease, color 140ms ease, transform 220ms var(--ease-out-expo);
+    transition: background-color 140ms ease, color 140ms ease, transform 160ms var(--glass-ease-press);
   }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn[hidden] { display: none; }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn.has-cnt { width: auto; padding: 0 12px 0 8px; }
-  #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active { transform: scale(.93); }
+  #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active { transform: scale(.96); transition: background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out; }
   #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
 
   .mob-dog-ring-wrap { position: relative; width: 40px; height: 40px; flex: none; display: grid; place-items: center; pointer-events: none; }
@@ -428,7 +428,7 @@
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: color 140ms ease;
+    transition: color 140ms ease, transform 160ms var(--glass-ease-press);
   }
   .mob-seg-lbl { display: inline-grid; place-items: center; }
   .mob-seg-lbl::after { content: attr(data-lbl); grid-area: 1 / 1; font-weight: 600; height: 0; visibility: hidden; overflow: hidden; pointer-events: none; user-select: none; }
@@ -497,14 +497,14 @@
     flex: none;
     opacity: 1;
     visibility: visible;
+    transform: scale(1);
     clip-path: inset(-6px 0);
-    interpolate-size: allow-keywords;
-    transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms, background-color 140ms ease, color 140ms ease;
+    transition: opacity 150ms var(--glass-ease-in), transform 150ms var(--glass-ease-in), visibility 0ms, background-color 140ms ease, color 140ms ease;
   }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn:where(:active, .on) { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot { position: static; width: 5.5px; height: 5.5px; margin: 0; box-shadow: none; flex: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot.is-unread-only { width: 4.5px; height: 4.5px; }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms linear 160ms; }
+  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 150ms var(--glass-ease-out), transform 150ms var(--glass-ease-out), visibility 0ms linear 150ms; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered).no-notes-anim #open-notes-btn { transition: none; }
   #v-collie.is-mob-home-bar #super-search-btn {
     width: 32px;
@@ -623,11 +623,9 @@
       color: var(--fg);
     }
     #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:active {
-      background: var(--glass-bg, var(--bg-3));
-      box-shadow: var(--glass-thumb-shadow, none);
       color: var(--fg);
-      transform: scale(.93);
-      transition-duration: 90ms;
+      transform: scale(.96);
+      transition: background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out;
     }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) { color: color-mix(in oklab, var(--fg) 84%, transparent); }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts #open-notes-btn:where(:active, .on) { background: var(--glass-thumb-bg, var(--bg)); box-shadow: var(--glass-thumb-shadow, var(--shadow)); color: var(--fg); }

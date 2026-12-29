@@ -407,11 +407,34 @@ function runRuntimeSuite(label, src) {
   }, { isCollapse: true, resetScrollTop: true });
 
   const cardAnim = animCalls.find((a) => a.el === notesPane);
-  assert.ok(cardAnim, label + ": card height WAAPI animation must run");
-  assert.equal(cardAnim.keyframes[0].height, "760.0px", label + ": card anim starts at 760.0px");
-  assert.equal(cardAnim.keyframes[1].height, "438.6px", label + ": card anim ends at 438.6px");
-  assert.equal(cardAnim.keyframes[0].maxHeight, "760.0px", label + ": card anim unclamps start maxHeight to 760.0px");
-  assert.equal(cardAnim.keyframes[1].maxHeight, "760.0px", label + ": card anim unclamps end maxHeight to 760.0px");
+  assert.equal(cardAnim, undefined, label + ": collapse must NOT run layout-reflow height WAAPI animation on frosted #notes-pane");
+
+  // Case C2: Expanding (438.6px -> 760px) uses pure GPU clipPath reveal (zero height layout reflow)
+  T.stopNotebookTransition();
+  notesPane._rect = { top: 99, left: 1550, width: 256, height: 438.6, bottom: 537.6, right: 1806 };
+  animCalls.length = 0;
+  T.runNotebookTransition(() => {
+    notesPane._rect = { top: 99, left: 1550, width: 256, height: 760, bottom: 859, right: 1806 };
+  }, { isCollapse: false });
+  const expAnim = animCalls.find((a) => a.el === notesPane);
+  assert.ok(expAnim, label + ": expand runs GPU clipPath reveal on #notes-pane");
+  assert.equal(expAnim.keyframes[0].height, undefined, label + ": expand must NOT animate height");
+  assert.ok(String(expAnim.keyframes[0].clipPath || "").startsWith("inset(0 0 "), label + ": expand uses inset clipPath");
+  assert.equal(expAnim.keyframes[1].clipPath, "inset(0 0 0px 0 round 18px)", label + ": expand reveals full rounded card");
+
+  // Re-run Case C collapse section FLIP check
+  T.stopNotebookTransition();
+  notesPane._rect = { top: 99, left: 1550, width: 256, height: 760, bottom: 859, right: 1806 };
+  npRef._rect = { top: 457, left: 1550, width: 256, height: 300, bottom: 757, right: 1806 };
+  npOther._rect = { top: 468, left: 1550, width: 256, height: 90, bottom: 558, right: 1806 };
+  npPlans._rect = { top: 568, left: 1550, width: 256, height: 180, bottom: 748, right: 1806 };
+  animCalls.length = 0;
+  T.runNotebookTransition(() => {
+    notesPane._rect = { top: 99, left: 1550, width: 256, height: 438.6, bottom: 537.6, right: 1806 };
+    npRef._rect = { top: 281, left: 1550, width: 256, height: 150, bottom: 431, right: 1806 };
+    npOther._rect = { top: 292, left: 1550, width: 256, height: 61, bottom: 353, right: 1806 };
+    npPlans._rect = { top: 363, left: 1550, width: 256, height: 60, bottom: 423, right: 1806 };
+  }, { isCollapse: true, resetScrollTop: true });
 
   const refAnim = animCalls.find((a) => a.el === npRef);
   const otherAnim = animCalls.find((a) => a.el === npOther);

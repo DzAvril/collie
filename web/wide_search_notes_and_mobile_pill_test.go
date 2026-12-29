@@ -40,13 +40,15 @@ func TestWideSearchKeepsNotesAndMobilePillShrink(t *testing.T) {
 		"min-width: 40px;",
 		"justify-content: center;",
 		"clip-path: inset(-6px 0);",
-		"interpolate-size: allow-keywords;",
-		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; background: transparent; box-shadow: none;",
+		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; transform: scale(.92); background: transparent; box-shadow: none;",
 		"#v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn,",
 	} {
 		if !strings.Contains(mobCSS, want) {
 			t.Fatalf("web/css/01d-mobile-nav.css missing required mobile right-pill shrink rule %q", want)
 		}
+	}
+	if strings.Contains(mobCSS, "width 160ms") || strings.Contains(mobCSS, "padding 160ms") {
+		t.Fatalf("web/css/01d-mobile-nav.css must not transition width/padding inside frosted mobile right pill")
 	}
 
 	demoJS, err := os.ReadFile(filepath.Join("..", "docs", "demo", "app.js"))

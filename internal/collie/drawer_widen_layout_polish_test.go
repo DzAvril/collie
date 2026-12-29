@@ -415,11 +415,7 @@ for (const [vw, defW, wideW, expectChatFrom, expectMineDelta, expectCompScale] o
   assert.equal(wdViewer.style.transform, "", vw + " widen #wd-viewer flows natively with drawer width (0 end-of-animation snap)");
   assert.equal(E.parseTx(headActs.style.transform), delta, vw + " widen main .d-head-acts starts at +deltaW");
   assert.equal(E.parseTx(compEl.style.transform), delta / 2, vw + " widen #super-composer starts at exact center shift +deltaW/2");
-  if (expectCompScale) {
-    assert.ok(E.parseSx(compEl.style.transform) > 1.05, vw + " widen #super-composer FLIP scales from wider compW");
-  } else {
-    assert.equal(E.parseSx(compEl.style.transform), 1, vw + " widen #super-composer stays pure translate3d when compW unchanged");
-  }
+  assert.equal(E.parseSx(compEl.style.transform), 1, vw + " widen #super-composer stays pure translate3d without scaleX glass distortion");
   if (expectChatFrom > 0) {
     assert.equal(E.parseTx(E.scroller.style.transform), expectChatFrom, vw + " widen .viewer.chatbg starts at exact dLeft");
   }
@@ -464,11 +460,7 @@ for (const [vw, defW, wideW, expectChatFrom, expectMineDelta, expectCompScale] o
   assert.equal(wdActs.style.transform, "", vw + " narrow right .sd-head-acts stays naturally stationary");
   assert.equal(E.parseTx(headActs.style.transform), -delta, vw + " narrow main .d-head-acts starts at -deltaW");
   assert.equal(E.parseTx(compEl.style.transform), -delta / 2, vw + " narrow #super-composer starts at exact center shift -deltaW/2");
-  if (expectCompScale) {
-    assert.ok(E.parseSx(compEl.style.transform) < 0.95, vw + " narrow #super-composer FLIP scales from narrower compW");
-  } else {
-    assert.equal(E.parseSx(compEl.style.transform), 1, vw + " narrow #super-composer stays pure translate3d when compW unchanged");
-  }
+  assert.equal(E.parseSx(compEl.style.transform), 1, vw + " narrow #super-composer stays pure translate3d without scaleX glass distortion");
   if (expectChatFrom > 0) {
     assert.equal(E.parseTx(E.scroller.style.transform), -expectChatFrom, vw + " narrow .viewer.chatbg starts at exact -dLeft");
   }

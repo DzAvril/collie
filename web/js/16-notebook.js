@@ -494,11 +494,13 @@
     for (const s of beforeY.keys()) { const y = snapY(s); if (y !== null) afterY.set(s, y); }
     const anims = [];
     let cardAnim = null;
-    if (Math.abs(deltaH) >= 1) {
-      const ceilH = Math.max(fromH, toH).toFixed(1) + "px";
+    if (deltaH >= 1) {
       try {
         cardAnim = notesPane.animate(
-          [{ height: fromH.toFixed(1) + "px", maxHeight: ceilH }, { height: toH.toFixed(1) + "px", maxHeight: ceilH }],
+          [
+            { clipPath: `inset(0 0 ${deltaH.toFixed(1)}px 0 round 18px)` },
+            { clipPath: "inset(0 0 0px 0 round 18px)" },
+          ],
           { duration: dur, easing, fill: "none" }
         );
         if (cardAnim) anims.push(cardAnim);
@@ -1263,15 +1265,15 @@
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
     if (wasHidden !== !wantOpen) {
-      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 380 : 370);
+      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : 370);
       notesPane._slideSettleAt = (!immediate && wantOpen) ? performance.now() + openSettleMs : 0;
-      if (vpWidth() <= 760 || (!wantOpen && !wideNotes)) {
-        if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
-        else {
-          const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
-          promoteSheetWillChange(notesPane, "transform", wcMs);
-          if (notesScrim) promoteSheetWillChange(notesScrim, "opacity", wcMs);
-        }
+      if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
+      else if (wideNotes) {
+        promoteSheetWillChange(notesPane, "transform, opacity", wantOpen ? 280 : 220);
+      } else if (vpWidth() <= 760 || !wantOpen) {
+        const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
+        promoteSheetWillChange(notesPane, "transform", wcMs);
+        if (notesScrim) promoteSheetWillChange(notesScrim, "opacity", wcMs);
       }
       notesPane.classList.toggle("is-handoff-in", !!(wantOpen && opts.fromDrawerClose && !immediate));
       notesPane.classList.toggle("is-hidden", !wantOpen);

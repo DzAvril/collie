@@ -60,21 +60,21 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
   opacity: 0;
   transition-property: opacity, transform, display, overlay;
-  transition-duration: 195ms;
-  transition-timing-function: cubic-bezier(.36, 0, .66, 1);
+  transition-duration: 160ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 @media (prefers-reduced-motion: no-preference) {
   dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet) {
-    transform: translate3d(0, 12px, 0) scale(.985);
+    transform: translate3d(0, 10px, 0) scale(.985);
   }
 }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop {
   background-color: rgba(10, 10, 12, .34);
   opacity: 0;
   transition-property: opacity, display, overlay;
-  transition-duration: 185ms;
-  transition-timing-function: cubic-bezier(.36, 0, .66, 1);
+  transition-duration: 150ms;
+  transition-timing-function: var(--glass-ease-out);
   transition-behavior: allow-discrete;
 }
 :root[data-theme="dark"] dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop { background-color: rgba(0, 0, 0, .58); }
@@ -83,17 +83,17 @@ dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)::backdrop {
 }
 dialog.sheet:not(.int-sheet):not(.tm-sheet):not(.mem-io-sheet)[open] {
   opacity: 1;
-  transition-duration: .24s;
-  transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+  transition-duration: 220ms;
+  transition-timing-function: var(--glass-ease-in);
   @starting-style { opacity: 0; }
   @media (prefers-reduced-motion: no-preference) {
     transform: none;
-    @starting-style { transform: translate3d(0, 12px, 0) scale(.985); }
+    @starting-style { transform: translate3d(0, 10px, 0) scale(.985); }
   }
   &::backdrop {
     opacity: 1;
-    transition-duration: .24s;
-    transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+    transition-duration: 220ms;
+    transition-timing-function: var(--glass-ease-in);
     @starting-style { opacity: 0; }
   }
 }
@@ -840,17 +840,25 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   .wd-topic-pop[popover],
   .tsb-more-pop[popover],
   .msg-more-pop[popover] {
+    transform-origin: top right;
     opacity: 0;
-    transition: opacity .12s ease, display .12s, overlay .12s;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
     transition-behavior: allow-discrete;
   }
   .wd-more-pop[popover]:is(:popover-open, .\:popover-open),
   .wd-topic-pop[popover]:is(:popover-open, .\:popover-open),
   .tsb-more-pop[popover]:is(:popover-open, .\:popover-open),
   .msg-more-pop[popover]:is(:popover-open, .\:popover-open) {
-    opacity: 1; transition-duration: .10s;
-    will-change: opacity;
-    @starting-style { opacity: 0; }
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    will-change: opacity, transform;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
   }
 }
 @supports (position-area: block-end) {
@@ -2564,7 +2572,11 @@ dialog.lightbox.is-zoomed .lb-img, dialog.lightbox.is-zoomed .lb-svg { cursor: g
 dialog.lightbox.is-dragging .lb-img, dialog.lightbox.no-anim .lb-img,
 dialog.lightbox.is-dragging .lb-svg, dialog.lightbox.no-anim .lb-svg { transition: none; }
 dialog.lightbox.is-dragging .lb-svg { cursor: grabbing !important; }
-@media (prefers-reduced-motion: reduce) { .lb-img, .lb-svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .lb-img, .lb-svg, .lb-btn, .lb-nav { transition: none; }
+  .lb-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
+  .lb-nav:active:not(:disabled) { transform: translateY(-50%); }
+}
 .lb-status {
   display: inline-flex; align-items: center; gap: 10px; max-width: min(420px, 86vw);
   padding: 12px 18px; border-radius: 12px;

@@ -3562,29 +3562,32 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     transition-behavior: allow-discrete;
   }
   .ss-card {
+    transform-origin: top center;
     transition:
-      opacity 190ms ease-out,
-      transform 210ms cubic-bezier(.32, .72, 0, 1);
+      opacity 220ms var(--glass-ease-in),
+      transform 220ms var(--glass-ease-in);
   }
   .ss-panel {
     transition:
-      opacity 160ms ease-out,
-      transform 190ms cubic-bezier(.32, .72, 0, 1);
+      opacity 160ms var(--glass-ease-in),
+      transform 190ms var(--glass-ease-in);
   }
   @starting-style {
     .super-search { opacity: 0; }
-    .ss-card { opacity: 0; transform: translate3d(0, -14px, 0) scale(.975); }
+    .ss-card { opacity: 0; transform: translate3d(0, -10px, 0) scale(.985); }
     .ss-panel { opacity: 0; transform: translate3d(0, -6px, 0); }
   }
   .super-search:where([hidden], [data-closing]) {
     opacity: 0;
     pointer-events: none;
-    transition-duration: 180ms;
+    transition-duration: 160ms;
+    transition-timing-function: var(--glass-ease-out);
   }
   .super-search:where([hidden], [data-closing]) .ss-card {
     opacity: 0;
-    transform: translate3d(0, -10px, 0) scale(.98);
-    transition-duration: 170ms;
+    transform: translate3d(0, -10px, 0) scale(.985);
+    transition-duration: 160ms;
+    transition-timing-function: var(--glass-ease-out);
   }
 }
 .ss-bar { flex: none; padding: 0; }
@@ -3957,28 +3960,28 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   transition:
     display 140ms,
     visibility 140ms,
-    opacity 170ms var(--ease-out-expo),
-    translate 180ms var(--ease-out-expo),
-    scale 180ms var(--ease-out-expo),
+    opacity 170ms var(--glass-ease-in),
+    translate 180ms var(--glass-ease-in),
+    scale 160ms var(--glass-ease-press),
     border-color .15s,
     background .15s,
-    color .15s,
-    box-shadow .15s;
+    color .15s;
   transition-behavior: allow-discrete;
 }
 @starting-style {
   .super-jump {
     opacity: 0;
     translate: -50% 7px;
-    scale: .92;
+    scale: .94;
   }
 }
 .super-jump:where([hidden], [data-closing]) {
   opacity: 0;
   translate: -50% 7px;
-  scale: .92;
+  scale: .94;
   pointer-events: none;
-  transition-duration: 140ms;
+  transition-duration: 130ms;
+  transition-timing-function: var(--glass-ease-out);
 }
 .super-jump[hidden] { display: none; }
 :root[data-theme="dark"] .super-jump {
@@ -4180,10 +4183,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 #v-collie.is-inline-focus #super-jump {
   opacity: 0;
   translate: -50% 7px;
-  scale: .92;
+  scale: .94;
   pointer-events: none;
   visibility: hidden;
-  transition-duration: 140ms;
+  transition-duration: 130ms;
+  transition-timing-function: var(--glass-ease-out);
 }
 #v-collie.is-inline-focus #super-jump.has-lock-new:not([hidden]):not([data-closing]) {
   opacity: 1;
@@ -4193,7 +4197,18 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   visibility: visible;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .super-jump:active { scale: .93; }
+  .super-jump:active {
+    scale: .95;
+    transition:
+      display 140ms,
+      visibility 140ms,
+      opacity 170ms var(--glass-ease-in),
+      translate 180ms var(--glass-ease-in),
+      scale 80ms ease-out,
+      border-color .15s,
+      background .15s,
+      color .15s;
+  }
   .super-jump.nudge-a .sj-badge { animation: cm-badge-pop-a 190ms var(--ease-out-expo); }
   .super-jump.nudge-b .sj-badge { animation: cm-badge-pop-b 190ms var(--ease-out-expo); }
   .super-jump.nudge-a svg { animation: cm-arrow-nod-a 240ms var(--ease-out-expo); }
@@ -4238,7 +4253,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
     .super-jump {
       opacity: 0;
       translate: -50% 7px;
-      scale: .92;
+      scale: .94;
     }
     .super-jump.stage-return {
       opacity: 0;
@@ -4259,10 +4274,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   #super-composer:has(#super-input:focus, #re-draft:not([hidden])) > #super-jump:not(.has-lock-new, .has-unread, .stage-unread) {
     opacity: 0;
     translate: -50% 7px;
-    scale: .92;
+    scale: .94;
     pointer-events: none;
     visibility: hidden;
-    transition-duration: 140ms;
+    transition-duration: 130ms;
+    transition-timing-function: var(--glass-ease-out);
   }
   #super-composer:has(#super-input:focus, #re-draft:not([hidden])) > #pending-wrap:not(.open) {
     display: none;
@@ -4437,6 +4453,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   padding: 4px; border: 1px solid var(--pin-list-line); border-radius: 9px;
   background: var(--pin-list-bg); box-shadow: var(--pin-list-shadow); color: var(--fg);
   min-inline-size: 118px;
+  transform-origin: bottom right;
 }
 @supports (position-area: block-end) {
   .pending-more-menu[popover] {
@@ -4463,11 +4480,41 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .pending-list-rows {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px;
 }
-@keyframes pending-up {
-  from { opacity: 0; transform: translateY(4px) scale(.985); }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .pending-list { animation: pending-up .14s ease-out; }
+  .pending-list {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
+  .pending-list:where([hidden], [data-closing]) {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .pending-more-menu[popover] {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .pending-more-menu[popover]:is(:popover-open, .\:popover-open),
+  .pending-more-menu.is-fallback-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
   .pending-more:active, .pending-done:active, .pq-opt:active { transform: scale(.96); }
 }
 .pending-item {
@@ -4618,15 +4665,36 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .cite-suggest.is-floating[data-placement="top"] {
   transform-origin: bottom center;
 }
-@keyframes cite-suggest-up {
-  from { opacity: 0; transform: translateY(4px); }
-}
-@keyframes cite-suggest-down {
-  from { opacity: 0; transform: translateY(-4px); }
+.cite-suggest:not(.is-floating) {
+  transform-origin: bottom center;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cite-suggest { animation: cite-suggest-up .12s var(--ease-out-expo); }
-  .cite-suggest.is-floating[data-placement="bottom"] { animation: cite-suggest-down .12s var(--ease-out-expo); }
+  .cite-suggest {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0) scale(.982);
+    }
+  }
+  .cite-suggest.is-floating[data-placement="bottom"] {
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+  .cite-suggest[hidden] {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .cite-suggest.is-floating[data-placement="bottom"][hidden] {
+    transform: translate3d(0, -5px, 0) scale(.985);
+  }
 }
 .cite-suggest-sec {
   padding: 4px 9px 2px;
@@ -4763,7 +4831,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 :is(.cite-suggest.is-compact, #app.is-kb-open .cite-suggest) .cite-suggest-item .cs-sum { font-size: 11.5px; }
 @media (prefers-reduced-motion: reduce) {
   .cite-suggest,
-  .cite-suggest.is-floating[data-placement="bottom"] { animation: none; }
+  .cite-suggest.is-floating[data-placement="bottom"] { transition: none; animation: none; }
   .cite-suggest-item, .cite-suggest-item .cs-ico { transition: none; }
 }
 @media (forced-colors: active) {
@@ -5619,6 +5687,18 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   width: 372px; max-width: calc(100vw - 24px); box-shadow: var(--pin-list-shadow);
   background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 16px;
   font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+  transform-origin: top center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ma-panel {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
 }
 .ma-panel header, .ma-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ma-panel header { padding: 12px 12px 10px 18px; }
@@ -5827,7 +5907,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 160ms var(--glass-ease-press);
 }
 .tc-pin-item { max-width: 144px; }
 @media (hover: hover) {
@@ -5839,6 +5919,12 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .tc-seg-item:not(.is-selected):active {
   background: var(--tc-pill-bg);
   color: var(--fg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tc-seg-item:active {
+    scale: .97;
+    transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 80ms ease-out;
+  }
 }
 .tc-seg-item.is-selected {
   background: var(--tc-pill-bg);
@@ -5897,23 +5983,15 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   background: var(--tc-recent-sep-bg);
 }
 
-/* Restrained visual cue for the single persistent recent-unpinned slot (hairline dashed border + subtle clock icon) */
+/* Restrained visual cue for the single persistent recent-unpinned slot (left hairline separator + subtle clock icon, zero dashed border) */
 .tc-pin-item.is-recent {
   padding: 0 10px;
-  border: 1px dashed var(--tc-recent-border);
+  border: none;
   color: var(--fg-2);
-  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
-}
-@media (hover: hover) {
-  .tc-pin-item.is-recent:not(.is-selected):hover {
-    border-color: var(--tc-recent-border-hover);
-    background: var(--tc-hover-bg);
-    color: var(--fg);
-  }
 }
 .tc-pin-item.is-recent.is-selected {
   background: var(--tc-pill-bg);
-  border: 1px dashed var(--tc-recent-border-hover);
+  border: none;
   color: var(--fg);
 }
 .tc-track.is-gliding .tc-pin-item.is-recent.is-selected {
@@ -6064,11 +6142,31 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 .tc-ctx-pop[popover] {
   position: fixed; inset: auto; margin: 0;
   min-width: 132px; z-index: var(--z-header-pop);
+  transform-origin: top left;
 }
-.msg-more-pop[popover] { min-width: 144px; }
+.msg-more-pop[popover] { min-width: 144px; transform-origin: top right; }
 .tc-ctx-pop[popover]::backdrop { display: none; }
 .tc-ctx-pop[popover]:is(:popover-open, .\:popover-open),
 .tc-ctx-pop.is-open { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .tc-ctx-pop[popover] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
+  .tc-ctx-pop[popover]:is(:popover-open, .\:popover-open),
+  .tc-ctx-pop.is-open {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+}
 @supports not selector(:popover-open) { :is(.tsb-more-pop, .tc-ctx-pop)[popover]:not(.\:popover-open):not(.is-open) { display: none; } }
 @supports (position-area: block-end) { .tsb-more-btn { anchor-name: --tsb-more-anchor; } }
 .tsb-more-list { display: flex; flex-direction: column; gap: 1px; }
@@ -6199,12 +6297,11 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.tc-seg-item, .tc-pin-dot, .tc-recent-ico, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
+  .tc-seg-item:active { scale: none; }
 }
 @media (forced-colors: active) {
   .topic-crumb { border: 0; background: transparent; }
   .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; background: transparent; color: Highlight; }
-  .tc-pin-item.is-recent { border: 1px dashed ButtonBorder; }
-  .tc-pin-item.is-recent.is-selected { border-color: Highlight; }
   .tc-sep { background: GrayText; }
   .tc-pin-dot, .tsb-dot { background: Highlight; forced-color-adjust: none; }
   .topic-crumb[data-drop]::after { background: Highlight; }

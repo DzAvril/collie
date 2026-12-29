@@ -12453,19 +12453,20 @@
       if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
       if (typeof thumbEl.animate !== "function") return false;
       const dx = prevLeft - nextLeft;
-      const sx = prevWidth / nextWidth;
       thumbEl.hidden = false;
       if (thumbEl.style) {
         thumbEl.style.left = `${nextLeft}px`;
         thumbEl.style.width = `${nextWidth}px`;
-        thumbEl.style.transformOrigin = "left center";
       }
       segEl.classList?.add?.("is-gliding");
       try {
-        const anim = thumbEl.animate([
-          { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-          { transform: "translate3d(0, 0, 0) scaleX(1)" },
-        ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+        const kf0 = { transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` };
+        const kf1 = { transform: "translate3d(0, 0, 0)" };
+        if (Math.abs(prevWidth - nextWidth) >= 0.5) {
+          kf0.width = `${prevWidth.toFixed(1)}px`;
+          kf1.width = `${nextWidth.toFixed(1)}px`;
+        }
+        const anim = thumbEl.animate([kf0, kf1], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
         _mobSegThumbAnim = anim;
         const done = () => {
           if (_mobSegThumbAnim !== anim) return;
@@ -36072,7 +36073,7 @@
   // Hoisted functions + var state: zero TDZ even when invoked from earlier modules.
   var pendingOpen = false;
   var pendingBarSig = "";
-  var pendingListSig = "";
+  var pendingListSig = "", pendingCloseTimer = 0;
   var superAsks = new Map();
   var _pqDismissAllBusy = false;
   var _pqBound = false;
@@ -36552,6 +36553,20 @@
     const ids = new Set([root, ...(th?.entryIDs || []), ...(th?.list || []).map((m) => m?.id)]), wks = new Set(th?.workers || []);
     return list.filter((p) => p && (pendingKindOf(p) === "ask" ? wks.has(p.worker?.name || p.agent?.name) || ids.has(p.worker?.origin_entry) || (tk && normalizeTopicKey(p.topic || p.worker?.topic) === tk) : ids.has(p.id) || (ti.allMsgToRoot?.get(p.id) || ti.msgToRoot?.get(p.id)) === root || (tk && normalizeTopicKey(pendingItemMeta(p, e, ti, ti.byId).topic || p.topic) === tk)));
   }
+  function cancelPendingListClose(listEl) {
+    if (pendingCloseTimer) { clearTimeout(pendingCloseTimer); pendingCloseTimer = 0; }
+    listEl?.removeAttribute?.("data-closing");
+  }
+  function hidePendingList(listEl, immediate) {
+    const clear = () => { cancelPendingListClose(listEl); listEl.hidden = true; if (listEl.style) listEl.style.maxHeight = ""; if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; } };
+    if (immediate || listEl.hidden || prefersReducedMotion() || document.hidden || typeof listEl.getAnimations !== "function") { clear(); return; }
+    if (listEl.hasAttribute?.("data-closing")) return;
+    listEl.setAttribute("data-closing", "");
+    const anims = listEl.getAnimations?.() || [];
+    if (!anims.length) { clear(); return; }
+    const finish = () => { if (listEl.hasAttribute?.("data-closing")) clear(); };
+    pendingCloseTimer = setTimeout(finish, 180); Promise.allSettled(anims.map((a) => a.finished)).then(finish);
+  }
   function renderPendingBar(opts = {}) {
     renderPinsUI();
     if (typeof renderNbTodos === "function") renderNbTodos();
@@ -36564,23 +36579,16 @@
     if (activeThreadRoot && pend.length) { entries ||= allKnownEntries(); threadInfo ||= computeReplyThreads(entries); pend = filterTopicPending(pend, entries, threadInfo); }
     const total = pend.length;
     if (!total) {
-      pendingOpen = false;
-      closePendingMoreMenu();
-      wrap.hidden = true;
-      wrap.classList.remove("open");
+      pendingOpen = false; closePendingMoreMenu(); wrap.hidden = true; wrap.classList.remove("open");
       $("#v-collie")?.classList?.remove?.("has-mob-pending");
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") listEl.innerHTML = "";
-      pendingBarSig = pendingListSig = "";
+      hidePendingList(listEl, true); pendingBarSig = "";
       if (!opts.skipJump) updateSuperJump();
       if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
     const activeItem = pend[0];
     const canExpand = total >= 2 || activeItem.kind === "ask";
     if (!canExpand) pendingOpen = false;
-    wrap.hidden = false;
-    wrap.classList.toggle("open", pendingOpen);
+    wrap.hidden = false; wrap.classList.toggle("open", pendingOpen);
     const colEl = $("#v-collie");
     const hadMobPending = !!colEl?.classList?.contains?.("has-mob-pending");
     colEl?.classList?.add?.("has-mob-pending");
@@ -36594,11 +36602,7 @@
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
     const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.blockedKind || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
     if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
-      syncPendingToggleExpanded(bar, false);
-      closePendingMoreMenu();
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+      syncPendingToggleExpanded(bar, false); closePendingMoreMenu(); hidePendingList(listEl, false);
       if (!opts.skipJump) updateSuperJump();
       if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
@@ -36680,13 +36684,12 @@
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
         syncPendingMorePopoverEvents();
       }
+      cancelPendingListClose(listEl);
       listEl.hidden = false;
       if (typeof scheduleSyncComposerPopovers === "function") scheduleSyncComposerPopovers();
     } else {
       closePendingMoreMenu();
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+      hidePendingList(listEl, false);
     }
     if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }
@@ -55702,10 +55705,6 @@
       const resizeNotesEl = (Math.abs(notesFrom) >= 0.5 && view === "collie" && $("#notes-pane")?.style) ? $("#notes-pane") : null;
       const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
       const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
-      const compFromW = fromC.effCompW;
-      const compToW = toC.effCompW;
-      const compNeedsScale = !!compEl && Math.abs(compFromW - compToW) >= 0.5 && compToW > 0;
-      if (compNeedsScale) compEl.style.transformOrigin = "50% 50%";
       if (resizeNotesEl) resizeNotesEl.style.transition = "none";
 
       const dur = 300;
@@ -55752,12 +55751,7 @@
           resizeProseEl.style.opacity = op.toFixed(3);
         }
         if (compEl) {
-          if (compNeedsScale) {
-            const csx = (compFromW + (compToW - compFromW) * e) / compToW;
-            compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0) scaleX(${csx.toFixed(4)})`;
-          } else {
-            compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
-          }
+          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
         }
       };
       _drawerGlideCleanup = (snap) => {
@@ -55878,7 +55872,6 @@
     const startFromMidGlide = !!(startOffset && typeof startOffset === "object" && startOffset.fromMidGlide);
     const hasExplicitStart = (startOffset && typeof startOffset === "object") || typeof startOffset === "number";
     let chatFrom = 0, chatTo = 0, compFrom = 0, compTo = 0, drawerFrom = 0, drawerTo = 0;
-    let compFromW = 0, compToW = 0, compNeedsScale = false;
     let closeMineEls = [];
     let closeMineDelta = 0;
     let stageCls = "";
@@ -55995,10 +55988,6 @@
         closeMineEls = Array.isArray(passedMineEls) ? passedMineEls : [];
       }
       if (!startFromMidGlide && compEl && Math.abs(startC.effCompW - targetC.effCompW) >= 0.5 && targetC.effCompW > 0) {
-        compNeedsScale = true;
-        compFromW = startC.effCompW;
-        compToW = targetC.effCompW;
-        compEl.style.transformOrigin = "50% 50%";
         compFrom = effStartCompCenter != null ? effStartCompCenter : ((startMainW - canvas) / 2);
         compTo = targetShift;
       } else {
@@ -56035,12 +56024,7 @@
         for (let i = 0; i < closeMineEls.length; i++) closeMineEls[i].style.transform = mtr;
       }
       if (compEl) {
-        if (compNeedsScale) {
-          const csx = (compFromW + (compToW - compFromW) * eVal) / compToW;
-          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0) scaleX(${csx.toFixed(4)})`;
-        } else {
-          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
-        }
+        compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
       }
       if (headActsEl?.style) {
         if (stageCls === "is-drawer-opening") headActsEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0)`;
@@ -56100,7 +56084,6 @@
       for (let i = 0; i < closeMineEls.length; i++) closeMineEls[i].style.transform = "";
       if (compEl) {
         compEl.style.transform = "";
-        if (compNeedsScale) compEl.style.transformOrigin = "";
       }
       _collieShiftCur = kind === "close" ? targetShift : 0;
       if (snap && onDone) onDone();
@@ -59386,11 +59369,13 @@
     for (const s of beforeY.keys()) { const y = snapY(s); if (y !== null) afterY.set(s, y); }
     const anims = [];
     let cardAnim = null;
-    if (Math.abs(deltaH) >= 1) {
-      const ceilH = Math.max(fromH, toH).toFixed(1) + "px";
+    if (deltaH >= 1) {
       try {
         cardAnim = notesPane.animate(
-          [{ height: fromH.toFixed(1) + "px", maxHeight: ceilH }, { height: toH.toFixed(1) + "px", maxHeight: ceilH }],
+          [
+            { clipPath: `inset(0 0 ${deltaH.toFixed(1)}px 0 round 18px)` },
+            { clipPath: "inset(0 0 0px 0 round 18px)" },
+          ],
           { duration: dur, easing, fill: "none" }
         );
         if (cardAnim) anims.push(cardAnim);
@@ -60155,15 +60140,15 @@
       if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
     }
     if (wasHidden !== !wantOpen) {
-      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 380 : 370);
+      const openSettleMs = opts.fromDrawerClose ? 430 : (wideNotes ? 280 : 370);
       notesPane._slideSettleAt = (!immediate && wantOpen) ? performance.now() + openSettleMs : 0;
-      if (vpWidth() <= 760 || (!wantOpen && !wideNotes)) {
-        if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
-        else {
-          const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
-          promoteSheetWillChange(notesPane, "transform", wcMs);
-          if (notesScrim) promoteSheetWillChange(notesScrim, "opacity", wcMs);
-        }
+      if (immediate || reducedMotion) { clearSheetWillChange(notesPane); if (notesScrim) clearSheetWillChange(notesScrim); }
+      else if (wideNotes) {
+        promoteSheetWillChange(notesPane, "transform, opacity", wantOpen ? 280 : 220);
+      } else if (vpWidth() <= 760 || !wantOpen) {
+        const wcMs = !wantOpen ? ((dragMotion ? dragMotion.durationMs : (vpWidth() <= 760 ? 200 : 195)) + 60) : 300;
+        promoteSheetWillChange(notesPane, "transform", wcMs);
+        if (notesScrim) promoteSheetWillChange(notesScrim, "opacity", wcMs);
       }
       notesPane.classList.toggle("is-handoff-in", !!(wantOpen && opts.fromDrawerClose && !immediate));
       notesPane.classList.toggle("is-hidden", !wantOpen);
@@ -61200,10 +61185,6 @@
       const slide = _nbPlay(el, [{ transform: `translate3d(0, ${isSub ? -3 : -5}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], eOpt);
       if (slide) flipAnims.push(slide);
     }
-    if (wide && beforePaneH > 0 && afterPaneH > 0 && Math.abs(afterPaneH - beforePaneH) >= 1) {
-      const cardAnim = _nbPlay(notesPane, [{ height: beforePaneH.toFixed(1) + "px" }, { height: afterPaneH.toFixed(1) + "px" }], { duration: dur, easing, fill: "none" });
-      if (cardAnim) flipAnims.push(cardAnim);
-    }
     if (flipAnims.length) {
       thPopList._nbAnims = flipAnims;
       Promise.allSettled(flipAnims.map(_nbAnimDone)).then(() => {
@@ -61964,17 +61945,19 @@
     const nextLeft = preNextWidth > 0 ? preNextLeft : (nextEl.offsetLeft || 0);
     if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return;
     if (typeof tcThumbEl.animate !== "function" || (typeof gmLive === "function" && !gmLive())) return;
-    const dx = prevLeft - nextLeft, sx = prevWidth / nextWidth;
+    const dx = prevLeft - nextLeft;
     tcThumbEl.hidden = false;
     tcThumbEl.style.left = `${nextLeft}px`;
     tcThumbEl.style.width = `${nextWidth}px`;
-    tcThumbEl.style.transformOrigin = "left center";
     tcTrackEl.classList.add("is-gliding");
     try {
-      const anim = tcThumbEl.animate([
-        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-        { transform: "translate3d(0, 0, 0) scaleX(1)" },
-      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      const kf0 = { transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` };
+      const kf1 = { transform: "translate3d(0, 0, 0)" };
+      if (Math.abs(prevWidth - nextWidth) >= 0.5) {
+        kf0.width = `${prevWidth.toFixed(1)}px`;
+        kf1.width = `${nextWidth.toFixed(1)}px`;
+      }
+      const anim = tcThumbEl.animate([kf0, kf1], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
       _tcThumbAnim = anim;
       const done = () => {
         if (_tcThumbAnim !== anim) return;
