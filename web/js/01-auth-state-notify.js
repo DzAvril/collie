@@ -3528,6 +3528,32 @@
     }
     return true;
   }
+  function commitConfirmedTopicRead(entryId, topicKeys, resp = null, entryIds = []) {
+    const tid = String(entryId || "").trim(), tn = entryIdNum(tid);
+    const ks = Array.isArray(topicKeys) ? topicKeys.map(cleanTopicReadKey).filter(Boolean) : [];
+    if (tn <= 0 || !ks.length) return false;
+    if (resp && (resp.topic_read_cursors || resp.topic_read_floor)) {
+      syncTopicReadFromServer(resp.topic_read_cursors || trSrv, resp.topic_read_floor || trSrvFl, sup.entries);
+    }
+    if (!trFl && !trSrvFl) {
+      const b = entryIdNum(serverReadCursorId) >= entryIdNum(readCursorId) ? serverReadCursorId : readCursorId;
+      if (entryIdNum(b) > 0) trFl = b;
+    }
+    const fl = topicFlNum();
+    let changed = false;
+    for (let i = 0; i < entryIds.length; i++) clearTopicDwellTimer(entryIds[i]);
+    if (tn > fl) {
+      for (let i = 0; i < ks.length; i++) {
+        const k = ks[i];
+        if (tn > entryIdNum(trSrv[k])) trSrv[k] = tid;
+        if (tn > entryIdNum(trCur[k])) { trCur[k] = tid; changed = true; }
+      }
+    }
+    if (changed) _topicReadGen++;
+    renderSide();
+    if (thPopList) renderCollieThreadsMenu();
+    return true;
+  }
   function isMainOverlayBlocked() {
     return drawerShell().isMainOverlayBlocked();
   }

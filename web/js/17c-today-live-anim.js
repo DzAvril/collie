@@ -24,17 +24,19 @@
     if (!it || typeof it !== "object") return "";
     if (sec === "needs") {
       const opts = Array.isArray(it.options) ? it.options.map((o) => `${o?.label || ""}=${o?.text || ""}`).join("\x1e") : "";
-      return [it.kind || "", it.title || "", it.tag || "", it.summary || "", it.cue || "", it.busy ? "1" : "0", opts].join("\x1f");
+      const nu = typeof it.unread === "boolean" ? (it.unread ? "1" : "0") : "";
+      return [it.kind || "", it.title || "", it.tag || "", it.summary || "", it.cue || "", it.busy ? "1" : "0", nu, opts].join("\x1f");
     }
     if (sec === "timers") return [it.time || "", it.title || "", it.topic || "", it.spec || "", it.root_id || ""].join("\x1f");
     if (sec === "quiet") return [it.time || "", it.kind || "", it.topic || "", resolveTodayQuietTitle(it), resolveTodayQuietReason(it), it.status || ""].join("\x1f");
+    const uFlag = (typeof isTodayItemUnread === "function" ? isTodayItemUnread(it) : !!it.unread) ? "1" : "0";
     if (sec === "done") {
       const arts = Array.isArray(it.artifacts)
         ? it.artifacts.map((a) => `${a?.kind || ""}:${a?.path || a?.url || ""}:${a?.name || a?.title || ""}:${a?.ext || ""}`).join("\x1e")
         : "";
-      return [it.title || "", it.topic || "", resolveTodaySummary(it), it.time || "", it.latest_id || "", arts].join("\x1f");
+      return [uFlag, it.title || "", it.topic || "", resolveTodaySummary(it), it.time || "", it.latest_id || "", arts].join("\x1f");
     }
-    return [it.status || "active", it.title || "", it.topic || "", resolveTodaySummary(it), it.time || "", it.latest_id || "", String(it.error_kind || "").trim() ? "1" : "0"].join("\x1f");
+    return [it.status || "active", uFlag, it.title || "", it.topic || "", resolveTodaySummary(it), it.time || "", it.latest_id || "", String(it.error_kind || "").trim() ? "1" : "0"].join("\x1f");
   }
 
   function todayKeyedEntries(sec, items) {
@@ -402,13 +404,14 @@
         if (sp.hideMore) {
           sp.moreBtn.hidden = true;
           sp.moreBtn.setAttribute("aria-expanded", "false");
+          sp.moreBtn.classList?.remove?.("has-unread");
           sp.moreBtn.innerHTML = "";
           if (sp.collapseBtn) {
             sp.collapseBtn.hidden = true;
             sp.collapseBtn.textContent = "";
           }
         } else {
-          syncTodayMoreBtn(sp.moreBtn, sp.sec, sp.allItems.length, sp.collapseBtn);
+          syncTodayMoreBtn(sp.moreBtn, sp.sec, sp.allItems.length, sp.collapseBtn, sp.hiddenUnread || 0);
         }
       }
     }
@@ -482,24 +485,29 @@
   }
 
   function applyTodayLiveSectionsUpdate(data, needsState) {
-    const quiet = Array.isArray(data.quiet) ? data.quiet : [];
-    const quietExpanded = !!_todayExpanded.quiet && !!todayQuietList && !todayQuietList.hidden;
+    normalizeTodayUnreadFilter(data);
+    const unreadCount = countTodayUnread(data);
+    const unreadFiltered = _todayUnreadOnly && unreadCount > 0;
+    const quiet = unreadFiltered ? [] : (Array.isArray(data.quiet) ? data.quiet : []);
+    const quietExpanded = !unreadFiltered && !!_todayExpanded.quiet && !!todayQuietList && !todayQuietList.hidden;
     const quietShown = _todayQuietShown > 0 ? Math.min(quiet.length, _todayQuietShown) : Math.min(quiet.length, TODAY_STEP_SIZE);
     const specs = [];
-    if (needsState?.changed && todaySecNeeds && todayListNeeds) {
+    if (!unreadFiltered && needsState?.changed && todaySecNeeds && todayListNeeds) {
       specs.push({ sec: "needs", secEl: todaySecNeeds, listEl: todayListNeeds, cntEl: todayCntNeeds, allItems: needsState.items, visItems: needsState.items, renderRow: renderTodayNeedCard });
+    } else if (unreadFiltered && todaySecNeeds && todayListNeeds && !todaySecNeeds.hidden) {
+      specs.push({ sec: "needs", secEl: todaySecNeeds, listEl: todayListNeeds, cntEl: todayCntNeeds, allItems: [], visItems: [], renderRow: renderTodayNeedCard });
     }
     const rv = resolveTodayRecentView(data.recent);
     if (todaySecRecent && todayListRecent) {
-      specs.push({ sec: "recent", secEl: todaySecRecent, listEl: todayListRecent, cntEl: todayCntRecent, moreBtn: todayMoreRecent, collapseBtn: todayCollapseRecent, allItems: rv.all, visItems: rv.vis, hideMore: rv.filtered, renderRow: renderTodayRecentRow });
+      specs.push({ sec: "recent", secEl: todaySecRecent, listEl: todayListRecent, cntEl: todayCntRecent, moreBtn: todayMoreRecent, collapseBtn: todayCollapseRecent, allItems: rv.unreadFiltered ? rv.vis : rv.all, visItems: rv.vis, hideMore: rv.filtered, hiddenUnread: rv.hiddenUnread, renderRow: renderTodayRecentRow });
     }
-    for (const [sec, secEl, listEl, cntEl, moreBtn, collapseBtn, raw, renderRow] of [
-      ["done", todaySecDone, todayListDone, todayCntDone, todayMoreDone, todayCollapseDone, data.done, renderTodayDoneCard],
-      ["timers", todaySecTimers, todayListTimers, todayCntTimers, todayMoreTimers, todayCollapseTimers, data.remaining_timers, renderTodayTimerRow],
-    ]) {
-      if (!secEl || !listEl) continue;
-      const allItems = Array.isArray(raw) ? raw : [];
-      specs.push({ sec, secEl, listEl, cntEl, moreBtn, collapseBtn, allItems, visItems: allItems.slice(0, todayVisibleCount(sec, allItems.length)), renderRow });
+    const dv = resolveTodayDoneView(data.done);
+    if (todaySecDone && todayListDone) {
+      specs.push({ sec: "done", secEl: todaySecDone, listEl: todayListDone, cntEl: todayCntDone, moreBtn: todayMoreDone, collapseBtn: todayCollapseDone, allItems: dv.filtered ? dv.vis : dv.ordered, visItems: dv.vis, hideMore: dv.filtered, hiddenUnread: dv.hiddenUnread, renderRow: renderTodayDoneCard });
+    }
+    if (todaySecTimers && todayListTimers) {
+      const allTimers = unreadFiltered ? [] : (Array.isArray(data.remaining_timers) ? data.remaining_timers : []);
+      specs.push({ sec: "timers", secEl: todaySecTimers, listEl: todayListTimers, cntEl: todayCntTimers, moreBtn: todayMoreTimers, collapseBtn: todayCollapseTimers, allItems: allTimers, visItems: allTimers.slice(0, todayVisibleCount("timers", allTimers.length)), hideMore: unreadFiltered, renderRow: renderTodayTimerRow });
     }
     if (quietExpanded && todayQuietEl && todayQuietList) {
       specs.push({ sec: "quiet", secEl: todayQuietEl, listEl: todayQuietList, allItems: quiet, visItems: quiet.slice(0, quietShown), renderRow: renderTodayQuietRow });
@@ -507,10 +515,11 @@
     return runTodayLivePipeline(specs, {
       finalizeQuiet: !quietExpanded,
       syncChrome: () => {
-        if (needsState?.changed) { _todayNeedsSig = needsState.sig; _todayNeedsLiveArmed = true; }
+        if (!unreadFiltered && needsState?.changed) { _todayNeedsSig = needsState.sig; _todayNeedsLiveArmed = true; }
         syncTodayHeaderNav(data.date, !!data.is_today, data.prev_date, data.next_date);
-        syncTodayRecentAttnFilter(rv.attn.length, rv.filtered);
-        syncTodaySummaryChrome(data, needsState ? needsState.count : 0);
+        syncTodayUnreadBar(unreadCount, unreadFiltered);
+        syncTodayRecentAttnFilter(rv.unreadFiltered ? 0 : rv.attn.length, rv.attnFiltered);
+        syncTodaySummaryChrome(data, !unreadFiltered && needsState ? needsState.count : 0);
       },
       afterWrites: () => { if (!quietExpanded) syncTodayQuiet(quiet); },
     });

@@ -22,6 +22,8 @@
   var _todayRenderedSig = "";
   var _todayMobFetchedAt = 0;
   var _todayRecentAttnOnly = false;
+  var _todayUnreadOnly = false;
+  var _todayMarkAllBusy = false;
   var TODAY_SECTION_CAP = { recent: 3, done: 2, timers: 4 };
   var TODAY_STEP_SIZE = 10;
   var TD_EXPAND_MS = 220;
@@ -56,6 +58,9 @@
   var todayEyebrowEl = $("#td-eyebrow");
   var todayDateTitleEl = $("#td-date-title");
   var todayDateSubEl = $("#td-date-sub");
+  var todayUnreadBarEl = $("#td-unread-bar");
+  var todayUnreadFilterBtn = $("#td-unread-filter");
+  var todayMarkAllReadBtn = $("#td-mark-all-read");
   var todayTodayBtn = $("#td-today-btn");
   var todayPrevBtn = $("#td-prev-btn");
   var todayNextBtn = $("#td-next-btn");
@@ -123,7 +128,48 @@
     _todayManualLock = { recent: false, done: false, timers: false };
     _todayManualCap = { recent: 0, done: 0, timers: 0 };
     _todayRecentAttnOnly = false;
+    _todayUnreadOnly = false;
     _todayExpandedDate = String(dateKey || "");
+  }
+
+  function isTodayItemUnread(item) {
+    if (!item || typeof item !== "object") return false;
+    if (typeof item.unread === "boolean") return item.unread;
+    return String(item.status || "") === "unread";
+  }
+
+  function countTodayUnread(data) {
+    if (!data || typeof data !== "object") return 0;
+    let n = 0;
+    const recent = Array.isArray(data.recent) ? data.recent : [];
+    const done = Array.isArray(data.done) ? data.done : [];
+    for (let i = 0; i < recent.length; i++) if (isTodayItemUnread(recent[i])) n++;
+    for (let i = 0; i < done.length; i++) if (isTodayItemUnread(done[i])) n++;
+    return n;
+  }
+
+  function normalizeTodayUnreadFilter(data) {
+    if (_todayUnreadOnly && countTodayUnread(data) <= 0) {
+      _todayUnreadOnly = false;
+    }
+    return _todayUnreadOnly;
+  }
+
+  function orderTodayItemsForFold(items, secKey) {
+    const all = Array.isArray(items) ? items : [];
+    if (all.length <= effectiveTodayCap(secKey)) return all;
+    let hasUnread = false;
+    for (let i = 0; i < all.length; i++) {
+      if (isTodayItemUnread(all[i])) { hasUnread = true; break; }
+    }
+    if (!hasUnread) return all;
+    const unreadItems = [];
+    const readItems = [];
+    for (let i = 0; i < all.length; i++) {
+      if (isTodayItemUnread(all[i])) unreadItems.push(all[i]);
+      else readItems.push(all[i]);
+    }
+    return readItems.length ? unreadItems.concat(readItems) : all;
   }
 
   function isTodayRecentNeedsYou(item) {
@@ -140,10 +186,185 @@
   function resolveTodayRecentView(recent) {
     const all = Array.isArray(recent) ? recent : [];
     const attn = all.filter(isTodayRecentNeedsYou);
+    const unread = all.filter(isTodayItemUnread);
     normalizeTodayRecentAttnFilter(all);
-    const filtered = _todayRecentAttnOnly && attn.length > 0;
-    const vis = filtered ? attn : all.slice(0, todayVisibleCount("recent", all.length));
-    return { all, attn, filtered, vis };
+    const unreadFiltered = _todayUnreadOnly;
+    const attnFiltered = !unreadFiltered && _todayRecentAttnOnly && attn.length > 0;
+    const filtered = unreadFiltered || attnFiltered;
+    const ordered = filtered ? (unreadFiltered ? unread : attn) : orderTodayItemsForFold(all, "recent");
+    const visCount = filtered ? ordered.length : todayVisibleCount("recent", ordered.length);
+    const vis = ordered.slice(0, visCount);
+    let hiddenUnread = 0;
+    if (!filtered && visCount < ordered.length) {
+      for (let i = visCount; i < ordered.length; i++) {
+        if (isTodayItemUnread(ordered[i])) hiddenUnread++;
+      }
+    }
+    return { all, attn, unread, ordered, filtered, unreadFiltered, attnFiltered, vis, hiddenUnread };
+  }
+
+  function resolveTodayDoneView(done) {
+    const all = Array.isArray(done) ? done : [];
+    const unread = all.filter(isTodayItemUnread);
+    const filtered = _todayUnreadOnly;
+    const ordered = filtered ? unread : orderTodayItemsForFold(all, "done");
+    const visCount = filtered ? ordered.length : todayVisibleCount("done", ordered.length);
+    const vis = ordered.slice(0, visCount);
+    let hiddenUnread = 0;
+    if (!filtered && visCount < ordered.length) {
+      for (let i = visCount; i < ordered.length; i++) {
+        if (isTodayItemUnread(ordered[i])) hiddenUnread++;
+      }
+    }
+    return { all, unread, ordered, filtered, vis, hiddenUnread };
+  }
+
+  function syncTodayUnreadBar(unreadCount, filtered) {
+    const show = unreadCount > 0;
+    if (todayUnreadBarEl) todayUnreadBarEl.hidden = !show;
+    if (todayUnreadFilterBtn) {
+      todayUnreadFilterBtn.hidden = !show;
+      todayUnreadFilterBtn.setAttribute("aria-pressed", show && filtered ? "true" : "false");
+      if (!show) {
+        if (todayUnreadFilterBtn.innerHTML !== "") todayUnreadFilterBtn.innerHTML = "";
+      } else {
+        const nextHtml = `<span class="td-filter-dot is-unread" aria-hidden="true"></span>${ICON_TD_FILTER_CHECK}<span class="td-filter-lbl">${esc(tx("today.filterUnread", "", { n: unreadCount }))}</span>`;
+        if (todayUnreadFilterBtn.innerHTML !== nextHtml) todayUnreadFilterBtn.innerHTML = nextHtml;
+      }
+    }
+    if (todayMarkAllReadBtn) {
+      todayMarkAllReadBtn.hidden = !show;
+      todayMarkAllReadBtn.disabled = !show || _todayMarkAllBusy;
+      if (_todayMarkAllBusy && show) todayMarkAllReadBtn.setAttribute("aria-busy", "true");
+      else todayMarkAllReadBtn.removeAttribute?.("aria-busy");
+      const lbl = show ? tx("today.markAllRead") : "";
+      if (todayMarkAllReadBtn.textContent !== lbl) todayMarkAllReadBtn.textContent = lbl;
+    }
+  }
+
+  function todayItemReadKeys(item) {
+    const out = [];
+    const add = (raw) => {
+      const k = typeof cleanTopicReadKey === "function"
+        ? cleanTopicReadKey(raw)
+        : String(raw || "").trim().toLowerCase();
+      if (k && !out.includes(k)) out.push(k);
+    };
+    if (!item || typeof item !== "object") return out;
+    add(item.topic);
+    add(item.root_id);
+    if (!out.length) add(item.latest_id);
+    return out;
+  }
+
+  function collectTodayUnreadReadScope(payload) {
+    const keys = [];
+    const keySet = new Set();
+    const entryIds = [];
+    const seenEntries = new Set();
+    let maxId = "";
+    let maxN = 0;
+    for (const list of [payload?.recent, payload?.done]) {
+      if (!Array.isArray(list)) continue;
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        if (!isTodayItemUnread(it)) continue;
+        const ks = todayItemReadKeys(it);
+        for (let j = 0; j < ks.length; j++) {
+          if (!keySet.has(ks[j])) { keySet.add(ks[j]); keys.push(ks[j]); }
+        }
+        for (const cand of [it.latest_id, it.root_id]) {
+          const id = String(cand || "").trim();
+          const n = typeof entryIdNum === "function" ? entryIdNum(id) : 0;
+          if (n > 0 && !seenEntries.has(id)) { seenEntries.add(id); entryIds.push(id); }
+          if (n > maxN) { maxN = n; maxId = id; }
+        }
+      }
+    }
+    return { keys, keySet, entryIds, maxId, maxN };
+  }
+
+  function clearTodayPayloadUnread(payload, scope = null) {
+    if (!payload || typeof payload !== "object") return payload;
+    const keySet = scope?.keySet || null;
+    const maxN = Number(scope?.maxN) || 0;
+    const clearList = (list) => (Array.isArray(list) ? list.map((it) => {
+      if (!it || typeof it !== "object") return it;
+      const wasUnread = isTodayItemUnread(it);
+      if (!wasUnread && it.unread === false && String(it.status || "") !== "unread") return it;
+      if (keySet) {
+        const ks = todayItemReadKeys(it);
+        if (!ks.some((k) => keySet.has(k))) return it;
+        const itemId = String(it.latest_id || it.root_id || "").trim();
+        const itemN = typeof entryIdNum === "function" ? entryIdNum(itemId) : 0;
+        if (maxN > 0 && itemN > maxN) return it;
+      }
+      const nextStatus = String(it.status || "") === "unread" ? "active" : it.status;
+      return { ...it, unread: false, status: nextStatus };
+    }) : []);
+    return { ...payload, recent: clearList(payload.recent), done: clearList(payload.done) };
+  }
+
+  async function markTodayAllRead() {
+    if (!_todayData || _todayMarkAllBusy) return false;
+    const snap = _todayData;
+    const scope = collectTodayUnreadReadScope(snap);
+    if (!scope.keys.length || scope.maxN <= 0) return false;
+    const reqDateKey = String(snap.date || "").trim();
+    _todayMarkAllBusy = true;
+    if (todayMarkAllReadBtn) {
+      todayMarkAllReadBtn.disabled = true;
+      todayMarkAllReadBtn.setAttribute("aria-busy", "true");
+    }
+    try {
+      const res = await api("/api/chat/read", {
+        body: {
+          entry_id: scope.maxId,
+          topic_keys: scope.keys,
+        },
+      });
+      if (!res || res.ok === false) {
+        throw new Error(String(res?.error || tx("today.markAllReadFailed", "标记已读失败，请重试")));
+      }
+      if (typeof commitConfirmedTopicRead === "function") {
+        commitConfirmedTopicRead(scope.maxId, scope.keys, res, scope.entryIds);
+      }
+      const targetPayload = (_todayData && String(_todayData.date || "").trim() === reqDateKey)
+        ? _todayData
+        : snap;
+      const cleaned = clearTodayPayloadUnread(targetPayload, scope);
+      if (reqDateKey && _todayCache.has(reqDateKey)) {
+        _todayCache.set(reqDateKey, clearTodayPayloadUnread(_todayCache.get(reqDateKey), scope));
+      }
+      if (cleaned?.is_today && _todayCache.has(TODAY_LIVE_KEY)) {
+        _todayCache.set(TODAY_LIVE_KEY, clearTodayPayloadUnread(_todayCache.get(TODAY_LIVE_KEY), scope));
+      }
+      if (typeof apiEtags !== "undefined") {
+        apiEtags.delete("today:" + TODAY_LIVE_KEY);
+        if (reqDateKey) apiEtags.delete("today:" + reqDateKey);
+      }
+      if (_todayData && String(_todayData.date || "").trim() === reqDateKey) {
+        if (countTodayUnread(cleaned) <= 0) _todayUnreadOnly = false;
+        _todayMarkAllBusy = false;
+        cancelAllTodayListAnims(false);
+        renderTodayView(cleaned);
+      } else {
+        if (cleaned?.is_today) syncTodayMobBar(cleaned);
+        if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      }
+      return true;
+    } catch (err) {
+      if (typeof toast === "function") {
+        toast(err?.message || tx("today.markAllReadFailed", "标记已读失败，请重试"), "attn", err?.toastOpts || null);
+      }
+      return false;
+    } finally {
+      _todayMarkAllBusy = false;
+      if (todayMarkAllReadBtn) {
+        todayMarkAllReadBtn.disabled = !!todayMarkAllReadBtn.hidden;
+        todayMarkAllReadBtn.removeAttribute?.("aria-busy");
+      }
+    }
   }
 
   function syncTodayRecentAttnFilter(attnCount, filtered) {
@@ -366,7 +587,7 @@
         moreBtn: todayMoreRecent,
         collapseBtn: todayCollapseRecent,
         renderRow: renderTodayRecentRow,
-        items: Array.isArray(_todayData.recent) ? _todayData.recent : [],
+        items: orderTodayItemsForFold(_todayData.recent, "recent"),
       };
     }
     if (sec === "done") {
@@ -376,7 +597,7 @@
         moreBtn: todayMoreDone,
         collapseBtn: todayCollapseDone,
         renderRow: renderTodayDoneCard,
-        items: Array.isArray(_todayData.done) ? _todayData.done : [],
+        items: orderTodayItemsForFold(_todayData.done, "done"),
       };
     }
     if (sec === "timers") {
@@ -636,7 +857,13 @@
     }
     const items = cfg.items;
     const targetCount = todayVisibleCount(sec, items.length);
-    syncTodayMoreBtn(cfg.moreBtn, sec, items.length, cfg.collapseBtn);
+    let hiddenUnread = 0;
+    if (sec === "recent" || sec === "done") {
+      for (let i = targetCount; i < items.length; i++) {
+        if (isTodayItemUnread(items[i])) hiddenUnread++;
+      }
+    }
+    syncTodayMoreBtn(cfg.moreBtn, sec, items.length, cfg.collapseBtn, hiddenUnread);
     _todayRenderedSig = todayRenderSig(_todayData);
     const listEl = cfg.listEl;
     if (!canAnimateTodayList(listEl) || listEl.children.length === 0) {
@@ -864,17 +1091,20 @@
     const latestId = String(item?.latest_id || rootId).trim();
     const topic = String(item?.topic || "").trim();
     const status = String(item?.status || "active");
+    const unread = isTodayItemUnread(item);
     const quoteAria = tx("today.quoteRowAria");
     const key = typeof todayItemKey === "function" ? todayItemKey("recent", item) : (rootId || topic || latestId || title);
     let stTagHtml = "";
-    if (status === "unread") stTagHtml = `<span class="td-st-tag is-unread">${esc(tx("today.stUnread"))}</span>`;
+    if (unread && status === "unread") stTagHtml = `<span class="td-st-tag is-unread">${esc(tx("today.stUnread"))}</span>`;
     else if (status === "attn") stTagHtml = `<span class="td-st-tag is-attn">${esc(tx("today.stAttn"))}</span>`;
     else if (status === "running") stTagHtml = `<span class="td-st-tag is-running">${esc(tx("today.stRunning"))}</span>`;
-    return `<li class="td-stream-item is-${esc(status)}" data-td-key="${esc(key)}">` +
+    const statusCls = status === "unread" ? "" : ` is-${esc(status)}`;
+    const unreadSrHtml = unread && status !== "unread" ? `<span class="visually-hidden">${esc(tx("today.stUnread"))}</span>` : "";
+    return `<li class="td-stream-item${statusCls}${unread ? " is-unread" : " is-read"}" data-td-key="${esc(key)}">` +
       `<span class="td-stream-node" aria-hidden="true"></span>` +
       `<div class="td-row is-recent" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
         `<div class="td-row-top">` +
-          `<span class="td-title-wrap"><span class="td-title">${esc(title)}</span>${stTagHtml}</span>` +
+          `<span class="td-title-wrap">${unread ? `<span class="td-unread-dot" aria-hidden="true"></span>` : ""}<span class="td-title">${esc(title)}</span>${unreadSrHtml}${stTagHtml}</span>` +
           `<span class="td-row-meta">` +
             `<button type="button" class="td-quote-btn" data-td-quote="1" title="${esc(quoteAria)}" aria-label="${esc(quoteAria)}">${ICON_TD_QUOTE}</button>` +
             (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
@@ -893,13 +1123,14 @@
     const rootId = String(item?.root_id || "").trim();
     const latestId = String(item?.latest_id || rootId).trim();
     const topic = String(item?.topic || "").trim();
+    const unread = isTodayItemUnread(item);
     const key = typeof todayItemKey === "function" ? todayItemKey("done", item) : (rootId || topic || latestId || title);
     const artHtml = Array.isArray(item?.artifacts) && item.artifacts.length
       ? item.artifacts.map(renderArtifactCapsule).filter(Boolean).join("")
       : "";
-    return `<article class="td-done-card td-row is-done" data-td-key="${esc(key)}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
+    return `<article class="td-done-card td-row is-done${unread ? " is-unread" : " is-read"}" data-td-key="${esc(key)}" role="button" tabindex="0" data-td-open="1" data-td-root="${esc(rootId)}" data-td-latest="${esc(latestId)}" data-td-topic="${esc(topic)}" data-td-title="${esc(title)}" data-td-summary="${esc(plainSummary)}">` +
       `<header class="td-card-head">` +
-        `<h4 class="td-card-title">${esc(title)}</h4>` +
+        `<span class="td-card-title-wrap">${unread ? `<span class="td-unread-dot" aria-hidden="true"></span>` : ""}<h4 class="td-card-title">${esc(title)}</h4>${unread ? `<span class="visually-hidden">${esc(tx("today.stUnread"))}</span>` : ""}</span>` +
         `<span class="td-card-meta">` +
           (timeStr ? `<time class="td-time">${esc(timeStr)}</time>` : "") +
           `<span class="td-card-check" aria-hidden="true">${ICON_TD_CHECK}</span>` +
@@ -986,6 +1217,41 @@
       if (!clean) return false;
     }
     return true;
+  }
+
+  function isTodayNeedEntryUnread(entryId, topic, byId) {
+    const n = typeof entryIdNum === "function" ? entryIdNum(entryId) : 0;
+    if (n <= 0) return false;
+    const fl = typeof topicFlNum === "function" ? topicFlNum() : 0;
+    const effRead = typeof effectiveReadCursorNum === "function" ? effectiveReadCursorNum() : 0;
+    if (fl > 0 && n <= fl) return false;
+    if (typeof trCur !== "undefined" && trCur && typeof cleanTopicReadKey === "function") {
+      const tk = cleanTopicReadKey(topic);
+      if (tk && entryIdNum(trCur[tk]) >= n) return false;
+      const e = byId?.get(entryId);
+      const rk = cleanTopicReadKey(e?.re?.entry || entryId);
+      if (rk && entryIdNum(trCur[rk]) >= n) return false;
+    }
+    if (Array.isArray(sup?.topics)) {
+      const tk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(topic) : String(topic || "").toLowerCase();
+      for (let i = 0; i < sup.topics.length; i++) {
+        const tp = sup.topics[i];
+        if (!tp) continue;
+        const tpKey = typeof normalizeTopicKey === "function" ? normalizeTopicKey(tp.topic) : String(tp.topic || "").toLowerCase();
+        if ((tk && tpKey === tk) || (tp.latest_id && tp.latest_id === entryId)) {
+          if (typeof tp.unread === "boolean") return tp.unread;
+        }
+      }
+    }
+    if (Array.isArray(_todayData?.recent)) {
+      for (let i = 0; i < _todayData.recent.length; i++) {
+        const it = _todayData.recent[i];
+        if (it && (it.latest_id === entryId || it.root_id === entryId || (topic && it.topic === topic))) {
+          return isTodayItemUnread(it);
+        }
+      }
+    }
+    return effRead > 0 && n > effRead;
   }
 
   function collectTodayNeedsItems(now = Date.now()) {
@@ -1093,6 +1359,7 @@
           summary: cardSub,
           options: inline ? opts : [],
           busy: typeof busyReplyOpts !== "undefined" && busyReplyOpts.has(p.id),
+          unread: isTodayNeedEntryUnread(p.id, topic, byId),
           cue: atMs && typeof formatCompactElapsed === "function" ? formatCompactElapsed(atMs, now) : "",
         });
       }
@@ -1101,14 +1368,19 @@
   }
 
   function renderTodayNeedCard(item) {
+    const hasUnreadState = typeof item?.unread === "boolean";
+    const unread = hasUnreadState && item.unread;
+    const unreadCls = hasUnreadState ? (unread ? " is-unread" : " is-read") : "";
+    const unreadDotHtml = unread ? `<span class="td-unread-dot" aria-hidden="true"></span>` : "";
+    const unreadSrHtml = unread ? `<span class="visually-hidden">${esc(tx("today.stUnread"))}</span>` : "";
     if (item.kind === "stray-pane" || item.kind === "stray-ext") {
       const navAttr = item.kind === "stray-pane"
         ? `data-td-need-stray-pane="${esc(item.paneId)}"`
         : `data-td-need-stray-ext="${esc(item.extId)}"`;
-      return `<div class="td-need-card is-stray" data-td-need-id="${esc(item.id)}">` +
+      return `<div class="td-need-card is-stray${unreadCls}" data-td-need-id="${esc(item.id)}">` +
         `<button type="button" class="td-need-stray-btn" ${navAttr}>` +
           `<div class="td-need-top">` +
-            `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+            `<span class="td-need-title-wrap">${unreadDotHtml}<span class="td-need-title">${esc(item.title)}</span>${unreadSrHtml}<span class="td-need-tag">${esc(item.tag)}</span></span>` +
             `<span class="td-need-go-pill">${esc(tx("today.goSession", "直进会话"))} ›</span>` +
           `</div>` +
           (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
@@ -1116,9 +1388,9 @@
       `</div>`;
     }
     if (item.kind === "ask") {
-      return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+      return `<div class="td-need-card is-jump${unreadCls}" data-td-need-id="${esc(item.id)}">` +
         `<div class="td-need-top">` +
-          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span><span class="td-need-tag">${esc(item.tag)}</span></span>` +
+          `<span class="td-need-title-wrap">${unreadDotHtml}<span class="td-need-title">${esc(item.title)}</span>${unreadSrHtml}<span class="td-need-tag">${esc(item.tag)}</span></span>` +
           (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
         `</div>` +
         (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
@@ -1132,18 +1404,18 @@
       const btns = item.options.map((opt, idx) =>
         `<button type="button" class="td-need-opt${idx === 0 ? " is-primary" : ""}" data-td-need-pick-id="${esc(item.entryId)}" data-td-need-pick-text="${esc(opt.text)}"${dis}>${esc(opt.label)}</button>`
       ).join("");
-      return `<div class="td-need-card is-inline" data-td-need-id="${esc(item.id)}">` +
+      return `<div class="td-need-card is-inline${unreadCls}" data-td-need-id="${esc(item.id)}">` +
         `<div class="td-need-top">` +
-          `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+          `<span class="td-need-title-wrap">${unreadDotHtml}<span class="td-need-title">${esc(item.title)}</span>${unreadSrHtml}</span>` +
           `<button type="button" class="td-need-orig" data-td-need-jump="${esc(item.entryId)}">${esc(tx("today.goOriginal", "原卡"))} ›</button>` +
         `</div>` +
         (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
         `<div class="td-need-acts">${btns}</div>` +
       `</div>`;
     }
-    return `<div class="td-need-card is-jump" data-td-need-id="${esc(item.id)}">` +
+    return `<div class="td-need-card is-jump${unreadCls}" data-td-need-id="${esc(item.id)}">` +
       `<div class="td-need-top">` +
-        `<span class="td-need-title-wrap"><span class="td-need-title">${esc(item.title)}</span></span>` +
+        `<span class="td-need-title-wrap">${unreadDotHtml}<span class="td-need-title">${esc(item.title)}</span>${unreadSrHtml}</span>` +
         (item.cue ? `<span class="td-need-time">${esc(item.cue)}</span>` : "") +
       `</div>` +
       (item.summary ? `<p class="td-need-sub">${esc(item.summary)}</p>` : "") +
@@ -1156,13 +1428,13 @@
   function computeTodayNeedsState() {
     if (!todaySecNeeds || !todayListNeeds) return { showZone: false, items: [], count: 0, sig: "", changed: false };
     const isNarrow = typeof narrow === "function" ? narrow() : (typeof window !== "undefined" && window.innerWidth <= 760);
-    const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate);
+    const showZone = isNarrow && todayViewActive && isServerTodayYMD(todayViewDate) && !_todayUnreadOnly;
     if (!showZone) return { showZone: false, items: [], count: 0, sig: "", changed: !todaySecNeeds.hidden || _todayNeedsSig !== "" };
     const items = collectTodayNeedsItems();
     const count = items.length;
     const sig = count === 0
       ? "0"
-      : JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, (x.options || []).map((o) => [o.label, o.text])])]);
+      : JSON.stringify([curLang(), items.map((x) => [x.id, x.kind, x.title, x.tag, x.summary, x.cue, x.busy ? 1 : 0, typeof x.unread === "boolean" ? (x.unread ? 1 : 0) : -1, (x.options || []).map((o) => [o.label, o.text])])]);
     const changed = count === 0 ? (!todaySecNeeds.hidden || _todayNeedsSig !== "0") : (sig !== _todayNeedsSig || todaySecNeeds.hidden);
     return { showZone: true, items, count, sig, changed };
   }
@@ -1243,7 +1515,7 @@
       }
     }
 
-    const showPaw = needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
+    const showPaw = !_todayUnreadOnly && needsCount === 0 && !!data.stats?.wrapped_up && done.length > 0;
     if (todayPawFootEl) {
       todayPawFootEl.hidden = !showPaw;
       if (showPaw) {
@@ -1315,12 +1587,13 @@
     }
   }
 
-  function syncTodayMoreBtn(btn, secKey, total, collapseBtn = null) {
+  function syncTodayMoreBtn(btn, secKey, total, collapseBtn = null, hiddenUnread = 0) {
     if (!btn) return;
     const baseCap = effectiveTodayCap(secKey);
     if (total <= baseCap) {
       btn.hidden = true;
       btn.setAttribute("aria-expanded", "false");
+      btn.classList?.remove?.("has-unread");
       btn.innerHTML = "";
       if (collapseBtn) {
         collapseBtn.hidden = true;
@@ -1331,15 +1604,21 @@
     const visCount = todayVisibleCount(secKey, total);
     const remaining = Math.max(0, total - visCount);
     const allShown = remaining === 0;
+    const unreadInFold = !allShown && hiddenUnread > 0 ? hiddenUnread : 0;
     btn.hidden = false;
     btn.setAttribute("aria-expanded", allShown ? "true" : "false");
+    btn.classList?.toggle?.("has-unread", unreadInFold > 0);
     let lbl;
     if (allShown) {
       lbl = tx("today.showLess");
     } else if (remaining <= TODAY_STEP_SIZE) {
-      lbl = tx("today.showMore", "", { n: remaining });
+      lbl = unreadInFold > 0
+        ? tx("today.showMoreUnread", "", { n: remaining, u: unreadInFold })
+        : tx("today.showMore", "", { n: remaining });
     } else {
-      lbl = tx("today.showMoreStep", "", { n: remaining });
+      lbl = unreadInFold > 0
+        ? tx("today.showMoreStepUnread", "", { n: remaining, u: unreadInFold })
+        : tx("today.showMoreStep", "", { n: remaining });
     }
     setTodayChevBtn(btn, lbl);
     if (collapseBtn) {
@@ -1577,8 +1856,9 @@
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
     try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
-    const effFilter = _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
-    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
+    const effUnread = _todayUnreadOnly && countTodayUnread(data) > 0 ? 1 : 0;
+    const effFilter = !effUnread && _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
+    return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {
@@ -1592,7 +1872,9 @@
       _todayData = null;
       _todayRenderedSig = "";
       _todayRecentAttnOnly = false;
+      _todayUnreadOnly = false;
       if (todayDateSubEl) todayDateSubEl.innerHTML = "";
+      syncTodayUnreadBar(0, false);
       syncTodayRecentAttnFilter(0, false);
       if (todaySecNeeds) todaySecNeeds.hidden = true;
       if (todaySecRecent) todaySecRecent.hidden = true;
@@ -1616,6 +1898,7 @@
     if (!data) return false;
     const dateKey = String(data.date || "");
     if (dateKey && dateKey !== _todayExpandedDate) resetTodayExpanded(dateKey);
+    normalizeTodayUnreadFilter(data);
     normalizeTodayRecentAttnFilter(data.recent);
     const isToday = !!data.is_today;
     if (isToday && dateKey) _todayServerTodayYMD = dateKey;
@@ -1675,18 +1958,23 @@
       const done = Array.isArray(data.done) ? data.done : [];
       const timers = Array.isArray(data.remaining_timers) ? data.remaining_timers : [];
       const quiet = Array.isArray(data.quiet) ? data.quiet : [];
+      const unreadCount = countTodayUnread(data);
+      const unreadFiltered = _todayUnreadOnly && unreadCount > 0;
+      syncTodayUnreadBar(unreadCount, unreadFiltered);
 
       if (todaySecRecent && todayListRecent) {
         const rv = resolveTodayRecentView(recent);
-        todaySecRecent.hidden = rv.all.length === 0;
-        if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(rv.all.length);
-        syncTodayRecentAttnFilter(rv.attn.length, rv.filtered);
+        const recentEmpty = rv.unreadFiltered ? rv.vis.length === 0 : rv.all.length === 0;
+        todaySecRecent.hidden = recentEmpty;
+        if (todayCntRecent) todayCntRecent.textContent = formatTodayCount2(rv.unreadFiltered ? rv.vis.length : rv.all.length);
+        syncTodayRecentAttnFilter(rv.unreadFiltered ? 0 : rv.attn.length, rv.attnFiltered);
         todayListRecent.innerHTML = rv.vis.length ? rv.vis.map(renderTodayRecentRow).join("") : "";
         if (typeof stampTodayListFps === "function") stampTodayListFps("recent", todayListRecent, rv.vis);
         if (rv.filtered) {
           if (todayMoreRecent) {
             todayMoreRecent.hidden = true;
             todayMoreRecent.setAttribute("aria-expanded", "false");
+            todayMoreRecent.classList?.remove?.("has-unread");
             todayMoreRecent.innerHTML = "";
           }
           if (todayCollapseRecent) {
@@ -1694,28 +1982,42 @@
             todayCollapseRecent.textContent = "";
           }
         } else {
-          syncTodayMoreBtn(todayMoreRecent, "recent", rv.all.length, todayCollapseRecent);
+          syncTodayMoreBtn(todayMoreRecent, "recent", rv.ordered.length, todayCollapseRecent, rv.hiddenUnread);
         }
       }
       if (todaySecDone && todayListDone) {
-        const visDone = done.slice(0, todayVisibleCount("done", done.length));
-        todaySecDone.hidden = done.length === 0;
-        if (todayCntDone) todayCntDone.textContent = formatTodayCount2(done.length);
-        todayListDone.innerHTML = visDone.length ? visDone.map(renderTodayDoneCard).join("") : "";
-        if (typeof stampTodayListFps === "function") stampTodayListFps("done", todayListDone, visDone);
-        syncTodayMoreBtn(todayMoreDone, "done", done.length, todayCollapseDone);
+        const dv = resolveTodayDoneView(done);
+        const doneEmpty = dv.filtered ? dv.vis.length === 0 : dv.all.length === 0;
+        todaySecDone.hidden = doneEmpty;
+        if (todayCntDone) todayCntDone.textContent = formatTodayCount2(dv.filtered ? dv.vis.length : dv.all.length);
+        todayListDone.innerHTML = dv.vis.length ? dv.vis.map(renderTodayDoneCard).join("") : "";
+        if (typeof stampTodayListFps === "function") stampTodayListFps("done", todayListDone, dv.vis);
+        if (dv.filtered) {
+          if (todayMoreDone) {
+            todayMoreDone.hidden = true;
+            todayMoreDone.setAttribute("aria-expanded", "false");
+            todayMoreDone.classList?.remove?.("has-unread");
+            todayMoreDone.innerHTML = "";
+          }
+          if (todayCollapseDone) {
+            todayCollapseDone.hidden = true;
+            todayCollapseDone.textContent = "";
+          }
+        } else {
+          syncTodayMoreBtn(todayMoreDone, "done", dv.ordered.length, todayCollapseDone, dv.hiddenUnread);
+        }
       }
       if (todaySecTimers && todayListTimers) {
-        const visTimers = timers.slice(0, todayVisibleCount("timers", timers.length));
-        todaySecTimers.hidden = timers.length === 0;
-        if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(timers.length);
+        const visTimers = unreadFiltered ? [] : timers.slice(0, todayVisibleCount("timers", timers.length));
+        todaySecTimers.hidden = unreadFiltered || timers.length === 0;
+        if (todayCntTimers) todayCntTimers.textContent = formatTodayCount2(unreadFiltered ? 0 : timers.length);
         todayListTimers.innerHTML = visTimers.length ? visTimers.map(renderTodayTimerRow).join("") : "";
         if (typeof stampTodayListFps === "function") stampTodayListFps("timers", todayListTimers, visTimers);
-        syncTodayMoreBtn(todayMoreTimers, "timers", timers.length, todayCollapseTimers);
+        syncTodayMoreBtn(todayMoreTimers, "timers", unreadFiltered ? 0 : timers.length, todayCollapseTimers);
       }
 
       syncTodaySummaryChrome(data, needsCount);
-      syncTodayQuiet(quiet);
+      syncTodayQuiet(unreadFiltered ? [] : quiet);
     }
 
     if (todayViewActive && dateKey) _todayLiveArmedDate = dateKey;
@@ -1774,12 +2076,14 @@
         _todayData = null;
         _todayRenderedSig = "";
         _todayRecentAttnOnly = false;
+        _todayUnreadOnly = false;
         const anchorYMD = todayDisplayAnchorYMD();
         const dispDate = reqDate || anchorYMD;
         const prevFallback = shiftYMDLocal(dispDate, -1);
         const nextFallback = !reqLiveToday && dispDate < anchorYMD ? shiftYMDLocal(dispDate, 1) : "";
         syncTodayHeaderNav(dispDate, reqLiveToday, prevFallback, nextFallback);
         if (todayDateSubEl) todayDateSubEl.innerHTML = "";
+        syncTodayUnreadBar(0, false);
         syncTodayRecentAttnFilter(0, false);
         if (todaySecNeeds && !reqLiveToday) todaySecNeeds.hidden = true;
         if (todaySecRecent) todaySecRecent.hidden = true;
@@ -1984,7 +2288,10 @@
       _todayMainCleanSig = "";
       _todayMainEnterH = 0;
     }
-    if (!wasActive || nextTodayDate !== todayViewDate) _todayRecentAttnOnly = false;
+    if (!wasActive || nextTodayDate !== todayViewDate) {
+      _todayRecentAttnOnly = false;
+      _todayUnreadOnly = false;
+    }
     todayViewActive = true;
     todayViewDate = nextTodayDate;
     if (!opts.skipHash) syncTodayHash(todayViewDate);
@@ -2160,6 +2467,7 @@
     todayViewActive = false;
     todayViewDate = "";
     _todayRecentAttnOnly = false;
+    _todayUnreadOnly = false;
     _todayNeedScrollTop = false;
     _todayPendingRestoreTop = null;
     _todayFgPending = 0;
@@ -2388,6 +2696,7 @@
     const d = String(rawDate || "").trim();
     if (!d) return;
     _todayRecentAttnOnly = false;
+    _todayUnreadOnly = false;
     todayViewDate = isServerTodayYMD(d) ? "" : d;
     if (todayViewDate) clearTodayBoundaryTimer();
     _todayPendingRestoreTop = null;
@@ -2414,12 +2723,31 @@
     navigateTodayToDate(todayNextBtn.dataset?.tdDate, "day-next");
   });
   todayPaneEl?.addEventListener("click", (e) => {
+    const filterUnreadBtn = e.target?.closest?.("[data-td-filter-unread]");
+    if (filterUnreadBtn) {
+      stopEv(e);
+      if (_todayData) {
+        const unreadCount = countTodayUnread(_todayData);
+        _todayUnreadOnly = unreadCount > 0 ? !_todayUnreadOnly : false;
+        if (_todayUnreadOnly) _todayRecentAttnOnly = false;
+        cancelAllTodayListAnims(false);
+        renderTodayView(_todayData);
+      }
+      return;
+    }
+    const markAllReadBtn = e.target?.closest?.("[data-td-mark-all-read]");
+    if (markAllReadBtn) {
+      stopEv(e);
+      markTodayAllRead();
+      return;
+    }
     const filterAttnBtn = e.target?.closest?.("[data-td-filter-attn]");
     if (filterAttnBtn) {
       stopEv(e);
       if (_todayData) {
         const attnCount = (Array.isArray(_todayData.recent) ? _todayData.recent : []).filter(isTodayRecentNeedsYou).length;
         _todayRecentAttnOnly = attnCount > 0 ? !_todayRecentAttnOnly : false;
+        if (_todayRecentAttnOnly) _todayUnreadOnly = false;
         cancelAllTodayListAnims(false);
         renderTodayView(_todayData);
       }
@@ -2588,6 +2916,7 @@
       const d = String(goDateBtn.dataset?.tdGoDate || "").trim();
       if (d) {
         _todayRecentAttnOnly = false;
+        _todayUnreadOnly = false;
         const curYMD = todayViewDate || todayDisplayAnchorYMD();
         const isNext = isServerTodayYMD(d) || (!!curYMD && d > curYMD);
         todayViewDate = isServerTodayYMD(d) ? "" : d;
