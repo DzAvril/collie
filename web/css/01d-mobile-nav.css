@@ -680,7 +680,6 @@
   @media (prefers-reduced-motion: reduce) {
     .mob-seg-thumb { display: none; }
     .mob-drawer-dot.is-thinking { animation: none; }
-    #app #v-collie > .viewer.chatbg > :is(#super-thread, #today-pane).is-mn-spring-back,
     :is(.mob-seg-tab, .mob-drawer-btn, .mob-dog-ring, .mob-dog-ring-fill, .td-need-stray-btn, .td-need-opt),
     #v-collie.is-mob-home-bar #open-notes-btn,
     #v-collie.is-mob-home-bar #pending-wrap { transition: none !important; animation: none !important; }

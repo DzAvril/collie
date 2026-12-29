@@ -602,8 +602,9 @@
 
   function saveMobileLastRoute(hash) {
     if (!narrow() || cachePreAuth) return;
-    const h = String(hash || "").trim();
+    let h = String(hash || "").trim();
     if (!h || h === "#" || h === "#/" || h === "#/file" || h.startsWith("#/file?")) return;
+    if (h.startsWith("#/collie?") && /[?&]topic=/.test(h)) h = "#/collie";
     store.set("mobLast", h);
   }
 
@@ -678,7 +679,8 @@
   }
 
   function resolveMobileColdLandingHash(now = Date.now()) {
-    const last = String(store.get("mobLast", "") || "").trim();
+    let last = String(store.get("mobLast", "") || "").trim();
+    if (last.startsWith("#/collie?") && /[?&]topic=/.test(last)) last = "#/collie";
     if (last && isValidMobileLastRoute(last)) return last;
     if (mobHomeHasTodayView() && hasMobileTodayContent(now)) return "#/collie?view=today";
     if (hasMobileRelaySessions()) return "";

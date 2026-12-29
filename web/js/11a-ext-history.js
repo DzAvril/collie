@@ -1689,12 +1689,17 @@
     if (!item) return;
     ev.preventDefault();
     const fromMobDrawer = typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && narrow();
+    const mobScrollTop = fromMobDrawer
+      ? (typeof saveMobileDrawerScroll === "function"
+          ? saveMobileDrawerScroll()
+          : Math.max(0, Math.round($("#mob-sheet-root-scroll")?.scrollTop || 0)))
+      : 0;
     openWorkerFromAnywhere({
       worker: item.dataset.sideWorker || "",
       paneId: item.dataset.paneId || "",
       histId: item.dataset.histId || "",
       archiveOnly: item.dataset.archiveOnly === "1",
-      ...(fromMobDrawer ? { returnTo: { kind: "mob-drawer" } } : null),
+      ...(fromMobDrawer ? { returnTo: { kind: "mob-drawer", scrollTop: mobScrollTop } } : null),
     });
     // Opening the worker drawer counts as viewing the pane: settle its herd cue while keeping it highlighted until closed.
     if (item.dataset.paneId) {

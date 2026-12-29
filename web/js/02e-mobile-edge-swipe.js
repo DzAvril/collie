@@ -219,6 +219,7 @@
     _mobTopicEdgeWired = true;
     const cleanup = (c) => {
       $("#v-collie")?.classList?.remove?.("is-edge-swiping");
+      sc.classList?.remove?.("is-mn-layer-over");
       if (!c) return;
       if (c.threadEl) {
         c.threadEl.classList?.remove?.("is-edge-dragging");
@@ -247,6 +248,7 @@
         $("#v-collie")?.classList?.add?.("is-edge-swiping");
         c.threadEl.classList?.add?.("is-edge-dragging");
         if (c.underToday && c.todayEl) {
+          sc.classList?.add?.("is-mn-layer-over");
           c.todayEl.hidden = false;
           c.todayEl.classList?.add?.("is-edge-dragging");
         }

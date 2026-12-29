@@ -234,7 +234,9 @@
   }
   function closeMobSheetCtrl(opts = {}) {
     const wasOpen = chpInlineOpen;
-    if (typeof resetMobSheetStack === "function" && typeof mobSheetDepth === "function" && mobSheetDepth() > 0) {
+    if (typeof popMobSheetToRoot === "function" && typeof mobSheetDepth === "function" && mobSheetDepth() > 0) {
+      popMobSheetToRoot(opts);
+    } else if (typeof resetMobSheetStack === "function" && typeof mobSheetDepth === "function" && mobSheetDepth() > 0) {
       if (opts.immediate) {
         resetMobSheetStack({ immediate: true });
       } else {
@@ -2563,7 +2565,7 @@
             const pid = typeof resolveRouterPaneId === "function" ? resolveRouterPaneId(sup?.router) : "";
             if (pid) { navigateFromMobileDrawer("#/p/" + encodeURIComponent(pid)); return; }
           }
-          if (fromInline) closeMobSheetCtrl({ immediate: true });
+          if (fromInline) closeMobSheetCtrl({ immediate: true, skipHistory: true });
           else closeCollieHeadPop();
           if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
           openRouterSession();
@@ -2574,7 +2576,7 @@
             navigateFromMobileDrawer("#/prefs");
             return;
           }
-          if (fromInline) closeMobSheetCtrl({ immediate: true });
+          if (fromInline) closeMobSheetCtrl({ immediate: true, skipHistory: true });
           else closeCollieHeadPop();
           location.hash = "#/prefs";
           return;

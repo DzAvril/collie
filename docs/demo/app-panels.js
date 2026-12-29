@@ -1489,6 +1489,7 @@ window.__collieRegisterPanels = function(__H) {
       intModal.removeAttribute("data-closing");
       __S.intModalKind = null;
       __S.intModalDraft = null;
+      if (__S.mobDrawerOpen && typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth();
       refreshInboxIfStale();
     });
   }

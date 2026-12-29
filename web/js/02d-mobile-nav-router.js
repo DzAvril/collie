@@ -14,6 +14,9 @@
   var _mobSheetPaneOnEnds = { collie: null, sub: null };
   var _mobSheetFocusGen = 0;
   var _mobSheetFocusRAF = 0;
+  var _mobModalDedupDepth = 0;
+  var _mobSheetUnwindPending = 0;
+  var _mobSheetUnwindTimer = 0;
 
   // ── 2) Single Browser History Router & 100dvh Dog Secondary Page ──
   function isCurrentHistoryMobPage() {
@@ -41,39 +44,18 @@
     };
   }
 
-  function pushMobPageHistoryState(stack, modal = "") {
-    if (typeof history === "undefined" || typeof history.pushState !== "function") return;
+  function writeMobPageHistoryState(method, stack, modal = "") {
+    if (typeof history === "undefined" || typeof history[method] !== "function") return;
     const prevBase = history.state?.collieMobPage?.baseIdx;
     const baseIdx = typeof prevBase === "number" ? prevBase : (typeof navCur === "number" ? navCur : 0);
-    try {
-      history.pushState(makeMobPageHistoryState(stack, modal, baseIdx), "", location.href);
-    } catch {}
+    try { history[method](makeMobPageHistoryState(stack, modal, baseIdx), "", location.href); } catch {}
   }
-
-  function replaceMobPageHistoryState(stack, modal = "") {
-    if (typeof history === "undefined" || typeof history.replaceState !== "function") return;
-    const prevBase = history.state?.collieMobPage?.baseIdx;
-    const baseIdx = typeof prevBase === "number" ? prevBase : (typeof navCur === "number" ? navCur : 0);
-    try {
-      history.replaceState(makeMobPageHistoryState(stack, modal, baseIdx), "", location.href);
-    } catch {}
-  }
-
-  function isMobileBottomSheetActive() {
-    return !!(mobDrawerOpen && narrow() && document.body?.classList?.contains?.("show-main"));
-  }
-
-  function mobSheetDepth() {
-    return Math.max(0, _mobSheetStack.length - 1);
-  }
-
-  function mobSheetTopPage() {
-    return _mobSheetStack[_mobSheetStack.length - 1] || "root";
-  }
-
-  function getMobSheetStack() {
-    return _mobSheetStack.slice();
-  }
+  function pushMobPageHistoryState(stack, modal = "") { writeMobPageHistoryState("pushState", stack, modal); }
+  function replaceMobPageHistoryState(stack, modal = "") { writeMobPageHistoryState("replaceState", stack, modal); }
+  function isMobileBottomSheetActive() { return !!(mobDrawerOpen && narrow() && document.body?.classList?.contains?.("show-main")); }
+  function mobSheetDepth() { return Math.max(0, _mobSheetStack.length - 1); }
+  function mobSheetTopPage() { return _mobSheetStack[_mobSheetStack.length - 1] || "root"; }
+  function getMobSheetStack() { return _mobSheetStack.slice(); }
 
   function mobSheetSubpageTitle(page) {
     if (page === "collie") return typeof identityDisplayName === "function" ? identityDisplayName() : "Collie";
@@ -85,18 +67,12 @@
 
   function cancelMobileDrawerFocusRestore() {
     _mobDrawerCloseGen++;
-    if (_mobDrawerFocusRAF) {
-      cancelAnimationFrame?.(_mobDrawerFocusRAF);
-      _mobDrawerFocusRAF = 0;
-    }
+    if (_mobDrawerFocusRAF) { cancelAnimationFrame?.(_mobDrawerFocusRAF); _mobDrawerFocusRAF = 0; }
   }
 
   function cancelMobSheetPageFocus() {
     _mobSheetFocusGen++;
-    if (_mobSheetFocusRAF) {
-      cancelAnimationFrame?.(_mobSheetFocusRAF);
-      _mobSheetFocusRAF = 0;
-    }
+    if (_mobSheetFocusRAF) { cancelAnimationFrame?.(_mobSheetFocusRAF); _mobSheetFocusRAF = 0; }
   }
 
   function cancelMobSheetEdgeSwipe() {
@@ -362,6 +338,49 @@
     }
   }
 
+  function popMobSheetToRoot(opts = {}) {
+    const curMp = typeof history !== "undefined" ? history.state?.collieMobPage : null;
+    const histDepth = (curMp && curMp.gen === _mobRouterGen && Array.isArray(curMp.stack))
+      ? Math.max(0, curMp.stack.length - 1)
+      : 0;
+    const wantUnwind = !opts.fromHistory && !opts.skipHistory && mobDrawerOpen && histDepth > 0;
+    if (opts.immediate) {
+      resetMobSheetStack({ immediate: true });
+    } else {
+      cancelMobSheetEdgeSwipe();
+      cancelMobSheetPageFocus();
+      _mobSheetStack = ["root"];
+      if (typeof clearMobSheetCollieState === "function") clearMobSheetCollieState();
+      syncMobSheetStackDOM(opts);
+    }
+    if (!wantUnwind) return;
+    _mobModalDedupDepth = 0;
+    _mobSheetUnwindPending++;
+    clearTimeout(_mobSheetUnwindTimer);
+    _mobSheetUnwindTimer = setTimeout(() => { _mobSheetUnwindPending = 0; _mobSheetUnwindTimer = 0; }, 160);
+    try {
+      if (histDepth === 1 && typeof history.back === "function") {
+        history.back();
+      } else if (typeof history.go === "function") {
+        history.go(-histDepth);
+      } else if (typeof history.back === "function") {
+        history.back();
+      } else {
+        _mobSheetUnwindPending = Math.max(0, _mobSheetUnwindPending - 1);
+        replaceMobPageHistoryState(["root"], "");
+      }
+    } catch {
+      _mobSheetUnwindPending = Math.max(0, _mobSheetUnwindPending - 1);
+      replaceMobPageHistoryState(["root"], "");
+    }
+  }
+
+  function saveMobileDrawerScroll() {
+    const rootScroll = $("#mob-sheet-root-scroll");
+    if (rootScroll) _mobDrawerSavedScroll = Math.max(0, Math.round(rootScroll.scrollTop || 0));
+    return _mobDrawerSavedScroll;
+  }
+
   function clearMobileDrawerMotion(appEl = $("#app"), sideEl = $(".side")) {
     cancelMobSheetEdgeSwipe();
     cancelMobSheetPageFocus();
@@ -378,7 +397,7 @@
     }
     appEl?.classList?.remove?.("mob-drawer-closing", "mob-drawer-entering");
     if (sideEl) {
-      sideEl.classList?.remove?.("is-dragging", "is-sheet-spring", "is-drag-dismissing");
+      sideEl.classList?.remove?.("is-dragging");
       if (typeof clearSheetDismissMotion === "function") clearSheetDismissMotion(sideEl);
       if (typeof clearSheetWillChange === "function") clearSheetWillChange(sideEl);
       if (sideEl.style) sideEl.style.transform = "";
@@ -439,7 +458,18 @@
       }
       const rootScroll = $("#mob-sheet-root-scroll");
       if (rootScroll) {
-        rootScroll.scrollTop = opts.keepScroll ? Math.max(0, Number(_mobDrawerSavedScroll) || 0) : 0;
+        if (typeof opts.scrollTop === "number") {
+          _mobDrawerSavedScroll = Math.max(0, Math.round(opts.scrollTop));
+          rootScroll.scrollTop = _mobDrawerSavedScroll;
+        } else if (opts.keepScroll) {
+          if (wasOpen && rootScroll.scrollTop > 0) {
+            _mobDrawerSavedScroll = Math.max(0, Math.round(rootScroll.scrollTop));
+          } else {
+            rootScroll.scrollTop = Math.max(0, Number(_mobDrawerSavedScroll) || 0);
+          }
+        } else {
+          rootScroll.scrollTop = 0;
+        }
       }
       if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (backBtn) backBtn.hidden = false;
@@ -462,10 +492,10 @@
       return;
     }
 
-    if (opts.keepScroll) {
-      const rootScroll = $("#mob-sheet-root-scroll");
-      if (rootScroll) _mobDrawerSavedScroll = Math.max(0, rootScroll.scrollTop || 0);
+    if (wasOpen || opts.keepScroll) {
+      saveMobileDrawerScroll();
     }
+    _mobModalDedupDepth = 0;
     appEl.classList.remove("mob-drawer-open");
     if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
     if (mainEl) {
@@ -586,12 +616,14 @@
     const cur = history.state?.collieMobPage;
     if (want) {
       if (!cur || cur.gen !== _mobRouterGen || cur.modal !== want) {
+        _mobModalDedupDepth = 0;
         pushMobPageHistoryState(_mobSheetStack, want);
       }
       return;
     }
     if (cur && cur.gen === _mobRouterGen && cur.modal) {
       replaceMobPageHistoryState(_mobSheetStack, "");
+      _mobModalDedupDepth++;
     }
   }
 
@@ -600,8 +632,26 @@
     return !!(dlg && dlg.open && typeof dlg.close === "function");
   }
 
+  function isQuotaPopoverOpen() {
+    const pop = $("#quota-popover");
+    if (!pop) return false;
+    try { if (pop.matches?.(":popover-open")) return true; } catch {}
+    return !!pop.classList?.contains?.(":popover-open");
+  }
+
+  function closeQuotaPopoverOverlay() {
+    const pop = $("#quota-popover");
+    if (!pop) return;
+    if (typeof window !== "undefined" && typeof window.__collieQuota?.close === "function") {
+      try { window.__collieQuota.close(); return; } catch {}
+    }
+    try { if (typeof pop.hidePopover === "function") pop.hidePopover(); } catch {}
+    pop.classList?.remove?.(":popover-open");
+  }
+
   function syncMobileNavHistoryDepth() {
-    syncMobileModalHistory(isIntModalDialogOpen() ? "peers" : "");
+    const modal = isQuotaPopoverOpen() ? "quota" : (isIntModalDialogOpen() ? "peers" : "");
+    syncMobileModalHistory(modal);
   }
 
   function navigateFromMobileDrawer(targetHash, opts = {}) {
@@ -651,6 +701,21 @@
     const mp = typeof history !== "undefined" ? history.state?.collieMobPage : null;
     const intModal = $("#int-modal");
     const intModalOpen = isIntModalDialogOpen();
+    const quotaOpen = isQuotaPopoverOpen();
+
+    if (_mobSheetUnwindPending > 0) {
+      _mobSheetUnwindPending--;
+      if (_mobSheetUnwindPending === 0) {
+        clearTimeout(_mobSheetUnwindTimer);
+        _mobSheetUnwindTimer = 0;
+      }
+      if (mp && mp.gen === _mobRouterGen && mobDrawerOpen) {
+        const targetStack = Array.isArray(mp.stack) && mp.stack.length ? mp.stack : ["root"];
+        if (!stacksEqual(targetStack, _mobSheetStack)) applyMobSheetStackState(targetStack, { fromHistory: true });
+        return true;
+      }
+      return true;
+    }
 
     // Stale entry from a forcibly dismissed session: leave drawer closed cleanly.
     if (mp && mp.gen !== _mobRouterGen) {
@@ -679,15 +744,22 @@
         return true;
       }
 
+      // Already open: close Quota popover first if popped out of its modal frame.
+      if (targetModal !== "quota" && quotaOpen) {
+        closeQuotaPopoverOverlay();
+        return true;
+      }
+
       // Already open: close Peers modal if popped out of modal frame.
-      if (!targetModal && intModalOpen) {
+      if (targetModal !== "peers" && intModalOpen) {
         if (typeof closeIntModal === "function") closeIntModal("cancel");
         else try { intModal.close(); } catch {}
         return true;
       }
 
-      // Deduplicate pre-modal frame when modal was closed synchronously via ×.
-      if (!targetModal && !intModalOpen && stacksEqual(targetStack, _mobSheetStack)) {
+      // Deduplicate pre-modal frame ONLY when a modal frame was replaced in-place via ×/scrim/Esc.
+      if (!targetModal && !intModalOpen && !quotaOpen && _mobModalDedupDepth > 0 && stacksEqual(targetStack, _mobSheetStack)) {
+        _mobModalDedupDepth--;
         if (typeof history?.back === "function") history.back();
         return true;
       }
@@ -698,6 +770,7 @@
 
     // Target state has no collieMobPage: if Dog Page was open, pop it closed cleanly.
     if (mobDrawerOpen) {
+      if (quotaOpen) closeQuotaPopoverOverlay();
       if (intModalOpen) {
         if (typeof closeIntModal === "function") closeIntModal("cancel");
         else try { intModal.close(); } catch {}
@@ -708,7 +781,7 @@
     return false;
   }
 
-  function consumeMobileNavHashChange() {
-    return false;
-  }
+  $("#quota-popover")?.addEventListener?.("toggle", () => {
+    if (mobDrawerOpen && narrow()) syncMobileNavHistoryDepth();
+  });
 

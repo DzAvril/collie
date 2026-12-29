@@ -1384,7 +1384,9 @@
     const kind = DRAWER_KIND_RANK[entry?.kind] !== undefined ? entry.kind : "notes";
     const label = kind === "worker"
       ? tx("drawer.returnWorker", DRAWER_RETURN_LABELS.worker)
-      : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
+      : kind === "mob-drawer"
+        ? tx("drawer.returnNav", DRAWER_RETURN_LABELS["mob-drawer"])
+        : tx("drawer.returnNotes", DRAWER_RETURN_LABELS.notes);
     const ariaLabel = tx("drawer.returnTo", "返回{label}", { label });
     return { kind, label, ariaLabel, title: ariaLabel };
   }
@@ -1617,7 +1619,12 @@
     }
     if (entry.kind === "mob-drawer") {
       if (typeof setMobileDrawerOpen === "function" && narrow()) {
-        setMobileDrawerOpen(true, { keepScroll: true, immediate: true, skipHistory: true });
+        setMobileDrawerOpen(true, {
+          keepScroll: true,
+          ...(typeof entry.scrollTop === "number" ? { scrollTop: entry.scrollTop } : null),
+          immediate: true,
+          skipHistory: true,
+        });
       }
       syncDrawerBackButtons();
       return true;
@@ -1685,7 +1692,7 @@
     return false;
   }
   function shouldHandleDrawerPopFirst() {
-    return isDrawerHistorySyncEnabled() && totalDrawerReturnDepth() > 0;
+    return _pendingDrawerUnwind > 0 || (isDrawerHistorySyncEnabled() && totalDrawerReturnDepth() > 0);
   }
   function handleDrawerPopState() {
     if (_pendingDrawerUnwind > 0) {

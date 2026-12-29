@@ -2470,6 +2470,7 @@
     cancelTodaySwitchAnim({ skipFinalizeHidden: true });
     if (wantPairedPop && typeof cancelAllMobNavAnims === "function") cancelAllMobNavAnims();
     if (wantPairedPop && box) {
+      vCollieEl?.classList?.add?.("is-today-switching");
       box.classList?.add?.("is-mn-out");
       if (box.style && oldScH > 0) box.style.setProperty?.("--mn-h", `${Math.round(oldScH)}px`);
     }
@@ -2517,8 +2518,10 @@
           sc: mainSc,
           outScrollTop: oldTopicTop,
           scH: oldScH,
+          skipTodaySwitch: true,
           swipeFrom: opts.swipeFrom || null,
           onOutCleanup: (el) => {
+            vCollieEl?.classList?.remove?.("is-today-switching");
             try { el.scrollTop = 0; } catch {}
           },
         });
@@ -2551,6 +2554,7 @@
       if (box) cancelMobNavAnim(box);
     }
     if (wantPairedPop && !pairedPopStarted && box) {
+      vCollieEl?.classList?.remove?.("is-today-switching");
       box.classList?.remove?.("is-mn-out", "is-mn-pop-out");
       if (box.style) { box.style.removeProperty?.("--mn-top"); box.style.removeProperty?.("--mn-h"); }
       try { box.scrollTop = 0; } catch {}

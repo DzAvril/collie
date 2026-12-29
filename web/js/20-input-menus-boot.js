@@ -2893,7 +2893,7 @@
   let lastVWNum = 0, lastVTop = "", setVHRAF = 0, setVHPinRAF = 0;
   let lastNarrow = null, lastBaseH = 0, lastSideLockH = "";
   var lastVHNum = 0, lastFH = 0, narrowBaseH = 0;
-  var lastKI = -1, lastKT = -1, lastKbBottom = "", lastIsKbOpen = false;
+  var lastKI = -1, lastKT = -1, lastKbBottom = "", lastIsKbOpen = false, lastShortVp = false;
   var lastBlurAt = 0, kbBlurCheckTimer = 0, kbBlurResetTimer = 0, kbBlurFollowupTimer = 0;
   var kbUnfocusedHealTimer = 0, mobileReturnHealTimer1 = 0, mobileReturnHealTimer2 = 0;
   var staleVVUntilNextFocus = false;
@@ -3693,6 +3693,11 @@
       lastIsKbOpen = nextIsKbOpen;
       appEl?.classList?.toggle?.("is-kb-open", nextIsKbOpen);
     }
+    const nextShortVp = isN && visH > 0 && visH <= 560;
+    if (nextShortVp !== lastShortVp) {
+      lastShortVp = nextShortVp;
+      appEl?.classList?.toggle?.("is-short-vp", nextShortVp);
+    }
     if (vhShrank && !widthChanged) vvLastShrankAt = performance.now();
     if (vhChanged) {
       lastVH = nextVH; lastVHNum = visH;
@@ -4441,7 +4446,14 @@
   }
   function initQuotaIfLoaded() {
     if (!window.__collieQuota?.init) return false;
-    window.__collieQuota?.init?.({ api, toast, getContext: resolveActiveQuotaContext, getDispatchContext: resolveDispatchQuotaContext, deferRender: !!quotaPendingEvent });
+    window.__collieQuota?.init?.({
+      api,
+      toast,
+      getContext: resolveActiveQuotaContext,
+      getDispatchContext: resolveDispatchQuotaContext,
+      onOpenChange: () => { if (typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth(); },
+      deferRender: !!quotaPendingEvent,
+    });
     quotaInited = true;
     if (quotaPendingEvent) { const ev = quotaPendingEvent; quotaPendingEvent = null; try { window.__collieQuota?.onEvent?.(ev); } catch {} }
     return true;

@@ -10,6 +10,8 @@
   var _mobPendingRouteAnim = null;
   var _mobViewAnimTimer = 0;
   var _mobViewAnimEls = [];
+  var _mobViewPopHideEl = null;
+  var _mobViewPopPrevView = "";
 
   // ───────────────────────────── Mobile 3-Island Topbar & Segmented Capsule
   function computeMobileDrawerState(routerOverride = null) {
@@ -347,7 +349,7 @@
     "is-mn-push", "is-mn-push-out",
     "is-mn-pop", "is-mn-pop-out",
     "is-mn-over", "is-mn-under", "is-mn-out",
-    "is-mn-day-prev", "is-mn-day-next", "is-mn-spring-back",
+    "is-mn-day-prev", "is-mn-day-next",
   ];
   var MOB_NAV_CFG = {
     "tab-fwd": { cls: "is-mn-tab-fwd", anim: "mn-tab-fwd", dur: 210 },
@@ -404,7 +406,7 @@
     for (const sel of ["#v-collie > .viewer.chatbg", "#super-thread", "#today-pane", "#td-body"]) {
       const el = $(sel);
       if (el) {
-        el.classList?.remove?.(...MOB_NAV_CLASSES);
+        el.classList?.remove?.(...MOB_NAV_CLASSES, "is-mn-layer-over");
         clearMobNavInlineVars(el);
       }
     }
@@ -465,7 +467,7 @@
     if (!spec || !spec.inEl || !spec.outEl) return false;
     const inCfg = MOB_NAV_CFG[spec.inKind];
     const outCfg = MOB_NAV_CFG[spec.outKind];
-    cancelAllMobNavAnims();
+    cancelAllMobNavAnims(spec.skipTodaySwitch ? { skipTodaySwitch: true } : null);
     if (!inCfg || !outCfg || !narrow() || (typeof gmLive === "function" && !gmLive())) {
       if (typeof spec.onOutCleanup === "function") try { spec.onOutCleanup(spec.outEl); } catch {}
       return false;
@@ -474,8 +476,10 @@
     const dur = Math.max(90, Math.min(340, Number(spec.swipeFrom?.dur || spec.dur || inCfg.dur)));
     const isPush = spec.inKind === "push";
     const isPop = spec.inKind === "pop";
-    const topPx = Math.max(0, Number(spec.sc?.scrollTop ?? spec.outScrollTop) || 0);
+    const topPx = Math.max(0, Number(spec.outScrollTop ?? spec.sc?.scrollTop) || 0);
     const viewH = Math.max(200, Number(spec.scH || spec.sc?.clientHeight || window.innerHeight || 640));
+    const layerSc = spec.sc && (isPush || (isPop && outEl === $("#super-thread"))) ? spec.sc : null;
+    if (layerSc) layerSc.classList?.add?.("is-mn-layer-over");
 
     outEl.hidden = false;
     outEl.setAttribute?.("aria-hidden", "true");
@@ -515,19 +519,33 @@
       el.addEventListener?.("animationcancel", st.onEnd);
       st.timer = setTimeout(() => { if (_mobNavAnims.get(el) === st) cancelMobNavAnim(el); }, dur + 90);
     };
-    bindOne(inEl, inCfg, spec.onInCleanup || null);
-    bindOne(outEl, outCfg, spec.onOutCleanup || null);
+    const clearLayerSc = () => {
+      if (layerSc && !_mobNavAnims.has(inEl) && !_mobNavAnims.has(outEl)) {
+        layerSc.classList?.remove?.("is-mn-layer-over");
+      }
+    };
+    const wrapCleanup = (fn) => (el) => {
+      clearLayerSc();
+      if (typeof fn === "function") fn(el);
+    };
+    bindOne(inEl, inCfg, wrapCleanup(spec.onInCleanup));
+    bindOne(outEl, outCfg, wrapCleanup(spec.onOutCleanup));
     return true;
   }
 
   function clearMobileRouteViewAnim() {
     if (_mobViewAnimTimer) { clearTimeout(_mobViewAnimTimer); _mobViewAnimTimer = 0; }
+    if (_mobViewPopHideEl && _mobViewPopPrevView && _mobViewPopPrevView !== view) {
+      _mobViewPopHideEl.hidden = true;
+    }
+    _mobViewPopHideEl = null;
+    _mobViewPopPrevView = "";
     for (const el of _mobViewAnimEls) {
-      el?.classList?.remove?.("is-mob-view-push", "is-mob-view-pop", "is-mob-view-pop-in", "is-mn-spring-back");
+      el?.classList?.remove?.("is-mob-view-push", "is-mob-view-pop", "is-mob-view-pop-in");
       clearMobNavInlineVars(el);
     }
     _mobViewAnimEls = [];
-    $("#app")?.classList?.remove?.("mob-drawer-pushing", "mob-drawer-popping", "mob-drawer-entering");
+    $("#app")?.classList?.remove?.("mob-drawer-popping", "mob-drawer-entering");
   }
 
   function queueMobileRouteAnim(kind, extra = null) {
@@ -565,6 +583,8 @@
           }
         }
         _mobViewAnimEls.push(prevEl);
+        _mobViewPopHideEl = prevEl;
+        _mobViewPopPrevView = prevView;
       }
       if (req.toMobDrawer) {
         appEl?.classList?.add?.("mob-drawer-popping");
@@ -572,10 +592,7 @@
         nextEl.classList?.add?.("is-mob-view-pop-in");
         _mobViewAnimEls.push(nextEl);
       }
-      _mobViewAnimTimer = setTimeout(() => {
-        if (prevEl && prevView !== view) prevEl.hidden = true;
-        clearMobileRouteViewAnim();
-      }, dur + 50);
+      _mobViewAnimTimer = setTimeout(clearMobileRouteViewAnim, dur + 50);
       return true;
     }
     return false;

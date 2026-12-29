@@ -1151,6 +1151,12 @@
   let hostAPI = null;
   let hostToast = null;
   let hostGetContext = null;
+  let hostOnOpenChange = null;
+  function notifyOpenChange(open) {
+    if (typeof hostOnOpenChange === "function") {
+      try { hostOnOpenChange(!!open); } catch {}
+    }
+  }
   let hostGetDispatchContext = null;
   let activeContext = { kind: "", model: "", machine: "", source: "" };
   let activeContextSig = "";
@@ -2192,6 +2198,7 @@
       setExpandedAria(false);
       stopOpenTicker();
     }
+    notifyOpenChange(false);
   }
 
   function showPopoverEl(pop) {
@@ -2206,6 +2213,7 @@
       setExpandedAria(true);
       startOpenTicker();
     }
+    notifyOpenChange(true);
   }
 
   function clearRemotePoll() {
@@ -2782,6 +2790,7 @@
           hideScrim();
         }
       }
+      notifyOpenChange(open);
     });
 
     // Mobile bottom-sheet rAF-batched drag-to-dismiss (zero layout reads during drag):
@@ -3213,6 +3222,9 @@
     if (typeof opts.getDispatchContext === "function") {
       hostGetDispatchContext = opts.getDispatchContext;
       try { setDispatchContext(hostGetDispatchContext(), { silent: true }); } catch {}
+    }
+    if (typeof opts.onOpenChange === "function") {
+      hostOnOpenChange = opts.onOpenChange;
     }
     wireDOM();
     if (!initialized) {

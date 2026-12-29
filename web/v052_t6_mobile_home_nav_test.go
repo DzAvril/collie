@@ -62,11 +62,51 @@ func TestV052Track6MobileHomeNavContractsAndRuntime(t *testing.T) {
 			"mob-sheet-handle",
 			"mob-drawer-scrim",
 			"mob-drawer-close",
+			"mob-drawer-pushing",
+			"is-mn-spring-back",
 		} {
 			if strings.Contains(css, forbidden) {
 				t.Fatalf("%s must not contain forbidden selector/class %q", label, forbidden)
 			}
 		}
+	}
+	for _, forbidden := range []string{".side.is-drag-dismissing", ".side.is-sheet-spring", "@media (max-height: 560px)"} {
+		if strings.Contains(mobDrawerCSS, forbidden) {
+			t.Fatalf("01e-mobile-drawer.css must not contain dead/duplicated selector %q", forbidden)
+		}
+	}
+	if !strings.Contains(mobDrawerCSS, "#app:is(.is-kb-open, .is-short-vp) ~ #super-search") {
+		t.Fatalf("01e-mobile-drawer.css must merge mobile #super-search compact rules via #app:is(.is-kb-open, .is-short-vp)")
+	}
+	if !strings.Contains(mobDrawerCSS, "#app #v-collie > .viewer.chatbg.is-mn-layer-over") {
+		t.Fatalf("01e-mobile-drawer.css must elevate .viewer.chatbg.is-mn-layer-over above #today-pane during paired/swipe transitions")
+	}
+	respCSSBytes, err := rawFS.ReadFile("css/03-responsive-views-pickers.css")
+	if err != nil {
+		t.Fatalf("read web/css/03-responsive-views-pickers.css: %v", err)
+	}
+	if !strings.Contains(string(respCSSBytes), ".th-head-dot.today-head-dot.is-warn") {
+		t.Fatalf("03-responsive-views-pickers.css must define desktop .th-head-dot.today-head-dot.is-warn warning color")
+	}
+	intJSBytes, err := rawFS.ReadFile("js/07b-integrations.js")
+	if err != nil {
+		t.Fatalf("read web/js/07b-integrations.js: %v", err)
+	}
+	intJS := string(intJSBytes)
+	closeIdx := strings.Index(intJS, `intModal.addEventListener("close",`)
+	closeEnd := closeIdx + 3000
+	if closeEnd > len(intJS) {
+		closeEnd = len(intJS)
+	}
+	if closeIdx < 0 || !strings.Contains(intJS[closeIdx:closeEnd], "syncMobileNavHistoryDepth()") {
+		t.Fatalf("07b-integrations.js native #int-modal close listener must call syncMobileNavHistoryDepth()")
+	}
+	quotaJSBytes, err := rawFS.ReadFile("quota.js")
+	if err != nil {
+		t.Fatalf("read web/quota.js: %v", err)
+	}
+	if !strings.Contains(string(quotaJSBytes), "hostOnOpenChange") || !strings.Contains(string(quotaJSBytes), "notifyOpenChange(") {
+		t.Fatalf("web/quota.js must bridge open/close notifications to MobileOverlayRouter")
 	}
 	idxGlass := strings.Index(mobNavCSS, "@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))")
 	idxRT := strings.Index(mobNavCSS, "@media (prefers-reduced-transparency: reduce)")
@@ -91,6 +131,8 @@ func TestV052Track6MobileHomeNavContractsAndRuntime(t *testing.T) {
 			"_mobIgnoreHash",
 			"mob-drawer-brand",
 			"is-scrubbing",
+			"consumeMobileNavHashChange",
+			"mob-drawer-pushing",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must not contain forbidden pattern %q", label, forbidden)
@@ -302,6 +344,20 @@ function bootEnv(srcPath) {
           for (const fn of (winListeners.get("hashchange") || []).slice()) fn({ type: "hashchange" });
         }
       },
+      go(delta) {
+        const d = Number(delta) || 0;
+        if (d === 0) return;
+        const target = Math.max(0, Math.min(histStack.length - 1, histIdx + d));
+        if (target === histIdx) return;
+        const prevHash = ctx.location._hash;
+        histIdx = target;
+        const nextHash = histStack[histIdx].hash || "";
+        ctx.location._hash = nextHash;
+        for (const fn of (winListeners.get("popstate") || []).slice()) fn({ type: "popstate", state: histStack[histIdx].state });
+        if (prevHash !== nextHash) {
+          for (const fn of (winListeners.get("hashchange") || []).slice()) fn({ type: "hashchange" });
+        }
+      },
     },
     navigator: { userAgent: "MobileSafari", platform: "iPhone", language: "zh-CN", languages: ["zh-CN", "zh"] },
     localStorage: {
@@ -385,6 +441,23 @@ function bootEnv(srcPath) {
     "    markTodayAllRead: () => markTodayAllRead(),",
     "    flushLiveSide: () => { liveUpdateMask |= LIVE_SIDE; flushLiveUpdates(); },",
     "    wireMobViewEdgeSwipe: () => wireMobViewEdgeSwipe(),",
+    "    saveMobileLastRoute: (h) => saveMobileLastRoute(h),",
+    "    getMobLast: () => store.get('mobLast', ''),",
+    "    setMobLast: (v) => store.set('mobLast', v),",
+    "    resolveMobileColdLandingHash: () => resolveMobileColdLandingHash(),",
+    "    drawerReturnMeta: (e) => drawerReturnMeta(e),",
+    "    pushDrawerReturn: (e) => pushDrawerReturn(e),",
+    "    popDrawerReturnStack: (o) => popDrawerReturnStack(o),",
+    "    shouldHandleDrawerPopFirst: () => shouldHandleDrawerPopFirst(),",
+    "    saveMobileDrawerScroll: () => saveMobileDrawerScroll(),",
+    "    closeMobSheetCtrl: (o) => closeMobSheetCtrl(o),",
+    "    playMobNavPairAnim: (s) => playMobNavPairAnim(s),",
+    "    cancelAllMobNavAnims: (o) => cancelAllMobNavAnims(o),",
+    "    queueMobileRouteAnim: (k, x) => queueMobileRouteAnim(k, x),",
+    "    consumeMobileRouteAnim: (p, n) => consumeMobileRouteAnim(p, n),",
+    "    clearMobileRouteViewAnim: () => clearMobileRouteViewAnim(),",
+    "    enterTodayView: (d, o) => enterTodayView(d, o),",
+    "    exitTodayView: (o) => exitTodayView(o),",
     "  };",
   ].join("\n");
   const appSrc = fs.readFileSync(srcPath, "utf8");
@@ -549,6 +622,91 @@ async function runAll() {
     const readCall = E.fetchCalls.find((c) => c.url.includes("/api/chat/read"));
     assert.ok(readCall && Array.isArray(readCall.body?.topic_keys) && readCall.body.topic_keys.length >= 2, label + ": scoped mark-all-read posts topic_keys");
     assert.equal(E.getEl("#td-unread-bar").hidden, true, label + ": mark-all-read hides #td-unread-bar once 0 unread");
+
+    // 8) Mobile cold launch normalization: topic routes collapse to #/collie in mobLast, while today/deep links stay intact
+    E.T.saveMobileLastRoute("#/collie?topic=e1");
+    assert.equal(E.T.getMobLast(), "#/collie", label + ": saveMobileLastRoute normalizes #/collie?topic=... -> #/collie");
+    E.T.saveMobileLastRoute("#/collie?view=today");
+    assert.equal(E.T.getMobLast(), "#/collie?view=today", label + ": saveMobileLastRoute preserves #/collie?view=today");
+    E.T.setMobLast("#/collie?topic=legacy_root");
+    assert.equal(E.T.resolveMobileColdLandingHash(), "#/collie", label + ": resolveMobileColdLandingHash normalizes legacy topic mobLast -> #/collie");
+
+    // 9) B1: Dog Page -> Worker Drawer return label ("导航"), scrollTop preservation, and no double history.back() race
+    assert.equal(E.T.drawerReturnMeta({ kind: "mob-drawer" }).label, "导航", label + ": B1 drawerReturnMeta(mob-drawer) returns 导航");
+    E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
+    assert.equal(E.T.getMobDrawerOpen(), true, label + ": B1 Dog Page open");
+    E.getEl("#mob-sheet-root-scroll").scrollTop = 260;
+    const savedBeforeWk = E.T.saveMobileDrawerScroll();
+    assert.equal(savedBeforeWk, 260, label + ": B1 captures Dog Page scrollTop=260 before Worker");
+    E.T.pushDrawerReturn({ kind: "mob-drawer", scrollTop: savedBeforeWk });
+    // Simulate scroll reset while Worker is open, then click Worker in-UI back button (popDrawerReturnStack)
+    E.getEl("#mob-sheet-root-scroll").scrollTop = 0;
+    E.T.popDrawerReturnStack();
+    assert.equal(E.T.getMobDrawerOpen(), true, label + ": B1 popDrawerReturnStack keeps Dog Page open (no double history.back)");
+    assert.equal(E.getEl("#mob-sheet-root-scroll").scrollTop, 260, label + ": B1 restores Dog Page scrollTop=260");
+
+    // 10) B2a: Page 2 (maint) action calling closeMobSheetCtrl({ immediate: true }) unwinds history back to [1] root
+    E.T.pushMobSheetPage("collie");
+    E.T.pushMobSheetPage("maint");
+    assert.equal(E.T.getMobSheetStack().join(">"), "root>collie>maint");
+    E.T.closeMobSheetCtrl({ immediate: true });
+    assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": B2a closeMobSheetCtrl resets stack to root");
+    assert.equal(E.ctx.history.state?.collieMobPage?.stack?.join(">"), "root", label + ": B2a history aligned to root frame");
+    E.T.popTopMobileOverlay();
+    assert.equal(E.T.getMobDrawerOpen(), false, label + ": B2a next < closes Dog Page cleanly instead of pushing Page 1");
+    E.getEl(".side").dispatch("transitionend", { propertyName: "transform" });
+
+    // 11) B2b & B2c: #quota-popover & native #int-modal close event stay synced with MobileOverlayRouter
+    E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
+    assert.equal(E.T.getMobDrawerOpen(), true);
+    const quotaPop = E.getEl("#quota-popover");
+    quotaPop.matches = (sel) => sel === ":popover-open" && quotaPop.classList.contains(":popover-open");
+    quotaPop.hidePopover = () => { quotaPop.classList.remove(":popover-open"); };
+    quotaPop.classList.add(":popover-open");
+    quotaPop.dispatch("toggle", { newState: "open" });
+    assert.equal(E.ctx.history.state?.collieMobPage?.modal, "quota", label + ": B2b opening #quota-popover pushes quota frame");
+    E.ctx.history.back();
+    assert.equal(quotaPop.classList.contains(":popover-open"), false, label + ": B2b Back closes #quota-popover first");
+    assert.equal(E.T.getMobDrawerOpen(), true, label + ": B2b Dog Page stays mounted underneath after closing #quota-popover");
+    // Reopen quota, close via scrim/toggle, then single Back closes Dog Page
+    quotaPop.classList.add(":popover-open");
+    quotaPop.dispatch("toggle", { newState: "open" });
+    quotaPop.classList.remove(":popover-open");
+    quotaPop.dispatch("toggle", { newState: "closed" });
+    E.ctx.history.back();
+    assert.equal(E.T.getMobDrawerOpen(), false, label + ": B2b closing #quota-popover via scrim deduplicates cleanly on next Back");
+    E.getEl(".side").dispatch("transitionend", { propertyName: "transform" });
+
+    // 12) B3: Today -> Topic Paired Push uses outScrollTop=0 (ignores main chat sc.scrollTop) & elevates .viewer.chatbg;
+    //     Topic -> Today Paired Pop sets #v-collie.is-today-switching & cleans up cleanly.
+    const sc = E.getEl("#v-collie > .viewer.chatbg");
+    sc.scrollTop = 1400;
+    const tp = E.getEl("#today-pane");
+    const box = E.getEl("#super-thread");
+    const startedPush = E.T.playMobNavPairAnim({ inEl: box, inKind: "push", outEl: tp, outKind: "push-out", sc, outScrollTop: 0, scH: 700 });
+    assert.equal(startedPush, true, label + ": B3 paired push starts");
+    assert.equal(tp.style.getPropertyValue("--mn-top"), "0px", label + ": B3 paired push prefers outScrollTop=0 over main chat sc.scrollTop");
+    assert.equal(sc.classList.contains("is-mn-layer-over"), true, label + ": B3 paired push elevates .viewer.chatbg above #today-pane.is-mn-out");
+    E.T.cancelAllMobNavAnims();
+    assert.equal(sc.classList.contains("is-mn-layer-over"), false, label + ": B3 cancelAllMobNavAnims clears .is-mn-layer-over");
+
+    E.T.exitTodayView({ immediate: true, skipHash: true, rerender: false });
+    E.T.enterTodayView("", { fromTopicReturn: true, navKind: "pop", skipHash: true });
+    assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": B3 Topic->Today paired pop adds .is-today-switching");
+    assert.equal(sc.classList.contains("is-mn-layer-over"), true, label + ": B3 Topic->Today paired pop elevates .viewer.chatbg above #today-pane.is-mn-under");
+    E.T.cancelAllMobNavAnims();
+    assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": B3 paired pop cleanup clears .is-today-switching");
+
+    // 13) B4: Interrupting a secondary-view pop animation restores prevEl.hidden = true (no stuck stale view)
+    const vAuto = E.getEl("#v-auto");
+    vAuto.hidden = true;
+    E.T.setView("collie");
+    E.T.queueMobileRouteAnim("pop", { toMobDrawer: true });
+    const startedRoutePop = E.T.consumeMobileRouteAnim("auto", "collie");
+    assert.equal(startedRoutePop, true, label + ": B4 route pop animation starts");
+    assert.equal(vAuto.hidden, false, label + ": B4 exiting #v-auto temporarily unhidden during pop");
+    E.T.clearMobileRouteViewAnim();
+    assert.equal(vAuto.hidden, true, label + ": B4 interrupting pop restores #v-auto.hidden = true");
   }
   console.log("OK: v0.5.2 Track 6 mobile home/nav contracts & runtime passed");
 }
