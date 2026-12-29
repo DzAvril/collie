@@ -1157,7 +1157,7 @@ func TestPeerBroadcastPayloadHashNoNewlineCollisionAndP2EdgeGuards(t *testing.T)
 	guardTxt := buildPeerBroadcastGuardText("collie", &Peer{ID: "alice", Name: "Alice", Mode: "advise"}, PeerInboxPayload{
 		MsgID: "pm_idx", TopicID: "index", Kind: "fyi", Hop: 1, Subject: "S", Body: "B",
 		Broadcast: &PeerBroadcastMeta{ID: "bc_0011223344556677", CircleID: "pipeline-core", CircleName: "Pipeline Core", ReplyPolicy: "sender_only", AudienceCnt: 2},
-	}, "fyi", "只读协查", "S")
+	}, "fyi", "只读协查", "S", false)
 	if strings.Contains(guardTxt, "沉淀到 notes/index.md") || strings.Contains(guardTxt, "更新 notes/index.md") {
 		t.Fatalf("inbound guard must never instruct writing to notes/index.md:\n%s", guardTxt)
 	}
