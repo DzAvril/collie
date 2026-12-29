@@ -24,7 +24,7 @@ import (
 func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 	t.Parallel()
 
-	// 1. First-screen 5-file gzip budget <= 960.00 KiB for both gz9 (Best) and wire (Default).
+	// 1. First-screen 5-file gzip budget <= 980.00 KiB for both gz9 (Best) and wire (Default).
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, level)

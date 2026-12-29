@@ -25,7 +25,7 @@ import (
 func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *testing.T) {
 	t.Parallel()
 
-	// 1. First-screen 5-file gzip budget <= 960.00 KiB (Best + Default/wire).
+	// 1. First-screen 5-file gzip budget <= 980.00 KiB (Best + Default/wire).
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, level)
