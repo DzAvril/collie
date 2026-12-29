@@ -1450,12 +1450,20 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				continue
 			}
 
-			acked, hit429, stopPoller, transientErr := pm.consumePollEventsFromAddr(p.ID, workingAddr, pr.Events)
+			acked, hit429, stopPoller, transientErr, rebound := pm.consumePollEventsFromAddrCtx(ctx, p.ID, workingAddr, pr.Events)
 			if stopPoller {
 				return
 			}
 			if len(acked) > 0 {
 				pendingAck = acked
+			}
+			if rebound {
+				if len(pendingAck) > 0 {
+					pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), p.HubID, outTok, pendingAck)
+					pendingAck = nil
+				}
+				go pm.restartPoller(p.ID)
+				return
 			}
 			if hit429 {
 				if len(pendingAck) > 0 && pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), p.HubID, outTok, pendingAck) {
@@ -1529,6 +1537,14 @@ func (pm *PeerManager) consumePollEvents(peerID string, events []PeerOutboxEvent
 }
 
 func (pm *PeerManager) consumePollEventsFromAddr(peerID, workingAddr string, events []PeerOutboxEvent) (acked []string, hit429, stopPoller, transientErr bool) {
+	acked, hit429, stopPoller, transientErr, _ = pm.consumePollEventsFromAddrCtx(context.Background(), peerID, workingAddr, events)
+	return
+}
+
+func (pm *PeerManager) consumePollEventsFromAddrCtx(ctx context.Context, peerID, workingAddr string, events []PeerOutboxEvent) (acked []string, hit429, stopPoller, transientErr, rebound bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for _, ev := range events {
 		cur, err := pm.GetPeer(peerID)
 		if err != nil {
@@ -1588,6 +1604,20 @@ func (pm *PeerManager) consumePollEventsFromAddr(peerID, workingAddr string, eve
 				stopPoller = true
 				return
 			default:
+				transientErr = true
+				return
+			}
+
+		case "rebind":
+			ack, didRebind, trans := pm.consumePollRebindEvent(ctx, cur, ev.Payload)
+			if ack {
+				acked = append(acked, ev.ID)
+			}
+			if didRebind {
+				rebound = true
+				return
+			}
+			if trans {
 				transientErr = true
 				return
 			}

@@ -35,6 +35,7 @@ func (s *Server) peerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/peer/card", s.peerAuth(s.peerCard, peerAuthInbox))
 	mux.Handle("POST /api/peer/revoke", s.peerAuth(s.peerRevokeInbound, peerAuthRevoke))
 	mux.Handle("GET /api/peer/poll", s.peerAuth(s.peerPoll, peerAuthPoll))
+	mux.Handle("POST /api/peer/rebind", s.peerAuth(s.peerRebind, peerAuthRebind))
 
 	// Owner management surface (standard s.auth).
 	api := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
@@ -42,6 +43,7 @@ func (s *Server) peerRoutes(mux *http.ServeMux) {
 	api("POST /api/super/peers/settings", s.superPeersSettings)
 	api("POST /api/super/peers/invite", s.superPeersInvite)
 	api("POST /api/super/peers/pair", s.superPeersPair)
+	api("POST /api/super/peers/migrate", s.superPeersMigrate)
 	api("POST /api/super/peers/{id}/approve", s.superPeersApprove)
 	api("POST /api/super/peers/{id}/reject", s.superPeersReject)
 	api("PATCH /api/super/peers/{id}", s.superPeersUpdate)
@@ -312,7 +314,7 @@ func (s *Server) superPeersList(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		circles = []PeerCircleView{}
 	}
-	writeJSONETag(w, r, map[string]any{
+	resp := map[string]any{
 		"hub_id":        hubID,
 		"hub_name":      hubName,
 		"hub_bio":       pm.HubBio(),
@@ -326,7 +328,11 @@ func (s *Server) superPeersList(w http.ResponseWriter, r *http.Request) {
 		"blocklist":     blocked,
 		"blocked_count": len(blocked),
 		"summary":       pm.Summary(),
-	})
+	}
+	if pendingRebind := pm.PendingRebindCount(); pendingRebind > 0 {
+		resp["pending_rebind_count"] = pendingRebind
+	}
+	writeJSONETag(w, r, resp)
 }
 
 func (s *Server) superPeersSettings(w http.ResponseWriter, r *http.Request) {

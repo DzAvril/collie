@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -29,16 +28,17 @@ const (
 	memoryMaxFiles             = 2000     // max entries allowed in a .zip archive
 	memoryPeerBundleFile       = "peers-config.json"
 	memoryPeerBundleVersion    = 1
-	memoryMaxPeerBundleBytes   = 1 << 20 // 1 MiB max peers-config.json
+	memoryMaxPeerBundleBytes   = 4 << 20 // 4 MiB max peers-config.json (fits pals with <=64 KiB avatars)
 )
 
 // MemoryImportResult summarizes a completed memory import.
 type MemoryImportResult struct {
-	OK            bool   `json:"ok"`
-	Mode          string `json:"mode"`
-	Imported      int    `json:"imported"`
-	PeersImported int    `json:"peers_imported,omitempty"`
-	Backup        string `json:"backup"`
+	OK                bool   `json:"ok"`
+	Mode              string `json:"mode"`
+	Imported          int    `json:"imported"`
+	PeersImported     int    `json:"peers_imported,omitempty"`
+	AnnounceSuggested bool   `json:"announce_suggested,omitempty"`
+	Backup            string `json:"backup"`
 }
 
 // PeerBackupBundle captures peer identity, paired pals, outbound peer tokens,
@@ -484,10 +484,7 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 			p.Name = p.ID
 		}
 		p.Note = normalizePeerNote(p.Note)
-		p.Avatar = strings.TrimSpace(p.Avatar)
-		if len(p.Avatar) > 128 {
-			p.Avatar = capRunes(p.Avatar, 128)
-		}
+		p.Avatar = SanitizePeerAvatar(p.Avatar)
 		normMode, ok := normalizePeerMode(p.Mode)
 		if !ok {
 			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法接待模式"}
@@ -507,19 +504,15 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 		if len(p.OutboundToken) > 512 || hasControlOrSpace(p.OutboundToken) {
 			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法出站令牌"}
 		}
-		cleanAddrs := make([]string, 0, len(p.Addrs))
-		for _, a := range p.Addrs {
-			a = strings.TrimSpace(a)
-			if a == "" {
-				continue
+		if len(p.Addrs) > 0 {
+			cleanAddrs, err := validatePeerAddrs(p.Addrs)
+			if err != nil {
+				return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法对端地址：" + err.Error()}
 			}
-			u, err := url.Parse(a)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法对端地址"}
-			}
-			cleanAddrs = append(cleanAddrs, strings.TrimRight(a, "/"))
+			p.Addrs = cleanAddrs
+		} else {
+			p.Addrs = []string{}
 		}
-		p.Addrs = cleanAddrs
 		if p.ProtocolVer <= 0 {
 			p.ProtocolVer = 1
 		}
@@ -576,9 +569,33 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 	return &b, nil
 }
 
+func checkPeerBundleImportConflict(db *sql.DB, bundle *PeerBackupBundle, mode string) error {
+	if db == nil || bundle == nil || mode == "replace" {
+		return nil
+	}
+	var existingCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM peers`).Scan(&existingCount); err != nil || existingCount == 0 {
+		return nil
+	}
+	var localHubID string
+	_ = db.QueryRow(`SELECT v FROM kv WHERE k = 'hub_id'`).Scan(&localHubID)
+	localHubID = strings.TrimSpace(localHubID)
+	bundleHubID := strings.TrimSpace(bundle.HubID)
+	if localHubID != "" && bundleHubID != "" && localHubID != bundleHubID {
+		return &memoryIOError{
+			status: http.StatusConflict,
+			msg:    fmt.Sprintf("目标机已存在 %d 位好狗友且 Hub 标识不一致（本机 %s ≠ 备份 %s），合并导入会导致混库失联；如需以备份完整替换，请改用覆盖导入（--replace）", existingCount, localHubID, bundleHubID),
+		}
+	}
+	return nil
+}
+
 func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackupBundle, mode string, now time.Time) (int, error) {
 	if db == nil || bundle == nil {
 		return 0, nil
+	}
+	if err := checkPeerBundleImportConflict(db, bundle, mode); err != nil {
+		return 0, err
 	}
 	var existingCount int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM peers`).Scan(&existingCount)
@@ -657,6 +674,12 @@ func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackup
 		if _, err := tx.Exec(`DELETE FROM peer_blocklist`); err != nil {
 			return 0, err
 		}
+		if _, err := tx.Exec(`DELETE FROM kv WHERE k IN (?, ?)`, peerRebindPendingKVKey, peerRebindWMKVKey); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(`DELETE FROM integration_dedup WHERE source >= ? AND source < ?`, peerRebindDedupSourcePrefix, "peer_rebind;"); err != nil {
+			return 0, err
+		}
 	}
 
 	nowUnix := now.Unix()
@@ -696,7 +719,7 @@ func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackup
 				inbound_hash=excluded.inbound_hash,
 				protocol_ver=excluded.protocol_ver,
 				updated_at=excluded.updated_at
-		`, p.ID, p.HubID, p.Name, p.Note, p.Avatar, string(addrsJSON), p.Mode, p.Status, p.LinkMode, p.InboundHash, p.ProtocolVer, createdAt, updatedAt); err != nil {
+		`, p.ID, p.HubID, p.Name, p.Note, SanitizePeerAvatar(p.Avatar), string(addrsJSON), p.Mode, p.Status, p.LinkMode, p.InboundHash, p.ProtocolVer, createdAt, updatedAt); err != nil {
 			return 0, err
 		}
 	}
@@ -869,7 +892,7 @@ func parseMemoryZipFull(zipBytes []byte, memDir string) ([]memoryZipEntry, *Peer
 
 		if isPeerBundle {
 			if f.UncompressedSize64 > uint64(memoryMaxPeerBundleBytes) {
-				return nil, nil, &memoryIOError{status: 413, msg: "peers-config.json 超过 1 MiB 限制"}
+				return nil, nil, &memoryIOError{status: 413, msg: "peers-config.json 超过 4 MiB 限制"}
 			}
 			rc, err := f.Open()
 			if err != nil {
@@ -881,7 +904,7 @@ func parseMemoryZipFull(zipBytes []byte, memDir string) ([]memoryZipEntry, *Peer
 				return nil, nil, &memoryIOError{status: 400, msg: "解压失败：" + clean}
 			}
 			if int64(len(data)) > memoryMaxPeerBundleBytes {
-				return nil, nil, &memoryIOError{status: 413, msg: "peers-config.json 超过 1 MiB 限制"}
+				return nil, nil, &memoryIOError{status: 413, msg: "peers-config.json 超过 4 MiB 限制"}
 			}
 			totalBytes += int64(len(data))
 			if totalBytes > memoryMaxUncompressedBytes {
@@ -1086,6 +1109,9 @@ func importMemoryZipWithPeers(routerDir string, db *sql.DB, secrets *SecretStore
 			}
 		}
 	}
+	if err := checkPeerBundleImportConflict(db, peerBundle, mode); err != nil {
+		return nil, err
+	}
 
 	backupName, err := backupMemoryZipWithPeers(routerDir, db, secrets, now)
 	if err != nil {
@@ -1167,11 +1193,12 @@ func importMemoryZipWithPeers(routerDir string, db *sql.DB, secrets *SecretStore
 	}
 
 	return &MemoryImportResult{
-		OK:            true,
-		Mode:          mode,
-		Imported:      len(entries),
-		PeersImported: peersImported,
-		Backup:        backupName,
+		OK:                true,
+		Mode:              mode,
+		Imported:          len(entries),
+		PeersImported:     peersImported,
+		AnnounceSuggested: peersImported > 0,
+		Backup:            backupName,
 	}, nil
 }
 
@@ -1507,6 +1534,9 @@ func cliMemoryImport(args []string) error {
 		if json.Unmarshal(raw, &res) == nil && res.OK {
 			if res.PeersImported > 0 {
 				fmt.Printf("imported %d memory files + %d peers (mode=%s, backup=%s)\n", res.Imported, res.PeersImported, res.Mode, res.Backup)
+				if res.AnnounceSuggested {
+					fmt.Println("hint: if this Hub moved to a new address, run `collie peer migrate` to notify your pals.")
+				}
 			} else {
 				fmt.Printf("imported %d memory files (mode=%s, backup=%s)\n", res.Imported, res.Mode, res.Backup)
 			}
@@ -1524,6 +1554,9 @@ func cliMemoryImport(args []string) error {
 	}
 	if res.PeersImported > 0 {
 		fmt.Printf("imported %d memory files + %d peers (mode=%s, backup=%s)\n", res.Imported, res.PeersImported, res.Mode, res.Backup)
+		if res.AnnounceSuggested {
+			fmt.Println("hint: if this Hub moved to a new address, run `collie peer migrate` to notify your pals.")
+		}
 	} else {
 		fmt.Printf("imported %d memory files (mode=%s, backup=%s)\n", res.Imported, res.Mode, res.Backup)
 	}

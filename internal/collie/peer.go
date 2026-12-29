@@ -439,6 +439,7 @@ const (
 	peerAuthActivate
 	peerAuthRevoke
 	peerAuthPoll
+	peerAuthRebind
 )
 
 // peerAuthOutcome classifies an incoming /api/peer/* Bearer token check.
@@ -503,7 +504,17 @@ type PeerManager struct {
 	// allowLoopbackInvite is a TEST-ONLY escape hatch: httptest hubs listen on
 	// 127.0.0.1, so their E2E pairing cards must keep loopback addrs. Production
 	// never sets it, and cards whose only addresses are loopback are refused.
-	allowLoopbackInvite    bool
+	allowLoopbackInvite bool
+	// allowLoopbackRebind and rebindLookupIP are TEST-ONLY hooks for E2E and
+	// DNS-rebinding tests. Production always blocks loopback rebind targets.
+	allowLoopbackRebind    bool
+	rebindLookupIP         func(ctx context.Context, host string) ([]net.IP, error)
+	rebindLimiters         map[string]*peerRebindRateLimiter
+	rebindRateMax          int
+	rebindRateWindow       time.Duration
+	lastRebindTSMs         int64
+	pendingRebindCache     map[string]peerRebindPendingEntry
+	pendingRebindLoaded    bool
 	invites                map[string]*peerInviteRecord
 	pendingTokens          map[string]peerPendingToken // sha256(tok) -> pending handshake token
 	peerBuckets            map[string]*tokenBucket
@@ -2778,6 +2789,18 @@ func (pm *PeerManager) AuthenticateContext(ctx context.Context, tok string, scop
 			default:
 				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked", authHeader: peerAuthValRevoked}
 			}
+		case peerAuthRebind:
+			switch p.Status {
+			case "active", "paused", "auth_failed":
+				// Defer auth_failed healing until HMAC + two-step reverse probe succeed.
+				return peerAuthOutcome{peer: p, statusCode: http.StatusOK}
+			case "pending_incoming", "pending_outgoing":
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
+			case "blocked":
+				return peerAuthOutcome{peer: p, statusCode: http.StatusForbidden, errMsg: "peer blocked", authHeader: peerAuthValBlocked}
+			default:
+				return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "peer revoked", authHeader: peerAuthValRevoked}
+			}
 		default: // peerAuthInbox, peerAuthPing
 			switch p.Status {
 			case "active":
@@ -2821,7 +2844,7 @@ func (pm *PeerManager) AuthenticateContext(ctx context.Context, tok string, scop
 				return peerAuthOutcome{peer: synthetic, pending: true, pendingRepair: true, statusCode: http.StatusOK}
 			}
 			return peerAuthOutcome{peer: synthetic, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
-		case peerAuthInbox, peerAuthPing:
+		case peerAuthInbox, peerAuthPing, peerAuthRebind:
 			return peerAuthOutcome{peer: synthetic, statusCode: http.StatusForbidden, errMsg: "peer pending approval", authHeader: peerAuthValPending}
 		default:
 			return peerAuthOutcome{statusCode: http.StatusUnauthorized, errMsg: "unauthorized", authHeader: peerAuthValUnauthorized}
@@ -4934,10 +4957,12 @@ func (pm *PeerManager) RevokePeer(ctx context.Context, id string, block bool) (b
 	}
 	pm.closePollWaiter(repairPollWaiterKey(p.ID))
 	pm.prunePeerFromCircles(p.ID)
+	pm.clearPendingRebind(p.ID)
 	pm.mu.Lock()
 	delete(pm.peerBuckets, p.ID)
 	delete(pm.autoSendLimiters, p.ID)
 	delete(pm.authFailStates, p.ID)
+	delete(pm.rebindLimiters, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
 	delete(pm.clientPollOnline, p.ID)
@@ -5088,6 +5113,9 @@ func (pm *PeerManager) ReloadAfterImport() {
 	}
 	pm.mu.Lock()
 	pm.initIdentity()
+	pm.pendingRebindLoaded = false
+	pm.pendingRebindCache = nil
+	pm.rebindLimiters = nil
 	pm.invalidateSummaryCacheLocked()
 	pm.mu.Unlock()
 	pm.reconcilePollers()
@@ -5129,9 +5157,11 @@ func (pm *PeerManager) handleRemoteRevokeWithAddr(p *Peer, reason, addr string) 
 	}
 	pm.closePollWaiter(p.ID)
 	pm.closePollWaiter(repairPollWaiterKey(p.ID))
+	pm.clearPendingRebind(p.ID)
 	pm.mu.Lock()
 	delete(pm.autoSendLimiters, p.ID)
 	delete(pm.authFailStates, p.ID)
+	delete(pm.rebindLimiters, p.ID)
 	delete(pm.lastPollAt, p.ID)
 	delete(pm.lastPollDBSync, p.ID)
 	delete(pm.clientPollOnline, p.ID)
@@ -5327,6 +5357,9 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 				if linkMode == peerLinkPullClient {
 					pm.restartPoller(p.ID)
 				}
+			}
+			if linkMode == peerLinkDirect {
+				pm.maybeFlushPendingRebind(ctx, p.ID)
 			}
 			pm.notifyChanged()
 			finalStatus := p.Status
@@ -6065,6 +6098,9 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 				Hop:       req.Hop,
 				CreatedAt: now,
 			})
+			if !isPullServer && normalizePeerLinkMode(p.LinkMode) == peerLinkDirect {
+				pm.maybeFlushPendingRebind(ctx, p.ID)
+			}
 			pm.notifyChanged()
 			return PeerSendResult{
 				OK:        true,

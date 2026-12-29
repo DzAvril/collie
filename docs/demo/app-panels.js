@@ -4916,7 +4916,26 @@ window.__collieRegisterPanels = function(__H) {
 
   function peerDataSig(pr) {
     if (!pr) return "";
-    return JSON.stringify([pr.hub_id || "", pr.hub_name || "", pr.hub_bio || "", pr.hub_avatar || "", pr.enabled !== false, pr.default_mode || "", pr.name_auto === true ? "1" : "0", pr.addrs || [], pr.peers || [], pr.circles || [], pr.blocklist || []]);
+    return JSON.stringify([pr.hub_id || "", pr.hub_name || "", pr.hub_bio || "", pr.hub_avatar || "", pr.enabled !== false, pr.default_mode || "", pr.name_auto === true ? "1" : "0", Number(pr.pending_rebind_count || 0), pr.addrs || [], pr.peers || [], pr.circles || [], pr.blocklist || []]);
+  }
+
+  function formatPeerMigrateReceipt(res) {
+    const sum = res?.summary || {};
+    const total = Number(sum.total || 0);
+    if (total === 0) {
+      return res?.retry
+        ? tx("peer.migrateRetryEmpty", "当前无待重试狗友")
+        : tx("peer.migrateEmpty", "当前无可同步狗友");
+    }
+    const parts = [];
+    if (Number(sum.updated || 0) > 0) parts.push(tx("peer.migrateUpdated", "已同步 {n} 位", { n: sum.updated }));
+    if (Number(sum.queued_outbox || 0) > 0) parts.push(tx("peer.migrateOutbox", "拉取队列 {n} 位", { n: sum.queued_outbox }));
+    if (Number(sum.queued_retry || 0) > 0) parts.push(tx("peer.migrateQueued", "待重试 {n} 位", { n: sum.queued_retry }));
+    if (Number(sum.manual_required || 0) > 0) parts.push(tx("peer.migrateManual", "需手动通知 {n} 位", { n: sum.manual_required }));
+    if (Number(sum.unsupported_remote || 0) > 0) parts.push(tx("peer.migrateUnsupported", "旧版不支持 {n} 位", { n: sum.unsupported_remote }));
+    if (Number(sum.skipped_pull_client || 0) > 0) parts.push(tx("peer.migrateSkippedPull", "跳过主动拉取 {n} 位", { n: sum.skipped_pull_client }));
+    if (Number(sum.failed || 0) > 0) parts.push(tx("peer.migrateFailed", "失败 {n} 位", { n: sum.failed }));
+    return parts.join(" · ") || tx("peer.migrateEmpty", "当前无可同步狗友");
   }
 
   function preloadPeerQRImage(url) {
@@ -6955,6 +6974,40 @@ window.__collieRegisterPanels = function(__H) {
     }
     setText($("#peer-adv-hub-id"), inv?.hub_id || data.hub_id || "-");
 
+    const migrateBtn = $("#peer-migrate-btn");
+    const pendingRebind = Number(data.pending_rebind_count || 0);
+    if (migrateBtn) {
+      const migrateLbl = d.migrateBusy
+        ? tx("peer.migratingBtn", "同步中…")
+        : pendingRebind > 0
+          ? tx("peer.migrateRetryBtn", "重试未送达 ({n})", { n: pendingRebind })
+          : tx("peer.migrateBtn", "同步新地址给狗友");
+      setText(migrateBtn, migrateLbl);
+      if (d.migrateBusy) migrateBtn.setAttribute("aria-busy", "true");
+      else migrateBtn.removeAttribute("aria-busy");
+      if (d.migrateBusy || loopbackOnlyCard) migrateBtn.setAttribute("aria-disabled", "true");
+      else migrateBtn.removeAttribute("aria-disabled");
+    }
+    const migrateReceiptEl = $("#peer-migrate-receipt");
+    if (migrateReceiptEl) {
+      const receiptTxt = String(d.migrateReceipt || "").trim();
+      migrateReceiptEl.hidden = !receiptTxt;
+      if (receiptTxt) {
+        const hintTxt = String(d.migrateManualHint || "").trim();
+        migrateReceiptEl.innerHTML = hintTxt
+          ? `<span>${esc(receiptTxt)}</span><button type="button" class="pm-text-act" id="peer-migrate-copy-hint">${esc(tx("peer.migrateManualCopy", "复制改址提示"))}</button>`
+          : `<span>${esc(receiptTxt)}</span>`;
+        if (hintTxt) {
+          $("#peer-migrate-copy-hint", migrateReceiptEl)?.addEventListener("click", async () => {
+            const ok = await copyText(hintTxt);
+            toast(ok ? tx("peer.migrateManualCopied", "已复制手动改址提示") : tx("common.copyFailed", "复制失败"), ok ? undefined : "attn");
+          });
+        }
+      } else if (migrateReceiptEl.innerHTML) {
+        migrateReceiptEl.innerHTML = "";
+      }
+    }
+
     const resetAsk = $("#peer-reset-ask");
     const resetDo = $("#peer-reset-do");
     const resetConfirm = $("#peer-reset-confirm");
@@ -8186,6 +8239,13 @@ window.__collieRegisterPanels = function(__H) {
                   </div>
                 </div>
                 <div class="pm-adv-row">
+                  <span class="pm-adv-k">${esc(tx("peer.advMigrate", "换机同步"))}</span>
+                  <div class="pm-adv-v">
+                    <button type="button" class="pm-text-act" id="peer-migrate-btn">${esc(Number(data.pending_rebind_count || 0) > 0 ? tx("peer.migrateRetryBtn", "重试未送达 ({n})", { n: Number(data.pending_rebind_count || 0) }) : tx("peer.migrateBtn", "同步新地址给狗友"))}</button>
+                  </div>
+                </div>
+                <div class="pm-reset-confirm" id="peer-migrate-receipt" role="status" hidden></div>
+                <div class="pm-adv-row">
                   <span class="pm-adv-k">${esc(tx("peer.advSecret", "名片密钥"))}</span>
                   <div class="pm-adv-v">
                     <button type="button" class="pm-text-act" id="peer-reset-ask">${esc(tx("peer.resetBtn", "重置名片"))}</button>
@@ -8514,6 +8574,33 @@ window.__collieRegisterPanels = function(__H) {
       }
       const ok = await copyText(cmdTxt);
       toast(ok ? tx("peer.copiedCmd", "已复制给 Collie 的口令") : tx("common.copyFailed", "复制失败"), ok ? undefined : "attn");
+    });
+    $("#peer-migrate-btn")?.addEventListener("click", async () => {
+      if (d.migrateBusy) return;
+      if (guardLoopbackCard()) return;
+      const retry = Number(d.data?.pending_rebind_count || 0) > 0;
+      d.migrateBusy = true;
+      patchPeerQRCard();
+      try {
+        const res = await api("/api/super/peers/migrate", { body: retry ? { retry: true } : {} });
+        if (!intModal?.open || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
+        const nextPending = Number(res?.pending_rebind_count || 0);
+        if (d.data) d.data.pending_rebind_count = nextPending;
+        if (__S.peersPayload) __S.peersPayload.pending_rebind_count = nextPending;
+        d.migrateReceipt = formatPeerMigrateReceipt(res);
+        const manualItem = (Array.isArray(res?.results) ? res.results : []).find((x) => x && (x.status === "manual_required" || x.status === "unsupported_remote") && x.hint);
+        d.migrateManualHint = manualItem?.hint ? String(manualItem.hint) : "";
+        refreshPeerModalData({ force: true });
+      } catch (err) {
+        if (!intModal?.open || __S.intModalKind !== "peers" || __S.intModalDraft !== d) return;
+        const msg = peerErrorText(err) || err?.message || tx("peer.migrateErr", "同步新地址失败，请稍后重试");
+        d.migrateReceipt = msg;
+        d.migrateManualHint = "";
+        toast(msg, "attn");
+      } finally {
+        d.migrateBusy = false;
+        if (intModal?.open && __S.intModalKind === "peers" && __S.intModalDraft === d) patchPeerQRCard();
+      }
     });
     $("#peer-reset-ask")?.addEventListener("click", () => {
       d.resetConfirm = true;
@@ -14038,8 +14125,11 @@ window.__collieRegisterPanels = function(__H) {
         const n = Number(data.imported || 0);
         const pn = Number(data.peers_imported || 0);
         const peerSuffix = pn > 0 ? tx("mem.importPeersSuffix", "（含 {n} 位好狗友配对配置）", { n: pn }) : "";
+        const announceSuffix = (data.announce_suggested || pn > 0)
+          ? tx("mem.importAnnounceSuffix", "，换机后可到「好狗友 → 名片 → 连接与高级详情」一键同步新地址")
+          : "";
         const bak = data.backup ? tx("mem.importBackupSuffix", "（原记忆已备份为 {backup}）", { backup: data.backup }) : "";
-        toast(tx("mem.importSuccess", "已{mode} {n} 个记忆文件{backup}", { mode: modeLbl, n, backup: peerSuffix + bak }));
+        toast(tx("mem.importSuccess", "已{mode} {n} 个记忆文件{backup}", { mode: modeLbl, n, backup: peerSuffix + bak + announceSuffix }));
         if (pn > 0) __S.peersPayload = null;
         if (__S.view === "auto" && (__S.autoTab === "memory" || __S.autoTab === "integrations")) loadAuto();
       } catch (err) {

@@ -3181,8 +3181,11 @@
         const n = Number(data.imported || 0);
         const pn = Number(data.peers_imported || 0);
         const peerSuffix = pn > 0 ? tx("mem.importPeersSuffix", "（含 {n} 位好狗友配对配置）", { n: pn }) : "";
+        const announceSuffix = (data.announce_suggested || pn > 0)
+          ? tx("mem.importAnnounceSuffix", "，换机后可到「好狗友 → 名片 → 连接与高级详情」一键同步新地址")
+          : "";
         const bak = data.backup ? tx("mem.importBackupSuffix", "（原记忆已备份为 {backup}）", { backup: data.backup }) : "";
-        toast(tx("mem.importSuccess", "已{mode} {n} 个记忆文件{backup}", { mode: modeLbl, n, backup: peerSuffix + bak }));
+        toast(tx("mem.importSuccess", "已{mode} {n} 个记忆文件{backup}", { mode: modeLbl, n, backup: peerSuffix + bak + announceSuffix }));
         if (pn > 0) __S.peersPayload = null;
         if (__S.view === "auto" && (__S.autoTab === "memory" || __S.autoTab === "integrations")) loadAuto();
       } catch (err) {

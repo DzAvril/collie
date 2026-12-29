@@ -3246,6 +3246,8 @@ Commands:
   rename <peer_id> <new_name>                  rename an added pal's local note
   note <peer_id> "<note>"                      set a pal's one-line note (empty clears)
   addr [--json] <peer_id> <url> [url...]       replace a pal's reachable base URLs
+  migrate [--retry] [--addr <new_url>] [--json]
+                                               announce this Hub's new address(es) to paired pals
   ping <peer_id>                               check pal connectivity and latency
   circle <ls|create|add|rm|set|delete> ...     manage local pal circles for 1-to-N broadcasts
   send [--to] <peer_id> [--topic ...] [--kind ...] [--confirm=<approval_token>] <text>
@@ -3258,7 +3260,7 @@ Commands:
 
 func cliPeer(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: collie peer ls|list|config|enable|disable|invite|pair|approve|reject|rename|note|addr|ping|circle|send|revoke …")
+		return fmt.Errorf("usage: collie peer ls|list|config|enable|disable|invite|pair|approve|reject|rename|note|addr|migrate|ping|circle|send|revoke …")
 	}
 	switch args[0] {
 	case "-h", "--help", "help":
@@ -3535,6 +3537,35 @@ func cliPeer(args []string) error {
 		}
 		os.Stdout.Write(b)
 		return nil
+	case "migrate":
+		retry, addrs, asJSON, err := parsePeerMigrate(args[1:], os.Stdout)
+		if err == flag.ErrHelp {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		body := map[string]any{}
+		if retry {
+			body["retry"] = true
+		}
+		if len(addrs) > 0 {
+			body["addrs"] = addrs
+		}
+		b, err := cliCall("POST", "/api/super/peers/migrate", body)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			return writeCLIJSONLine(os.Stdout, b)
+		}
+		var mr PeerMigrateResult
+		if json.Unmarshal(b, &mr) == nil && mr.OK {
+			fmt.Print(formatPeerMigrateCLI(mr))
+			return nil
+		}
+		os.Stdout.Write(b)
+		return nil
 	case "ping":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Println("usage: collie peer ping <peer_id>")
@@ -3589,7 +3620,7 @@ func cliPeer(args []string) error {
 		}
 		return err
 	default:
-		return fmt.Errorf("unknown peer command %q (supported: ls, list, config, enable, disable, invite, pair, approve, reject, rename, note, addr, ping, circle, send, revoke)", args[0])
+		return fmt.Errorf("unknown peer command %q (supported: ls, list, config, enable, disable, invite, pair, approve, reject, rename, note, addr, migrate, ping, circle, send, revoke)", args[0])
 	}
 }
 

@@ -577,8 +577,9 @@ func TestPeerAutoApproveSecurityHardLock(t *testing.T) {
 
 	// 11. Peer backup import (accessible via memory/import) must never elevate auto_approve_send.
 	t.Run("memory_import_cannot_enable_auto_approve", func(t *testing.T) {
+		localHubID, _, _ := hubA.sup.peerManager().Identity()
 		bundle := &PeerBackupBundle{
-			HubID:   "hub_import_test",
+			HubID:   localHubID,
 			HubName: "Import Hub",
 			Enabled: true,
 			Peers: []PeerBackupRecord{{
