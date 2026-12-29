@@ -3019,8 +3019,12 @@ func projectTopicsWithBusy(groups []SuperTopicView, now time.Time, st *State, pe
 		active := !g.Closed && (g.Pinned || (g.RouterBusy && conversation) || g.HasWaitingTimer || len(g.ActiveWorkers) > 0 || g.PendingKind != "" || g.Progress != nil)
 		g = trimTopicWorkerLinks(g, superTopicEndedWorkerLinksCap, activity)
 		// Keep the historical 24h / recent 200 bounds for quiet notebook rows.
+		// Settled unnamed 1-2 message exchanges (no explicit topic, no active
+		// work/pending/timer/pin/progress/busy router) stay out of Topics so
+		// one-off Q&A never clutters the notebook while remaining intact in
+		// Threads, main-chat timeline, drawer, and full-text search.
 		inWindow := g.fromTail <= superTopicsMinTail || (!g.LatestAt.IsZero() && now.Sub(g.LatestAt) <= superTopicsWindow)
-		visible := active || (g.Closed && g.Pinned) || (inWindow && (g.TotalCount >= 3 || g.Topic != "" || g.LatestRole == "collie"))
+		visible := active || (g.Closed && g.Pinned) || (inWindow && (g.TotalCount >= 3 || g.Topic != ""))
 		if !visible {
 			if conversation || len(g.Workers) > 0 {
 				threads = append(threads, g)
