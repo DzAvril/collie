@@ -63,6 +63,7 @@ type workerTurnOutcome struct {
 	newAssistantAt     int64
 	hasTranscript      bool
 	txPostReportWorked bool
+	tailSwarmWait      bool
 	activity           workerTurnActivity
 }
 
@@ -1439,6 +1440,12 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	if errInfo.Message == "" && !errorOnly && !hasBg {
 		hasBg = sp.s.paneHasLocalWork(ctx, snapshot.PaneID, snapshot.Kind)
 	}
+	if errInfo.Message == "" && !errorOnly && !hasBg && hasDetectScreen &&
+		sp.s.resolveTranscriptKind(snapshot.Kind) == "agy" &&
+		!foundNew && outcome.tailSwarmWait &&
+		hasActiveAgySwarmTray(detectScreen) {
+		hasBg = true
+	}
 	screenToolAfter := false
 	if hasDetectScreen && !hasTranscript && !checkedReportAt.IsZero() {
 		_, screenToolAfter, _ = inspectScreenPostReportTools(detectScreen)
@@ -1907,6 +1914,20 @@ func selectTurnActivityAfterBaseline(msgs []*Message, tr *transcript, base worke
 	return act
 }
 
+// transcriptTailIsSwarmWait reports whether the latest message in msgs is a
+// non-error Antigravity `swarm_wait` tool call (meaning the coordinator ended
+// its turn specifically to wait for swarm board messages).
+func transcriptTailIsSwarmWait(msgs []*Message) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m == nil {
+			continue
+		}
+		return m.Kind == "tool" && !m.Error && strings.EqualFold(strings.TrimSpace(m.Name), "swarm_wait")
+	}
+	return false
+}
+
 func reportedInTurn(reportAt, turnAt time.Time) bool {
 	if reportAt.IsZero() {
 		return false
@@ -2190,6 +2211,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 					newTurnID:      out.TurnID,
 					newAssistantAt: out.StartedAt,
 					hasTranscript:  out.HasTranscript,
+					tailSwarmWait:  out.Text == "" && strings.EqualFold(strings.TrimSpace(out.LastTool), "swarm_wait"),
 					activity: workerTurnActivity{
 						hasActivity:       out.HasActivity,
 						hasUserTurn:       out.HasUserTurn,
@@ -2267,6 +2289,7 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				res := workerTurnOutcome{
 					hasTranscript:      true,
 					txPostReportWorked: worked,
+					tailSwarmWait:      transcriptTailIsSwarmWait(msgs),
 					activity:           act,
 				}
 				if ok {

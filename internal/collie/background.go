@@ -28,6 +28,31 @@ var claudeBgShellFooterRe = regexp.MustCompile(
 	`(?i)(?:^|[·•|])\s*(?:status\s*:\s*)?` + claudeBgCounts + `\s*(?:$|[·•|]|↓\s*to\s+manage\b)`,
 )
 
+// Antigravity CLI renders active subagent counts in its bottom status line as
+// "1 subagent · /agents" / "2 subagents · /agents" (without "background",
+// "(s)", or "running"). Below an idle prompt, a delimited positive subagent
+// count is unambiguous; without a prompt boundary, require the paired
+// "/agents" hint so prose or markdown tables like "| 1 subagent | ok |" never
+// trigger false positives.
+var (
+	agyBgSubagentFooterRe     = regexp.MustCompile(`(?i)(?:^|[·•|])\s*[1-9]\d*\s+subagents?\s*(?:$|[·•|])`)
+	agyBgSubagentPromptlessRe = regexp.MustCompile(`(?i)(?:^|[·•|])\s*[1-9]\d*\s+subagents?\s*[·•|]\s*/agents\b`)
+	// agyActiveAgentTrayRe matches Antigravity's live subagent row rendered in
+	// the active-items tray strictly below the input prompt (e.g.
+	// "● Agent(worker: Swarm Worker (ui-author))  Editing files · 10m59s").
+	// The row disappears as soon as the subagent completes.
+	agyActiveAgentTrayRe = regexp.MustCompile(`^●\s+Agent\(`)
+	agySwarmTrayDoneRe   = regexp.MustCompile(`(?i)^done(?:\b|\s|[·•|]|$)`)
+)
+
+const (
+	// bgPromptScanLines scans enough non-empty bottom lines to reach the input
+	// prompt even when Antigravity renders 4+ concurrent active-items tray rows
+	// ("● Agent(...)" / "● Swarm(...)") below ">".
+	bgPromptScanLines     = 10
+	bgPromptlessScanLines = 5
+)
+
 var bgPromptLineRe = regexp.MustCompile(`^[❯›>](?:\s|$)`)
 
 // bgAbovePromptStatusRe matches an explicit status-bar line immediately above
@@ -40,7 +65,7 @@ var bgAbovePromptStatusRe = regexp.MustCompile(
 )
 
 func looksLikePromptlessBgStatus(line string) bool {
-	if bgAbovePromptStatusRe.MatchString(line) {
+	if bgAbovePromptStatusRe.MatchString(line) || agyBgSubagentPromptlessRe.MatchString(line) {
 		return true
 	}
 	for _, seg := range strings.FieldsFunc(line, func(r rune) bool { return r == '·' || r == '•' }) {
@@ -51,14 +76,93 @@ func looksLikePromptlessBgStatus(line string) bool {
 	return false
 }
 
-func matchBottomFooter(screen string, match func(string, bool) bool) bool {
-	lines := bottomNonEmptyLines(screen, 5)
+func agySwarmTrayTail(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, "●")
+	if !ok {
+		return "", false
+	}
+	rest = strings.TrimLeft(rest, " \t")
+	rest, ok = strings.CutPrefix(rest, "Swarm(")
+	if !ok {
+		return "", false
+	}
+	depth := 1
+	end := -1
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				end = i
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return "", false
+	}
+	return strings.TrimSpace(rest[end+1:]), true
+}
+
+func agySwarmTrayLineIsActive(line string) bool {
+	tail, ok := agySwarmTrayTail(line)
+	if !ok || tail == "" {
+		return false
+	}
+	if agySwarmTrayDoneRe.MatchString(tail) {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(tail, func(r rune) bool { return r == '·' || r == '•' || r == '|' }) {
+		if strings.EqualFold(strings.TrimSpace(seg), "done") {
+			return false
+		}
+	}
+	return true
+}
+
+// hasActiveAgySwarmTray reports whether Antigravity's active-items tray
+// strictly below the input prompt currently displays a live (non-Done)
+// "● Swarm(<title>)" row. It is intentionally separate from hasBackground so a
+// lingering swarm row can never trap a completed worker in waiting by itself;
+// callers pair it with an explicit `swarm_wait` transcript tail.
+func hasActiveAgySwarmTray(screen string) bool {
+	lines := bottomNonEmptyLines(screen, bgPromptScanLines)
 	hasPrompt := false
 	for _, l := range lines {
 		if bgPromptLineRe.MatchString(l) {
 			hasPrompt = true
 			break
 		}
+	}
+	if !hasPrompt {
+		return false
+	}
+	for _, l := range lines {
+		if bgPromptLineRe.MatchString(l) {
+			break
+		}
+		if agySwarmTrayLineIsActive(l) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchBottomFooter(screen string, allowAgyTray bool, match func(string, bool) bool) bool {
+	lines := bottomNonEmptyLines(screen, bgPromptScanLines)
+	hasPrompt := false
+	for _, l := range lines {
+		if bgPromptLineRe.MatchString(l) {
+			hasPrompt = true
+			break
+		}
+	}
+	if !hasPrompt && len(lines) > bgPromptlessScanLines {
+		lines = lines[:bgPromptlessScanLines]
 	}
 	sawFooter := false
 	abovePrompt := false
@@ -73,6 +177,16 @@ func matchBottomFooter(screen string, match func(string, bool) bool) bool {
 		if strings.HasPrefix(l, "●") || strings.HasPrefix(l, "⏺") {
 			if abovePrompt {
 				break
+			}
+			if hasPrompt {
+				if allowAgyTray && agyActiveAgentTrayRe.MatchString(l) {
+					return true
+				}
+				if agyActiveAgentTrayRe.MatchString(l) {
+					sawFooter = true
+				} else if _, isSwarmRow := agySwarmTrayTail(l); isSwarmRow {
+					sawFooter = true
+				}
 			}
 			continue
 		}
@@ -93,18 +207,27 @@ func matchBottomFooter(screen string, match func(string, bool) bool) bool {
 	return false
 }
 
+func matchesAgySubagentFooter(line string, abovePrompt bool) bool {
+	if abovePrompt {
+		return agyBgSubagentPromptlessRe.MatchString(line)
+	}
+	return agyBgSubagentFooterRe.MatchString(line)
+}
+
 // hasBackground looks at the bottom status area of a screen (skipping box
 // borders and assistant prose above the prompt when a footer is present) to
 // detect running background tasks, shells, subagents, or timers.
 func hasBackground(screen string) bool {
-	return matchBottomFooter(screen, func(l string, abovePrompt bool) bool {
-		return bgFooter.MatchString(l) || matchesClaudeBackgroundCounts(l, abovePrompt)
+	return matchBottomFooter(screen, true, func(l string, abovePrompt bool) bool {
+		return bgFooter.MatchString(l) ||
+			matchesClaudeBackgroundCounts(l, abovePrompt) ||
+			matchesAgySubagentFooter(l, abovePrompt)
 	})
 }
 
 // hasClaudeBackgroundShell recognizes Claude Code's shell and monitor counts.
 func hasClaudeBackgroundShell(screen string) bool {
-	return matchBottomFooter(screen, matchesClaudeBackgroundCounts)
+	return matchBottomFooter(screen, false, matchesClaudeBackgroundCounts)
 }
 
 func matchesClaudeBackgroundCounts(line string, abovePrompt bool) bool {
