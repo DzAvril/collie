@@ -13708,6 +13708,17 @@ a.foot-status:focus-visible { outline: none; box-shadow: 0 0 0 2.5px color-mix(i
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.dev-meta-hw {
+  font: 400 11.5px/1.5 var(--sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dev-meta-hw.is-warn {
+  color: var(--attn);
+}
+.dev-meta-hw.is-crit {
+  color: var(--danger);
+}
 .dev-comp-meta .tag.attn,
 .dev-comp-agents .tag.attn {
   display: inline-flex;

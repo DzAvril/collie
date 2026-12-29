@@ -1219,6 +1219,47 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	for _, m := range s.herdr.Machines() {
 		machines[m.ID] = m
 	}
+	// Reuse already-cached memGuard samples and active worker counts without
+	// extra polling or lock nesting (memGuard.mu and Super.mu taken separately).
+	var metrics map[string]machineMetricsSnapshot
+	var activeByMachine map[string]int
+	if s.sup != nil && !s.node {
+		metrics = s.sup.snapshotMachineMetrics()
+		activeByMachine = s.sup.snapshotActiveWorkersByMachine()
+	}
+	type hwMeta struct {
+		CPUs          int    `json:"cpus,omitempty"`
+		MemAvailBytes uint64 `json:"mem_avail_bytes,omitempty"`
+		MemPressure   string `json:"mem_pressure,omitempty"`
+		Overloaded    bool   `json:"overloaded,omitempty"`
+		ActiveAgents  int    `json:"active_agents,omitempty"`
+	}
+	buildHwMeta := func(id string) hwMeta {
+		var hw hwMeta
+		if n := activeByMachine[id]; n > 0 {
+			hw.ActiveAgents = n
+		}
+		if ms, ok := metrics[id]; ok && ms.valid {
+			if ms.sample.EffectiveCPUs > 0 {
+				hw.CPUs = ms.sample.EffectiveCPUs
+				if (ms.sample.Load1Sampled || ms.sample.Load1 > 0) && ms.sample.Load1 >= float64(ms.sample.EffectiveCPUs)*2.0 {
+					hw.Overloaded = true
+				}
+			}
+			if ms.sample.TotalBytes > 0 {
+				switch ms.level {
+				case memLevelCritical:
+					hw.MemPressure = "critical"
+				case memLevelWarning:
+					hw.MemPressure = "warning"
+				}
+				if ms.sample.AvailableBytes > 0 || hw.MemPressure != "" {
+					hw.MemAvailBytes = ms.sample.AvailableBytes
+				}
+			}
+		}
+		return hw
+	}
 	type view struct {
 		Device
 		Online       bool     `json:"online"`
@@ -1228,6 +1269,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 		HerdrVersion string   `json:"herdr_version,omitempty"`
 		Agents       []string `json:"agents"`
 		PluginAgents []string `json:"plugin_agents,omitempty"`
+		hwMeta
 	}
 	_, me := s.identity(r)
 	out := []view{}
@@ -1240,6 +1282,9 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 			v.Alias = s.herdr.MachineAlias(d.ID)
 			if m, ok := machines[d.ID]; ok {
 				v.Online, v.Home, v.Version, v.HerdrVersion, v.Agents, v.PluginAgents = m.Online, m.Home, m.Version, m.HerdrVersion, m.Agents, m.PluginAgents
+				if m.Online {
+					v.hwMeta = buildHwMeta(d.ID)
+				}
 			}
 		}
 		v.Current = me != nil && me.ID == d.ID
@@ -1247,19 +1292,36 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	local := s.herdr.Machines()[0]
 	_, herdrErr := s.herdr.local.conn.call(r.Context(), "workspace.list", nil)
+	hubMap := map[string]any{
+		"name":              local.Name,
+		"alias":             s.herdr.MachineAlias(""),
+		"home":              local.Home,
+		"herdr":             herdrErr == nil,
+		"herdr_version":     localHerdrVersion(local.Home),
+		"min_herdr_version": minHerdrVersion,
+		"version":           version,
+		"agents":            localAgents(local.Home, true),
+		"plugin_agents":     localPluginAgentIDs(s.collieDataDir(), local.Home),
+	}
+	hubHw := buildHwMeta("")
+	if hubHw.CPUs > 0 {
+		hubMap["cpus"] = hubHw.CPUs
+	}
+	if hubHw.MemAvailBytes > 0 {
+		hubMap["mem_avail_bytes"] = hubHw.MemAvailBytes
+	}
+	if hubHw.MemPressure != "" {
+		hubMap["mem_pressure"] = hubHw.MemPressure
+	}
+	if hubHw.Overloaded {
+		hubMap["overloaded"] = true
+	}
+	if hubHw.ActiveAgents > 0 {
+		hubMap["active_agents"] = hubHw.ActiveAgents
+	}
 	resp := map[string]any{
-		"devices": out,
-		"hub": map[string]any{
-			"name":              local.Name,
-			"alias":             s.herdr.MachineAlias(""),
-			"home":              local.Home,
-			"herdr":             herdrErr == nil,
-			"herdr_version":     localHerdrVersion(local.Home),
-			"min_herdr_version": minHerdrVersion,
-			"version":           version,
-			"agents":            localAgents(local.Home, true),
-			"plugin_agents":     localPluginAgentIDs(s.collieDataDir(), local.Home),
-		},
+		"devices":   out,
+		"hub":       hubMap,
 		"addresses": s.addresses(r),
 		"latest":    latestVersion(true),
 	}

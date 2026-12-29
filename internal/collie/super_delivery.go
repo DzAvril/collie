@@ -749,6 +749,15 @@ func isActiveWorkingWorker(w *Worker) bool {
 	}
 }
 
+func (sp *Super) snapshotActiveWorkersByMachine() map[string]int {
+	if sp == nil {
+		return nil
+	}
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	return sp.snapshotActiveWorkersByMachineLocked()
+}
+
 func (sp *Super) snapshotActiveWorkersByMachineLocked() map[string]int {
 	if sp == nil || sp.st == nil {
 		return nil

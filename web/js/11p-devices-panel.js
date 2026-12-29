@@ -577,6 +577,54 @@
     if (!items.length) return "";
     return `<div class="dev-comp-meta">${items.map((item, i) => `<span class="dev-meta-unit">${item}${i < items.length - 1 ? '<span class="dev-meta-sep" aria-hidden="true">·</span>' : ""}</span>`).join("")}</div>`;
   };
+  const DEV_GIB = 1024 * 1024 * 1024;
+  const DEV_MIB = 1024 * 1024;
+  function formatDevMemBytes(bytes, allowZero = false) {
+    const b = Number(bytes);
+    if (!Number.isFinite(b) || b < 0) return "";
+    if (b === 0) return allowZero ? "0 MB" : "";
+    if (b >= 10 * DEV_GIB) return `${Math.round(b / DEV_GIB)} GB`;
+    if (b >= 1023.5 * DEV_MIB) {
+      const g = b < DEV_GIB ? 1 : b / DEV_GIB;
+      return `${g.toFixed(1).replace(/\.0$/, "")} GB`;
+    }
+    const mb = Math.round(b / DEV_MIB);
+    return mb > 0 ? `${mb} MB` : (allowZero ? "0 MB" : "");
+  }
+  function devHwMetaItems(d) {
+    if (!d) return [];
+    const items = [];
+    const cpus = Math.floor(Number(d.cpus));
+    if (Number.isFinite(cpus) && cpus > 0) {
+      const coreText = cpus === 1
+        ? tx("dev.hwCoreOne", "{n} 核", { n: cpus })
+        : tx("dev.hwCores", "{n} 核", { n: cpus });
+      items.push(`<span class="dev-meta-hw">${esc(coreText)}</span>`);
+      if (d.overloaded) {
+        items.push(`<span class="dev-meta-hw is-warn">${esc(tx("dev.hwHighLoad", "高负载"))}</span>`);
+      }
+    }
+    const pressure = d.mem_pressure === "critical" || d.mem_pressure === "warning" ? d.mem_pressure : "";
+    const memBytes = d.mem_avail_bytes == null && pressure ? 0 : Number(d.mem_avail_bytes);
+    const memStr = formatDevMemBytes(memBytes, !!pressure);
+    if (memStr) {
+      const isCrit = pressure === "critical";
+      const isWarn = !isCrit && (pressure === "warning" || memBytes < 4 * DEV_GIB);
+      const cls = isCrit ? "dev-meta-hw is-crit" : isWarn ? "dev-meta-hw is-warn" : "dev-meta-hw";
+      const tipText = isCrit
+        ? tx("dev.hwMemCritTip", "内存压力严重")
+        : isWarn
+          ? tx("dev.hwMemLowTip", "可用内存偏低")
+          : "";
+      const tip = tipText ? ` title="${esc(tipText)}"` : "";
+      items.push(`<span class="${cls}"${tip}>${esc(tx("dev.hwMemFree", "可用 {size}", { size: memStr }))}</span>`);
+    }
+    const active = Math.floor(Number(d.active_agents));
+    if (Number.isFinite(active) && active > 0) {
+      items.push(`<span class="dev-meta-hw">${esc(tx("dev.hwActive", "{n} 个运行中", { n: active }))}</span>`);
+    }
+    return items;
+  }
   function effectiveDeviceLatest(r) {
     const rl = r?.latest || "";
     const vl = __S.versionInfo.latest || "";
@@ -652,6 +700,8 @@
         stateEl.hidden = !st.showState;
         setText(stateEl, st.text);
       }
+      const metaRow = btn.closest?.(".dev-comp-meta");
+      if (metaRow) layoutDevMetaRow(metaRow);
       return;
     }
     const wrap = body.querySelector?.("[data-hub-ver-wrap]");
@@ -672,6 +722,8 @@
         stateEl.hidden = true;
         setText(stateEl, "");
       }
+      const metaRow = wrap.closest?.(".dev-comp-meta");
+      if (metaRow) layoutDevMetaRow(metaRow);
     }
   }
   async function triggerDeviceVersionCheck({ force = false } = {}) {
@@ -837,6 +889,7 @@
       hubHome ? `<span class="dev-meta-code is-path">${esc(hubHome)}</span>` : "",
       hubVerTag(r.hub.version, latestVer, INSTALL + " hub"),
       r.hub.herdr ? herdrVerTag(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER) : "",
+      ...devHwMetaItems(r.hub),
     ]);
     const hubNote = r.hub.herdr ? "" : `<div class="dev-comp-note">${esc(tx("dev.hubNoHerdr", "没检测到 herdr，这台只当 hub 用"))}</div>`;
     const hubUpgrades = `${updateRow(r.hub.version, latestVer, INSTALL + " hub", tx("dev.hubUpdateNote", "装 hub 时加过 --url 等参数的话照样带上"), "", hubDisplay)}${r.hub.herdr ? herdrUpgradeRow(r.hub.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER) : ""}`;
@@ -847,6 +900,7 @@
         d.os ? `<span class="dev-meta-code">${esc(d.os)}</span>` : "",
         verTag(d.version, latestVer, INSTALL + " node"),
         d.online ? herdrVerTag(d.herdr_version, r.hub.min_herdr_version || HERDR_MIN_VER) : "",
+        ...(d.online ? devHwMetaItems(d) : []),
         !d.online && d.last_seen ? `<span class="dev-meta-time">${esc(tx("dev.lastSeen", "上次 {time}", { time: when(d.last_seen) }))}</span>` : "",
       ]);
       const stateText = d.online ? tx("common.online", "在线") : tx("dev.offline", "离线");

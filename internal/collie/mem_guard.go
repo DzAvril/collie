@@ -1112,6 +1112,7 @@ func formatCompactMemBytes(b uint64) string {
 type machineMetricsSnapshot struct {
 	sample   HostMemorySample
 	valid    bool
+	level    memLevel
 	critical bool
 }
 
@@ -1139,6 +1140,7 @@ func (sp *Super) snapshotMachineMetrics() map[string]machineMetricsSnapshot {
 		out[id] = machineMetricsSnapshot{
 			sample:   st.sample,
 			valid:    true,
+			level:    st.level,
 			critical: st.level == memLevelCritical,
 		}
 	}
