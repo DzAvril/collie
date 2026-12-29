@@ -699,8 +699,15 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(tcHeadActs.hidden, false, "right-side #tc-head-acts must show when topic is active");
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, "clicking 主对话 returns to main view");
-  assert.equal(topicCrumb.hidden, false, "exiting back to 0-pin main view keeps [主对话, 今日] visible");
-  assert.equal(tcMainSep.hidden, true, "exiting back to 0-pin main view hides topic divider");
+  assert.equal(topicCrumb.hidden, false, "exiting back to 0-pin main view keeps [主对话, 今日 | 最近] visible");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "线上排障"], "0-pin main view retains last unpinned open topic in recent slot");
+  assert.equal(pinBtns()[0].classList.contains("is-recent"), true, "retained recent pill carries .is-recent");
+  assert.equal(tcMainSep.hidden, false, "divider stays visible when recent slot is present");
+  // Closing the recent topic clears the recent slot & hides the 0-pin divider
+  await T.toggleTopicClosed("线上排障", true);
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日"], "closing recent topic clears recent slot cleanly");
+  assert.equal(tcMainSep.hidden, true, "0-pin main view with no recent slot hides topic divider");
+  await T.toggleTopicClosed("线上排障", false);
 
   // 2. Main view with 3 pinned topics (running + pending + idle): Main selected, subtle divider visible, idle has ZERO dot
   serverPins = ["发版规划", "设计评审", "文档整理"];

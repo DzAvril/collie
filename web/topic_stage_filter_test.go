@@ -896,7 +896,8 @@ assert.ok(T, "test hooks must be exposed");
   thPopList.dispatchEvent({ type: "click", target: activeNbRow });
   assert.equal(T.getState().activeThreadRoot, null, "Channel 1: second-clicking active Notebook topic row must toggle off topic filter");
   assert.equal(superThread.classList.contains("is-tf-exit"), false, "exiting topic filter must switch instantaneously without .is-tf-exit");
-  assert.equal(topicCrumb.hidden, true, "#topic-crumb must hide on exit");
+  assert.equal(topicCrumb.hidden, false, "#topic-crumb stays visible with persistent recent unpinned slot on exit");
+  assert.ok(tcTrack.children.some((c) => c?.classList?.contains?.("is-recent") && c.dataset?.tcRoot === "e30"), "exited open unpinned topic persists in recent slot");
   assert.equal(navCollie.classList.contains("is-topic-sub"), false, "#nav-collie must clear .is-topic-sub on exit");
   assert.equal(pendingWrap.hidden, false, "exiting to main stream must restore #pending-wrap");
 

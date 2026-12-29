@@ -1430,6 +1430,15 @@
     }
     noteUserActive();
     const localTopic = effTopic || (normRe?.entry ? cleanTopicText(findChatEntryById(normRe.entry)?.topic || "") : "");
+    const prevRecentRoot = typeof getLastUnpinnedTopicRoot === "function" ? getLastUnpinnedTopicRoot() : "";
+    let recentUpdatedBySend = false;
+    if ((activeThreadRoot || localTopic) && typeof rememberRecentUnpinnedTopic === "function") {
+      recentUpdatedBySend = !!rememberRecentUnpinnedTopic({
+        rootId: activeThreadRoot || "",
+        topic: localTopic,
+        reEntry: normRe?.entry || "",
+      });
+    }
     const localSendTok = beginSuperLocalSend({
       isPick,
       topic: localTopic,
@@ -1520,6 +1529,7 @@
       r = await api("/api/super/say", { body: payload });
       if (!isPick && hasActiveSuperUpload()) pulseSuperTyping({ uploading: true });
     } catch (err) {
+      if (recentUpdatedBySend && typeof restoreLastUnpinnedTopicRoot === "function") restoreLastUnpinnedTopicRoot(prevRecentRoot);
       cancelSuperLocalSend(localSendTok);
       if (mine) {
         clearPendingSayTimer(mine._localId);
@@ -1558,6 +1568,9 @@
     }
     const sentId = mine?.id || r?.entry || "";
     if (sentId) {
+      if ((activeThreadRoot || localTopic) && typeof rememberRecentUnpinnedTopic === "function") {
+        rememberRecentUnpinnedTopic({ rootId: activeThreadRoot || "", topic: localTopic, reEntry: normRe?.entry || sentId });
+      }
       advanceSentTopicRead(sentId);
       if (shouldCommitRead) commitChatRead(sentId, { immediate: true, timelineOnly: true });
     }

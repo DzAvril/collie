@@ -168,10 +168,11 @@
       const inProgress = hasActiveWorker || pending || (hasCollieBusy && (th.totalCount >= 2 || !!th.topic)) || hasWaitingTimer;
       const progress = topic.progress, isStub = th.totalCount < 3 && !inProgress && !progress;
       const isCur = !!curRoot && (topic.root_id === curRoot || (curKey && th.topicKey === curKey));
+      const isRecentSlot = !!(typeof lastUnpinnedTopicRoot === "string" && lastUnpinnedTopicRoot && topic.root_id === lastUnpinnedTopicRoot);
       const hasTodoRef = hadTodoPending || todoIds.has(topic.root_id) || todoIds.has(topic.latest_id);
       const hasTopicContext = !!th.topic || isPinned || hasActiveWorker || hasBlockedWorker || hasWaitingTimer || !!progress || isCur;
       if (!hasTopicContext && th.totalCount < 3 && (pendingKind === "check" || hasTodoRef)) continue;
-      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCollieBusy && !pending && !isCur && th.totalCount <= 1 && hasTodoRef) continue;
+      if (!isClosed && !isPinned && !hasActiveWorker && !hasBlockedWorker && !hasWaitingTimer && !progress && !hasCollieBusy && !pending && !isCur && !isRecentSlot && th.totalCount <= 1 && hasTodoRef) continue;
       let recentDoneWorkers = null;
       if (isCur) {
         const activeSet = new Set(activeWorkers.map((w) => w.name)), seen = new Set(), done = [];
@@ -682,9 +683,69 @@
     "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
   var tcTodayBtn = $("#tc-today-btn");
+  var tcRecentSep = $("#tc-recent-sep");
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename"), tcCtxSep = $("#tc-ctx-sep"), tcCtxCloseBtn = $("#tc-ctx-close");
   var TOPBAR_MAX_PINS = 4, _tcCtxTarget = null, _tcDrag = null, _tcNoClick = 0, _tcThumbAnim = null;
+  const LAST_UNPINNED_TOPIC_KEY = "collie.lastUnpinnedTopicRoot";
+  const ICON_TC_RECENT = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.8v3.3l2.1 1.3"/></svg>';
+  var lastUnpinnedTopicRoot = (() => {
+    try { return String((typeof localStorage !== "undefined" ? localStorage.getItem(LAST_UNPINNED_TOPIC_KEY) : "") || "").trim(); }
+    catch { return ""; }
+  })();
+  function getLastUnpinnedTopicRoot() { return lastUnpinnedTopicRoot; }
+  function _saveLastUnpinnedTopicRoot(rootId) {
+    const next = String(rootId || "").trim();
+    if (next === lastUnpinnedTopicRoot) return false;
+    lastUnpinnedTopicRoot = next;
+    try {
+      if (typeof localStorage !== "undefined") next ? localStorage.setItem(LAST_UNPINNED_TOPIC_KEY, next) : localStorage.removeItem(LAST_UNPINNED_TOPIC_KEY);
+    } catch {}
+    if (typeof scheduleSnapCacheWrite === "function") scheduleSnapCacheWrite();
+    return true;
+  }
+  function restoreLastUnpinnedTopicRoot(rootId) { return _saveLastUnpinnedTopicRoot(rootId); }
+  const _recentGroups = () => {
+    const out = [...(sup?.topics || []), ...(sup?.threads || [])];
+    const at = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    if (at?.root_id) out.push(at);
+    return out;
+  };
+  function rememberRecentUnpinnedTopic(ctx = {}) {
+    const rid = String(ctx.rootId || "").trim(), reId = String(ctx.reEntry || "").trim();
+    const rawTopic = cleanTopicText(ctx.topic || (/^topic:/i.test(rid) ? rid.slice(6) : "")), tk = normalizeTopicKey(rawTopic);
+    const groups = _recentGroups();
+    let hit = (rid && groups.find((g) => g && (g.root_id === rid || g.entry_ids?.includes?.(rid))))
+      || (tk && groups.find((g) => g && normalizeTopicKey(g.topic || "") === tk))
+      || (reId && groups.find((g) => g && (g.root_id === reId || g.latest_id === reId || g.entry_ids?.includes?.(reId))))
+      || null;
+    if (!hit && reId) {
+      const thInfo = ctx.info || (typeof computeReplyThreads === "function" ? computeReplyThreads(allKnownEntries()) : null);
+      const mr = thInfo?.allMsgToRoot?.get?.(reId) || "";
+      if (mr) hit = groups.find((g) => g && g.root_id === mr) || thInfo?.allThreads?.get?.(mr) || null;
+    }
+    const effRoot = String(hit?.root_id || hit?.rootId || rid || "").trim();
+    const effTopic = cleanTopicText(hit?.topic || rawTopic || ""), effTk = normalizeTopicKey(effTopic);
+    if (!effRoot || !effTopic || hit?.closed || _isTopicClosedByKey(effTk) || isTopicRowPinned({ rootId: effRoot, topic: effTopic, topicKey: effTk })) return false;
+    return _saveLastUnpinnedTopicRoot(effRoot);
+  }
+  function _recentMatches(ctx = {}) {
+    if (!lastUnpinnedTopicRoot) return false;
+    const rid = String(ctx.rootId || "").trim(), tk = normalizeTopicKey(ctx.topic || "");
+    if (rid && rid === lastUnpinnedTopicRoot) return true;
+    if (!tk) return false;
+    if (/^topic:/i.test(lastUnpinnedTopicRoot) && normalizeTopicKey(lastUnpinnedTopicRoot.slice(6)) === tk) return true;
+    const hit = _recentGroups().find((g) => g && g.root_id === lastUnpinnedTopicRoot);
+    return !!(hit && normalizeTopicKey(hit.topic || "") === tk);
+  }
+  function clearLastUnpinnedTopicIfMatch(ctx = {}) { return _recentMatches(ctx) ? _saveLastUnpinnedTopicRoot("") : false; }
+  function migrateLastUnpinnedTopicRoot(fromRoot, toRoot, nextTopic = "") {
+    const from = String(fromRoot || "").trim(), to = String(toRoot || "").trim();
+    if (!lastUnpinnedTopicRoot || !from || lastUnpinnedTopicRoot !== from) return false;
+    const cleanNext = cleanTopicText(nextTopic || ""), tk = normalizeTopicKey(cleanNext);
+    if (cleanNext && (isTopicRowPinned({ rootId: to || from, topic: cleanNext, topicKey: tk }) || _isTopicClosedByKey(tk))) return _saveLastUnpinnedTopicRoot("");
+    return to ? _saveLastUnpinnedTopicRoot(to) : false;
+  }
   var _tcItemAnims = new Map(), _tcFlipToken = 0, _tcHideGen = 0, _tcHideTimer = 0, _justExitedStageRename = false, _stageRenameGen = 0, _notesRenameGen = 0;
   const TOPIC_RENAME_MAX_RUNES = 40, TD_AUTO_PAGE_COOLDOWN_MS = 350, TOPIC_SLICE_LRU_MAX = 8, TOPIC_PENDING_SOFT_MS = 150, TOPIC_INIT_TAIL = 20, TOPIC_TAIL_STEP = 20;
   var _threadTopicDetail = null, _topicFilterSavedMainPos = null, _topicFilterFallbackTopic = "", tdOpenSeq = 0, tdLoadingRoot = false, tdPageBusy = "", tdPageError = "", tdPageNoProgress = "", tdPageLastTriggerAt = 0, _tdLoadLock = { rootSeq: 0, rootTriedKey: "", pageSeq: 0 }, tdTopicRevisionReload = null, tdTopicRevisionReloadGen = 0, tsbRenameState = null, topicMergePending = null, topicMergeHintEl = null, topicRenameBusy = false, topicCloseBusy = false;
@@ -953,7 +1014,7 @@
     const topic = topicDisp(pinBtn.dataset?.tcTopic || ""), rootId = String(pinBtn.dataset?.tcRoot || "").trim();
     if (!topic && !(rootId && !globalThis.__collieDemo)) return null;
     const topicKey = normalizeTopicKey(topic);
-    return { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.title || topic, pinned: topic ? isTopicRowPinned({ rootId, topic, topicKey }) : false, closed: topic ? _isTopicClosedByKey(topicKey) : false, canRename: !!(rootId || topic), opener: pinBtn };
+    return { rootId, latestId: String(pinBtn.dataset?.tcLatest || "").trim(), topic, title: pinBtn.dataset?.tcTitle || pinBtn.title || topic, pinned: topic ? isTopicRowPinned({ rootId, topic, topicKey }) : false, closed: topic ? _isTopicClosedByKey(topicKey) : false, canRename: !!(rootId || topic), opener: pinBtn };
   }
   function openTcCtxMenu(ev, target) {
     const hasTopic = !!target?.topic, allowUntitled = !hasTopic && !!target?.rootId && !globalThis.__collieDemo;
@@ -1210,13 +1271,52 @@
       || tcMainBtn;
     if (btn && !btn.hidden) focusNS(btn);
   }
+  function resolveRecentUnpinnedTopicItem(nbData, topPins, canPrune = false) {
+    if (!lastUnpinnedTopicRoot) return null;
+    if (typeof isPendingChatDelete === "function" && isPendingChatDelete(lastUnpinnedTopicRoot)) {
+      _saveLastUnpinnedTopicRoot("");
+      return null;
+    }
+    const rows = nbData?.allRows || [];
+    let row = rows.find((r) => r?.th?.rootId === lastUnpinnedTopicRoot) || null;
+    if (!row && /^topic:/i.test(lastUnpinnedTopicRoot)) {
+      const synTk = normalizeTopicKey(lastUnpinnedTopicRoot.slice(6));
+      if (synTk) {
+        row = rows.find((r) => r?.th?.topicKey === synTk) || null;
+        if (row?.th?.rootId && !row.isClosed && !row.isPinned) _saveLastUnpinnedTopicRoot(row.th.rootId);
+      }
+    }
+    if (!row) {
+      if (canPrune) _saveLastUnpinnedTopicRoot("");
+      return null;
+    }
+    const th = row.th || {}, topic = cleanTopicText(th.topic || ""), topicKey = normalizeTopicKey(topic), rootId = String(th.rootId || "").trim();
+    const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+    if (!topic || row.isClosed || row.isPinned || inTopPins) {
+      if (canPrune) _saveLastUnpinnedTopicRoot("");
+      return null;
+    }
+    return {
+      key: rootId ? `r:${rootId}` : `t:${topicKey}`,
+      rootId,
+      latestId: String(th.latest?.id || rootId || "").trim(),
+      topic,
+      topicKey,
+      title: cleanNotebookTitle(th.title) || cleanTopicText(th.title) || topic || tx("drawer.threadTitle"),
+      status: topbarTopicStatus(row),
+      isTemp: true,
+      isRecent: true,
+      isSelected: false,
+    };
+  }
   function _readTcTrackGeom(canFlip) {
     const overBefore = canFlip && (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
     const beforeLeft = canFlip ? new Map() : null;
+    const recentSepRef = typeof tcRecentSep !== "undefined" ? tcRecentSep : null;
     let prevSel = null;
     for (const ch of (tcTrackEl.children || [])) {
       const isSeg = !!ch?.classList?.contains?.("tc-seg-item");
-      if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep)) continue;
+      if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep && ch !== recentSepRef)) continue;
       if (beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r?.width > 0) beforeLeft.set(ch, r.left); }
       if (isSeg) {
         ch._tcL = ch.offsetLeft || 0; ch._tcW = ch.offsetWidth || 0;
@@ -1240,6 +1340,10 @@
     const prevSepHidden = !!tcMainSep?.hidden;
     if (tcMainSep) tcMainSep.hidden = !items.length;
     const sepChanged = !!tcMainSep && !!tcMainSep.hidden !== prevSepHidden;
+    const hasRecentSepSlot = typeof tcRecentSep !== "undefined";
+    const prevRecentSepHidden = !hasRecentSepSlot || !tcRecentSep || !!tcRecentSep.hidden;
+    const recentIdx = items.findIndex((it) => it && it.isRecent);
+    const showRecentSep = recentIdx >= 0 && items.some((it) => it && !it.isTemp);
     const existing = new Map();
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
@@ -1250,6 +1354,7 @@
     }
     const used = new Set(), entered = [];
     let nextSel = todaySelected ? tcTodayBtn : (mainSelected ? tcMainBtn : null), renamingBtn = null;
+    const recentIcoHtml = typeof ICON_TC_RECENT === "string" ? ICON_TC_RECENT : "";
     const makeBtn = (item) => {
       let btn = existing.get(item.key);
       if (!btn) {
@@ -1260,11 +1365,15 @@
         entered.push(btn);
       }
       used.add(btn);
-      const st = item.status || "idle", hasDot = st === "running" || st === "attn";
-      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}`);
-      Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st });
+      const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent;
+      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}`);
+      Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
+      if (isRecent) btn.dataset.tcRecent = "1";
+      else delete btn.dataset.tcRecent;
       nbSetAttr(btn, "aria-pressed", item.isSelected ? "true" : "false");
-      nbSetProp(btn, "title", item.title);
+      nbSetProp(btn, "title", isRecent ? tx("topic.recentSlotTitle", "最近打开 · {title}", { title: item.title }) : item.title);
+      if (isRecent) nbSetAttr(btn, "aria-description", tx("topic.recentSlotHint", "最近打开的未置顶话题"));
+      else btn.removeAttribute?.("aria-description");
       const isRenameTarget = renaming && !renamingBtn && _matchStageRenameBtn(btn, tsbRenameState);
       if (isRenameTarget) {
         renamingBtn = btn;
@@ -1274,12 +1383,24 @@
         btn.hidden = false;
         delete btn.dataset.tcRenaming;
       }
-      const curDot = btn.children?.[0]?.classList?.contains?.("tc-pin-dot") ? btn.children[0] : null;
+      const kids = [...(btn.children || [])];
+      const curDot = kids.find((c) => c?.classList?.contains?.("tc-pin-dot")) || null;
       if (hasDot) {
         if (curDot) nbSetProp(curDot, "className", `tc-pin-dot is-${st}`);
         else btn.insertBefore(mkTopicEl("span", `tc-pin-dot is-${st}`, "", { "aria-hidden": "true" }), btn.children?.[0] || null);
       } else if (curDot) {
         curDot.remove?.();
+      }
+      const curIco = kids.find((c) => c?.classList?.contains?.("tc-recent-ico")) || null;
+      const lblEl = kids.find((c) => c?.classList?.contains?.("tc-pin-lbl")) || null;
+      if (isRecent) {
+        if (!curIco) {
+          const ico = mkTopicEl("span", "tc-recent-ico", "", { "aria-hidden": "true" });
+          if (recentIcoHtml) ico.innerHTML = recentIcoHtml;
+          btn.insertBefore(ico, lblEl || null);
+        }
+      } else if (curIco) {
+        curIco.remove?.();
       }
       _setTcLabel(btn, item.title);
       if (item.isSelected) nextSel = btn;
@@ -1290,11 +1411,17 @@
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) { ch.remove?.(); domMutated = true; }
     }
+    const mvPin = (n, ref) => { if (n.parentNode === tcTrackEl && !(typeof Node !== "undefined" && n instanceof Node)) n.remove?.(); _nbPlace(tcTrackEl, n, ref); };
+    const _nextPinSib = (el) => {
+      let cur = _nextSib(el);
+      while (cur && !cur.classList?.contains?.("tc-pin-item")) cur = _nextSib(cur);
+      return cur;
+    };
     const curPins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item"));
+    let activeRecentSep = hasRecentSepSlot ? tcRecentSep : null;
     if (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i])) {
       domMutated = true;
       const renIdx = renamingBtn ? nodes.indexOf(renamingBtn) : -1;
-      const mvPin = (n, ref) => { if (n.parentNode === tcTrackEl && !(typeof Node !== "undefined" && n instanceof Node)) n.remove?.(); _nbPlace(tcTrackEl, n, ref); };
       if (renIdx >= 0 && tsbRenameForm?.parentNode === tcTrackEl) {
         // Reorder siblings around stationary tsbRenameForm so live input never blurs or loses IME state.
         if (_nextSib(tsbRenameForm) !== renamingBtn) mvPin(renamingBtn, _nextSib(tsbRenameForm));
@@ -1302,27 +1429,45 @@
         let afterRef = null;
         for (let i = nodes.length - 1; i > renIdx; i--) {
           const node = nodes[i];
-          if (node.parentNode === tcTrackEl && _nextSib(node) === afterRef) { afterRef = node; continue; }
+          if (node.parentNode === tcTrackEl && _nextPinSib(node) === afterRef) { afterRef = node; continue; }
           mvPin(node, afterRef);
           afterRef = node;
         }
       } else {
-        let baseIdx = 0;
-        const kids = [...(tcTrackEl.children || [])];
-        for (let i = 0; i < kids.length; i++) if (!kids[i]?.classList?.contains?.("tc-pin-item") && kids[i] !== tsbRenameForm) baseIdx = i + 1;
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i], ref = (tcTrackEl.children || [])[baseIdx + i] || null;
-          if (ref === node) continue;
-          mvPin(node, ref && ref.parentNode === tcTrackEl ? ref : null);
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const node = nodes[i], nextPin = nodes[i + 1] || null;
+          if (node.parentNode === tcTrackEl && _nextPinSib(node) === nextPin) continue;
+          const insRef = (nextPin && activeRecentSep && activeRecentSep.parentNode === tcTrackEl && _nextSib(activeRecentSep) === nextPin)
+            ? activeRecentSep
+            : nextPin;
+          mvPin(node, insRef);
         }
       }
     }
+    if (showRecentSep && !activeRecentSep && hasRecentSepSlot) {
+      activeRecentSep = tcRecentSep = mkTopicEl("span", "tc-sep tc-recent-sep", "", { id: "tc-recent-sep", "aria-hidden": "true" });
+    }
+    if (activeRecentSep) {
+      if (showRecentSep) {
+        const recentNode = nodes[recentIdx];
+        const sepTarget = (renamingBtn === recentNode && tsbRenameForm?.parentNode === tcTrackEl) ? tsbRenameForm : recentNode;
+        if (sepTarget && (activeRecentSep.parentNode !== tcTrackEl || _nextSib(activeRecentSep) !== sepTarget)) {
+          mvPin(activeRecentSep, sepTarget);
+          domMutated = true;
+        }
+        activeRecentSep.hidden = false;
+      } else {
+        activeRecentSep.hidden = true;
+      }
+    }
+    const recentSepChanged = !!activeRecentSep && (!!activeRecentSep.hidden !== prevRecentSepHidden);
+    const anySepChanged = sepChanged || recentSepChanged;
     const scrollTarget = renaming && tsbRenameForm?.parentNode === tcTrackEl ? tsbRenameForm : nextSel;
-    if (!skipReads && !renaming && scrollTarget && (domMutated || sepChanged || overBefore) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
+    if (!skipReads && !renaming && scrollTarget && (domMutated || anySepChanged || overBefore) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
       try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
       catch { try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
     }
-    if (canFlip && (domMutated || sepChanged)) {
+    if (canFlip && (domMutated || anySepChanged)) {
       _stopTcThumbGlide();
       _stopTcItemAnims();
       const overAfter = (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
@@ -1370,7 +1515,7 @@
       _stopTcThumbGlide();
       if (!trackVisible) _stopTcItemAnims();
     }
-    if (!skipReads && (domMutated || sepChanged || !preG)) _syncTcTrackFade();
+    if (!skipReads && (domMutated || anySepChanged || !preG)) _syncTcTrackFade();
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -1392,8 +1537,14 @@
       || (Array.isArray(sup?.pinned_topics) && sup.pinned_topics.length)
       || (!serverHasPinnedTopics && loadPinnedTopicsFallback().length)
       || (sup?.topics || []).some((t) => t?.pinned));
-    const rowsData = (hasAnyPins || active) ? (nbData || collectNotebookTopicRows()) : null;
+    const topbarGated = onbGated === "1" || !!cachePreAuth;
+    const rowsData = (hasAnyPins || active || !!lastUnpinnedTopicRoot) ? (nbData || collectNotebookTopicRows()) : null;
     const topPins = hasAnyPins ? collectTopbarPinnedTopics(rowsData) : [];
+    const canPruneRecent = !topbarGated && !(typeof hydratedFromCache !== "undefined" && hydratedFromCache && !(typeof liveSuperSynced !== "undefined" && liveSuperSynced)) && (
+      (typeof liveSuperSynced !== "undefined" && liveSuperSynced)
+      || (typeof booted !== "undefined" && booted && ((sup?.chat_revision || 0) > 0 || (sup?.topics?.length || 0) > 0 || (sup?.entries?.length || 0) > 0))
+    );
+    const recentItem = resolveRecentUnpinnedTopicItem(rowsData, topPins, canPruneRecent);
     const activeKey = active ? normalizeTopicKey(meta.rawTopic || "") : "";
     const activeRow = active && rowsData
       ? (rowsData.allRows.find((r) => (r.th?.rootId && r.th.rootId === activeThreadRoot) || (activeKey && r.th?.topicKey === activeKey)) || null)
@@ -1403,8 +1554,13 @@
       ? topPins.findIndex((p) => (p.rootId && p.rootId === activeThreadRoot) || (activeKey && p.topicKey === activeKey))
       : -1;
     const isTempActive = active && activePinIdx < 0;
-    const segItems = topPins.map((p, i) => ({ ...p, isTemp: false, isSelected: i === activePinIdx }));
+    const segItems = topPins.map((p, i) => ({ ...p, isTemp: false, isRecent: false, isSelected: i === activePinIdx }));
     if (isTempActive) {
+      const isActiveRecent = !!(
+        meta.isNamed && !meta.isPinned && !meta.isClosed
+        && lastUnpinnedTopicRoot
+        && (activeThreadRoot === lastUnpinnedTopicRoot || (recentItem && ((recentItem.rootId && recentItem.rootId === activeThreadRoot) || (activeKey && recentItem.topicKey === activeKey))))
+      );
       segItems.push({
         key: activeThreadRoot ? `r:${activeThreadRoot}` : `t:${activeKey}`,
         rootId: activeThreadRoot,
@@ -1414,17 +1570,20 @@
         title: meta.title,
         status: activeStatus,
         isTemp: true,
+        isRecent: isActiveRecent,
         isSelected: true,
       });
+    } else if (recentItem) {
+      segItems.push(recentItem);
     }
+    const hasRecentSlot = segItems.some((b) => b.isRecent);
     const todayActive = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const hasTodayAnchor = !!(tcTodayBtn && tcTrackEl && tcTodayBtn.parentNode === tcTrackEl);
-    const topbarGated = onbGated === "1" || !!cachePreAuth;
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
-    const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || editing || hasTodayAnchor);
+    const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || !!recentItem || editing || hasTodayAnchor);
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${+renValid}` : "";
-    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+b.isSelected}`).join("\x1e");
+    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+!!b.isRecent}|${+b.isSelected}`).join("\x1e");
     const sigTail = `${+editing}|${renSig}|${lang}|${onbGated}|${+topbarGated}|${itemsSig}`;
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${+isTempActive}|${+meta.isNamed}|${+meta.isPinned}|${+meta.isClosed}|${+canRename}|${+topicCloseBusy}|${sigTail}`
@@ -1450,7 +1609,7 @@
     }
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
-      for (const [c, v] of [["is-active", active || todayActive], ["is-today-active", todayActive], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
+      for (const [c, v] of [["is-active", active || todayActive], ["is-today-active", todayActive], ["has-pins", topPins.length > 0], ["has-recent", hasRecentSlot], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
       nbSetAttr(tsbEl, "aria-label", tx(active ? "topic.stageBarAria" : (todayActive ? "today.tab" : "topic.pinnedStripAria")));
       if (active) { Object.assign(tsbEl.dataset, { topicRoot: activeThreadRoot, tsbStatus: activeStatus }); tsbEl.style?.setProperty?.("--topic-dot", `var(--topic-dot-${meta.tone})`); }
       else { delete tsbEl.dataset.topicRoot; delete tsbEl.dataset.tsbStatus; }
@@ -1673,6 +1832,7 @@
       if (entriesToCache?.length && typeof tsLRUSave === "function") tsLRUSave(_threadTopicDetail, entriesToCache);
       if (activeThreadRoot === prevRoot) {
         activeThreadRoot = migratedRoot;
+        if (typeof migrateLastUnpinnedTopicRoot === "function") migrateLastUnpinnedTopicRoot(prevRoot, migratedRoot, migratedTopic.topic || "");
         if (!activeThreadAnchor || activeThreadAnchor === prevRoot || !/^e\d+$/.test(activeThreadAnchor)) {
           activeThreadAnchor = migratedTopic.latest_id || migratedRoot;
         }
@@ -1907,7 +2067,9 @@
         const fo = opts.defaultBottom && !focusMsgId ? { tail: true } : null;
         const fetched = fetchKey ? await fetchThreadTopic("entry", fetchKey, cur, "", fo) : await fetchThreadTopic("topic", _topicFilterFallbackTopic, cur, "", fo);
         if (cur() && fetched?.root_id && fetched.root_id !== activeThreadRoot) {
+          const prevActiveRoot = activeThreadRoot;
           activeThreadRoot = expectedRoot = fetched.root_id;
+          if (typeof migrateLastUnpinnedTopicRoot === "function") migrateLastUnpinnedTopicRoot(prevActiveRoot, fetched.root_id, fetched.topic || _topicFilterFallbackTopic);
           if (!/^e\d+$/.test(activeThreadAnchor || "")) activeThreadAnchor = fetched.latest_id || fetched.root_id;
           syncTopicFilterHash(activeThreadRoot);
         }
@@ -2048,6 +2210,9 @@
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");
+    if (!opts?.skipRecentRecord) {
+      rememberRecentUnpinnedTopic({ rootId: canonRoot, topic: _topicFilterFallbackTopic || resolved?.topic || "", info });
+    }
     const hasExplicitTarget = !!(focusMsgId && !opts.defaultBottom);
     const explicitRestore = opts.restoreSnap || (typeof opts.restoreScrollTop === "number" && opts.restoreScrollTop >= 0 ? { atBottom: false, scrollTop: opts.restoreScrollTop } : null);
     const savedTopic = (!hasExplicitTarget && !explicitRestore && !opts.ignoreSavedPos) ? getSavedTopicScrollPos(canonRoot, _topicFilterFallbackTopic) : null;
@@ -2311,6 +2476,7 @@
     for (const [lk, lv] of [...pinnedTopicsLocal.entries()]) if (lk === canonKey || cands.some((ck) => lv.keys.includes(ck))) pinnedTopicsLocal.delete(lk);
     const keys = cands.length ? cands : [canonKey], fallbackRec = { key: canonKey, root_id: cleanRootId, topic: cleanTopic };
     pinnedTopicsLocal.set(canonKey, { canonKey, pinned: nextPinned, seq: opSeq, inflight: true, keys, rootId: cleanRootId, topic: cleanTopic });
+    if (nextPinned) clearLastUnpinnedTopicIfMatch({ rootId: cleanRootId, topic: cleanTopic });
     const refresh = () => { syncPinnedTopicsFallbackFromState(); _refreshPinsUI(); };
     const dropLoc = () => { if (pinnedTopicsLocal.get(canonKey)?.seq === opSeq) pinnedTopicsLocal.delete(canonKey); };
     const settleLatest = () => { const ok = opSeq >= (_topicPinSettledSeq.get(canonKey) || 0); if (ok) _topicPinSettledSeq.set(canonKey, opSeq); return ok; };
@@ -2375,6 +2541,7 @@
       for (const arr of [sup?.topics, sup?.threads]) if (Array.isArray(arr)) for (let i = 0; i < arr.length; i++) if (arr[i] && normalizeTopicKey(arr[i].topic) === tk) arr[i] = { ...arr[i], closed };
       if (_threadTopicDetail?.topic && normalizeTopicKey(_threadTopicDetail.topic.topic) === tk) _threadTopicDetail = { ..._threadTopicDetail, topic: { ..._threadTopicDetail.topic, closed } };
       tsLRUDel("", topic);
+      if (closed) clearLastUnpinnedTopicIfMatch({ topic });
       _topicInfoCache = _topicRenderKeyCache = null; _refreshPinsUI();
       toast?.(tx(closed ? "topic.closedToast" : "topic.reopenedToast", "", { topic }));
       if (typeof loadSuper === "function") loadSuper().catch?.(() => {});
@@ -2691,7 +2858,9 @@
       if (stageStillOwned || notesStillOwned) hideTopicMergeBar("all");
       if (isStage) { if (stageStillOwned) cancelStageTitleRename({ skipSync: true }); }
       else if (notesStillOwned) cancelNotesTopicRename();
+      const wasRecentTarget = _recentMatches({ rootId: oldRootId, topic: fromTopic });
       applyOptimisticTopicRenameLocal({ ...ctx, fromTopic, entryIDs, workers }, to, res);
+      if (wasRecentTarget) migrateLastUnpinnedTopicRoot(lastUnpinnedTopicRoot, nextRoot || oldRootId || lastUnpinnedTopicRoot, to);
       let coldReload = false;
       if (openMatch && activeThreadRoot && seq === tdOpenSeq) {
         if (nextRoot && nextRoot !== activeThreadRoot) { activeThreadRoot = activeThreadAnchor = nextRoot; syncTopicFilterHash(nextRoot); }
@@ -2760,7 +2929,13 @@
         if (!cur()) return;
         tdTopicRevisionReload = null;
         if (!fetched) { exitTopicFilter(); return; }
-        if (fetched.root_id && fetched.root_id !== activeThreadRoot) { activeThreadRoot = fetched.root_id; activeThreadAnchor = fetched.latest_id || fetched.root_id; syncTopicFilterHash(activeThreadRoot); }
+        if (fetched.root_id && fetched.root_id !== activeThreadRoot) {
+          const prevActiveRoot = activeThreadRoot;
+          activeThreadRoot = fetched.root_id;
+          if (typeof migrateLastUnpinnedTopicRoot === "function") migrateLastUnpinnedTopicRoot(prevActiveRoot, fetched.root_id, fetched.topic || reloadTopic);
+          activeThreadAnchor = fetched.latest_id || fetched.root_id;
+          syncTopicFilterHash(activeThreadRoot);
+        }
         syncTopicStageUI();
         if (view === "collie") renderSuper({ force: true, noEnterAnim: true });
       }).catch(() => { if (cur()) { tdTopicRevisionReload = null; exitTopicFilter(); } });
@@ -2770,7 +2945,7 @@
   // ── Header Topic Segmented Switcher Event Wiring ──
   const _tcClearDrop = () => { tsbEl?.removeAttribute?.("data-drop"); for (const p of ["--drop-x", "--drop-y", "--drop-h"]) tsbEl?.style?.removeProperty?.(p); };
   const _tcPinSlots = () => !tcTrackEl ? [] : [...(tcTrackEl.children || [])].filter((ch) => {
-    const ok = ch?.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp");
+    const ok = ch?.classList?.contains?.("tc-pin-item") && !ch.classList.contains("is-temp") && !ch.classList.contains("is-recent");
     const r = ok && ch.dataset?.tcTopic ? ch.getBoundingClientRect?.() : null;
     return !!(r && r.width > 0 && r.height > 0);
   });
@@ -2798,7 +2973,7 @@
     if (commit && targetIdx !== origIdx && targetIdx !== origIdx + 1) {
       const next = slots.slice(), [moved] = next.splice(origIdx, 1), ins = targetIdx > origIdx ? targetIdx - 1 : targetIdx;
       next.splice(ins, 0, moved);
-      const tempTail = [...(tcTrackEl.children || [])].find((c) => c?.classList?.contains?.("tc-pin-item") && c.classList.contains("is-temp")) || null;
+      const tempTail = [...(tcTrackEl.children || [])].find((c) => (c === tcRecentSep && !c.hidden) || (c?.classList?.contains?.("tc-pin-item") && (c.classList.contains("is-temp") || c.classList.contains("is-recent")))) || null;
       _nbPlace(tcTrackEl, moved, next[ins + 1] || tempTail || null);
       const order = next.map((el) => topicDisp(el.dataset?.tcTopic || "")).filter(Boolean);
       _tcFlip(next, before);
@@ -2869,7 +3044,7 @@
     if (e.button === 2) { _tcCtxRightDown = true; return; }
     if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse") || _tcDrag || tsbRenameState) return;
     const item = e.target?.closest?.(".tc-pin-item");
-    if (!item || item.classList?.contains?.("is-temp")) return;
+    if (!item || item.classList?.contains?.("is-temp") || item.classList?.contains?.("is-recent")) return;
     const slots = _tcPinSlots(), origIdx = slots.indexOf(item);
     if (slots.length >= 2 && origIdx >= 0) _tcDrag = { pointerId: e.pointerId, item, startX: e.clientX, startY: e.clientY, started: false, slots, rects: slots.map((el) => el.getBoundingClientRect()), origIdx, targetIdx: origIdx };
   });

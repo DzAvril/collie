@@ -1626,6 +1626,12 @@
         cancelStageTitleRename();
       }
     }
+    if (hasDeletes && typeof getLastUnpinnedTopicRoot === "function") {
+      const recentRoot = getLastUnpinnedTopicRoot();
+      if (recentRoot && (!contiguous || gone.has(recentRoot)) && typeof clearLastUnpinnedTopicIfMatch === "function") {
+        clearLastUnpinnedTopicIfMatch({ rootId: recentRoot });
+      }
+    }
     if (activeThreadRoot) {
       if (hasDeletes) {
         if (!contiguous || gone.has(activeThreadRoot)) {
