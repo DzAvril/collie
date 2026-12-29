@@ -125,6 +125,7 @@ var AppCSSFiles = []string{
 	"css/07-header-onboarding-sidebar.css",
 	"css/08-worker-timeline-cot.css",
 	"css/08b-worker-time.css",
+	"css/09-liquid-glass.css",
 }
 
 // AssembleAppJS concatenates AppJSFiles from fsys inside AppJSHeader/AppJSFooter

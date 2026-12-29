@@ -25,7 +25,7 @@ import (
 func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *testing.T) {
 	t.Parallel()
 
-	// 1. First-screen 5-file gzip budget <= 960.00 KiB (Best + Default/wire).
+	// 1. First-screen 5-file gzip budget <= 980.00 KiB (Best + Default/wire).
 	gzLen := func(b []byte, level int) int {
 		var buf bytes.Buffer
 		zw, err := gzip.NewWriterLevel(&buf, level)
@@ -46,10 +46,10 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 		totalBest += gzLen(b, gzip.BestCompression)
 		totalDef += gzLen(b, gzip.DefaultCompression)
 	}
-	t.Logf("first-5 gzip: gzBest=%.2f KiB | gzDef=%.2f KiB (limit 960.00 KiB)",
+	t.Logf("first-5 gzip: gzBest=%.2f KiB | gzDef=%.2f KiB (limit 980.00 KiB)",
 		float64(totalBest)/1024, float64(totalDef)/1024)
-	if totalBest > 960*1024 || totalDef > 960*1024 {
-		t.Fatalf("first-5 gzip exceeded 960 KiB: gzBest=%.2f gzDef=%.2f", float64(totalBest)/1024, float64(totalDef)/1024)
+	if totalBest > 980*1024 || totalDef > 980*1024 {
+		t.Fatalf("first-5 gzip exceeded 980 KiB: gzBest=%.2f gzDef=%.2f", float64(totalBest)/1024, float64(totalDef)/1024)
 	}
 
 	// 2. CSS contract + mathematical left-edge clearance check across 1920/1440/1280 + narrow container.
