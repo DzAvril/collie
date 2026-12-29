@@ -91,6 +91,7 @@
       collieResizeW = w;
       collieResizeH = h;
       collieResizeTop = top;
+      if (widthChanged && sc._collieRowHCache instanceof Map) sc._collieRowHCache.clear();
 
       if ((initializing || (pendingUnreadAnchorOnVisible && !isMainOverlayBlocked()))
         && !unreadAnchorApplied && chatEntries().length && !activeThreadRoot && !activeJump) {

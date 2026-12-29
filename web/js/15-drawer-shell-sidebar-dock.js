@@ -321,6 +321,28 @@
             else ScrollController.rememberReadingPosition(sc);
           }
         }
+        if (scWPre > 0) {
+          if (!(sc._collieRowHCache instanceof Map) || sc._collieRowHCacheW !== scWPre) {
+            sc._collieRowHCache = new Map();
+            sc._collieRowHCacheW = scWPre;
+          }
+          const realDom = typeof Document === "function" && document instanceof Document;
+          for (let i = 0; i < valid.length; i++) {
+            const el = valid[i];
+            if (!el?._collieSig) continue;
+            const padY = el.classList?.contains?.("event")
+              ? (el.classList.contains("error") ? 18 : 8)
+              : (realDom
+                ? (el.classList?.contains?.("say") && el.classList.contains("cont") ? 23 : 0)
+                : (el.classList?.contains?.("mine") && !el.classList.contains("is-media-only") ? 20 : 0));
+            const rawH = (typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect().height : 0) || el.offsetHeight || 0;
+            const h = rawH > 0 ? Math.max(1, Math.round((rawH - padY) * 100) / 100) : 0;
+            if (h > 0) {
+              if (sc._collieRowHCache.size >= 300) sc._collieRowHCache.delete(sc._collieRowHCache.keys().next().value);
+              sc._collieRowHCache.set(el._collieSig, h);
+            }
+          }
+        }
       }
     } finally {
       if (sc) sc._colliePreW = 0;
@@ -331,7 +353,7 @@
   let _parkedThemeDirty = false;
   let _parkedAboveSettled = false;
   function unparkNearViewportRows(sc) {
-    const tight = _unparkTightBufOnce || !!collieSmoothScroll;
+    const tight = _unparkTightBufOnce || !!sc?._colliePreParkPending || !!collieSmoothScroll;
     _unparkTightBufOnce = false;
     if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
@@ -366,6 +388,7 @@
     _parkedAboveSettled = false;
     cancelParkedSuperTimer();
     const sc = _parkedSuperScroller || (view === "collie" ? viewScroller("collie") : null);
+    if (sc) sc._colliePreParkPending = false;
     unbindParkedSuperScroll();
     const rows = _parkedSuperRows;
     _parkedSuperRows = [];
@@ -386,6 +409,7 @@
     _parkedSuperOnScroll = (ev) => {
       if (ev?.type !== "wheel" && (isLayoutGliding() || performance.now() < programmaticScrollUntil)) return;
       if (!_parkedSuperRows.length || _inUnparkSuperRows) return;
+      if (sc) sc._colliePreParkPending = false;
       if (_parkedScrollKeep) {
         unparkNearViewportRows(sc);
         return;
@@ -413,7 +437,12 @@
   function preParkSuperRowsForSwitch(box, sc, ctx, hydrateFn) {
     const kids = box?.children;
     if (!kids || kids.length <= 10 || !sc || !supportsCvHiddenParking()) return false;
-    const estH = (el) => el?.classList?.contains?.("say") ? 280 : el?.classList?.contains?.("mine") ? 96 : 40;
+    const hCache = sc._collieRowHCache instanceof Map ? sc._collieRowHCache : null;
+    const estH = (el) => {
+      const cached = hCache && el?._collieSig ? hCache.get(el._collieSig) : 0;
+      if (cached > 0) return cached;
+      return el?.classList?.contains?.("say") ? 280 : el?.classList?.contains?.("mine") ? 96 : 40;
+    };
     const scan = (s, step, minN, maxN, b) => {
       let sum = 0, n = 0, idx = s;
       for (let i = s; i >= 0 && i < kids.length; i += step) {
@@ -445,6 +474,7 @@
     if (!cnt) return false;
     _parkedSuperGen++; cancelParkedSuperTimer();
     _parkedThemeDirty = false; _parkedAtScrollTop = -1; _unparkTightBufOnce = true; _parkedHydrateFn = hydrateFn || null;
+    sc._colliePreParkPending = true;
     commitParkedList(sc, kids, (k0 + k1) >> 1, true);
     scheduleUnparkSuperRows(sc, { delayMs: 450 });
     return true;
@@ -525,11 +555,21 @@
       el.classList.remove("is-layout-parked");
       el.style.containIntrinsicBlockSize = "";
     }
+    if (scW > 0 && toPark.length) {
+      if (!(sc._collieRowHCache instanceof Map) || sc._collieRowHCacheW !== scW) {
+        sc._collieRowHCache = new Map();
+        sc._collieRowHCacheW = scW;
+      }
+    }
     for (let i = 0; i < toPark.length; i++) {
       const { el, h } = toPark[i];
       el.style.containIntrinsicBlockSize = h + "px";
       el.classList.add("is-layout-parked");
       if (scW > 0 && el._collieRichHydrated) el._collieRichSyncW = scW;
+      if (scW > 0 && h > 0 && el._collieSig) {
+        if (sc._collieRowHCache.size >= 300) sc._collieRowHCache.delete(sc._collieRowHCache.keys().next().value);
+        sc._collieRowHCache.set(el._collieSig, h);
+      }
     }
     _parkedAtScrollTop = curSt;
     return commitParkedList(sc, kids, (visStart + visEnd) >> 1, keepDuringScroll);
@@ -547,7 +587,7 @@
         if (!_parkedSuperRows.length) unbindParkedSuperScroll();
         return;
       }
-      if (isLayoutGliding() || ScrollController.smoothScrolling) {
+      if (isLayoutGliding() || ScrollController.smoothScrolling || collieScrolling || collieTouchActive) {
         _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
         return;
       }
@@ -557,11 +597,12 @@
         queueNext();
         return;
       }
-      // After width-changing glides (drawer/sidebar), unpark all rows above or intersecting
-      // the viewport in one atomic pass so visible prose never suffers multi-frame vertical
-      // sawtooth jitter, while strictly below-viewport rows still drain incrementally.
+      if (sc) sc._colliePreParkPending = false;
+      // Unpark all rows above or intersecting the viewport in one atomic pass so visible
+      // content & scrollbars never suffer multi-frame sawtooth jitter, while strictly
+      // below-viewport rows still drain incrementally.
       let chunk = null;
-      if (!_parkedAboveSettled && !_parkedThemeDirty && !_parkedScrollKeep && sc && typeof sc.getBoundingClientRect === "function") {
+      if (!_parkedAboveSettled && !_parkedThemeDirty && sc && typeof sc.getBoundingClientRect === "function") {
         const sr = sc.getBoundingClientRect();
         if (sr && sr.height > 0) {
           const above = [];

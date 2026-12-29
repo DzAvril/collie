@@ -3381,6 +3381,7 @@
       }
     }
     if (changed && !opts?.skipScrollPin) reconcileActiveThreadScrollPins();
+    return changed;
   }
   function syncVisibleRichLayoutInSuperThread(box, scroller, preferTail = false, onlyNodes = null) {
     const kids = box?.children;
@@ -3439,11 +3440,14 @@
       if (pw > 0 && Math.abs(w - pw) < 12 && !info.tiles.some((t) => t.hasAttribute?.("data-ar-pending") && thumbDims.has(t.dataset?.img || t.dataset?.imgUrl || ""))) continue;
       galPlans.push({ g, w });
     }
-    if (measuredCodes.length) syncCodeHeightFolds(cbs, { skipScrollPin: true, preMeasured: measuredCodes });
+    let changed = false;
+    if (measuredCodes.length && syncCodeHeightFolds(cbs, { skipScrollPin: true, preMeasured: measuredCodes })) changed = true;
     for (const p of galPlans) {
       relayoutJustifiedGallery(p.g, p.w);
       pendingGalleryRelayout.delete(p.g);
+      changed = true;
     }
+    return changed;
   }
   function scheduleCodeHeightSync(blocks) {
     if (!blocks || !blocks.length) return;

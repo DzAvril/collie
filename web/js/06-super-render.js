@@ -2205,7 +2205,13 @@
       _superRichLayoutRAF = 0;
       _superRichLayoutPendingFull = false;
       if (view !== "collie" || superDomGen !== gen || activeThreadRoot !== rootAtSchedule || !box?.isConnected) return;
-      syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+      const wasAtBottom = !anchorWin && ScrollController.isStickyBottom() && !isCollieAutoScrollLocked(box);
+      const reading = !wasAtBottom ? ScrollController.readingPosition : null;
+      const changed = syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);
+      if (changed && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling && !_isGlideActive()) {
+        if (wasAtBottom) ScrollController.restoreGeometry(scroller, { atBottom: true });
+        else if (reading?.anchorId) ScrollController.restoreGeometry(scroller, reading);
+      }
     });
     if (!ranSync) _superRichLayoutRAF = id;
   }
