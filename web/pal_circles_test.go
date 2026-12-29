@@ -51,6 +51,7 @@ const reqKeys = [
   "collie.evPeerBcStatusQueued",
   "collie.evPeerBcStatusFailed",
   "collie.atCircleMeta",
+  "collie.citeSecCircles",
   "peer.circleSection",
   "peer.circleSectionCount",
   "peer.circleNewBtn",
@@ -177,16 +178,22 @@ const zhCands = H.collectPairedPalCandidates();
 const zhCircle = zhCands.find((c) => c.kind === "circle");
 assert.ok(zhCircle, "expected circle in @ candidates");
 assert.equal(zhCircle.id, "pipeline-core");
-assert.equal(zhCircle.note, "#pipeline-v2 · 2 位成员");
+assert.equal(zhCircle.note, "2 位 · Alice/Bob");
+assert.deepEqual([...zhCircle.memberNames], ["Alice", "Bob"]);
 const ranked = H.rankPalCandidates(zhCands, "pipe", { limit: 8 });
 assert.equal(ranked.length, 1);
 assert.equal(ranked[0].kind, "circle");
 assert.equal(ranked[0].id, "pipeline-core");
+const rankedByMember = H.rankPalCandidates(zhCands, "bob", { limit: 8 });
+assert.equal(rankedByMember.some((x) => x.kind === "circle" && x.id === "pipeline-core"), true, "member name query must match containing squad");
+assert.equal(rankedByMember.some((x) => x.kind === "peer" && x.id === "bob"), true, "member name query must also match pal");
+const rankedByTopic = H.rankPalCandidates(zhCands, "pipeline-v2", { limit: 8 });
+assert.equal(rankedByTopic.some((x) => x.kind === "circle" && x.id === "pipeline-core"), true, "topic query must match squad");
 
 i18nCtx.CollieI18n.setLang("en", { persist: false });
 const enCands = H.collectPairedPalCandidates();
 const enCircle = enCands.find((c) => c.kind === "circle");
-assert.equal(enCircle.note, "#pipeline-v2 · 2 pals");
+assert.equal(enCircle.note, "2 pals · Alice/Bob");
 i18nCtx.CollieI18n.setLang("zh", { persist: false });
 
 // 3. Verify renderPeerCirclesSection & peerDataSig inside 08-peers.js (panels bundle).

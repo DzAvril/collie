@@ -56,7 +56,7 @@ assert.equal(demoJsSrc.includes("rankTopicCiteCandidates"), true, "docs/demo/app
 assert.equal(demoJsSrc.includes("extractAtPalTrigger"), true, "docs/demo/app.js must include extractAtPalTrigger");
 assert.equal(demoJsSrc.includes("reconcileFloatingRefSuggest"), true, "docs/demo/app.js must include reconcileFloatingRefSuggest");
 assert.equal(demoI18nSrc === i18nSrc, true, "docs/demo/i18n.js must match web/i18n.js");
-for (const k of ["collie.citeSecTopics", "collie.citeSecMessages", "collie.citeSecPals", "collie.atSuggestAria", "collie.refHashTip", "collie.refAtTip"]) {
+for (const k of ["collie.citeSecTopics", "collie.citeSecMessages", "collie.citeSecCircles", "collie.citeSecPals", "collie.atSuggestAria", "collie.refHashTip", "collie.refAtTip"]) {
   const hits = i18nSrc.split('"' + k + '"').length - 1;
   assert.equal(hits >= 2, true, "i18n.js must declare both zh and en for " + k);
 }
@@ -660,7 +660,7 @@ function createEnv(opts = {}) {
     "    isSuperCiteSuggestOpen: () => isSuperCiteSuggestOpen(),",
     "    getState: () => ({",
     "      open: citeSuggestState.open, mode: citeSuggestState.mode, floating: citeSuggestState.floating,",
-    "      topicCount: citeSuggestState.topicCount, activeIdx: citeSuggestState.activeIdx,",
+    "      topicCount: citeSuggestState.topicCount, circleCount: citeSuggestState.circleCount, activeIdx: citeSuggestState.activeIdx,",
     "      items: citeSuggestState.items.map((x) => ({ kind: x.kind || 'message', id: x.id, label: x.label || x.name, summary: x.summary || '' })),",
     "    }),",
     "    setLang: (l) => { if (typeof window.CollieI18n?.setLang === 'function') window.CollieI18n.setLang(l); },",
@@ -677,7 +677,7 @@ function createEnv(opts = {}) {
     }
   }
   async function flushMicrotasks() {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
   }
   function clickOn(target) {
     const ev = {
@@ -711,6 +711,24 @@ function createEnv(opts = {}) {
       stopImmediatePropagation() { this.immediateStopped = true; this.propagationStopped = true; },
     };
     target.dispatchEvent(ev);
+    return ev;
+  }
+  function pointermoveOn(target, extra = {}) {
+    const ev = {
+      type: "pointermove", target, pointerType: "mouse", bubbles: true,
+      defaultPrevented: false, propagationStopped: false, immediateStopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      stopImmediatePropagation() { this.immediateStopped = true; this.propagationStopped = true; },
+      ...extra,
+    };
+    let cur = target;
+    while (cur && !ev.propagationStopped) {
+      const stepEv = { ...ev, bubbles: false };
+      cur.dispatchEvent(stepEv);
+      if (stepEv.propagationStopped) ev.propagationStopped = true;
+      cur = cur.parentElement;
+    }
     return ev;
   }
   function fireDoc(type, target, extra = {}) {
@@ -754,7 +772,7 @@ function createEnv(opts = {}) {
   return {
     T: ctx.__T, ctx, document, body, vCollie, scroller, sidebarScroller, superThread, superComposer, superInput,
     citeSuggest, citeSuggestWrap, refHashBtn, refAtBtn, superJump, visualViewport,
-    apiCalls, flushRAF, flushMicrotasks, clickOn, mousedownOn, fireDoc, fireVV, typeInto, keydownOn, makeEl,
+    apiCalls, flushRAF, flushMicrotasks, clickOn, mousedownOn, pointermoveOn, fireDoc, fireVV, typeInto, keydownOn, makeEl,
     setMockPeers: (data) => { mockPeersResponse = data; },
     setDeferPeersFetch: (v) => { deferPeersFetch = !!v; },
     resolveDeferredPeers: async () => {
@@ -1277,6 +1295,209 @@ function createEnv(opts = {}) {
   const bodyStr = String(postCalls[0].body || "");
   assert.equal(bodyStr.includes("@Sam 的 Collie"), true, "submitted inline comment preserves @ text intact");
   assert.equal(T.isSuperCiteSuggestOpen(), false, "inline @ popup closed on submit");
+}
+
+// ─── 5. @ Pal Circles (汪汪队) sectioned picker: hide-when-empty, two sections, SVG/subtitle, fuzzy search, cross-section keyboard/hover & insertion ───
+{
+  const E = createEnv({ lang: "zh" });
+  const { T } = E;
+  const entries = [
+    { id: "e501", role: "user", text: "准备今晚发版同步", at: "2026-12-25T10:00:00.000Z" },
+    { id: "e502", role: "collie", text: "已就绪", at: "2026-12-25T10:01:00.000Z" },
+  ];
+  const topics = [
+    { root_id: "e501", latest_id: "e502", topic: "发版同步", preview: "已就绪", latest_at: "2026-12-25T10:01:00.000Z" },
+  ];
+  const basePeers = [
+    { id: "linmu", name: "林牧的 Collie", note: "前端", status: "active", last_active_at: "2026-12-25T10:20:00.000Z" },
+    { id: "zhouy", name: "周远的 Collie", note: "全栈", status: "active", last_active_at: "2026-12-25T10:18:00.000Z" },
+    { id: "suqing", name: "苏晴", note: "设计", status: "active", last_active_at: "2026-12-25T10:16:00.000Z" },
+    { id: "solo", name: "陈孤狼", note: "独立研究", status: "active", last_active_at: "2026-12-25T10:14:00.000Z" },
+    { id: "extra4", name: "陈四的 Collie", note: "测试", status: "active", last_active_at: "2026-12-25T10:12:00.000Z" },
+  ];
+  const secTexts = () => [...E.citeSuggest.querySelectorAll(".cite-suggest-sec")].map((el) => el.textContent);
+
+  // 5a. Zero circles -> single 好狗友 section only, zero squad icons, zero bloat
+  T.setView("collie");
+  E.setMockPeers({
+    enabled: true,
+    summary: { total: 5, active: 5, paused: 0, enabled: true },
+    peers: basePeers,
+    circles: [],
+  });
+  T.applyLiveSuper({
+    router: { kind: "claude", status: "idle", alive: true },
+    entries,
+    topics,
+    peers_summary: { total: 5, active: 5, paused: 0, enabled: true },
+  }, { force: true });
+  await E.flushMicrotasks();
+  E.superInput.focus();
+  E.typeInto(E.superInput, "@", 1);
+  await E.flushMicrotasks();
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().circleCount, 0, "circleCount must be 0 when no circles exist");
+  assert.deepEqual(secTexts(), ["好狗友"], "empty circles must keep exact single 好狗友 section");
+  assert.equal(E.citeSuggest.querySelectorAll(".cs-ico-circle").length, 0, "empty circles must render zero circle icons");
+
+  // 5b. >=1 circles -> two sections (汪汪队 above 好狗友), monochrome inline SVG, concise count + short member names
+  const twoCircles = [
+    {
+      id: "squad-fe",
+      name: "前端小队",
+      topic: "ui-release",
+      member_ids: ["linmu", "zhouy", "suqing"],
+      member_count: 3,
+      members: [
+        { id: "linmu", name: "林牧的 Collie", status: "active" },
+        { id: "zhouy", name: "周远的 Collie", status: "active" },
+        { id: "suqing", name: "苏晴", status: "active" },
+      ],
+      updated_at: "2026-12-25T10:30:00.000Z",
+    },
+    {
+      id: "squad-all",
+      name: "@发版全员",
+      topic: "ship-v052",
+      member_ids: ["linmu", "zhouy", "suqing", "extra4"],
+      member_count: 4,
+      updated_at: "2026-12-25T10:25:00.000Z",
+    },
+  ];
+  T.seedAllPeerCaches({
+    enabled: true,
+    summary: { total: 5, active: 5, paused: 0, enabled: true },
+    peers: basePeers,
+    circles: twoCircles,
+  });
+  E.typeInto(E.superInput, "同步给 @", 5);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().circleCount, 2, "circleCount matches rendered circles");
+  assert.deepEqual(secTexts(), ["汪汪队", "好狗友"], "ZH renders 汪汪队 above 好狗友");
+  const allItems = T.getState().items;
+  assert.deepEqual([...allItems.slice(0, 2).map((x) => x.kind + ":" + x.id)], ["circle:squad-fe", "circle:squad-all"], "circles appear first in order");
+  assert.equal(allItems.slice(2).every((x) => x.kind === "peer"), true, "pals appear in bottom section");
+  const feOpt = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="squad-fe"]');
+  assert.equal(Boolean(feOpt), true);
+  assert.equal(feOpt.dataset.citeKind, "circle");
+  assert.equal(Boolean(feOpt.querySelector("svg.cs-ico.cs-ico-circle")), true, "circle row uses monochrome inline SVG group icon");
+  assert.equal(feOpt.querySelector(".cs-sum")?.textContent, "3 位 · 林牧/周远/苏晴", "3-member circle subtitle formats count + short names cleanly");
+  const allOpt = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="squad-all"]');
+  assert.equal(allOpt.querySelector(".cs-sum")?.textContent, "4 位 · 林牧/周远/苏晴…", "4-member circle resolves member_ids from peers and ellipsizes after 3 short names");
+
+  // 5c. English locale uses Squads / Pals and "{n} pals · ..." consistently
+  T.setLang("en");
+  E.typeInto(E.superInput, "sync @", 6);
+  assert.deepEqual(secTexts(), ["Squads", "Pals"], "EN renders Squads above Pals");
+  assert.equal(
+    E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="squad-fe"] .cs-sum')?.textContent,
+    "3 pals · 林牧/周远/苏晴",
+    "EN circle subtitle uses pals unit"
+  );
+  T.setLang("zh");
+
+  // 5d. Fuzzy search: circle name, circle id, member name (including 4th ellipsized member), and peer-only query
+  E.typeInto(E.superInput, "@前端", 3);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().circleCount, 1);
+  assert.deepEqual([...T.getState().items.map((x) => x.kind + ":" + x.id)], ["circle:squad-fe", "peer:linmu"], "name + peer note match both sections");
+  assert.deepEqual(secTexts(), ["汪汪队", "好狗友"]);
+
+  E.typeInto(E.superInput, "@squad-fe", 9);
+  assert.deepEqual([...T.getState().items.map((x) => x.kind + ":" + x.id)], ["circle:squad-fe"], "circle id search matches exact circle");
+  assert.deepEqual(secTexts(), ["汪汪队"], "hides 好狗友 header when only circles match");
+
+  E.typeInto(E.superInput, "@林牧", 3);
+  assert.equal(T.getState().circleCount, 2, "member name matches both circles containing 林牧");
+  assert.deepEqual([...T.getState().items.map((x) => x.kind + ":" + x.id)], ["circle:squad-fe", "circle:squad-all", "peer:linmu"], "member search shows squads above matching pal");
+  assert.deepEqual(secTexts(), ["汪汪队", "好狗友"]);
+
+  E.typeInto(E.superInput, "@陈四", 3);
+  assert.equal(T.getState().circleCount, 1, "search matches 4th member beyond subtitle ellipsis");
+  assert.deepEqual([...T.getState().items.map((x) => x.kind + ":" + x.id)], ["circle:squad-all", "peer:extra4"]);
+
+  E.typeInto(E.superInput, "@陈孤狼", 4);
+  assert.equal(T.getState().circleCount, 0, "pal not in any squad hides 汪汪队 section");
+  assert.deepEqual([...T.getState().items.map((x) => x.kind + ":" + x.id)], ["peer:solo"]);
+  assert.deepEqual(secTexts(), ["好狗友"]);
+
+  // 5e. Cross-section keyboard navigation & mouse hover (skipping section headers) + Enter/Tab/Click insertion
+  E.typeInto(E.superInput, "通知 @", 4);
+  assert.equal(T.getState().activeIdx, 0, "initial active item is first circle");
+  assert.equal(E.superInput.getAttribute("aria-activedescendant"), "cite-suggest-opt-0");
+  // ArrowDown: 0 (squad-fe) -> 1 (squad-all) -> 2 (linmu, first pal in bottom section!)
+  E.keydownOn(E.superInput, "ArrowDown");
+  assert.equal(T.getState().activeIdx, 1);
+  E.keydownOn(E.superInput, "ArrowDown");
+  assert.equal(T.getState().activeIdx, 2, "ArrowDown smoothly crosses from 汪汪队 into 好狗友 skipping section header");
+  assert.equal(T.getState().items[2].kind, "peer");
+  assert.equal(E.superInput.getAttribute("aria-activedescendant"), "cite-suggest-opt-2");
+  // ArrowUp crosses smoothly back from first pal (2) to last circle (1)
+  E.keydownOn(E.superInput, "ArrowUp");
+  assert.equal(T.getState().activeIdx, 1, "ArrowUp crosses back from 好狗友 into 汪汪队");
+  assert.equal(T.getState().items[1].kind, "circle");
+  // ArrowUp from 0 wraps cleanly to last pal
+  E.keydownOn(E.superInput, "ArrowUp");
+  assert.equal(T.getState().activeIdx, 0);
+  E.keydownOn(E.superInput, "ArrowUp");
+  assert.equal(T.getState().activeIdx, T.getState().items.length - 1, "ArrowUp at index 0 wraps to last pal");
+  // Hover on section header does NOT break activeIdx; hover on circle item updates activeIdx
+  const secHeaderEl = E.citeSuggest.querySelectorAll(".cite-suggest-sec")[1];
+  E.pointermoveOn(secHeaderEl);
+  assert.equal(T.getState().activeIdx, T.getState().items.length - 1, "hovering section header keeps activeIdx unchanged");
+  const squadAllBtn = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="squad-all"]');
+  E.pointermoveOn(squadAllBtn);
+  assert.equal(T.getState().activeIdx, 1, "hovering circle item updates activeIdx");
+  // Enter inserts circle mention and strips leading '@' from "@发版全员" (no @@!)
+  E.keydownOn(E.superInput, "Enter");
+  assert.equal(E.superInput.value, "通知 @发版全员 ", "Enter inserts circle name cleanly without @@");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+  assert.equal(E.document.activeElement, E.superInput);
+
+  // Tab inserts squad-fe cleanly
+  E.typeInto(E.superInput, "请 @前端", 5);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().items[0].id, "squad-fe");
+  E.keydownOn(E.superInput, "Tab");
+  assert.equal(E.superInput.value, "请 @前端小队 ", "Tab inserts matched squad cleanly");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+
+  // Switching @ -> # resets circleCount cleanly
+  E.typeInto(E.superInput, "@", 1);
+  assert.equal(T.getState().circleCount, 2);
+  E.typeInto(E.superInput, "@前端 #", 5);
+  assert.equal(T.getState().mode, "hash");
+  assert.equal(T.getState().circleCount, 0, "switching @ -> # resets circleCount to 0");
+
+  // Inline comment box also gets two-section @ picker & inserts circle cleanly
+  T.openInlineComment("e502");
+  E.flushRAF();
+  const inlineForm5 = E.superThread.querySelector('form.reply-inline.is-comment[data-inline-box="e502"]');
+  const inlineInp5 = inlineForm5.querySelector('[data-inline-input="e502"]');
+  inlineForm5._rect = { top: 220, bottom: 260, left: 300, right: 860, width: 560, height: 40 };
+  inlineInp5.focus();
+  E.typeInto(inlineInp5, "抄送 @", 4);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().circleCount, 2, "inline comment @ picker shows circles section");
+  assert.deepEqual(secTexts(), ["汪汪队", "好狗友"]);
+  const inlineFeOpt = E.citeSuggest.querySelector('.cite-suggest-item[data-cite-id="squad-fe"]');
+  E.mousedownOn(inlineFeOpt);
+  E.clickOn(inlineFeOpt);
+  assert.equal(inlineInp5.value, "抄送 @前端小队 ", "clicking circle in inline comment inserts @前端小队 ");
+  assert.equal(T.isSuperCiteSuggestOpen(), false);
+
+  // Removing all circles dynamically reverts @ popup back to single 好狗友 section
+  T.seedAllPeerCaches({
+    enabled: true,
+    summary: { total: 5, active: 5, paused: 0, enabled: true },
+    peers: basePeers,
+    circles: [],
+  });
+  E.superInput.focus();
+  E.typeInto(E.superInput, "@", 1);
+  assert.equal(T.isSuperCiteSuggestOpen(), true);
+  assert.equal(T.getState().circleCount, 0);
+  assert.deepEqual(secTexts(), ["好狗友"], "clearing circles immediately hides 汪汪队 section");
 }
 
 console.log("COMPOSER_HASH_AT_REF_TEST_OK");

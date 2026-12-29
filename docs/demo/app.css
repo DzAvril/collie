@@ -6865,6 +6865,11 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   color: var(--fg-3);
   transition: color .11s ease;
 }
+.cite-suggest-item .cs-ico.cs-ico-circle {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.6;
+}
 .cite-suggest-item:is(:hover, .is-active, [aria-selected="true"]) .cs-ico {
   color: var(--fg-2);
 }

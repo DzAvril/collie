@@ -5776,11 +5776,12 @@
   const CITE_TOPIC_MAX_ITEMS = 5;
   const CITE_MSG_BARE_WITH_TOPICS_LIMIT = 4;
   const CITE_MSG_WITH_TOPICS_LIMIT = 5;
+  const AT_CIRCLE_MAX_ITEMS = 6;
   const AT_PAL_MAX_ITEMS = 8;
   const ICON_CITE_SUGGEST_ARROW = `<svg class="cs-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 11.2 4.8 4.8"/><path d="M9.6 4.8H4.8v4.8"/></svg>`;
   const ICON_CITE_SUGGEST_TOPIC = `<svg class="cs-ico cs-ico-topic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.2 2.8 4.8 13.2M11.2 2.8 9.8 13.2M2.8 6.1h10.4M2.3 9.9h10.4"/></svg>`;
   const ICON_CITE_SUGGEST_PAL = `<svg class="cs-ico cs-ico-pal" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.55"/><path d="M10.55 8v.6a1.8 1.8 0 0 0 3.6 0V8a6.15 6.15 0 1 0-2.5 4.96"/></svg>`;
-  const ICON_CITE_SUGGEST_CIRCLE = `<svg class="cs-ico cs-ico-pal" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.8" cy="6.4" r="2.2"/><circle cx="10.8" cy="7.2" r="1.8"/><path d="M2.2 13a3.8 3.8 0 0 1 7.2 0M9.4 13a3 3 0 0 1 4.6-1.2"/></svg>`;
+  const ICON_CITE_SUGGEST_CIRCLE = `<svg class="cs-ico cs-ico-circle" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.8" cy="6.1" r="2.1"/><circle cx="10.8" cy="6.8" r="1.7"/><path d="M2.2 13.1a3.7 3.7 0 0 1 7.2 0M9.5 13.1a2.9 2.9 0 0 1 4.3-1.3"/></svg>`;
   const CITE_GENERIC_TOPICS = new Set(["话题线", "thread", "collie"]);
 
   function sanitizeCiteLabel(raw) {
@@ -6038,12 +6039,14 @@
     const rawPeers = Array.isArray(pr?.peers) ? pr.peers : (Array.isArray(sup?.peers) ? sup.peers : []);
     const out = [];
     const seen = new Set();
+    const peerById = new Map();
     for (const p of rawPeers) {
       if (!p || typeof p !== "object") continue;
-      const st = String(p.status || "").trim().toLowerCase();
-      if (st === "pending_incoming" || st === "pending_outgoing" || st === "revoked_by_peer" || st === "auth_failed" || st === "rejected") continue;
       const id = String(p.id || "").trim();
       const name = String(p.name || id).replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      if (id && !peerById.has(id)) peerById.set(id, { id, name: name || id });
+      const st = String(p.status || "").trim().toLowerCase();
+      if (st === "pending_incoming" || st === "pending_outgoing" || st === "revoked_by_peer" || st === "auth_failed" || st === "rejected") continue;
       if (!name) continue;
       const key = "peer:" + (id || name).toLowerCase();
       if (seen.has(key)) continue;
@@ -6069,16 +6072,52 @@
       if (seen.has(key)) continue;
       seen.add(key);
       const topic = String(c.topic || "").replace(/^#+/, "").trim();
-      const memberCount = Number(c.member_count) || (Array.isArray(c.member_ids) ? c.member_ids.length : 0);
+      const memberEntries = Array.isArray(c.members) && c.members.length
+        ? c.members.map((m) => {
+            const mid = String(m?.id || "").trim();
+            const mname = String(m?.name || (mid ? peerById.get(mid)?.name : "") || mid).trim();
+            return { id: mid, name: mname };
+          })
+        : (Array.isArray(c.member_ids) ? c.member_ids : []).map((rawMid) => {
+            const mid = String(rawMid || "").trim();
+            const hit = mid ? peerById.get(mid) : null;
+            return { id: mid, name: hit?.name || mid };
+          });
+      const shortNames = [];
+      const memberTokens = [];
+      const seenMemberTok = new Set();
+      for (const m of memberEntries) {
+        const rawMName = String(m.name || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+        const rawMId = String(m.id || "").trim();
+        const shortName = rawMName
+          .replace(/^@+/, "")
+          .replace(/(?:\s*的\s*Collie|\s*['’]s\s+Collie)$/i, "")
+          .trim() || rawMName || rawMId;
+        if (shortName) shortNames.push(shortName);
+        for (const tok of [rawMName, shortName, rawMId]) {
+          const low = tok.toLowerCase();
+          if (low && !seenMemberTok.has(low)) {
+            seenMemberTok.add(low);
+            memberTokens.push(tok);
+          }
+        }
+      }
+      const memberCount = Number(c.member_count) || memberEntries.length;
       const explicitNote = String(c.note || c.desc || c.description || "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+      const memberPreview = shortNames.length > 3 ? `${shortNames.slice(0, 3).join("/")}…` : shortNames.join("/");
       const metaParts = [];
-      if (topic) metaParts.push(`#${topic}`);
-      if (memberCount > 0) metaParts.push(tx("collie.atCircleMeta", "{n} 位成员", { n: memberCount }));
+      if (memberCount > 0) metaParts.push(tx("peer.circleMemberCount", "{n} 位", { n: memberCount }));
+      if (memberPreview) metaParts.push(memberPreview);
+      else if (topic) metaParts.push(`#${topic}`);
       out.push({
         kind: "circle",
         id: id || name,
         name,
         label: name,
+        topic,
+        memberCount,
+        memberNames: shortNames,
+        memberSearch: memberTokens.join(" "),
         note: metaParts.length ? metaParts.join(" · ") : explicitNote,
         status: "active",
         lastActiveMs: typeof toValidTs === "function" ? toValidTs(c.updated_at || c.created_at) : 0,
@@ -6123,19 +6162,26 @@
       const nameLow = p.name.toLowerCase();
       const idLow = String(p.id || "").toLowerCase();
       const noteLow = String(p.note || "").toLowerCase();
+      const memberLow = String(p.memberSearch || "").toLowerCase();
+      const topicLow = String(p.topic || "").toLowerCase();
       let score = 0;
       if (!q) {
         score = p.status === "paused" ? 8 : 12;
       } else {
         const compactName = nameLow.replace(/[\s@\-_:/]+/g, "");
+        const compactId = idLow.replace(/[\s@\-_:/]+/g, "");
+        const compactMember = memberLow.replace(/[\s@\-_:/]+/g, "");
         const compactNote = noteLow.replace(/[\s@\-_:/]+/g, "");
+        const compactTopic = topicLow.replace(/[\s@#\-_:/]+/g, "");
         if (idLow === q || nameLow === q) score = 120;
         else if (nameLow.startsWith(q) || idLow.startsWith(q)) score = 100;
         else if (nameLow.includes(q) || idLow.includes(q)) score = 80;
-        else if (compactQ.length >= 2 && compactName.includes(compactQ)) score = 70;
-        else if (noteLow.startsWith(q)) score = 60;
-        else if (noteLow.includes(q)) score = 50;
-        else if (compactQ.length >= 2 && compactNote.includes(compactQ)) score = 42;
+        else if (compactQ.length >= 2 && (compactName.includes(compactQ) || compactId.includes(compactQ))) score = 70;
+        else if (memberLow && (memberLow.startsWith(q) || memberLow.includes(" " + q))) score = 64;
+        else if (noteLow.startsWith(q) || (topicLow && topicLow.startsWith(q))) score = 60;
+        else if (memberLow && memberLow.includes(q)) score = 54;
+        else if (noteLow.includes(q) || (topicLow && topicLow.includes(q))) score = 50;
+        else if (compactQ.length >= 2 && ((compactMember && compactMember.includes(compactQ)) || compactNote.includes(compactQ) || (compactTopic && compactTopic.includes(compactQ)))) score = 42;
         if (!score) continue;
         if (p.status !== "paused") score += 2;
       }
@@ -6318,6 +6364,7 @@
     mode: "hash",
     items: [],
     topicCount: 0,
+    circleCount: 0,
     activeIdx: 0,
     trigger: null,
     targetInp: null,
@@ -6430,6 +6477,7 @@
       citeSuggestState.anchorEl = null;
       citeSuggestState.floating = false;
       citeSuggestState.topicCount = 0;
+      citeSuggestState.circleCount = 0;
       if (citeSuggestState.activeMenuKind === "cite") citeSuggestState.activeMenuKind = "";
       if (pop && (!pop.hidden || pop.childNodes?.length || pop.classList?.contains?.("is-floating"))) {
         if (!pop.hidden) pop.hidden = true;
@@ -6445,6 +6493,7 @@
     citeSuggestState.open = false;
     citeSuggestState.items = [];
     citeSuggestState.topicCount = 0;
+    citeSuggestState.circleCount = 0;
     citeSuggestState.activeIdx = 0;
     citeSuggestState.trigger = null;
     citeSuggestState.targetInp = null;
@@ -6647,8 +6696,19 @@
 
     const parts = [];
     if (mode === "at") {
-      parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecPals", "好狗友"))}</div>`);
-      for (let i = 0; i < citeSuggestState.items.length; i++) {
+      const cc = citeSuggestState.circleCount || 0;
+      if (cc > 0) {
+        parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecCircles", "汪汪队"))}</div>`);
+        for (let i = 0; i < cc; i++) {
+          parts.push(renderSuggestOptionHTML(citeSuggestState.items[i], i, i === citeSuggestState.activeIdx, "at"));
+        }
+        if (citeSuggestState.items.length > cc) {
+          parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecPals", "好狗友"))}</div>`);
+        }
+      } else {
+        parts.push(`<div class="cite-suggest-sec" role="presentation">${esc(tx("collie.citeSecPals", "好狗友"))}</div>`);
+      }
+      for (let i = cc; i < citeSuggestState.items.length; i++) {
         parts.push(renderSuggestOptionHTML(citeSuggestState.items[i], i, i === citeSuggestState.activeIdx, "at"));
       }
     } else {
@@ -6810,6 +6870,7 @@
 
     let items = [];
     let topicCount = 0;
+    let circleCount = 0;
     if (trig.mode === "at") {
       if (!hasPairedPals()) {
         if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
@@ -6832,7 +6893,16 @@
         if (citeSuggestState.open && citeSuggestState.targetInp === inp) closeSuperCiteSuggest();
         return false;
       }
-      items = rankPalCandidates(pals, trig.query, { limit: AT_PAL_MAX_ITEMS });
+      const allCircles = pals.filter((x) => x.kind === "circle");
+      const allPeers = pals.filter((x) => x.kind !== "circle");
+      const circleItems = allCircles.length
+        ? rankPalCandidates(allCircles, trig.query, { limit: AT_CIRCLE_MAX_ITEMS })
+        : [];
+      const peerItems = allPeers.length
+        ? rankPalCandidates(allPeers, trig.query, { limit: AT_PAL_MAX_ITEMS })
+        : [];
+      circleCount = circleItems.length;
+      items = [...circleItems, ...peerItems];
     } else {
       const topics = rankTopicCiteCandidates(trig.query, { limit: trig.query ? CITE_TOPIC_MAX_ITEMS : CITE_TOPIC_BARE_LIMIT });
       const entries = typeof allKnownEntries === "function" ? allKnownEntries() : [];
@@ -6849,7 +6919,10 @@
       return false;
     }
 
-    const prevItem = citeSuggestState.open && citeSuggestState.mode === trig.mode && citeSuggestState.targetInp === inp
+    const prevItem = citeSuggestState.open
+      && citeSuggestState.mode === trig.mode
+      && citeSuggestState.targetInp === inp
+      && citeSuggestState.trigger?.start === trig.start
       ? citeSuggestState.items[citeSuggestState.activeIdx]
       : null;
     const prevKey = prevItem ? `${prevItem.kind || "msg"}:${prevItem.id}` : "";
@@ -6862,6 +6935,7 @@
     citeSuggestState.trigger = trig;
     citeSuggestState.items = items;
     citeSuggestState.topicCount = topicCount;
+    citeSuggestState.circleCount = circleCount;
     citeSuggestState.activeIdx = keepIdx >= 0 ? keepIdx : 0;
     citeSuggestState.targetInp = inp;
     citeSuggestState.floating = !isMain;
