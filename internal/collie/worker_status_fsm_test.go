@@ -1058,7 +1058,7 @@ func TestWorkerStatusSingleWriteEntrypoint(t *testing.T) {
 						continue
 					}
 					if (fname == "superapi_worker_stop.go" && sel.Sel.Name == "Session") ||
-						(fname == "superapi.go" && fnName == "slimEndedWorkerView") ||
+						(fname == "superapi.go" && (fnName == "slimEndedWorkerView" || fnName == "slimActiveWorkerView")) ||
 						(fname == "superapi_workers.go" && fnName == "(*Server).superWorker" && sel.Sel.Name == "Session") ||
 						(fname == "mem_guard.go" && fnName == "(*Super).stopRunawayWorker" && sel.Sel.Name == "Session") {
 						continue

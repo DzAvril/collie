@@ -137,6 +137,20 @@
           status: metaStatus,
         });
         renderStartupPlaceholder(th, w?.task || "");
+        if (w?.task_clipped && w.name && typeof api === "function" && th._hydratedTaskName !== w.name) {
+          const reqName = w.name;
+          th._hydratedTaskName = reqName;
+          api(`/api/super/worker/${encodeURIComponent(reqName)}`).then((r) => {
+            if (!r?.worker?.task) {
+              if (th._hydratedTaskName === reqName) th._hydratedTaskName = "";
+              return;
+            }
+            if (!alive() || th._msgs?.length) return;
+            syncStartupTask(th, r.worker.task);
+          }).catch(() => {
+            if (th._hydratedTaskName === reqName) th._hydratedTaskName = "";
+          });
+        }
       }
     });
     es.addEventListener("patch", (e) => {

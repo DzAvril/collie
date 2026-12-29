@@ -280,13 +280,11 @@ type superView struct {
 	// LastReadEntryID: persisted main-chat timeline divider watermark shared across devices.
 	LastReadEntryID string `json:"last_read_entry_id,omitempty"`
 	// TopicReadFloor: baseline watermark below which topics without an explicit cursor are read.
-	TopicReadFloor string `json:"topic_read_floor,omitempty"`
-	// TopicReadCursors: per-topic read cursors (topicKey | rootID -> last_read_entry_id).
-	TopicReadCursors      map[string]string `json:"topic_read_cursors,omitempty"`
-	EndedWorkersTotal     int               `json:"ended_workers_total,omitempty"`
-	EndedWorkersOmitted   int               `json:"ended_workers_omitted,omitempty"`
-	EndedWorkersTruncated bool              `json:"ended_workers_truncated,omitempty"`
-	Queued                int               `json:"queued"`
+	TopicReadFloor        string `json:"topic_read_floor,omitempty"`
+	EndedWorkersTotal     int    `json:"ended_workers_total,omitempty"`
+	EndedWorkersOmitted   int    `json:"ended_workers_omitted,omitempty"`
+	EndedWorkersTruncated bool   `json:"ended_workers_truncated,omitempty"`
+	Queued                int    `json:"queued"`
 	// QueuedRouter: those waiting for Collie itself, not for a worker.
 	QueuedRouter int  `json:"queued_router"`
 	Paused       bool `json:"paused"`
@@ -314,9 +312,6 @@ type superView struct {
 	// DelegateDecision carries cross-device preference for the single
 	// decision-bar delegate button (enabled flag + optional custom copy).
 	DelegateDecision *DelegateDecisionPrefView `json:"delegate_decision,omitempty"`
-	// UIPrefs carries Hub-synced whitelisted appearance & copy preferences
-	// (coat palette, thinking phrase style/custom list, delegate button copy).
-	UIPrefs *UIPrefsView `json:"ui_prefs,omitempty"`
 	// Kept at the end of superView so the SSE broadcaster can splice or omit
 	// rarely-changing heavy collections in O(1) without a second json.Marshal
 	// pass while keeping fullJSON byte-for-byte identical to json.Marshal(sv).
@@ -334,6 +329,13 @@ type superView struct {
 	ThreadsUnchanged          bool                    `json:"threads_unchanged,omitempty"`
 	EndedWorkerIndex          []EndedWorkerIndexEntry `json:"ended_worker_index,omitempty"`
 	EndedWorkerIndexUnchanged bool                    `json:"ended_worker_index_unchanged,omitempty"`
+	// TopicReadCursors: per-topic read cursors (topicKey | rootID -> last_read_entry_id).
+	TopicReadCursors          map[string]string `json:"topic_read_cursors,omitempty"`
+	TopicReadCursorsUnchanged bool              `json:"topic_read_cursors_unchanged,omitempty"`
+	// UIPrefs carries Hub-synced whitelisted appearance & copy preferences
+	// (coat palette, thinking phrase style/custom list, delegate button copy).
+	UIPrefs          *UIPrefsView `json:"ui_prefs,omitempty"`
+	UIPrefsUnchanged bool         `json:"ui_prefs_unchanged,omitempty"`
 }
 
 type DelegateDecisionPrefView struct {
@@ -406,6 +408,10 @@ const (
 	// always remain in store and `/api/super/worker/{name}` / `collie show`.
 	superDefaultEndedWorkersCap     = 15
 	superDefaultEndedWorkerIndexCap = 120
+	activeWorkerTaskMaxRunes        = 400
+	activeWorkerLastReportMaxRunes  = 240
+	activeWorkerLastErrorMaxRunes   = 320
+	activeWorkerNoteMaxRunes        = 240
 	endedWorkerTaskMaxRunes         = 400
 	endedWorkerOldTaskMaxRunes      = 120
 	endedWorkerOldTaskAge           = time.Hour
@@ -456,6 +462,28 @@ func endedWorkerRefTime(cp *Worker) time.Time {
 
 func isEndedWorkerView(cp *Worker) bool {
 	return cp != nil && (cp.Ended || cp.Status == "gone" || cp.Status == "stopped")
+}
+
+func slimActiveWorkerView(cp *Worker) {
+	if cp == nil || isEndedWorkerView(cp) {
+		return
+	}
+	if task := clipWorkerSummaryRunes(cp.Task, activeWorkerTaskMaxRunes); task != cp.Task {
+		cp.Task = task
+		cp.TaskClipped = true
+	}
+	if rep := clipWorkerSummaryRunes(cp.LastReport, activeWorkerLastReportMaxRunes); rep != cp.LastReport {
+		cp.LastReport = rep
+		cp.LastReportClipped = true
+	}
+	if errTxt := clipWorkerSummaryRunes(cp.LastError, activeWorkerLastErrorMaxRunes); errTxt != cp.LastError {
+		cp.LastError = errTxt
+		cp.LastErrorClipped = true
+	}
+	if note := clipWorkerSummaryRunes(cp.Note, activeWorkerNoteMaxRunes); note != cp.Note {
+		cp.Note = note
+		cp.NoteClipped = true
+	}
 }
 
 func slimEndedWorkerView(cp *Worker, now time.Time) {
@@ -662,6 +690,9 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 			slimEndedWorkerView(cp, now)
 			endedWorkers = append(endedWorkers, cp)
 		} else {
+			if !opts.allWorkers {
+				slimActiveWorkerView(cp)
+			}
 			activeWorkers = append(activeWorkers, cp)
 		}
 	}

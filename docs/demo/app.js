@@ -3428,7 +3428,7 @@
     const CLAIM_WAIT_MS = 140, PROBE_WAIT_MS = 1000, WATCH_MS = 1000;
     const LOCK_SILENT_MS = 22000, FALLBACK_SILENT_MS = 4000;
     const HANDOVER_GRACE_MS = 2500, FORCE_DEBOUNCE_MS = 1000;
-    const SLIM_SUPER_RE = /"(?:pinned|workers|entries|topics|threads|ended_worker_index)_unchanged"\s*:\s*true|"(?:topics|workers)_patch"\s*:/;
+    const SLIM_SUPER_RE = /"(?:pinned|workers|entries|topics|threads|ended_worker_index|topic_read_cursors|ui_prefs)_unchanged"\s*:\s*true|"(?:topics|workers)_patch"\s*:/;
 
     let closed = false, suspended = false, leader = false, stealing = false;
     let mode = hasWebLocks() ? "locks" : "heartbeat";
@@ -5446,6 +5446,14 @@
         if (!Array.isArray(sup.ended_worker_index)) return "";
         obj.ended_worker_index = sup.ended_worker_index;
       }
+      if (obj.topic_read_cursors_unchanged) {
+        if (!sup?.topic_read_cursors || typeof sup.topic_read_cursors !== "object" || Array.isArray(sup.topic_read_cursors)) return "";
+        obj.topic_read_cursors = sup.topic_read_cursors;
+      }
+      if (obj.ui_prefs_unchanged) {
+        if (!sup?.ui_prefs || typeof sup.ui_prefs !== "object" || Array.isArray(sup.ui_prefs)) return "";
+        obj.ui_prefs = sup.ui_prefs;
+      }
       delete obj.pinned_unchanged;
       delete obj.workers_unchanged;
       delete obj.workers_patch;
@@ -5454,6 +5462,8 @@
       delete obj.topics_patch;
       delete obj.threads_unchanged;
       delete obj.ended_worker_index_unchanged;
+      delete obj.topic_read_cursors_unchanged;
+      delete obj.ui_prefs_unchanged;
       return JSON.stringify(obj);
     } catch {
       return "";
@@ -7845,6 +7855,21 @@
       s.ended_worker_index = (s.ended_worker_index_unchanged && Array.isArray(sup?.ended_worker_index)) ? sup.ended_worker_index : [];
     }
     delete s.ended_worker_index_unchanged;
+    if (!(s.topic_read_cursors && typeof s.topic_read_cursors === "object" && !Array.isArray(s.topic_read_cursors))) {
+      if (s.topic_read_cursors_unchanged && sup?.topic_read_cursors && typeof sup.topic_read_cursors === "object" && !Array.isArray(sup.topic_read_cursors)) {
+        s.topic_read_cursors = sup.topic_read_cursors;
+      } else {
+        delete s.topic_read_cursors;
+      }
+    }
+    delete s.topic_read_cursors_unchanged;
+    const uiPrefsUnchanged = !(s.ui_prefs && typeof s.ui_prefs === "object" && !Array.isArray(s.ui_prefs))
+      && !!s.ui_prefs_unchanged
+      && !!(sup?.ui_prefs && typeof sup.ui_prefs === "object" && !Array.isArray(sup.ui_prefs));
+    if (uiPrefsUnchanged) {
+      s.ui_prefs = sup.ui_prefs;
+    }
+    delete s.ui_prefs_unchanged;
     if (!opts?.hydrating && (liveSuperSynced || hydratedFromCache) && revision !== previous) {
       reconcileChatDeletion(s);
       if (typeof pendingChatDelete !== "undefined" && pendingChatDelete && !pendingChatDelete.committed && Array.isArray(s.deleted_entries) && s.deleted_entries.length) {
@@ -7858,7 +7883,7 @@
       }
       opts = { ...opts, skipSpill: true };
     }
-    if (!opts?.hydrating && s.ui_prefs && typeof s.ui_prefs === "object" && typeof applyUIPrefsFromHub === "function") {
+    if (!opts?.hydrating && !uiPrefsUnchanged && s.ui_prefs && typeof s.ui_prefs === "object" && typeof applyUIPrefsFromHub === "function") {
       applyUIPrefsFromHub(s.ui_prefs, { fromSSE: true, deferSuperRender: true });
     } else if (s.delegate_decision && typeof s.delegate_decision === "object" && typeof applyDelegateDecisionPref === "function") {
       const delChanged = applyDelegateDecisionPref(s.delegate_decision, { persist: !opts?.hydrating, rerender: false });
@@ -41780,6 +41805,20 @@
           status: metaStatus,
         });
         renderStartupPlaceholder(th, w?.task || "");
+        if (w?.task_clipped && w.name && typeof api === "function" && th._hydratedTaskName !== w.name) {
+          const reqName = w.name;
+          th._hydratedTaskName = reqName;
+          api(`/api/super/worker/${encodeURIComponent(reqName)}`).then((r) => {
+            if (!r?.worker?.task) {
+              if (th._hydratedTaskName === reqName) th._hydratedTaskName = "";
+              return;
+            }
+            if (!alive() || th._msgs?.length) return;
+            syncStartupTask(th, r.worker.task);
+          }).catch(() => {
+            if (th._hydratedTaskName === reqName) th._hydratedTaskName = "";
+          });
+        }
       }
     });
     es.addEventListener("patch", (e) => {

@@ -45,7 +45,7 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 			At:     now.Add(-time.Duration(60-i) * time.Minute),
 		})
 	}
-	// 9 active workers (must ALL stay present and completely unslimmed).
+	// 9 active workers (must ALL stay present with WorkspaceHistory intact; overlong Task/LastReport slimmed on default /api/super).
 	for i := 1; i <= 9; i++ {
 		name := fmt.Sprintf("wk-active-%02d", i)
 		sp.st.Workers[name] = &Worker{
@@ -53,8 +53,8 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 			Label:            fmt.Sprintf("Active Task %02d", i),
 			Kind:             "claude",
 			Cwd:              "/workspace/project",
-			Task:             fmt.Sprintf("Active task %02d: %s", i, strings.Repeat("live-context-", 40)),
-			LastReport:       fmt.Sprintf("Active progress %02d: %s", i, strings.Repeat("status-line-", 25)),
+			Task:             fmt.Sprintf("Active task %02d: %s ACTIVE_TASK_TAIL_%02d", i, strings.Repeat("live-context-", 40), i),
+			LastReport:       fmt.Sprintf("Active progress %02d: %s ACTIVE_REPORT_TAIL_%02d", i, strings.Repeat("status-line-", 25), i),
 			Status:           "working",
 			WorkspaceID:      fmt.Sprintf("ws-a-%02d", i),
 			WorkspaceHistory: []string{"ws-prev-1", fmt.Sprintf("ws-a-%02d", i)},
@@ -137,13 +137,43 @@ func TestP0aSuperWorkersCapAllParamAndPayloadReduction(t *testing.T) {
 	for _, w := range defView.Workers {
 		byName[w.Name] = w
 	}
-	// All 9 active workers preserved unslimmed.
+	// All 9 active workers preserved with WorkspaceHistory intact; overlong Task/LastReport clipped on default /api/super,
+	// while ?workers=all and /api/super/worker/{name} remain 100% lossless.
+	allByName := map[string]*Worker{}
+	for _, w := range allView.Workers {
+		allByName[w.Name] = w
+	}
 	for i := 1; i <= 9; i++ {
 		name := fmt.Sprintf("wk-active-%02d", i)
 		w := byName[name]
-		if w == nil || w.TaskClipped || w.LastReportClipped || len(w.WorkspaceHistory) != 2 {
-			t.Fatalf("active worker %s unexpectedly missing or slimmed: %+v", name, w)
+		if w == nil || !w.TaskClipped || !w.LastReportClipped || len(w.WorkspaceHistory) != 2 {
+			t.Fatalf("active worker %s unexpected slimming/presence on default /api/super: %+v", name, w)
 		}
+		if utf8.RuneCountInString(w.Task) > activeWorkerTaskMaxRunes+1 {
+			t.Fatalf("active worker %s task not clipped: runes=%d", name, utf8.RuneCountInString(w.Task))
+		}
+		if utf8.RuneCountInString(w.LastReport) > activeWorkerLastReportMaxRunes+1 {
+			t.Fatalf("active worker %s last_report not clipped: runes=%d", name, utf8.RuneCountInString(w.LastReport))
+		}
+		aw := allByName[name]
+		if aw == nil || aw.TaskClipped || aw.LastReportClipped || !strings.Contains(aw.Task, fmt.Sprintf("ACTIVE_TASK_TAIL_%02d", i)) {
+			t.Fatalf("active worker %s must stay unslimmed on ?workers=all: %+v", name, aw)
+		}
+	}
+	// Active worker single-detail endpoint stays 100% lossless.
+	actDetRec := call(http.MethodGet, "/api/super/worker/wk-active-01", nil)
+	if actDetRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/worker/wk-active-01 = %d: %s", actDetRec.Code, actDetRec.Body.String())
+	}
+	var actDetOut struct {
+		Worker *Worker `json:"worker"`
+	}
+	if err := json.Unmarshal(actDetRec.Body.Bytes(), &actDetOut); err != nil {
+		t.Fatal(err)
+	}
+	if actDetOut.Worker == nil || actDetOut.Worker.TaskClipped || actDetOut.Worker.LastReportClipped ||
+		!strings.Contains(actDetOut.Worker.Task, "ACTIVE_TASK_TAIL_01") || !strings.Contains(actDetOut.Worker.LastReport, "ACTIVE_REPORT_TAIL_01") {
+		t.Fatalf("active worker detail must be lossless: %+v", actDetOut.Worker)
 	}
 	// Most recent 15 ended workers (wk-ended-01 .. wk-ended-15) kept with clipped flags & no workspace_history.
 	for i := 1; i <= superDefaultEndedWorkersCap; i++ {

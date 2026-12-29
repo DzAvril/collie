@@ -129,7 +129,7 @@ func TestSuperStateSlimsEndedWorkersPreservesActiveAndShow(t *testing.T) {
 	}
 	sup.mu.Unlock()
 
-	// 1) GET /api/super slims ended/gone/stopped copies while keeping active untouched and reports timers_count
+	// 1) GET /api/super slims active & ended summary previews on default stream while keeping timers_count accurate
 	rec := call(http.MethodGet, "/api/super", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/super status=%d body=%s", rec.Code, rec.Body.String())
@@ -146,8 +146,14 @@ func TestSuperStateSlimsEndedWorkersPreservesActiveAndShow(t *testing.T) {
 		byName[w.Name] = w
 	}
 
-	if got := byName["wk-active"]; got == nil || got.Task != longActiveTask || got.LastReport != longActiveReport || got.LastReportClipped {
-		t.Fatalf("active worker must not be slimmed: got=%+v", got)
+	if got := byName["wk-active"]; got == nil || !strings.HasSuffix(got.Task, "…") || utf8.RuneCountInString(got.Task) > activeWorkerTaskMaxRunes+1 || !got.TaskClipped {
+		t.Fatalf("active worker task should be slimmed to <=%d+1 runes with TaskClipped=true on default /api/super: got=%+v", activeWorkerTaskMaxRunes, got)
+	}
+	if got := byName["wk-active"]; !strings.HasSuffix(got.LastReport, "…") || utf8.RuneCountInString(got.LastReport) > activeWorkerLastReportMaxRunes+1 || !got.LastReportClipped {
+		t.Fatalf("active worker last_report should be slimmed to <=%d+1 runes with LastReportClipped=true on default /api/super: got=%+v", activeWorkerLastReportMaxRunes, got)
+	}
+	if got := byName["wk-active"]; !strings.HasPrefix(got.Task, "任务目标（#t100）：") || !strings.HasPrefix(got.LastReport, "阶段进展：") {
+		t.Fatalf("active worker preview prefix lost: task=%q report=%q", got.Task, got.LastReport)
 	}
 	if got := byName["wk-ended"]; got == nil || !strings.HasSuffix(got.Task, "…") || utf8.RuneCountInString(got.Task) > endedWorkerOldTaskMaxRunes+1 {
 		t.Fatalf("ended (>1h) worker task not slimmed to <=%d+1 runes: runes=%d got=%+v", endedWorkerOldTaskMaxRunes, utf8.RuneCountInString(got.Task), got)
@@ -182,13 +188,51 @@ func TestSuperStateSlimsEndedWorkersPreservesActiveAndShow(t *testing.T) {
 
 	// 2) Underlying store remains 100% lossless (no in-place mutation)
 	sup.mu.Lock()
-	if sup.st.Workers["wk-ended"].Task != longEndedTask || sup.st.Workers["wk-ended"].LastReport != longEndedReport {
+	if sup.st.Workers["wk-ended"].Task != longEndedTask || sup.st.Workers["wk-ended"].LastReport != longEndedReport ||
+		sup.st.Workers["wk-active"].Task != longActiveTask || sup.st.Workers["wk-active"].LastReport != longActiveReport {
 		sup.mu.Unlock()
 		t.Fatalf("superState mutated underlying store worker fields")
 	}
 	sup.mu.Unlock()
 
-	// 3) GET /api/super/show/{worker} and GET /api/super/worker/{name} stay 100% lossless
+	// 2b) GET /api/super?workers=all keeps active worker 100% lossless
+	allRec := call(http.MethodGet, "/api/super?workers=all", nil)
+	if allRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super?workers=all status=%d body=%s", allRec.Code, allRec.Body.String())
+	}
+	var allView superView
+	if err := json.Unmarshal(allRec.Body.Bytes(), &allView); err != nil {
+		t.Fatalf("unmarshal /api/super?workers=all: %v", err)
+	}
+	var allActive *Worker
+	for _, w := range allView.Workers {
+		if w.Name == "wk-active" {
+			allActive = w
+			break
+		}
+	}
+	if allActive == nil || allActive.Task != longActiveTask || allActive.LastReport != longActiveReport || allActive.TaskClipped || allActive.LastReportClipped {
+		t.Fatalf("/api/super?workers=all must keep active worker lossless: got=%+v", allActive)
+	}
+
+	// 3) GET /api/super/show/{worker} and GET /api/super/worker/{name} stay 100% lossless (for both active and ended)
+	activeDetRec := call(http.MethodGet, "/api/super/worker/wk-active", nil)
+	if activeDetRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/super/worker/wk-active status=%d body=%s", activeDetRec.Code, activeDetRec.Body.String())
+	}
+	var activeDet struct {
+		Worker *Worker `json:"worker"`
+	}
+	if err := json.Unmarshal(activeDetRec.Body.Bytes(), &activeDet); err != nil {
+		t.Fatalf("unmarshal /api/super/worker/wk-active: %v", err)
+	}
+	if activeDet.Worker == nil || activeDet.Worker.Task != longActiveTask || activeDet.Worker.LastReport != longActiveReport || activeDet.Worker.TaskClipped || activeDet.Worker.LastReportClipped {
+		t.Fatalf("/api/super/worker/wk-active must return full unclipped active worker: got=%+v", activeDet.Worker)
+	}
+	activeShowRec := call(http.MethodGet, "/api/super/show/wk-active", nil)
+	if activeShowRec.Code != http.StatusOK || !strings.Contains(activeShowRec.Body.String(), longActiveTask) || !strings.Contains(activeShowRec.Body.String(), longActiveReport) {
+		t.Fatalf("GET /api/super/show/wk-active must return lossless task & report: status=%d", activeShowRec.Code)
+	}
 	showRec := call(http.MethodGet, "/api/super/show/wk-ended", nil)
 	if showRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/super/show/wk-ended status=%d body=%s", showRec.Code, showRec.Body.String())

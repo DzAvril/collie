@@ -458,7 +458,9 @@
     };
   }
   function wdDetailCacheKey(name, supW = null) {
-    return `${name}|${supW?.report_at || ""}|${supW?.ended ? 1 : 0}|${supW?.status || ""}`;
+    const err = String(supW?.last_error || "");
+    const errSig = err ? `${err.length}:${err.slice(0, 32)}` : "";
+    return `${name}|${supW?.created_at || ""}|${supW?.report_at || ""}|${supW?.ended ? 1 : 0}|${supW?.status || ""}|${supW?.retry_count || 0}|${errSig}`;
   }
   function isClippedWorkerSummary(w) {
     if (!w) return false;
@@ -567,8 +569,12 @@
     }
     const paneObj = paneHint ? find(paneHint) : null;
     const rawSupW = (workerName ? byName.get(workerName) : null) || (paneHint ? findWorkerForPane(paneHint, paneObj) : null) || null;
-    const cachedDet = (!rawSupW && workerName) ? cachedWorkerDetailByName(workerName) : null;
-    const supW = rawSupW || (cachedDet?.worker ? mergeWorkerDetail(null, cachedDet) : null);
+    const detName = workerName || rawSupW?.name || "";
+    const exactDet = rawSupW && isClippedWorkerSummary(rawSupW) && detName
+      ? wdWorkerDetailCache.get(wdDetailCacheKey(detName, rawSupW))
+      : null;
+    const cachedDet = exactDet || ((!rawSupW && detName) ? cachedWorkerDetailByName(detName) : null);
+    const supW = cachedDet?.worker ? mergeWorkerDetail(rawSupW, cachedDet) : rawSupW;
     const livePaneId = supW?.ended
       ? (paneHint && paneObj && !paneObj.is_agent ? paneHint : "")
       : ((paneHint && paneObj ? paneHint : "")
@@ -1793,6 +1799,21 @@
         openWorkerDrawerStream({ preserve: true });
       }
       if (curWdMode() === "chat") syncStartupTask(wdThreadEl, supW?.task);
+      const detName = name || supW?.name || "";
+      if (detName && supW && (supW.last_error_clipped || (supW.task_clipped && !wdThreadEl?._msgs?.length))) {
+        const key = wdDetailCacheKey(detName, supW);
+        if (!wdWorkerDetailCache.has(key) && !wdWorkerDetailInflight.has(key)) {
+          const openKey = __S.activeWorkerKey;
+          fetchWdWorkerDetail(detName, supW).then((detail) => {
+            if (!detail?.worker || __S.activeWorkerKey !== openKey) return;
+            const merged = mergeWorkerDetail(resolveWorkerContext().supW || supW, detail);
+            if (curWdMode() === "chat" && !wdThreadEl?._msgs?.length && merged?.task) {
+              syncStartupTask(wdThreadEl, merged.task);
+            }
+            if (supW.last_error_clipped) syncWorkerDrawerMeta({ skipThreadRedraw: true });
+          }).catch(() => {});
+        }
+      }
     } else {
       if (__S.wdWasLive) {
         handleWdLiveEnded(dispTitle, status, aborted);
@@ -2638,6 +2659,16 @@
           return;
         }
         const task = ctx.supW?.task || "";
+        const detName = __S.wdWorkerName || ctx.supW?.name || "";
+        if (detName && ctx.supW?.task_clipped) {
+          const detKey = wdDetailCacheKey(detName, ctx.supW);
+          if (!wdWorkerDetailCache.has(detKey) && !wdWorkerDetailInflight.has(detKey)) {
+            fetchWdWorkerDetail(detName, ctx.supW).then((detail) => {
+              if (!alive() || !detail?.worker?.task || wdThreadEl._msgs?.length) return;
+              syncStartupTask(wdThreadEl, detail.worker.task);
+            }).catch(() => {});
+          }
+        }
         const stOpts = {
           task,
           paneId: id,
