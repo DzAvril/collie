@@ -2505,6 +2505,7 @@
             updateSuperJump();
             syncCollieResizeBaseline();
           }
+          if (typeof flushDeferredSmoothScrollUpdates === "function") flushDeferredSmoothScrollUpdates();
         };
         if (prefersReducedMotion()) {
           ScrollController.writeTop(scroller, overflow.wantTop, { seq, markMs: 180, behavior: "auto" });
@@ -2685,6 +2686,7 @@
   function renderSuper(opts) {
     ingestEntryFileMeta(sup?.entries);
     if (pendingTopicSwitch?.skelEl) { pendingTopicSwitch.dirty = true; return; }
+    if (opts?.busyTimer && !opts?.force && !opts?.scrollBottom && !opts?.restore && view === "collie" && ScrollController.smoothScrolling) { scheduleLiveUpdates(LIVE_SUPER); return; }
     const force = opts === true || !!opts?.force;
     const forceBottom = !!opts?.scrollBottom;
     if (forceBottom && opts?.scrollSeq !== ScrollController.progSeq) {

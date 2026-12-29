@@ -200,14 +200,15 @@
     if (!rows || !rows.length) return;
     const valid = rows.filter((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked"));
     if (!valid.length) return;
-    const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie";
+    const adjustScroll = !skipScrollAdjust && sc && sc.clientHeight > 0 && view === "collie"
+      && !ScrollController.smoothScrolling;
     const scWPre = adjustScroll ? Math.round(sc.clientWidth || 0) : 0;
     _inUnparkSuperRows = true;
     try {
       const superThread = $("#super-thread");
-      const wasAtBottom = adjustScroll && !anchorWin && (
+      const wasAtBottom = adjustScroll && !anchorWin && ScrollController.isStickyBottom() && (
         ScrollController.readingPosition?.atBottom
-        || (!ScrollController.readingPosition && ScrollController.isStickyBottom() && isCollieNearBottom(sc))
+        || (!ScrollController.readingPosition && isCollieNearBottom(sc))
       );
       let shBefore = 0;
       let stBefore = 0;
@@ -330,7 +331,7 @@
   let _parkedThemeDirty = false;
   let _parkedAboveSettled = false;
   function unparkNearViewportRows(sc) {
-    const tight = _unparkTightBufOnce;
+    const tight = _unparkTightBufOnce || !!collieSmoothScroll;
     _unparkTightBufOnce = false;
     if (!_parkedSuperRows.length || _inUnparkSuperRows || view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive) || isLayoutGliding() || !sc?.getBoundingClientRect) return;
     const sr = sc.getBoundingClientRect();
@@ -350,7 +351,7 @@
     if (!_parkedSuperRows.length) {
       _parkedScrollKeep = false; _parkedThemeDirty = false; _parkedAboveSettled = false; _parkedHydrateFn = null; unbindParkedSuperScroll();
       if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
-    } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive) {
+    } else if (!_parkedSuperTimer && !intModal?.open && !collieScrolling && !collieTouchActive && !ScrollController.smoothScrolling) {
       scheduleUnparkSuperRows(sc);
     }
   }
@@ -546,7 +547,7 @@
         if (!_parkedSuperRows.length) unbindParkedSuperScroll();
         return;
       }
-      if (isLayoutGliding()) {
+      if (isLayoutGliding() || ScrollController.smoothScrolling) {
         _parkedSuperTimer = { id: setTimeout(() => { _parkedSuperTimer = 0; if (_parkedSuperGen === gen && _parkedSuperRows.length) queueNext(); }, 120), _isIdle: false };
         return;
       }

@@ -643,11 +643,13 @@
           superJumpHiding = false;
           updateSuperJump(origin.fromBottom && !origin.fromAnchorWin ? { dist: 0 } : undefined);
           if (origin.entryId) triggerJumpFlash(origin.entryId, "", { soft: true, focus: false });
+          flushDeferredSmoothScrollUpdates();
         } finally {
           if (jumpReturnOrigin === origin && !isCanceled()) {
             jumpReturnOrigin = null;
             superJumpHiding = false;
             updateSuperJump();
+            flushDeferredSmoothScrollUpdates();
           }
         }
         return;
@@ -666,6 +668,7 @@
           if (!isCanceled()) {
             superJumpHiding = false;
             updateSuperJump({ dist: 0 });
+            flushDeferredSmoothScrollUpdates();
           }
         }
         return;
@@ -695,7 +698,7 @@
         }
         ret.returning = true;
         ScrollController.releaseBottomStick();
-        superJumpHiding = false;
+        superJumpHiding = true;
         updateSuperJump();
         let res = "canceled";
         try {
@@ -710,21 +713,31 @@
         }
         const interrupted = res === "canceled" || isCanceled();
         if (interrupted) {
-          if (!isCanceled() && skippedUnreadReturn === ret) {
-            if (!anchorWin && hasReachedSkippedUnreadAnchor(sc, box)) {
-              skippedUnreadReturn = null;
-            } else {
-              ret.returning = false;
+          if (!isCanceled()) {
+            superJumpHiding = false;
+            if (skippedUnreadReturn === ret) {
+              if (!anchorWin && hasReachedSkippedUnreadAnchor(sc, box)) {
+                skippedUnreadReturn = null;
+              } else {
+                ret.returning = false;
+              }
             }
             updateSuperJump();
+            flushDeferredSmoothScrollUpdates();
           }
           return;
         }
+        const finalTarget = resolveReturnTarget();
+        if (finalTarget && typeof finalTarget.wantTop === "number" && Math.abs(finalTarget.wantTop - sc.scrollTop) > 2) {
+          ScrollController.writeTop(sc, finalTarget.wantTop, { seq, markMs: 180, behavior: "auto" });
+        }
         if (skippedUnreadReturn === ret) skippedUnreadReturn = null;
+        superJumpHiding = false;
         captureViewScroll("collie", null, navCur);
         syncCollieResizeBaseline();
         updateSuperJump();
-        pulseUnreadLanded(resolveReturnTarget()?.el || resolved.el);
+        pulseUnreadLanded(finalTarget?.el || resolved.el);
+        flushDeferredSmoothScrollUpdates();
         return;
       }
 
@@ -732,17 +745,31 @@
       const target = computeUnreadJumpTarget(sc, box);
       if (target?.isStage1) {
         ScrollController.releaseBottomStick();
-        superJumpHiding = false;
-        await smartScrollCollie(sc, target.wantTop, {
-          seq,
-          markMs: 420,
-          remeasureTarget: () => computeUnreadJumpTarget(sc, box)?.wantTop,
-        });
-        if (isCanceled()) return;
-        captureViewScroll("collie", null, navCur);
-        syncCollieResizeBaseline();
+        superJumpHiding = true;
         updateSuperJump();
-        pulseUnreadLanded(computeUnreadJumpTarget(sc, box)?.anchorEl || target.anchorEl);
+        try {
+          await smartScrollCollie(sc, target.wantTop, {
+            seq,
+            markMs: 420,
+            remeasureTarget: () => computeUnreadJumpTarget(sc, box)?.wantTop,
+          });
+          if (isCanceled()) return;
+          const finalTarget = computeUnreadJumpTarget(sc, box);
+          if (finalTarget?.anchorEl && Math.abs(finalTarget.wantTop - sc.scrollTop) > 2) {
+            ScrollController.writeTop(sc, finalTarget.wantTop, { seq, markMs: 180, behavior: "auto" });
+          }
+          superJumpHiding = false;
+          captureViewScroll("collie", null, navCur);
+          syncCollieResizeBaseline();
+          updateSuperJump();
+          pulseUnreadLanded(finalTarget?.anchorEl || target.anchorEl);
+        } finally {
+          if (!isCanceled()) {
+            superJumpHiding = false;
+            updateSuperJump();
+            flushDeferredSmoothScrollUpdates();
+          }
+        }
         return;
       }
 
@@ -765,6 +792,7 @@
         if (!isCanceled()) {
           superJumpHiding = false;
           updateSuperJump();
+          flushDeferredSmoothScrollUpdates();
         }
       }
     });

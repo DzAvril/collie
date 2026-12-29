@@ -918,12 +918,23 @@
     if ((mask & LIVE_HEAD) && view === "pane") renderHead();
     if ((mask & LIVE_HEAD || mask & LIVE_SIDE || mask & LIVE_SUPER) && drawerShell().isWorkerOpen()) syncWorkerDrawerMeta();
   }
+  function flushDeferredSmoothScrollUpdates() {
+    if (collieScrolling || collieTouchActive || view !== "collie") return;
+    if (typeof collieScroll === "function" && collieScroll().smoothScrolling) return;
+    if (typeof scheduleScrollParkedUnpark === "function") scheduleScrollParkedUnpark();
+    if (!deferredScrollMask) return;
+    if (collieScrollCapTimer) { clearTimeout(collieScrollCapTimer); collieScrollCapTimer = 0; }
+    const pending = deferredScrollMask;
+    deferredScrollMask = 0;
+    scheduleLiveUpdates(pending);
+  }
   function scheduleLiveUpdates(mask) {
     if (!mask && liveUpdateMask) {
       mask = liveUpdateMask;
       liveUpdateMask = 0;
     }
-    if (collieScrolling && view === "collie" && !superComposing && !document.hidden && typeof requestAnimationFrame === "function") {
+    const deferSmooth = typeof collieScroll === "function" && collieScroll().smoothScrolling;
+    if ((collieScrolling || deferSmooth) && view === "collie" && !superComposing && !document.hidden && typeof requestAnimationFrame === "function") {
       const deferBits = LIVE_SUPER | (narrow() ? LIVE_SIDE : 0);
       const toDefer = mask & deferBits;
       if (toDefer) {
@@ -949,7 +960,8 @@
             deferredScrollMask = 0;
             const wasScrolling = collieScrolling;
             collieScrolling = false;
-            scheduleLiveUpdates(pending);
+            liveUpdateMask |= pending;
+            flushLiveUpdates();
             collieScrolling = wasScrolling;
           }, 600);
         }
@@ -1205,9 +1217,11 @@
     const maybeSpilled = !anchorWin && !!sup.entries?.length && (!firstPrevId || nextRawEntries[0]?.id !== firstPrevId);
     const needScrollProbe = view === "collie" && (fromCacheReconcile || fromResume || maybeSpilled);
     const layoutFrozen = vvTransitioning || isKbFlipActive() || drawerShell().isGliding();
+    const jumpAwayFromBottom = !!(collieScroll().smoothScrolling || collieScroll().activeJump
+      || skippedUnreadReturn?.returning || jumpReturnOrigin?.returning);
     const beforeScroll = needScrollProbe ? viewScroller("collie") : null;
     const wasAtBottom = beforeScroll
-      ? (layoutFrozen ? collieScroll().stickBottom : (beforeScroll.clientHeight > 0 ? isCollieNearBottom(beforeScroll) : true))
+      ? ((layoutFrozen || jumpAwayFromBottom) ? collieScroll().stickBottom : (beforeScroll.clientHeight > 0 ? isCollieNearBottom(beforeScroll) : true))
       : true;
     const prevCached = fromCacheReconcile ? chatEntries() : null;
     const prevBlockedWorkers = new Set();
@@ -4003,7 +4017,9 @@
       const maybeSpilled = !firstPrevId || s.entries[0]?.id !== firstPrevId;
       if (maybeSpilled) {
         const sc = $("#super-thread")?.parentElement;
-        const keepSpilled = !!opts?.preserveAnchor || older.length > 0 || olderBusy || !!collieScroll().activeJump || !!activeThreadRoot || (view === "collie"
+        const keepSpilled = !!opts?.preserveAnchor || older.length > 0 || olderBusy || !!collieScroll().activeJump || !!activeThreadRoot
+          || !!skippedUnreadReturn || !!jumpReturnOrigin?.returning || !!collieScroll().smoothScrolling
+          || (view === "collie"
           ? (vvTransitioning
               ? !collieScroll().stickBottom
               : !!(sc && sc.clientHeight > 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight > AT_BOTTOM_PX))

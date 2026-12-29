@@ -34,27 +34,35 @@
       return "instant";
     }
     const nearLimit = Math.min(SMART_SCROLL_MAX_SMOOTH_PX, Math.max(400, (sc.clientHeight || 800) * SMART_SCROLL_VIEWPORT_MULT));
-    if (delta <= nearLimit) {
-      await ScrollController.scrollSmooth(sc, want, scrollOpts);
-      return isCanceled() ? "canceled" : "smooth";
-    }
-    const glidePx = opts.glidePx ?? SMART_SCROLL_GLIDE_PX;
-    const preTop = Math.max(0, Math.min(maxTop, want - Math.sign(diff) * glidePx));
-    ScrollController.writeTop(sc, preTop, { seq, markMs, behavior: "auto" });
-    if (typeof requestAnimationFrame === "function") {
-      await new Promise((resolve) => requestAnimationFrame(() => resolve()));
-    }
-    if (isCanceled()) return "canceled";
-    let finalWant = want;
-    if (typeof opts.remeasureTarget === "function") {
-      const re = opts.remeasureTarget();
-      if (typeof re === "number" && Number.isFinite(re)) {
-        const curMax = Math.max(0, sc.scrollHeight - sc.clientHeight);
-        finalWant = Math.max(0, Math.min(curMax, re));
+    if (main && seq !== null) ScrollController.setSmartScrollSeq(seq);
+    try {
+      if (delta <= nearLimit) {
+        await ScrollController.scrollSmooth(sc, want, scrollOpts);
+        return isCanceled() ? "canceled" : "smooth";
+      }
+      const glidePx = opts.glidePx ?? SMART_SCROLL_GLIDE_PX;
+      const preTop = Math.max(0, Math.min(maxTop, want - Math.sign(diff) * glidePx));
+      ScrollController.writeTop(sc, preTop, { seq, markMs, behavior: "auto" });
+      if (typeof requestAnimationFrame === "function") {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      if (isCanceled()) return "canceled";
+      let finalWant = want;
+      if (typeof opts.remeasureTarget === "function") {
+        const re = opts.remeasureTarget();
+        if (typeof re === "number" && Number.isFinite(re)) {
+          const curMax = Math.max(0, sc.scrollHeight - sc.clientHeight);
+          finalWant = Math.max(0, Math.min(curMax, re));
+        }
+      }
+      await ScrollController.scrollSmooth(sc, finalWant, scrollOpts);
+      return isCanceled() ? "canceled" : "teleport-glide";
+    } finally {
+      if (main && seq !== null && ScrollController.progSeq === seq) {
+        ScrollController.setSmartScrollSeq(0);
+        if (typeof flushDeferredSmoothScrollUpdates === "function") flushDeferredSmoothScrollUpdates();
       }
     }
-    await ScrollController.scrollSmooth(sc, finalWant, scrollOpts);
-    return isCanceled() ? "canceled" : "teleport-glide";
   }
   let _lastJumpUiKey = "", _prevJumpUnread = 0, _prevJumpShow = false, _jumpNudgeAlt = false;
   function setSuperJumpVisible(btn, show, sc, opts = {}) {
@@ -160,6 +168,7 @@
   function syncSuperJumpWorkingClearance(btn = $("#super-jump"), sc = $("#super-thread")?.parentElement, opts = null) {
     const wk = $("#super-working");
     if (!wk || !wk.classList) return;
+    if (ScrollController.smoothScrolling) return;
     const jumpVisible = !!(btn && !btn.hidden && !btn.hasAttribute?.("data-closing"));
     const wantClear = view === "collie"
       && !wk.hidden
@@ -179,7 +188,7 @@
     const btn = $("#super-jump"), sc = $("#super-thread")?.parentElement;
     if (!btn || !sc) return;
     const dist = typeof opts.dist === "number" ? opts.dist : (sc.scrollHeight - sc.scrollTop - sc.clientHeight);
-    if (dist <= 24) superJumpHiding = false;
+    if (dist <= 24 && ScrollController.isStickyBottom() && !skippedUnreadReturn?.returning && !jumpReturnOrigin?.returning) superJumpHiding = false;
     if (view === "collie" && !anchorWin && dist <= 2 && collieDeferredNewCount > 0) {
       collieDeferredNewCount = 0;
     }
@@ -1287,6 +1296,7 @@
     }
     if (wasJumpReturning) jumpReturnOrigin = null;
     if (wasHiding || wasReturning || wasJumpReturning) updateSuperJump();
+    if (typeof flushDeferredSmoothScrollUpdates === "function") flushDeferredSmoothScrollUpdates();
   }
   function computeCenteredJumpTop(sc, rect, sr, ch, maxTop) {
     const rawTop = sc.scrollTop + (rect.top - sr.top);

@@ -975,6 +975,7 @@
   let programmaticScrollUntil = 0;
   let programmaticScrollSeq = 0; // Main-chat intents. Scroll-event grace marks do not advance it.
   let collieSmoothScroll = null;
+  let collieSmartScrollSeq = 0;
   let collieProgScrollExpect = null; // { top, atBottom } for delayed browser scroll events after scroller.scrollTop writes
   let collieRestoreRAF = 0;
   let superScrollRAF = 0;
@@ -1034,11 +1035,12 @@
     // WebKit can reset scrollTop to zero once after committing a prepend at the top edge.
     if (olderRecheckRAF && curTop === 0) return true;
     if (now < programmaticScrollUntil && curTop >= 0
-      && (activeJump || superJumpHiding || skippedUnreadReturn?.returning || collieRevealScrollActive
+      && (activeJump || superJumpHiding || skippedUnreadReturn?.returning || jumpReturnOrigin?.returning
+        || collieRevealScrollActive || (collieSmartScrollSeq !== 0 && collieSmartScrollSeq === programmaticScrollSeq)
         || olderRecheckRAF || superScrollRAF || collieRestoreRAF || collieInitialAnchor)) {
       if (!collieProgScrollExpect) return false;
       const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
-      return Math.abs(curTop - Math.min(collieProgScrollExpect.top, maxTop)) <= 1;
+      return Math.abs(curTop - Math.min(collieProgScrollExpect.top, maxTop)) <= 2;
     }
     const priorTop = ScrollController.readingPosition?.scrollTop;
     if (curTop >= 0 && priorTop > curTop
@@ -1090,7 +1092,12 @@
     set revealActive(v) { collieRevealScrollActive = !!v; },
     get progSeq() { return programmaticScrollSeq; },
     get progUntil() { return programmaticScrollUntil; },
-    get smoothScrolling() { return !!collieSmoothScroll || superJumpHiding || collieRevealScrollActive; },
+    get smoothScrolling() {
+      return !!collieSmoothScroll || superJumpHiding || collieRevealScrollActive
+        || (collieSmartScrollSeq !== 0 && collieSmartScrollSeq === programmaticScrollSeq)
+        || !!skippedUnreadReturn?.returning || !!jumpReturnOrigin?.returning;
+    },
+    setSmartScrollSeq(seq) { collieSmartScrollSeq = Number(seq) || 0; },
     setBottomStick(on) { setCollieBottomStick(on); },
     isForceBottomActive(now = performance.now()) { return now < collieForceBottomUntil; },
     isStickyBottom(now = performance.now()) { return collieStickBottom || now < collieForceBottomUntil; },
@@ -1193,6 +1200,7 @@
     consumeProgrammatic(sc) { return consumeCollieProgrammaticScroll(sc); },
     beginProgrammatic({ keepStopPosition = false } = {}) {
       const seq = ++programmaticScrollSeq;
+      collieSmartScrollSeq = 0;
       collieProgScrollExpect = null;
       this.stopSmoothScroll();
       this.cancelPendingRAFs();
@@ -1211,11 +1219,15 @@
       // An instant scroll to the current position aborts the browser's smooth scroll.
       const top = motion.sc.scrollTop;
       this.writeTop(motion.sc, top, { behavior: "instant", markMs: 0, knownTop: top });
+      if (typeof flushDeferredSmoothScrollUpdates === "function") flushDeferredSmoothScrollUpdates();
     },
     writeTop(sc, top, { seq = this.progSeq, markMs = 90, behavior, atBottom = false, knownTop = null, skipUnpark = false } = {}) {
       if (seq !== null && seq !== this.progSeq) return;
       markProgrammaticScroll(markMs);
       const nativeScroll = behavior && typeof sc.scrollTo === "function";
+      if (seq !== null && (behavior !== "smooth" || !nativeScroll)) {
+        collieProgScrollExpect = { top: Math.max(0, Number(knownTop ?? top) || 0), atBottom: !!atBottom };
+      }
       let result;
       if (nativeScroll) result = sc.scrollTo({ top, behavior });
       else sc.scrollTop = top;
@@ -1251,8 +1263,9 @@
           sc.removeEventListener?.("scrollend", onEnd);
           sc.removeEventListener?.("scroll", onScroll);
           if (motion && collieSmoothScroll === motion) {
-            collieSmoothScroll = null;
             noteCollieProgScrollPos(sc);
+            collieSmoothScroll = null;
+            if (typeof flushDeferredSmoothScrollUpdates === "function") flushDeferredSmoothScrollUpdates();
           }
           if (error) reject(error);
           else resolve();
@@ -1360,6 +1373,9 @@
       const seq = this.beginProgrammatic();
       if (skippedUnreadReturn?.returning) skippedUnreadReturn.returning = false;
       this.cancelAnchors();
+      this.readingPosition = null;
+      pendingResumeAnchor = false;
+      if (typeof clearSuperFlipMarks === "function") clearSuperFlipMarks($("#super-thread"));
       if (typeof cancelFoldRevealScroll === "function") cancelFoldRevealScroll(viewScroller("collie"));
       clearKbFlip();
       if (flushParked && typeof flushParkedSuperRows === "function") flushParkedSuperRows();
