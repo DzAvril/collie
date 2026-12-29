@@ -32676,15 +32676,15 @@ html.is-composer-focus #super-thread .tl-spin::after {
 
 :root {
   --in-oklab: ;
-  --glass-blur: blur(24px) saturate(196%) brightness(1.04);
-  --glass-blur-pill: blur(28px) saturate(204%) brightness(1.07);
-  --glass-blur-bar: blur(28px) saturate(196%) brightness(1.05);
+  --glass-blur: blur(32px) saturate(202%) brightness(1.05);
+  --glass-blur-pill: blur(34px) saturate(210%) brightness(1.07);
+  --glass-blur-bar: blur(34px) saturate(204%) brightness(1.06);
   --glass-blur-thick: blur(30px) saturate(188%) brightness(1.02);
-  --glass-bg: color-mix(in oklab, var(--bg) 68%, transparent);
-  --glass-bg-pill: color-mix(in oklab, var(--bg) 77%, transparent);
-  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 88%, transparent);
-  --glass-bg-bar: color-mix(in oklab, var(--bg) 83%, transparent);
-  --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 90%, transparent);
+  --glass-bg: color-mix(in oklab, var(--bg) 71%, transparent);
+  --glass-bg-pill: color-mix(in oklab, var(--bg) 80%, transparent);
+  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 89%, transparent);
+  --glass-bg-bar: color-mix(in oklab, var(--bg) 86%, transparent);
+  --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 91%, transparent);
   --glass-bg-lens: color-mix(in oklab, var(--bg) 82%, transparent);
   --glass-bg-menu: color-mix(in oklab, var(--bg) 80%, transparent);
   --glass-bg-thick: color-mix(in oklab, var(--bg) 90%, transparent);
@@ -33299,6 +33299,13 @@ html.is-composer-focus #super-thread .tl-spin::after {
       -webkit-backdrop-filter: var(--glass-blur-thick);
       backdrop-filter: var(--glass-blur-thick);
       isolation: isolate;
+    }
+    #v-collie:not(.notes-left):not(.has-peer-req-bar) > .notepane {
+      top: calc(env(safe-area-inset-top, 0px) + (var(--head-h, 60px) - 36px) / 2);
+      max-height: min(calc(100% - env(safe-area-inset-top, 0px) - 28px), 560px);
+    }
+    #v-collie:not(.notes-left):not(.has-peer-req-bar) > .notepane.is-expanded {
+      max-height: min(calc(100% - env(safe-area-inset-top, 0px) - 28px), 760px);
     }
     .notepane.is-expanded { box-shadow: var(--glass-shadow-thick); }
     .notepane .np-ref { border-top-color: var(--glass-rim); }
