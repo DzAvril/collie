@@ -3416,7 +3416,7 @@ func TestQuotaEngineOverrideAllCLIs(t *testing.T) {
 	// 1. Mock codex wrapper answering JSON-RPC initialize + account/rateLimits/read
 	codexArgsFile := filepath.Join(home, "codex.args")
 	codexEnvFile := filepath.Join(home, "codex.env")
-	codexBin := filepath.Join(customDir, "codex-wrap")
+	codexBin := filepath.Join(customDir, "codex-shim")
 	codexScript := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$@" > %q
 printf '%%s' "$COLLIE_CODEX_OV" > %q
@@ -3434,7 +3434,7 @@ done
 	// 2. Mock claude wrapper answering `auth status`
 	claudeArgsFile := filepath.Join(home, "claude.args")
 	claudeEnvFile := filepath.Join(home, "claude.env")
-	claudeBin := filepath.Join(customDir, "claude-wrap")
+	claudeBin := filepath.Join(customDir, "claude-shim")
 	claudeScript := fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$@" > %q
 printf '%%s' "$COLLIE_CLAUDE_OV" > %q
@@ -3462,8 +3462,8 @@ printf 'Logged in as test-user\n'
 		st: &State{
 			Settings: Settings{
 				EngineOverrides: map[string]EngineLaunchOverride{
-					"codex":  {Command: "~/wrappers/codex-wrap", Args: []string{"--profile", "corp"}, Env: map[string]string{"COLLIE_CODEX_OV": "ok-codex"}},
-					"claude": {Command: "~/wrappers/claude-wrap", Args: []string{"--tenant", "eng"}, Env: map[string]string{"COLLIE_CLAUDE_OV": "ok-claude"}},
+					"codex":  {Command: "~/wrappers/codex-shim", Args: []string{"--profile", "corp"}, Env: map[string]string{"COLLIE_CODEX_OV": "ok-codex"}},
+					"claude": {Command: "~/wrappers/claude-shim", Args: []string{"--tenant", "eng"}, Env: map[string]string{"COLLIE_CLAUDE_OV": "ok-claude"}},
 					"cursor": {Command: "~/wrappers/cursor-wrap", Args: []string{"--region", "us"}, Env: map[string]string{"COLLIE_CURSOR_OV": "ok-cursor"}},
 				},
 			},

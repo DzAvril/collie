@@ -4,25 +4,28 @@
 
   var WORKER_STALE_ACTIVE_MS = 120 * 1000;
 
+  var WORKER_MIN_EPOCH_SEC = 946684800; // 2000-01-01T00:00:00Z
+  var WORKER_MIN_EPOCH_MS = 946684800000;
+
   function parseWorkerTimeMs(v) {
     if (v == null || v === "" || v === false) return 0;
     if (typeof v === "number") {
-      if (!Number.isFinite(v) || v <= 0) return 0;
+      if (!Number.isFinite(v) || v < WORKER_MIN_EPOCH_SEC) return 0;
       return v < 1e11 ? Math.round(v * 1000) : Math.round(v);
     }
     if (v instanceof Date) {
       const t = v.getTime();
-      return Number.isFinite(t) && t > 0 ? t : 0;
+      return Number.isFinite(t) && t >= WORKER_MIN_EPOCH_MS ? t : 0;
     }
     const s = String(v).trim();
     if (!s) return 0;
     if (/^\d+(?:\.\d+)?$/.test(s)) {
       const n = Number(s);
-      if (!Number.isFinite(n) || n <= 0) return 0;
+      if (!Number.isFinite(n) || n < WORKER_MIN_EPOCH_SEC) return 0;
       return n < 1e11 ? Math.round(n * 1000) : Math.round(n);
     }
     const t = Date.parse(s);
-    return Number.isFinite(t) && t > 0 ? t : 0;
+    return Number.isFinite(t) && t >= WORKER_MIN_EPOCH_MS ? t : 0;
   }
 
   function pad2Time(n) {

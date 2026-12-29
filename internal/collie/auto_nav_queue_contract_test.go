@@ -67,7 +67,7 @@ func TestAutoNavQueueInPlaceContract(t *testing.T) {
 	mustContain(appCSS, `.side.is-plan-a .nav-auto-slim #nav-int-err { display: none !important; }`, "retire #nav-int-err pill box visually to eliminate duplicate error digits")
 	mustContain(appCSS, `.side.is-plan-a .nav-auto-slim #nav-queue { display: none !important; }`, "retire #nav-queue pill box visually")
 	mustContain(appCSS, `min-height: 34px;`, "desktop #nav-auto 34px height preserved")
-	mustContain(appCSS, `min-height: 40px; padding: 8px 10px;`, "mobile #nav-auto 40px height preserved")
+	mustContain(appCSS, "min-block-size: 44px;\n    padding: 8px 10px;", "mobile #nav-auto 44px touch height preserved")
 
 	// Demo sync guard
 	mustContain(demoCSS, `.auto-meta.is-queued`, "docs/demo/app.css synced with web/app.css")

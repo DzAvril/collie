@@ -530,7 +530,7 @@ T.syncWorkerTodoUI({
 assert.equal(getEl("#wd-title").textContent, "正在跑的", "Item 4: drawer title shows Chinese label");
 const wdStatusTxt = () => getEl("#wd-status").innerHTML.replace(/<[^>]*>/g, "");
 assert.ok(getEl("#wd-status").innerHTML.includes('class="eng-ico"') && getEl("#wd-status").innerHTML.includes('title="Codex"'), "Item 4: second header line renders Codex monochrome SVG icon with hover title: " + getEl("#wd-status").innerHTML);
-assert.equal(getEl("#wd-status").title, "工作中 · Codex", "Item 4: header tooltip preserves full status & engine name");
+assert.ok(getEl("#wd-status").title.startsWith("工作中 · Codex") && getEl("#wd-status").title.includes("启动 "), "Item 4: header tooltip preserves full status, engine name, and start time: " + getEl("#wd-status").title);
 for (const banned of ["第 2/2 步", "跑全量验绿", "tokens"]) {
   assert.ok(!getEl("#wd-status").innerHTML.includes(banned), "Item 4: header must not repeat footer live state (" + banned + "): " + getEl("#wd-status").innerHTML);
 }
@@ -549,7 +549,7 @@ T.setSup({
 });
 T.openWorkerDrawer({ worker: "wk-run", immediate: true });
 assert.ok(getEl("#wd-status").innerHTML.includes('title="Claude"') && wdStatusTxt().includes("工作中") && wdStatusTxt().includes("Gemini 4 Neon"), "Item 4: second header line shows status · engine icon + friendly model: " + getEl("#wd-status").innerHTML);
-assert.equal(getEl("#wd-status").title, "工作中 · Claude · Gemini 4 Neon · gemini-4-neon", "Item 4: header tooltip keeps full engine name, model name, and raw model ID");
+assert.ok(getEl("#wd-status").title.startsWith("工作中 · Claude · Gemini 4 Neon · gemini-4-neon") && getEl("#wd-status").title.includes("启动 "), "Item 4: header tooltip keeps full engine name, model name, raw model ID, and start time: " + getEl("#wd-status").title);
 T.closeWorkerDrawer({ immediate: true });
 
 // Item 4: error status keeps a short error hint on the second line
@@ -586,7 +586,7 @@ T.setSup({
   entries: [],
 });
 T.openWorkerDrawer({ worker: "wk-plugin", immediate: true });
-assert.ok(getEl("#wd-status").innerHTML.includes('title="Minimax-claude"') && getEl("#wd-status").title === "工作中 · Minimax-claude", "Item 7: header engine keeps the plugin worker kind, not the pane's claude kind: " + getEl("#wd-status").innerHTML);
+assert.ok(getEl("#wd-status").innerHTML.includes('title="Minimax-claude"') && getEl("#wd-status").title.startsWith("工作中 · Minimax-claude") && getEl("#wd-status").title.includes("启动 "), "Item 7: header engine keeps the plugin worker kind, not the pane's claude kind: " + getEl("#wd-status").innerHTML);
 assert.ok(!getEl("#wd-status").title.includes("Claude"), "Item 7: header must not relabel the plugin worker as Claude: " + getEl("#wd-status").title);
 
 let item7Guard = null;
