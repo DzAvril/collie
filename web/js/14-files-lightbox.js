@@ -2581,19 +2581,26 @@
       jumpToWorkerEvent(a.dataset.gotoWorker, a.dataset.before || "", focus ? { focus: true } : undefined);
     }
   });
+  // Guard against Blink Selection.toString() forcing synchronous full-doc layout on empty/collapsed clicks.
+  function hasNonEmptySelection() {
+    const sel = typeof window !== "undefined" && typeof window.getSelection === "function" ? window.getSelection() : null;
+    return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && String(sel.toString?.() || "").trim());
+  }
+  var _msgShowTimeOpen = false;
   // No hover on a phone: tap a Collie chat message to see when it was said.
   document.addEventListener("click", (e) => {
-    if (window.getSelection?.()?.toString?.().trim()) return;
     if (!matchMedia("(hover: none)").matches) return;
     if (e.target.closest("#v-collie .msg-acts button")) return;
     if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
     if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re")) return;
-    const openMsgs = [...document.querySelectorAll("#v-collie .msg.show-time")];
-    if (!m && !openMsgs.length) return;
+    if (!m && !_msgShowTimeOpen) return;
+    const openMsgs = _msgShowTimeOpen ? [...document.querySelectorAll("#v-collie .msg.show-time")] : [];
+    if (!m && !openMsgs.length) { _msgShowTimeOpen = false; return; }
+    if (hasNonEmptySelection()) return;
     withCollieStreamScrollAnchor($("#super-thread"), () => {
       for (const x of openMsgs) if (x !== m) x.classList.remove("show-time");
-      m?.classList.toggle("show-time");
+      _msgShowTimeOpen = !!(m && m.classList.toggle("show-time"));
     });
   });
   // Viewport-aware thumbnail lazy loading via IntersectionObserver (replaces global MutationObserver).
@@ -3375,7 +3382,12 @@
     let rows = [];
     if (Array.isArray(onlyNodes)) {
       const src = preferTail && onlyNodes.length > 8 ? onlyNodes.slice(-8) : onlyNodes;
-      for (const el of src) if (el?.nodeType === 1 && el.isConnected !== false) rows.push(el);
+      const scWPre = !preferTail ? (scroller._colliePreW || Math.round(scroller.clientWidth || 0)) : 0;
+      for (const el of src) {
+        if (!el || el.nodeType !== 1 || el.isConnected === false) continue;
+        if (scWPre > 0 && el._collieRichHydrated && el._collieRichSyncW === scWPre && !el.classList?.contains?.("is-theme-settle")) continue;
+        rows.push(el);
+      }
     } else if (preferTail) {
       for (let i = Math.max(0, kids.length - 8); i < kids.length; i++) if (kids[i]?.nodeType === 1) rows.push(kids[i]);
     } else {
@@ -3393,8 +3405,14 @@
       for (const cb of row.querySelectorAll("[data-code-block]")) if (!cb.hasAttribute?.("data-stream-open-fence")) cbs.push(cb);
       for (const g of row.querySelectorAll('[data-justified="1"]')) gals.push(g);
     }
-    if (!cbs.length && !gals.length) return;
+    if (!cbs.length && !gals.length) {
+      const scW0 = scroller._colliePreW || Math.round(scroller.clientWidth || 0);
+      if (scW0 > 0) for (const row of rows) row._collieRichSyncW = scW0;
+      return;
+    }
     if (!(scroller.clientHeight > 0)) return;
+    const scW = scroller._colliePreW || Math.round(scroller.clientWidth || 0);
+    if (scW > 0) for (const row of rows) row._collieRichSyncW = scW;
     // Single read pass across both code blocks and galleries before any DOM writes.
     const measuredCodes = [];
     for (const block of cbs) {
@@ -3623,8 +3641,7 @@
     const vp = getViewportSnap();
     const isTouchLike = vp.hoverNone || vp.pointerCoarse;
     if (floatHost && isTouchLike) {
-      const sel = typeof window !== "undefined" && typeof window.getSelection === "function" ? String(window.getSelection() || "") : "";
-      if (!sel && !ev.target?.closest?.("a, button")) {
+      if (!hasNonEmptySelection() && !ev.target?.closest?.("a, button")) {
         const nextOpen = !floatHost.classList.contains("is-acts-open");
         closeRichFloatActs(nextOpen ? floatHost : null);
         floatHost.classList.toggle("is-acts-open", nextOpen);
@@ -3967,7 +3984,7 @@
     const parsed = parseSafeExternalUrl(rawHref);
     if (!parsed) return false;
     if (parsed.origin === location.origin && a.getAttribute?.("target") !== "_blank") return false;
-    if (window.getSelection?.()?.toString()) return false;
+    if (hasNonEmptySelection()) return false;
     ev.preventDefault();
     return openSafeExternalUrl(parsed.href);
   }
@@ -3977,7 +3994,7 @@
     const rawHref = (a.getAttribute?.("href") || "").trim();
     if (a.dataset?.sourceNative === "1" || (a.classList?.contains?.("src-badge") && isNativeAppSourceUrl(rawHref))) {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (window.getSelection?.()?.toString()) return;
+      if (hasNonEmptySelection()) return;
       const safeNative = parseSafeSourceUrl(rawHref);
       if (!safeNative || /^https?:\/\//i.test(safeNative)) {
         e.preventDefault();
@@ -3988,7 +4005,7 @@
     }
     if (a.dataset?.sourceHandoff === "1") {
       if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      if (window.getSelection?.()?.toString()) return;
+      if (hasNonEmptySelection()) return;
       const parsed = parseSafeExternalUrl(rawHref);
       if (!parsed) return;
       if (isIOSSafari()) {

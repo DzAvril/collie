@@ -394,6 +394,10 @@
       }
       if (superJumpScrollRAF) return;
       if ((isProg || now < collieResizeGraceUntil) && collieStickBottom && $("#super-jump")?.hidden && !superJumpScrollSawUser) return;
+      if ((isProg || now < programmaticScrollUntil) && !superJumpScrollSawUser) {
+        updateSuperJump({ dist: distNow });
+        return;
+      }
       const run = () => {
         const sawUser = superJumpScrollSawUser;
         superJumpScrollSawUser = false;

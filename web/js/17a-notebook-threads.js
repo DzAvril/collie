@@ -784,7 +784,7 @@
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
-    if (!sw) return;
+    if (!sw) return null;
     if (sw.softTimer) clearTimeout(sw.softTimer);
     pendingTopicSwitch = null;
     if (sw.triedKey) tdRootFetchTried.delete(sw.triedKey);
@@ -795,17 +795,21 @@
     }
     const hadSkel = !!sw.skelEl;
     if (hadSkel) sw.skelEl.remove?.();
-    if (hadSkel || sw.st >= 0) {
+    const restoreScroll = !opts?.skipScrollRestore && sw.st >= 0;
+    if (hadSkel || restoreScroll) {
       const box = $("#super-thread");
       if (hadSkel) box?.classList?.remove?.("is-tf-pending");
-      if (sw.st >= 0 && box?.parentElement && box.parentElement.scrollTop !== sw.st) box.parentElement.scrollTop = sw.st;
+      if (restoreScroll && box?.parentElement && box.parentElement.scrollTop !== sw.st) box.parentElement.scrollTop = sw.st;
     }
     setNbLoading();
     if ((lockChanged || ((opts?.resync || opts?.cancel) && sw.dirty)) && view === "collie") renderSuper({ noEnterAnim: true });
+    const snap = sw.snap || (sw.st >= 0 ? { atBottom: false, scrollTop: sw.st } : null);
+    if (snap && hadSkel) snap._hadSkel = true;
+    return snap;
   }
   function armPendingTopicSwitch(seq, rootId, fallbackTopic, prev, meta = null) {
     const sw = {
-      seq, rootId, fallbackTopic, prevRoot: prev, softTimer: 0, st: -1,
+      seq, rootId, fallbackTopic, prevRoot: prev, softTimer: 0, st: -1, snap: null,
       rawRootId: meta?.rawRootId || rootId,
       focusMsgId: meta?.focusMsgId || "",
       triedKey: meta?.triedKey || "",
@@ -818,7 +822,10 @@
       sw.softTimer = 0;
       const box = view === "collie" && !$("#v-collie")?.classList?.contains?.("is-parked") ? $("#super-thread") : null;
       if (!box) return;
-      if (box.parentElement?.clientHeight > 0) sw.st = box.parentElement.scrollTop;
+      if (box.parentElement?.clientHeight > 0) {
+        sw.st = box.parentElement.scrollTop;
+        sw.snap = typeof captureColliePos === "function" ? captureColliePos(box.parentElement) : null;
+      }
       const sk = mkTopicEl("div", "thread-skel tf-skel", "", { role: "status", "aria-busy": "true", "aria-label": tx("topic.loadingSlice") });
       for (const g of [[28, 86, 72, 54], [38, 80, 48], [22, 68, 36]]) {
         const row = mkTopicEl("div", "tf-skel-g");
@@ -1079,10 +1086,11 @@
     tcTrackEl?.classList?.remove?.("is-gliding");
     if (tcThumbEl) tcThumbEl.hidden = true;
   }
-  function _tcGlideThumb(prevEl, prevLeft, prevWidth, nextEl) {
+  function _tcGlideThumb(prevEl, prevLeft, prevWidth, nextEl, preNextLeft = -1, preNextWidth = -1) {
     _stopTcThumbGlide();
     if (!prevEl || !nextEl || prevEl === nextEl || !(prevWidth > 0) || !tcThumbEl || !tcTrackEl) return;
-    const nextWidth = nextEl.offsetWidth || 0, nextLeft = nextEl.offsetLeft || 0;
+    const nextWidth = preNextWidth > 0 ? preNextWidth : (nextEl.offsetWidth || 0);
+    const nextLeft = preNextWidth > 0 ? preNextLeft : (nextEl.offsetLeft || 0);
     if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return;
     if (typeof tcThumbEl.animate !== "function" || (typeof gmLive === "function" && !gmLive())) return;
     const dx = prevLeft - nextLeft, sx = prevWidth / nextWidth;
@@ -1202,23 +1210,29 @@
       || tcMainBtn;
     if (btn && !btn.hidden) focusNS(btn);
   }
-  function syncTopbarPinnedDom(items, mainSelected, opts = null) {
-    if (!tcTrackEl || typeof document?.createElement !== "function" || typeof tcTrackEl.insertBefore !== "function") return;
-    const renaming = !!tsbRenameState;
-    const trackVisible = !!(tsbEl && !tsbEl.hidden && !tcTrackEl.hidden);
-    const canFlip = !renaming && trackVisible && opts?.wasVisible !== false && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive());
+  function _readTcTrackGeom(canFlip) {
     const overBefore = canFlip && (tcTrackEl.scrollWidth || 0) > (tcTrackEl.clientWidth || 0) + 1;
     const beforeLeft = canFlip ? new Map() : null;
-    if (beforeLeft) {
-      for (const ch of (tcTrackEl.children || [])) {
-        if (!ch || ch.hidden || (!ch.classList?.contains?.("tc-seg-item") && ch !== tcMainSep)) continue;
-        const r = ch.getBoundingClientRect?.();
-        if (r && r.width > 0) beforeLeft.set(ch, r.left);
+    let prevSel = null;
+    for (const ch of (tcTrackEl.children || [])) {
+      const isSeg = !!ch?.classList?.contains?.("tc-seg-item");
+      if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep)) continue;
+      if (beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r && r.width > 0) beforeLeft.set(ch, r.left); }
+      if (isSeg) {
+        ch._tcL = ch.offsetLeft || 0; ch._tcW = ch.offsetWidth || 0;
+        if (!prevSel && ch.classList.contains("is-selected")) prevSel = ch;
       }
     }
-    const prevSel = trackVisible ? [...(tcTrackEl.children || [])].find((c) => c?.classList?.contains?.("tc-seg-item") && c.classList.contains("is-selected")) : null;
-    const prevLeft = prevSel ? (prevSel.offsetLeft || 0) : 0;
-    const prevWidth = prevSel ? (prevSel.offsetWidth || 0) : 0;
+    return { overBefore, beforeLeft, prevSel };
+  }
+  function syncTopbarPinnedDom(items, mainSelected, opts = null) {
+    if (!tcTrackEl || typeof document?.createElement !== "function" || typeof tcTrackEl.insertBefore !== "function") return;
+    const renaming = !!tsbRenameState, skipReads = !!opts?.skipLayoutReads;
+    const trackVisible = !skipReads && !!(tsbEl && !tsbEl.hidden && !tcTrackEl.hidden);
+    const canFlip = !renaming && trackVisible && opts?.wasVisible !== false && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive());
+    const preG = opts?.preGeom || (trackVisible ? _readTcTrackGeom(canFlip) : null);
+    const overBefore = !!preG?.overBefore, beforeLeft = preG?.beforeLeft || null, prevSel = preG?.prevSel || null;
+    const prevLeft = prevSel?._tcL || 0, prevWidth = prevSel?._tcW || 0;
     if (tcMainBtn) {
       const mainLbl = tx("topic.mainAnchor");
       nbSetCls(tcMainBtn, "is-selected", mainSelected);
@@ -1323,7 +1337,7 @@
       }
     }
     const scrollTarget = renaming && tsbRenameForm?.parentNode === tcTrackEl ? tsbRenameForm : nextSel;
-    if (!renaming && scrollTarget && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
+    if (!skipReads && !renaming && scrollTarget && (domMutated || sepChanged || overBefore) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
       try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
       catch { try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
     }
@@ -1370,12 +1384,12 @@
       }
     } else if (!renaming && !opts?.skipGlide && trackVisible && !domMutated && prevSel && nextSel && prevSel !== nextSel && prevSel.isConnected !== false) {
       if (_tcItemAnims.size) _stopTcItemAnims();
-      _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel);
+      _tcGlideThumb(prevSel, prevLeft, prevWidth, nextSel, preG && nextSel._tcW > 0 ? nextSel._tcL : -1, preG && nextSel._tcW > 0 ? nextSel._tcW : -1);
     } else if (!trackVisible || renaming) {
       _stopTcThumbGlide();
       if (!trackVisible) _stopTcItemAnims();
     }
-    _syncTcTrackFade();
+    if (!skipReads && (domMutated || sepChanged || !preG)) _syncTcTrackFade();
   }
   function getActiveTopicStageMeta(knownInfo = null) {
     if (!activeThreadRoot) return null;
@@ -1440,6 +1454,11 @@
       return;
     }
     _tsbUiSig = sig;
+    const wasHidden = !!tsbEl?.hidden;
+    const skipTopbarReads = !!opts?.skipTopbarReads || (typeof narrow === "function" && narrow());
+    const preTopbarGeom = (!editing && !skipTopbarReads && showCrumb && !wasHidden && tsbEl && tcTrackEl && !tcTrackEl.hidden)
+      ? _readTcTrackGeom(!_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive()))
+      : null;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
     syncSideActive();
@@ -1447,7 +1466,6 @@
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");
       if (superInp.placeholder !== p) superInp.placeholder = p;
     }
-    const wasHidden = !!tsbEl?.hidden;
     if (tsbEl) {
       tsbEl.hidden = !showCrumb;
       for (const [c, v] of [["is-active", active || todayActive], ["is-today-active", todayActive], ["has-pins", topPins.length > 0], ["is-temp-active", isTempActive], ["is-renaming", editing]]) nbSetCls(tsbEl, c, v);
@@ -1530,7 +1548,7 @@
         _tcHideTimer = setTimeout(finishHide, 220);
         Promise.allSettled(hideAnims.map(_nbAnimDone)).then(finishHide);
       } else {
-        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, todaySelected: todayActive });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, todaySelected: todayActive, preGeom: preTopbarGeom, skipLayoutReads: skipTopbarReads });
       }
     }
     if (typeof syncTodayMobBar === "function") syncTodayMobBar();
@@ -1952,10 +1970,10 @@
     otherTopic: (rootId && (topic || cnt >= 2)) ? { rootId, topic, ...(staged ? { staged } : {}) } : null,
   });
   function saveViewScrollPos(sc, opts = {}) {
-    if (!sc || sc.clientHeight <= 0 || view !== "collie") return null;
-    let snap = captureColliePos(sc);
+    if ((!opts._departSnap && (!sc || sc.clientHeight <= 0)) || view !== "collie") return null;
+    let snap = opts._departSnap || captureColliePos(sc);
     if (!snap) return null;
-    const lr = typeof ScrollController?.activeRestore === "function" ? ScrollController.activeRestore() : null;
+    const lr = !opts._departSnap && typeof ScrollController?.activeRestore === "function" ? ScrollController.activeRestore() : null;
     if (lr && !lr.unreadSep && !lr.atBottom && lr.anchorId && Math.abs(sc.scrollTop - (lr.scrollTop ?? sc.scrollTop)) <= 2 && !snap.anchorId) snap = { ...lr, scrollTop: sc.scrollTop };
     if (!activeThreadRoot) { if (!opts.skipSaveMainPos) _topicFilterSavedMainPos = snap; return snap; }
     const tk = _activeTk();
@@ -2052,7 +2070,7 @@
     } else if (prev !== canonRoot && typeof _todaySavedScrollPos !== "undefined") {
       _todaySavedScrollPos = null;
     }
-    if (sc && sc.clientHeight > 0 && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
+    if ((opts._departSnap || (sc && sc.clientHeight > 0)) && departingRoot !== canonRoot && !(wasToday && !departingRoot)) saveViewScrollPos(sc, opts);
     clearStageTransient();
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
@@ -2070,7 +2088,7 @@
     if (!opts.skipHash) syncTopicFilterHash(canonRoot);
     else _topicFilterHashSynced = location.hash.includes("topic=");
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info, skipSuperRender: true });
-    syncTopicStageUI(info, null, opts.immediate ? { immediate: true } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
+    syncTopicStageUI(info, null, (opts.immediate || opts._departSnap?._hadSkel) ? { immediate: !!opts.immediate, skipTopbarReads: !!opts._departSnap?._hadSkel } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
     if (typeof wireMobTopicEdgeSwipe === "function") wireMobTopicEdgeSwipe();
     if (view === "collie") {
@@ -2143,8 +2161,8 @@
       req.then((staged) => {
         if (!stillCur()) return;
         if (staged?.topic?.root_id) {
-          clearPendingTopicSwitch();
-          commitStagedTopic(staged, focusMsgId, effAnchor, effFallback, opts, prev);
+          const departSnap = clearPendingTopicSwitch({ skipScrollRestore: true });
+          commitStagedTopic(staged, focusMsgId, effAnchor, effFallback, departSnap ? { ...opts, _departSnap: departSnap } : opts, prev);
           return;
         }
         clearPendingTopicSwitch({ resync: true });
@@ -2207,7 +2225,7 @@
     }
   }
   function exitTopicFilter(opts = {}) {
-    clearPendingTopicSwitch();
+    clearPendingTopicSwitch(opts.rerender !== false && view === "collie" ? { skipScrollRestore: true } : undefined);
     if (!activeThreadRoot) return;
     const returnToToday = !!(opts.fromEsc && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today");
     if (typeof _topicFilterOrigin !== "undefined") _topicFilterOrigin = "";
@@ -2291,10 +2309,10 @@
       if (!staged) staged = await fetchThreadTopic("topic", topic, stillCur, "", { tail: true, stageOnly: true });
       if (!stillCur()) return;
       if (!staged?.topic?.root_id) { clearPendingTopicSwitch({ resync: true }); if (activeThreadRoot && tdPageError && view === "collie") renderSuper({ noEnterAnim: true }); return; }
-      clearPendingTopicSwitch();
+      const departSnap = clearPendingTopicSwitch({ skipScrollRestore: true });
       if (superSearchOpen) closeSuperSearchFn?.(false);
       if (!isWideNotesViewport()) DrawerShell.clearNotesOverlay({ sync: true });
-      commitStagedTopic(staged, "", staged.topic.latest_id, topic, { defaultBottom: true, skipHash: !!opts.skipHash }, prev);
+      commitStagedTopic(staged, "", staged.topic.latest_id, topic, { defaultBottom: true, skipHash: !!opts.skipHash, ...(departSnap ? { _departSnap: departSnap } : null) }, prev);
     } catch (err) {
       if (!stillCur()) return;
       clearPendingTopicSwitch({ resync: true });

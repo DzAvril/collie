@@ -2253,11 +2253,18 @@
     }
     const needScrollWork = ctx.busyChanged || ctx.topBarChanged || ctx.shouldApplyUnreadAnchor || ctx.holdRestore || ctx.forceBottom;
     if (domMutated) {
+      const preParked = !!(ctx.opts?.deferMenu && (patchFullRebuild || patchAdded >= 8)
+        && typeof preParkSuperRowsForSwitch === "function"
+        && preParkSuperRowsForSwitch(box, scroller, ctx, (nodes) => {
+          hydrateRichNodes(box, nodes);
+          if (typeof messageActions !== "undefined") messageActions.hydrate(nodes);
+        }));
       let hydratedNodes = null;
-      if (!patchFullRebuild && box._collieNodes instanceof Map) {
+      if ((!patchFullRebuild || preParked) && box._collieNodes instanceof Map) {
         const changedNodes = [];
         for (const el of box._collieNodes.values()) {
           if (!el || el.nodeType !== 1 || el.isConnected === false) continue;
+          if (preParked && el.classList?.contains?.("is-layout-parked")) continue;
           if (!el._collieRichHydrated || el._collieRichHydratedSig !== el._collieSig) {
             el._collieRichHydrated = true;
             el._collieRichHydratedSig = el._collieSig;
@@ -2307,14 +2314,15 @@
           scheduleVisibleRichLayoutInSuperThread(box, scroller, preferTailRich, hydratedNodes);
         }
         updateSuperJump();
-        return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: true };
+        return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: true };
       }
       if (deferRich && typeof syncVisibleRichLayoutInSuperThread === "function") {
         return {
-          newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, earlyReturn: false,
+          newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: false,
           deferredRichSync: { preferTail: preferTailRich, onlyNodes: hydratedNodes },
         };
       }
+      return { newTailCollieEl, firstNewTailEl, pendingOptFlips, patchFullRebuild, added: patchAdded, preParked, earlyReturn: false };
     } else {
       renderPendingBar({ skipJump: true, entries: ctx.knownEntries, threadInfo: ctx.knownThreadInfo });
       syncActiveFileMarks(box, ctx.openFilePathNow);
@@ -2515,7 +2523,7 @@
     ScrollController.clearRestore();
     ScrollController.restoreGeometry(scroller, { atBottom: true });
     updateSuperJump({ dist: 0 });
-    const set = scroller.scrollTop;
+    const set = typeof ScrollController.readingPosition?.scrollTop === "number" ? ScrollController.readingPosition.scrollTop : scroller.scrollTop;
     if (!ScrollController.scheduleSuperRAF(() => {
       if (typeof todayViewActive !== "undefined" && todayViewActive) return;
       const sh = scroller.scrollHeight;
@@ -2879,7 +2887,7 @@
       }
       _inRenderSuper = prevInRenderSuper;
       if (!prevInRenderSuper) {
-        unparkNearViewportRows(scroller);
+        if (!patched?.preParked) unparkNearViewportRows(scroller);
         syncCollieInlineFocus();
       }
       if (opts?.deferMenu && typeof scheduleDeferredThreadsMenuRender === "function") {

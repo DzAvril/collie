@@ -1331,11 +1331,12 @@
     }
 
     // 2) BLOCKED live external stray sessions in ext (outside herdr).
-    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
+    let filter = null;
     const extList = Array.isArray(ext) ? ext : [];
     for (let i = 0; i < extList.length; i++) {
       const e = extList[i];
       if (!e || !e.live || e.status !== "blocked") continue;
+      if (!filter && typeof buildCollieSessionFilter === "function") filter = buildCollieSessionFilter();
       if (filter && filter.isCollieExternal(e)) continue;
       const extId = String(e.id || "").trim();
       if (!extId || seenId.has("x:" + extId)) continue;
@@ -2353,7 +2354,7 @@
         _todaySavedMainPos = captureColliePos(mainSc);
       }
       if (mainSc && !fromTopic && scH > 0 && typeof parkOffscreenSuperRows === "function") {
-        parkOffscreenSuperRows(mainSc, { minRows: 12, tightBuf: true, keepDuringScroll: true });
+        parkOffscreenSuperRows(mainSc, { minRows: 12, tightBuf: true, keepDuringScroll: true, reuseIfParked: true });
       }
       _todayMainEnterH = scH > 0 ? scH : 0;
       _todayMainCleanSig = fromTopic ? "" : computeTodayMainRestoreSig(scW, scH);
@@ -2373,8 +2374,7 @@
     if (typeof syncTopicStageUI === "function") {
       _tsbUiSig = "";
       syncTopicStageUI(null, null, topbarOpts);
-    }
-    if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
+    } else if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
     syncTodayMobBar();
     renderTodayNeeds({ fromRenderToday: true });
     if (typeof pendingOpen !== "undefined" && pendingOpen) {
@@ -2630,7 +2630,6 @@
         _tsbUiSig = "";
         syncTopicStageUI(null, null, topbarOpts);
       }
-      if (!opts.enteringTopic && typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
       if (!opts.enteringTopic) syncTodayMobBar();
       if (opts.enteringTopic) _todayNeedsLiveArmed = false;
       else renderTodayNeeds({ fromRenderToday: true });

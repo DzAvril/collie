@@ -1216,6 +1216,11 @@
     const leftHidingBySidebar = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !!opts.fromSidebar;
     const leftEnteringWithSideCollapse = wideNotes && !drawerChanged && wasHidden && wantOpen && notesLeft && (!!opts.fromSideCollapseRecall || (autoCollapseSide && !opts.fromDrawer));
     if (immediate || reducedMotion || drawerChanged || !wideNotes) clearNotesSlotMotion();
+    if (!wantOpen) {
+      const ae = document.activeElement;
+      if (ae && notesPane.contains?.(ae) && typeof ae.blur === "function") ae.blur();
+    }
+    if ((wantOpen || hideNotesBtn) && notesBtn && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     notesOpen = wantOpen;
     if (wasNotesLeft !== notesLeft) col.classList.toggle("notes-left", notesLeft);
     if (hadNotes !== keepSlot) col.classList.toggle("has-notes", keepSlot);
@@ -1291,10 +1296,6 @@
     }
     notesPane.setAttribute("data-side-mode", mode);
     notesPane.setAttribute("aria-label", tx(mode === "pins" ? "notes.titlePins" : "notes.titleThreads"));
-    if (!wantOpen) {
-      const ae = document.activeElement;
-      if (ae && notesPane.contains?.(ae) && typeof ae.blur === "function") ae.blur();
-    }
     notesPane.setAttribute("aria-hidden", wantOpen ? "false" : "true");
     if ("inert" in notesPane) notesPane.inert = !wantOpen;
     if (drawerMode && wantOpen) {
@@ -1320,7 +1321,6 @@
       notesBtn.setAttribute("aria-pressed", wantOpen ? "true" : "false");
       notesBtn.setAttribute("aria-hidden", (wantOpen || hideNotesBtn) ? "true" : "false");
       notesBtn.tabIndex = (wantOpen || hideNotesBtn) ? -1 : 0;
-      if ((wantOpen || hideNotesBtn) && document.activeElement === notesBtn && typeof notesBtn.blur === "function") notesBtn.blur();
     }
     if (wantOpen) {
       if (immediate && wideNotes && isNotebookColdLoading()) {
