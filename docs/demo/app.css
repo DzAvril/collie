@@ -10462,24 +10462,6 @@ html.is-idle .td-live-upd::after {
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered):where(:not(.has-peer-req-bar)) > .viewer.chatbg > #super-thread {
       padding-top: calc(var(--head-h) + env(safe-area-inset-top, 0px) + 16px);
     }
-    #v-collie:is(.is-mob-home-bar, .is-topic-filtered):where(:not(.has-peer-req-bar))::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      --collie-top-h: inherit;
-      height: calc(var(--collie-top-h, var(--head-h, 60px)) + 20px);
-      z-index: 3;
-      pointer-events: none;
-      background: linear-gradient(
-        to bottom,
-        var(--bg) 0,
-        var(--bg) var(--collie-top-h, var(--head-h, 60px)),
-        color-mix(in oklab, var(--bg) 82%, transparent) calc(var(--collie-top-h, var(--head-h, 60px)) + 8px),
-        transparent 100%
-      );
-    }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered):where(:not(.has-peer-req-bar)) > .collie-top {
       pointer-events: none;
       padding-bottom: 0;
@@ -10582,9 +10564,13 @@ html.is-idle .td-live-upd::after {
     }
     #v-collie.is-mob-home-bar > #today-pane { padding-top: 16px; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .viewer.chatbg > #super-thread { padding-top: 22px; }
-    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top,
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top {
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+      pointer-events: auto;
+    }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top > .d-head { background: var(--bg); pointer-events: auto; }
-    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top::after { display: block; }
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) > .collie-top::after { display: none; }
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered)::before { display: none; }
     #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn,
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > :is(.mob-seg-tabs, .d-head-acts),
