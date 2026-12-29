@@ -7482,7 +7482,7 @@
     if (tn > fl) for (const k of ks) if (tn > entryIdNum(trCur[k])) { trCur[k] = tid; added = true; }
     const allEntries = opts.entries || allKnownEntries(), info = opts.threadInfo || computeReplyThreads(allEntries), prevN = effectiveReadCursorNum();
     let advId = "";
-    if (!opts.skipWatermarkAdvance && ((th.totalCount || 0) >= 2 || !!th.topic)) {
+    if (!opts.skipWatermarkAdvance && !(typeof skippedUnreadReturn !== "undefined" && skippedUnreadReturn) && ((th.totalCount || 0) >= 2 || !!th.topic)) {
       if (prevN > 0 && allEntries.length) {
         let blocked = false;
         for (let i = 0; i < allEntries.length; i++) {
@@ -20897,8 +20897,9 @@
     const fId = info.firstUnreadId, rN = entryIdNum(readCursorId), tN = entryIdNum(id), fN = entryIdNum(fId), lN = entryIdNum(liveChatEntries()[0]?.id);
     if (fId && fN > 0 && (tN <= 0 || (rN > 0 && tN <= rN) || (tN < fN && !ret.fromAnchorWin && (lN <= 0 || tN >= lN)))) { id = fId; cl = true; }
     const off = cl ? UNREAD_TOP_PAD : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : UNREAD_TOP_PAD);
-    const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId;
-    const el = (sep && (cl || off === UNREAD_TOP_PAD) && $("#unread-sep", box)) || (id && findUnreadRowEl(box, id)) || (sep && $("#unread-sep", box)) || null;
+    const sepEl = $("#unread-sep", box);
+    const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId && !!sepEl && sepEl.dataset?.firstUnread === id;
+    const el = (sep && (cl || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
     if (!el?.getBoundingClientRect || !sc.getBoundingClientRect) return { el: null, wantTop: null, targetId: id };
     return { el, wantTop: Math.max(0, Math.min(Math.max(0, sc.scrollHeight - sc.clientHeight), sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - off)), targetId: id };
   };
@@ -22588,6 +22589,31 @@
     const box = $("#super-thread");
     const sc = box?.parentElement;
     if (!sc) { cancelActiveJump(); return; }
+    if (!anchorWin && !activeThreadRoot && !skippedUnreadReturn && !opts?.recordReturn) {
+      const curReadN = entryIdNum(readCursorId);
+      const unreadBeforeJump = computeUnreadInfo(liveChatEntries(), readCursorId);
+      const targetN = entryIdNum(targetId);
+      const markerN = entryIdNum(sessionUnreadMarkerId);
+      const firstUnreadN = entryIdNum(unreadBeforeJump.firstUnreadId);
+      const hasValidMarker = markerN > 0 && markerN > curReadN;
+      const unreadAnchorRefId = (hasValidMarker && (firstUnreadN <= 0 || markerN <= firstUnreadN))
+        ? sessionUnreadMarkerId
+        : unreadBeforeJump.firstUnreadId;
+      const unreadAnchorRefN = entryIdNum(unreadAnchorRefId);
+      if (unreadBeforeJump.count > 0 && unreadAnchorRefN > curReadN && targetN > unreadAnchorRefN) {
+        if (!hasValidMarker && shouldDockUnread(unreadBeforeJump)) {
+          if (sessionUnreadMarkerId !== unreadBeforeJump.firstUnreadId) unreadSepDirty = true;
+          sessionUnreadMarkerId = unreadBeforeJump.firstUnreadId;
+        }
+        skippedUnreadReturn = {
+          anchorId: unreadAnchorRefId,
+          anchorOffset: UNREAD_TOP_PAD,
+          unreadFirstId: unreadBeforeJump.firstUnreadId || unreadAnchorRefId,
+          fromAnchorWin: false,
+          returning: false,
+        };
+      }
+    }
     if (isKbFlipActive()) clearKbFlip();
     if (activeJump?.seq === seq) activeJump.phase = "scrolling";
     if (switchedWindow || opts?.expectKbDismiss) {
@@ -22627,6 +22653,15 @@
       if (isCanceled()) return;
       if (isKbFlipActive()) clearKbFlip();
       ScrollController.placeJumpTarget(sc, document.querySelector(sel), sourceId, targetId, seq, { tolerance: 2 });
+    }
+    if (!anchorWin && !activeThreadRoot) {
+      unreadAnchorApplied = true;
+    }
+    if (!opts?.recordReturn && skippedUnreadReturn && !anchorWin && sc.clientHeight > 0) {
+      const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      if (maxTop <= 0 || hasReachedSkippedUnreadAnchor(sc, box)) {
+        skippedUnreadReturn = null;
+      }
     }
     captureViewScroll("collie", null, navCur);
     updateSuperJump();
@@ -33403,10 +33438,8 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
-    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive;
-    if (fromToday && typeof exitTodayView === "function") {
-      exitTodayView({ skipRestoreMain: true, immediate: true, rerender: false });
-    }
+    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
+    const stayInToday = fromToday;
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
     const excerptText = re?.excerpt ? cleanSelectionQuoteText(re.text || "") : "";
@@ -33422,19 +33455,19 @@
       ? cleanTopicText(opts.topic || re?.topic || "")
       : String(opts.topic || re?.topic || "").trim();
     const isInPlace = !isPick && !!opts.inPlace && !!normRe?.entry;
-    const scrollBottom = (isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false;
+    const scrollBottom = stayInToday ? false : ((isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false);
     const scBefore = scrollBottom && view === "collie" ? viewScroller("collie") : null;
     const unreadBefore = (scrollBottom || !!skippedUnreadReturn)
       ? computeUnreadInfo(liveChatEntries(), readCursorId)
       : { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
       && isLastUnreadBottomVisible(scBefore, unreadBefore);
-    const wasOffBottomWithUnread = !fromToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
+    const wasOffBottomWithUnread = !stayInToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
     const preserveSkippedUnread = scrollBottom && (hasActiveSkipped || wasOffBottomWithUnread);
-    const shouldCommitRead = (preserveSkippedUnread || hasActiveSkipped) ? false : (scrollBottom || !!opts.commitRead);
+    const shouldCommitRead = (stayInToday || preserveSkippedUnread || hasActiveSkipped) ? false : (scrollBottom || !!opts.commitRead);
     const keepRestore = !scrollBottom && opts.restore && !opts.restore.atBottom ? opts.restore : null;
     if (wasOffBottomWithUnread && !skippedUnreadReturn) {
       const fromAnchorWin = !!anchorWin;
@@ -33534,18 +33567,6 @@
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
-    if (fromToday && scrollBottom && view === "collie") {
-      const scAfterToday = viewScroller("collie");
-      if (scAfterToday && scAfterToday.clientHeight > 0) {
-        const maxTop = Math.max(0, scAfterToday.scrollHeight - scAfterToday.clientHeight);
-        if (maxTop > 0 && !prefersReducedMotion() && typeof scAfterToday.scrollTo === "function") {
-          const lead = Math.min(72, Math.round(scAfterToday.clientHeight * 0.16));
-          markProgrammaticScroll(360);
-          scAfterToday.scrollTop = Math.max(0, maxTop - lead);
-          try { scAfterToday.scrollTo({ top: maxTop, behavior: "smooth" }); } catch { scAfterToday.scrollTop = maxTop; }
-        }
-      }
-    }
     if (scrollBottom && skippedUnreadReturn && view === "collie") {
       const scAfter = viewScroller("collie");
       const boxAfter = $("#super-thread");
@@ -33656,6 +33677,11 @@
       } else {
         mine.pending = false;
       }
+    }
+    const stillInToday = stayInToday && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
+    if (stillInToday) {
+      if (typeof scheduleTodayRefresh === "function") scheduleTodayRefresh();
+      if (typeof showTodaySentHint === "function") showTodaySentHint(sentId);
     }
     if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
@@ -33988,7 +34014,7 @@
     // An in-place comment always stays on its card (never dragged to the
     // bottom); the bottom .super-jump pill announces Collie's reply.
     const isInPlace = isComment || !nearBot;
-    const shouldCommitRead = nearBot;
+    const shouldCommitRead = nearBot && !skippedUnreadReturn;
     const keepSnap = (isComment || !nearBot) ? ScrollController.captureInPlaceSnap(sc, id) : null;
     if (!isComment) {
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
@@ -34237,7 +34263,7 @@
     const e = findChatEntryById(id);
     const sc = viewScroller("collie");
     const nearBot = !activeThreadRoot && !anchorWin && isCollieNearBottom(sc);
-    const shouldCommitRead = nearBot;
+    const shouldCommitRead = nearBot && !skippedUnreadReturn;
     const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
@@ -35568,7 +35594,7 @@
     dismissedLocal.add(id);
     dismissedAt.set(id, new Date().toISOString());
     const nearBot = !anchorWin && isCollieNearBottom(viewScroller("collie"));
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot || !!skippedUnreadReturn });
     if (replyTo?.entry === id) setReply(null);
     syncViews(keepSnap);
     try {
@@ -35595,7 +35621,7 @@
     for (const id of targets) {
       dismissedLocal.add(id);
       dismissedAt.set(id, nowIso);
-      markTopicReadByEntryId(id, chatEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+      markTopicReadByEntryId(id, chatEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot || !!skippedUnreadReturn });
       added.push(id);
       if (replyTo?.entry === id) setReply(null);
       if (openInlineDecisionId === id) { openInlineDecisionId = null; lastInlineFocusMeta = null; }
@@ -64265,8 +64291,115 @@
     loadTodayView(todayViewDate);
   }
 
+  let _todaySentHintTimer = 0;
+  let _todaySentHintEl = null;
+  function dismissTodaySentHint() {
+    if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    if (_todaySentHintEl) {
+      _todaySentHintEl.remove();
+      _todaySentHintEl = null;
+    }
+  }
+  function showTodaySentHint(sentId = "") {
+    if (!todayViewActive || view !== "collie" || (typeof activeThreadRoot !== "undefined" && activeThreadRoot)) return null;
+    const composer = $("#super-composer");
+    if (!composer || typeof document.createElement !== "function") return null;
+    dismissTodaySentHint();
+    const hint = document.createElement("div");
+    hint.id = "today-sent-hint";
+    hint.className = "today-sent-hint";
+    hint.setAttribute("role", "status");
+    hint.setAttribute("aria-live", "polite");
+    if (sentId) hint.dataset.entryId = String(sentId);
+    const msg = document.createElement("span");
+    msg.className = "tsh-msg";
+    msg.textContent = tx("today.sentStay", "已发送");
+    const sep = document.createElement("span");
+    sep.className = "tsh-sep";
+    sep.setAttribute("aria-hidden", "true");
+    sep.textContent = "·";
+    const act = document.createElement("button");
+    act.type = "button";
+    act.className = "tsh-act";
+    act.textContent = tx("today.sentView", "查看");
+    let hovered = false, focused = false;
+    const arm = (ms = 4200) => {
+      if (_todaySentHintEl !== hint) return;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+      if (hovered || focused) return;
+      _todaySentHintTimer = setTimeout(() => {
+        if (_todaySentHintEl !== hint) return;
+        _todaySentHintTimer = 0;
+        dismissTodaySentHint();
+      }, ms);
+    };
+    act.addEventListener("click", () => {
+      const targetId = String(sentId || hint.dataset.entryId || "").trim();
+      dismissTodaySentHint();
+      if (todayViewActive) {
+        exitTodayView({ skipRestoreMain: true, rerender: false });
+        if (typeof clearCollieDeferredNew === "function") clearCollieDeferredNew();
+        if (typeof anchorWin !== "undefined" && anchorWin && typeof exitAnchorWindowToTail === "function") {
+          exitAnchorWindowToTail();
+        }
+        if (typeof isKbFlipActive === "function" && isKbFlipActive() && typeof clearKbFlip === "function") {
+          clearKbFlip({ flushVH: true });
+        }
+        pendingUnreadAnchorOnVisible = false;
+        pendingResumeAnchor = false;
+        if (typeof clearScrollReadTimer === "function") clearScrollReadTimer();
+        ScrollController.cancelUnreadAnchor?.({ clearAllRestore: true });
+        ScrollController.setBottomStick?.(true);
+        unreadAnchorApplied = true;
+        if (typeof clearUpdateReloadPassiveReadPause === "function") clearUpdateReloadPassiveReadPause();
+        sessionUnreadMarkerId = "";
+        preservedUpdateUnreadMarkerId = "";
+        skippedUnreadReturn = null;
+        if (typeof commitChatRead === "function") {
+          const latestId = typeof latestPersistedEntryId === "function" ? latestPersistedEntryId() : "";
+          const readTarget = (typeof entryIdNum === "function" && entryIdNum(latestId) > entryIdNum(targetId))
+            ? latestId
+            : (targetId || latestId);
+          if (readTarget) commitChatRead(readTarget, { immediate: true, timelineOnly: true });
+        }
+        if (typeof renderSuper === "function") renderSuper({ scrollBottom: true, noEnterAnim: true, deferMenu: true });
+        const sc = view === "collie" && typeof viewScroller === "function" ? viewScroller("collie") : null;
+        if (sc && typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
+      } else if (view === "collie" && typeof renderSuper === "function") {
+        renderSuper({ scrollBottom: true });
+      }
+    });
+    hint.addEventListener("mouseenter", () => {
+      if (_todaySentHintEl !== hint) return;
+      hovered = true;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    });
+    hint.addEventListener("mouseleave", () => {
+      if (_todaySentHintEl !== hint) return;
+      hovered = false;
+      arm(1600);
+    });
+    hint.addEventListener("focusin", () => {
+      if (_todaySentHintEl !== hint) return;
+      focused = true;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    });
+    hint.addEventListener("focusout", (e) => {
+      if (_todaySentHintEl !== hint) return;
+      if (e?.relatedTarget && hint.contains?.(e.relatedTarget)) return;
+      focused = false;
+      arm(1600);
+    });
+    hint.append(msg, sep, act);
+    composer.append(hint);
+    _todaySentHintEl = hint;
+    arm();
+    return hint;
+  }
+
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
+    dismissTodaySentHint();
     if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
     cancelAllTodayListAnims(true);
     if (typeof disarmTodayLive === "function") disarmTodayLive();

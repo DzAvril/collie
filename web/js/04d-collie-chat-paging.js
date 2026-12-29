@@ -129,8 +129,9 @@
     const fId = info.firstUnreadId, rN = entryIdNum(readCursorId), tN = entryIdNum(id), fN = entryIdNum(fId), lN = entryIdNum(liveChatEntries()[0]?.id);
     if (fId && fN > 0 && (tN <= 0 || (rN > 0 && tN <= rN) || (tN < fN && !ret.fromAnchorWin && (lN <= 0 || tN >= lN)))) { id = fId; cl = true; }
     const off = cl ? UNREAD_TOP_PAD : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : UNREAD_TOP_PAD);
-    const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId;
-    const el = (sep && (cl || off === UNREAD_TOP_PAD) && $("#unread-sep", box)) || (id && findUnreadRowEl(box, id)) || (sep && $("#unread-sep", box)) || null;
+    const sepEl = $("#unread-sep", box);
+    const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId && !!sepEl && sepEl.dataset?.firstUnread === id;
+    const el = (sep && (cl || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
     if (!el?.getBoundingClientRect || !sc.getBoundingClientRect) return { el: null, wantTop: null, targetId: id };
     return { el, wantTop: Math.max(0, Math.min(Math.max(0, sc.scrollHeight - sc.clientHeight), sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - off)), targetId: id };
   };
@@ -1820,6 +1821,31 @@
     const box = $("#super-thread");
     const sc = box?.parentElement;
     if (!sc) { cancelActiveJump(); return; }
+    if (!anchorWin && !activeThreadRoot && !skippedUnreadReturn && !opts?.recordReturn) {
+      const curReadN = entryIdNum(readCursorId);
+      const unreadBeforeJump = computeUnreadInfo(liveChatEntries(), readCursorId);
+      const targetN = entryIdNum(targetId);
+      const markerN = entryIdNum(sessionUnreadMarkerId);
+      const firstUnreadN = entryIdNum(unreadBeforeJump.firstUnreadId);
+      const hasValidMarker = markerN > 0 && markerN > curReadN;
+      const unreadAnchorRefId = (hasValidMarker && (firstUnreadN <= 0 || markerN <= firstUnreadN))
+        ? sessionUnreadMarkerId
+        : unreadBeforeJump.firstUnreadId;
+      const unreadAnchorRefN = entryIdNum(unreadAnchorRefId);
+      if (unreadBeforeJump.count > 0 && unreadAnchorRefN > curReadN && targetN > unreadAnchorRefN) {
+        if (!hasValidMarker && shouldDockUnread(unreadBeforeJump)) {
+          if (sessionUnreadMarkerId !== unreadBeforeJump.firstUnreadId) unreadSepDirty = true;
+          sessionUnreadMarkerId = unreadBeforeJump.firstUnreadId;
+        }
+        skippedUnreadReturn = {
+          anchorId: unreadAnchorRefId,
+          anchorOffset: UNREAD_TOP_PAD,
+          unreadFirstId: unreadBeforeJump.firstUnreadId || unreadAnchorRefId,
+          fromAnchorWin: false,
+          returning: false,
+        };
+      }
+    }
     if (isKbFlipActive()) clearKbFlip();
     if (activeJump?.seq === seq) activeJump.phase = "scrolling";
     if (switchedWindow || opts?.expectKbDismiss) {
@@ -1859,6 +1885,15 @@
       if (isCanceled()) return;
       if (isKbFlipActive()) clearKbFlip();
       ScrollController.placeJumpTarget(sc, document.querySelector(sel), sourceId, targetId, seq, { tolerance: 2 });
+    }
+    if (!anchorWin && !activeThreadRoot) {
+      unreadAnchorApplied = true;
+    }
+    if (!opts?.recordReturn && skippedUnreadReturn && !anchorWin && sc.clientHeight > 0) {
+      const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
+      if (maxTop <= 0 || hasReachedSkippedUnreadAnchor(sc, box)) {
+        skippedUnreadReturn = null;
+      }
     }
     captureViewScroll("collie", null, navCur);
     updateSuperJump();

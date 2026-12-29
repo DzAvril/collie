@@ -8370,6 +8370,45 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 
 #v-collie.is-today-view #super-jump { display: none; }
 #v-collie.is-today-view #open-today-btn { display: none; }
+.today-sent-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: var(--z-toast);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, calc(100% - 24px));
+  padding: 5px 10px 5px 12px;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: var(--shadow);
+  font: 500 12.5px/1.35 var(--sans);
+  white-space: nowrap;
+  animation: toast-in .16s ease-out;
+}
+.today-sent-hint .tsh-sep { opacity: .55; }
+.today-sent-hint .tsh-act {
+  border: 0;
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin: -1px -4px -1px 0;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  color: currentColor;
+  font: 500 12px/1.4 var(--sans);
+  cursor: pointer;
+  transition: background-color .12s ease;
+}
+.today-sent-hint .tsh-act:hover { background: color-mix(in srgb, currentColor 26%, transparent); }
+.today-sent-hint .tsh-act:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+#super-composer:has(.cite-suggest:not([hidden]), .pending-wrap.open, .sel-quote-bar.is-open, .chat-undo-bar.is-open) > .today-sent-hint {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .today-sent-hint { animation: none; }
+}
 #app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working) {
   position: absolute;
   inset-inline: 0;

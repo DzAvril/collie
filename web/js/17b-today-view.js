@@ -2038,8 +2038,115 @@
     loadTodayView(todayViewDate);
   }
 
+  let _todaySentHintTimer = 0;
+  let _todaySentHintEl = null;
+  function dismissTodaySentHint() {
+    if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    if (_todaySentHintEl) {
+      _todaySentHintEl.remove();
+      _todaySentHintEl = null;
+    }
+  }
+  function showTodaySentHint(sentId = "") {
+    if (!todayViewActive || view !== "collie" || (typeof activeThreadRoot !== "undefined" && activeThreadRoot)) return null;
+    const composer = $("#super-composer");
+    if (!composer || typeof document.createElement !== "function") return null;
+    dismissTodaySentHint();
+    const hint = document.createElement("div");
+    hint.id = "today-sent-hint";
+    hint.className = "today-sent-hint";
+    hint.setAttribute("role", "status");
+    hint.setAttribute("aria-live", "polite");
+    if (sentId) hint.dataset.entryId = String(sentId);
+    const msg = document.createElement("span");
+    msg.className = "tsh-msg";
+    msg.textContent = tx("today.sentStay", "已发送");
+    const sep = document.createElement("span");
+    sep.className = "tsh-sep";
+    sep.setAttribute("aria-hidden", "true");
+    sep.textContent = "·";
+    const act = document.createElement("button");
+    act.type = "button";
+    act.className = "tsh-act";
+    act.textContent = tx("today.sentView", "查看");
+    let hovered = false, focused = false;
+    const arm = (ms = 4200) => {
+      if (_todaySentHintEl !== hint) return;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+      if (hovered || focused) return;
+      _todaySentHintTimer = setTimeout(() => {
+        if (_todaySentHintEl !== hint) return;
+        _todaySentHintTimer = 0;
+        dismissTodaySentHint();
+      }, ms);
+    };
+    act.addEventListener("click", () => {
+      const targetId = String(sentId || hint.dataset.entryId || "").trim();
+      dismissTodaySentHint();
+      if (todayViewActive) {
+        exitTodayView({ skipRestoreMain: true, rerender: false });
+        if (typeof clearCollieDeferredNew === "function") clearCollieDeferredNew();
+        if (typeof anchorWin !== "undefined" && anchorWin && typeof exitAnchorWindowToTail === "function") {
+          exitAnchorWindowToTail();
+        }
+        if (typeof isKbFlipActive === "function" && isKbFlipActive() && typeof clearKbFlip === "function") {
+          clearKbFlip({ flushVH: true });
+        }
+        pendingUnreadAnchorOnVisible = false;
+        pendingResumeAnchor = false;
+        if (typeof clearScrollReadTimer === "function") clearScrollReadTimer();
+        ScrollController.cancelUnreadAnchor?.({ clearAllRestore: true });
+        ScrollController.setBottomStick?.(true);
+        unreadAnchorApplied = true;
+        if (typeof clearUpdateReloadPassiveReadPause === "function") clearUpdateReloadPassiveReadPause();
+        sessionUnreadMarkerId = "";
+        preservedUpdateUnreadMarkerId = "";
+        skippedUnreadReturn = null;
+        if (typeof commitChatRead === "function") {
+          const latestId = typeof latestPersistedEntryId === "function" ? latestPersistedEntryId() : "";
+          const readTarget = (typeof entryIdNum === "function" && entryIdNum(latestId) > entryIdNum(targetId))
+            ? latestId
+            : (targetId || latestId);
+          if (readTarget) commitChatRead(readTarget, { immediate: true, timelineOnly: true });
+        }
+        if (typeof renderSuper === "function") renderSuper({ scrollBottom: true, noEnterAnim: true, deferMenu: true });
+        const sc = view === "collie" && typeof viewScroller === "function" ? viewScroller("collie") : null;
+        if (sc && typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
+      } else if (view === "collie" && typeof renderSuper === "function") {
+        renderSuper({ scrollBottom: true });
+      }
+    });
+    hint.addEventListener("mouseenter", () => {
+      if (_todaySentHintEl !== hint) return;
+      hovered = true;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    });
+    hint.addEventListener("mouseleave", () => {
+      if (_todaySentHintEl !== hint) return;
+      hovered = false;
+      arm(1600);
+    });
+    hint.addEventListener("focusin", () => {
+      if (_todaySentHintEl !== hint) return;
+      focused = true;
+      if (_todaySentHintTimer) { clearTimeout(_todaySentHintTimer); _todaySentHintTimer = 0; }
+    });
+    hint.addEventListener("focusout", (e) => {
+      if (_todaySentHintEl !== hint) return;
+      if (e?.relatedTarget && hint.contains?.(e.relatedTarget)) return;
+      focused = false;
+      arm(1600);
+    });
+    hint.append(msg, sep, act);
+    composer.append(hint);
+    _todaySentHintEl = hint;
+    arm();
+    return hint;
+  }
+
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
+    dismissTodaySentHint();
     if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
     cancelAllTodayListAnims(true);
     if (typeof disarmTodayLive === "function") disarmTodayLive();

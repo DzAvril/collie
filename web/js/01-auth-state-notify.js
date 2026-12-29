@@ -3472,7 +3472,7 @@
     if (tn > fl) for (const k of ks) if (tn > entryIdNum(trCur[k])) { trCur[k] = tid; added = true; }
     const allEntries = opts.entries || allKnownEntries(), info = opts.threadInfo || computeReplyThreads(allEntries), prevN = effectiveReadCursorNum();
     let advId = "";
-    if (!opts.skipWatermarkAdvance && ((th.totalCount || 0) >= 2 || !!th.topic)) {
+    if (!opts.skipWatermarkAdvance && !(typeof skippedUnreadReturn !== "undefined" && skippedUnreadReturn) && ((th.totalCount || 0) >= 2 || !!th.topic)) {
       if (prevN > 0 && allEntries.length) {
         let blocked = false;
         for (let i = 0; i < allEntries.length; i++) {

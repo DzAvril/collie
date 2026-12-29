@@ -806,10 +806,9 @@ async function runAll() {
       sc.scrollTop = 0;
 
       await E.T.sendSuper("帮我查一下今天构建状态", null, false, "cid-today-1");
-      assert.equal(E.T.getTodayActive(), false, label + ": sending from Today exits Today into Main Chat");
-      assert.equal(E.ctx.location.hash, "#/collie", label + ": sending from Today updates hash to #/collie");
-      assert.equal(E.getEl("#v-collie").classList.contains("is-today-view"), false, label + ": .is-today-view removed");
-      assert.equal(sc.scrollTop, 1000, label + ": main chat scroller lands at bottom after sending from Today");
+      assert.equal(E.T.getTodayActive(), true, label + ": sending from Today stays in Today view");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-view"), true, label + ": .is-today-view preserved after send");
+      assert.equal(sc.scrollTop, 0, label + ": Today scroller position preserved after sending from Today");
     }
 
     // ─── Regression P1-1: Inline pick error rollback clears busyReplyOpts BEFORE re-rendering ───

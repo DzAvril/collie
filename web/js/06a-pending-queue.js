@@ -629,7 +629,7 @@
     dismissedLocal.add(id);
     dismissedAt.set(id, new Date().toISOString());
     const nearBot = !anchorWin && isCollieNearBottom(viewScroller("collie"));
-    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+    markTopicReadByEntryId(id, allKnownEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot || !!skippedUnreadReturn });
     if (replyTo?.entry === id) setReply(null);
     syncViews(keepSnap);
     try {
@@ -656,7 +656,7 @@
     for (const id of targets) {
       dismissedLocal.add(id);
       dismissedAt.set(id, nowIso);
-      markTopicReadByEntryId(id, chatEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot });
+      markTopicReadByEntryId(id, chatEntries(), { skipRender: true, skipWatermarkAdvance: !nearBot || !!skippedUnreadReturn });
       added.push(id);
       if (replyTo?.entry === id) setReply(null);
       if (openInlineDecisionId === id) { openInlineDecisionId = null; lastInlineFocusMeta = null; }

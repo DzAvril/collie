@@ -1349,10 +1349,8 @@
 
   async function sendSuper(text, re, restoreRe, clientMsgID = newClientMsgID(), opts = {}) {
     const isPick = !!opts.pick;
-    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive;
-    if (fromToday && typeof exitTodayView === "function") {
-      exitTodayView({ skipRestoreMain: true, immediate: true, rerender: false });
-    }
+    const fromToday = !isPick && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
+    const stayInToday = fromToday;
     if (!isPick) lastWebSayAt = Date.now();
     clearSuperTyping(false);
     const excerptText = re?.excerpt ? cleanSelectionQuoteText(re.text || "") : "";
@@ -1368,19 +1366,19 @@
       ? cleanTopicText(opts.topic || re?.topic || "")
       : String(opts.topic || re?.topic || "").trim();
     const isInPlace = !isPick && !!opts.inPlace && !!normRe?.entry;
-    const scrollBottom = (isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false;
+    const scrollBottom = stayInToday ? false : ((isPick || isInPlace) ? !!opts.scrollBottom : opts.scrollBottom !== false);
     const scBefore = scrollBottom && view === "collie" ? viewScroller("collie") : null;
     const unreadBefore = (scrollBottom || !!skippedUnreadReturn)
       ? computeUnreadInfo(liveChatEntries(), readCursorId)
       : { firstUnreadId: "", lastUnreadId: "", count: 0 };
     const lastUnreadVisibleBefore = scrollBottom && view === "collie" && !anchorWin && unreadBefore.count > 0
       && isLastUnreadBottomVisible(scBefore, unreadBefore);
-    const wasOffBottomWithUnread = !fromToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
+    const wasOffBottomWithUnread = !stayInToday && scrollBottom && view === "collie" && unreadBefore.count > 0 && !lastUnreadVisibleBefore && (
       !!anchorWin || (!!scBefore && scBefore.clientHeight > 0 && !isCollieNearBottom(scBefore))
     );
     const hasActiveSkipped = !!(skippedUnreadReturn && unreadBefore.count > 0);
     const preserveSkippedUnread = scrollBottom && (hasActiveSkipped || wasOffBottomWithUnread);
-    const shouldCommitRead = (preserveSkippedUnread || hasActiveSkipped) ? false : (scrollBottom || !!opts.commitRead);
+    const shouldCommitRead = (stayInToday || preserveSkippedUnread || hasActiveSkipped) ? false : (scrollBottom || !!opts.commitRead);
     const keepRestore = !scrollBottom && opts.restore && !opts.restore.atBottom ? opts.restore : null;
     if (wasOffBottomWithUnread && !skippedUnreadReturn) {
       const fromAnchorWin = !!anchorWin;
@@ -1480,18 +1478,6 @@
     const deferMobileSide = narrow() && view === "collie" && !!document.body?.classList?.contains("show-main");
     syncAnimPowerState();
     renderSuper({ scrollBottom, ...(keepRestore ? { restore: keepRestore } : {}) });
-    if (fromToday && scrollBottom && view === "collie") {
-      const scAfterToday = viewScroller("collie");
-      if (scAfterToday && scAfterToday.clientHeight > 0) {
-        const maxTop = Math.max(0, scAfterToday.scrollHeight - scAfterToday.clientHeight);
-        if (maxTop > 0 && !prefersReducedMotion() && typeof scAfterToday.scrollTo === "function") {
-          const lead = Math.min(72, Math.round(scAfterToday.clientHeight * 0.16));
-          markProgrammaticScroll(360);
-          scAfterToday.scrollTop = Math.max(0, maxTop - lead);
-          try { scAfterToday.scrollTo({ top: maxTop, behavior: "smooth" }); } catch { scAfterToday.scrollTop = maxTop; }
-        }
-      }
-    }
     if (scrollBottom && skippedUnreadReturn && view === "collie") {
       const scAfter = viewScroller("collie");
       const boxAfter = $("#super-thread");
@@ -1602,6 +1588,11 @@
       } else {
         mine.pending = false;
       }
+    }
+    const stillInToday = stayInToday && typeof todayViewActive !== "undefined" && !!todayViewActive && view === "collie" && !activeThreadRoot;
+    if (stillInToday) {
+      if (typeof scheduleTodayRefresh === "function") scheduleTodayRefresh();
+      if (typeof showTodaySentHint === "function") showTodaySentHint(sentId);
     }
     if (!sup.router?.alive && (view !== "collie" || anchorWin)) {
       toast(tx("collie.waking", "正在唤醒 Collie…"));
@@ -1934,7 +1925,7 @@
     // An in-place comment always stays on its card (never dragged to the
     // bottom); the bottom .super-jump pill announces Collie's reply.
     const isInPlace = isComment || !nearBot;
-    const shouldCommitRead = nearBot;
+    const shouldCommitRead = nearBot && !skippedUnreadReturn;
     const keepSnap = (isComment || !nearBot) ? ScrollController.captureInPlaceSnap(sc, id) : null;
     if (!isComment) {
       pickedReplyOpts.set(id, { state: "custom", text, at: new Date().toISOString(), sending: true, inPlace: isInPlace });
@@ -2183,7 +2174,7 @@
     const e = findChatEntryById(id);
     const sc = viewScroller("collie");
     const nearBot = !activeThreadRoot && !anchorWin && isCollieNearBottom(sc);
-    const shouldCommitRead = nearBot;
+    const shouldCommitRead = nearBot && !skippedUnreadReturn;
     const keepSnap = !nearBot ? ScrollController.captureInPlaceSnap(sc, id) : null;
     pickedReplyOpts.set(id, { state: "picked", text, at: new Date().toISOString(), sending: true });
     markDecisionJustSettled(id);
