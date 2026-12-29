@@ -472,8 +472,10 @@
     border-radius: 999px;
     border: 1px solid color-mix(in oklab, var(--line) 85%, transparent);
     background: color-mix(in oklab, var(--fg) 5.5%, transparent);
-    min-width: 0;
+    min-width: 40px;
+    justify-content: center;
   }
+  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts:has(> #open-notes-btn.is-card-open) { padding: 0 3px; gap: 0; }
   #v-collie.is-mob-home-bar #open-today-btn { display: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn {
     position: relative;
@@ -495,12 +497,14 @@
     flex: none;
     opacity: 1;
     visibility: visible;
-    transition: opacity 160ms var(--ease-out-expo), visibility 0ms, background-color 140ms ease, color 140ms ease;
+    clip-path: inset(-6px 0);
+    interpolate-size: allow-keywords;
+    transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms, background-color 140ms ease, color 140ms ease;
   }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn:where(:active, .on) { background: color-mix(in oklab, var(--fg) 7%, transparent); color: var(--fg); }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot { position: static; width: 5.5px; height: 5.5px; margin: 0; box-shadow: none; flex: none; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn #open-notes-dot.is-unread-only { width: 4.5px; height: 4.5px; }
-  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn.is-card-open { opacity: 0; visibility: hidden; pointer-events: none; user-select: none; transition: opacity 160ms var(--ease-out-expo), visibility 0ms linear 160ms; }
+  #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts > #open-notes-btn.is-card-open { width: 0; padding: 0; overflow: hidden; opacity: 0; visibility: hidden; background: transparent; box-shadow: none; pointer-events: none; user-select: none; transition: opacity 160ms var(--ease-out-expo), width 160ms var(--ease-out-expo), padding 160ms var(--ease-out-expo), visibility 0ms linear 160ms; }
   #v-collie:is(.is-mob-home-bar, .is-topic-filtered).no-notes-anim #open-notes-btn { transition: none; }
   #v-collie.is-mob-home-bar #super-search-btn {
     width: 32px;
@@ -552,9 +556,6 @@
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered):where(:not(.has-peer-req-bar)) > :is(.viewer.chatbg, #today-pane) {
       grid-row: 1 / 4;
       scroll-padding-top: calc(var(--collie-top-h) + 18px);
-      scroll-padding-bottom: calc(var(--super-comp-h, 102px) + 30px);
-    }
-    #v-collie.is-mob-home-bar:where(:not(.has-peer-req-bar)) > .viewer.chatbg {
       scroll-padding-bottom: calc(var(--super-comp-h, 102px) + var(--mob-pend-clearance, 0px) + 30px);
     }
     #v-collie.is-mob-home-bar:where(:not(.has-peer-req-bar)) > #today-pane {
@@ -668,7 +669,7 @@
     .mob-seg-thumb { display: none; }
     .mob-drawer-dot.is-thinking { animation: none; }
     :is(.mob-seg-tab, .mob-drawer-btn, .mob-dog-ring, .mob-dog-ring-fill, .td-need-stray-btn, .td-need-opt),
-    #v-collie.is-mob-home-bar #open-notes-btn,
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) #open-notes-btn,
     #v-collie.is-mob-home-bar #pending-wrap { transition: none !important; animation: none !important; }
     #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:is(:hover, :focus-visible, :active),
     #v-collie.is-mob-home-bar #pending-wrap { transform: none; scale: none; }

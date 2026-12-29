@@ -36562,15 +36562,10 @@
     const colEl = $("#v-collie");
     const hadMobPending = !!colEl?.classList?.contains?.("has-mob-pending");
     colEl?.classList?.add?.("has-mob-pending");
-    if (!hadMobPending && view === "collie" && !(typeof todayViewActive !== "undefined" && todayViewActive)
-      && typeof requestAnimationFrame === "function" && typeof ScrollController !== "undefined"
-      && ScrollController.canFollowContentBottom()) {
-      requestAnimationFrame(() => {
-        if (view !== "collie" || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
-        const sc = $("#super-thread")?.parentElement || colEl?.querySelector?.(".viewer.chatbg");
-        if (sc && typeof ScrollController?.restoreGeometry === "function" && ScrollController.canFollowContentBottom()) {
-          ScrollController.restoreGeometry(sc, { atBottom: true });
-        }
+    if (!hadMobPending && view === "collie" && !todayViewActive && ScrollController.canFollowContentBottom()) {
+      window.requestAnimationFrame?.(() => {
+        const sc = view === "collie" && !todayViewActive && ScrollController.canFollowContentBottom() ? viewScroller("collie") : null;
+        if (sc) ScrollController.restoreGeometry(sc, { atBottom: true });
       });
     }
 
@@ -59904,7 +59899,7 @@
     const hasRightDrawer = isAnyRightDrawerOpen();
     const wideNotes = isWideNotesViewport(), drawerMode = !wideNotes;
     const blockedByDrawer = hasRightDrawer && !wideNotes;
-    const blockedByPopover = hasTopRightOverlay();
+    const blockedByPopover = wideNotes ? !!collieMenuOpen : hasTopRightOverlay();
     if (view !== "collie" && wideNotes) {
       stopNotebookTransition();
       sidePaneOverlay = ""; notesOpen = false;

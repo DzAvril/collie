@@ -1122,7 +1122,7 @@
     const hasRightDrawer = isAnyRightDrawerOpen();
     const wideNotes = isWideNotesViewport(), drawerMode = !wideNotes;
     const blockedByDrawer = hasRightDrawer && !wideNotes;
-    const blockedByPopover = hasTopRightOverlay();
+    const blockedByPopover = wideNotes ? !!collieMenuOpen : hasTopRightOverlay();
     if (view !== "collie" && wideNotes) {
       stopNotebookTransition();
       sidePaneOverlay = ""; notesOpen = false;
