@@ -25,19 +25,40 @@ const (
 )
 
 // workerContentBlockPattern matches deterministic upstream content moderation,
-// copyright/recitation, or safety filter rejections that will repeat 100% on
-// the same conversation prefix and therefore must short-circuit auto-retry.
+// copyright/recitation, safety classifier refusal, or content filter rejections
+// that will repeat on the same conversation prefix and therefore must
+// short-circuit blind in-session auto-retry. Shared by Worker and Router paths.
 const workerContentBlockPattern = `(?:` +
-	`(?:request|response|output|prompt|content|message)\s+(?:was\s+)?(?:blocked|rejected|filtered)\s+(?:due\s+to|by)\b[^.\n]{0,120}\b(?:copyright|recitation|prohibited|safety|policy|content\s+(?:filter|filtering|moderation|policy|guidelines?|management)|harmful|violation)` +
-	`|blocked\s+(?:due\s+to|by)\s+(?:the\s+)?(?:copyright|recitation|prohibited|safety(?:\s+(?:filter|filters|settings|policy|guidelines?))?|content\s+(?:filter|filtering|moderation|policy|guidelines?|management\s+policy)|usage\s+policy)` +
+	`(?:request|response|output|prompt|content|message)\s+(?:above\s+)?(?:was\s+)?(?:blocked|rejected|filtered|stopped|halted|flagged|refused)\s+(?:due\s+to|by)\b[^.\n]{0,120}\b(?:copyright|recitation|prohibited|safety(?:\s+classifier)?|policy|content\s+(?:filter|filtering|moderation|policy|guidelines?|management)|harmful|violation)` +
+	`|blocked\s+(?:due\s+to|by)\s+(?:the\s+)?(?:copyright|recitation|prohibited|safety(?:\s+(?:filter|filters|settings|policy|guidelines?|classifier))?|content\s+(?:filter|filtering|moderation|policy|guidelines?|management\s+policy)|usage\s+policy)` +
+	`|(?:was\s+)?(?:stopped|blocked|halted|flagged|interrupted|refused)\s+by\s+(?:a\s+|the\s+)?(?:safety\s+classifier|content\s+filter(?:ing)?(?:\s+policy)?)\b` +
+	`|not\s+run\s*:[^\n]{0,120}\bsafety\s+classifier\b` +
+	`|this\s+model['’]s\s+safeguards\s+flagged\s+this\s+(?:message|request|response)\b` +
 	`|\bprohibited_content\b` +
-	`|\b(?:finish_reason|block_reason|stop_reason|code|status|error)["']?\s*[:=]\s*["']?(?:PROHIBITED_CONTENT|RECITATION|SAFETY|CONTENT_FILTER)\b` +
+	`|\b(?:finish_reason|block_reason|stop_reason|code|status|error)["']?\s*[:=]\s*["']?(?:PROHIBITED_CONTENT|RECITATION|SAFETY|CONTENT_FILTER|REFUSAL)\b` +
 	`|violat(?:es?|ed|ing)\s+(?:our\s+|the\s+)?(?:usage|content|safety)\s+polic(?:y|ies)\b` +
 	`|触发风控|内容审核(?:拦截|未通过|不通过|拒绝)?|敏感内容(?:拦截|拒绝)?` +
 	`)`
 
+// contentBlockBannerPattern anchors content-block / safety-classifier refusal
+// notices at the start of an unmarked assistant line or terminal banner so
+// ordinary narrative prose discussing moderation/classifiers never false-triggers.
+const contentBlockBannerPattern = `^(?:(?:api\s+error(?:\s*:\s*\d{3})?\s*[:\-—–]?\s*|error\s*[:\-—–]\s*)?)(?:` +
+	`(?:your\s+|claude['’]s\s+)?(?:request|response|output|prompt|content|message)\s+(?:above\s+)?(?:was\s+)?(?:blocked|rejected|filtered|stopped|halted|flagged|refused)\s+(?:due\s+to|by)\b[^\n]{0,120}\b(?:copyright|recitation|prohibited|safety(?:\s+classifier)?|policy|content\s+(?:filter|filtering|moderation|policy|guidelines?|management)|harmful|violation)` +
+	`|not\s+run\s*:[^\n]{0,120}\bsafety\s+classifier\b` +
+	`|(?:was\s+)?(?:stopped|blocked|halted|flagged|interrupted|refused)\s+by\s+(?:a\s+|the\s+)?(?:safety\s+classifier|content\s+filter(?:ing)?(?:\s+policy)?)\b` +
+	`|this\s+model['’]s\s+safeguards\s+flagged\s+this\s+(?:message|request|response)\b` +
+	`|blocked\s+(?:due\s+to|by)\s+(?:the\s+)?(?:copyright|recitation|prohibited|safety(?:\s+(?:filter|filters|settings|policy|guidelines?|classifier))?|content\s+(?:filter|filtering|moderation|policy|guidelines?|management\s+policy)|usage\s+policy)\b` +
+	`|prohibited_content\b` +
+	`|(?:finish_reason|block_reason|stop_reason)\s*[:=]\s*["']?(?:PROHIBITED_CONTENT|RECITATION|SAFETY|CONTENT_FILTER|REFUSAL)\b` +
+	`|(?:your\s+(?:request|message|prompt)\s+)?violat(?:es?|ed|ing)\s+(?:our\s+|the\s+)?(?:usage|content|safety)\s+polic(?:y|ies)\b` +
+	`|触发风控|内容审核(?:拦截|未通过|不通过|拒绝)|敏感内容(?:拦截|拒绝)` +
+	`)`
+
 var (
-	workerContentBlockRe = regexp.MustCompile(`(?i)` + workerContentBlockPattern)
+	workerContentBlockRe            = regexp.MustCompile(`(?i)` + workerContentBlockPattern)
+	contentBlockBannerRe            = regexp.MustCompile(`(?i)` + contentBlockBannerPattern)
+	claudeSafetyClassifierToolResRe = regexp.MustCompile(`(?i)^not\s+run\s*:[^\n]{0,160}\bsafety\s+classifier\b`)
 
 	// workerGenericStreamCutRe matches generic streaming interruption lines
 	// where the terminal hides the underlying upstream error (such as Claude
@@ -60,6 +81,54 @@ func isWorkerContentBlockedError(msg string) bool {
 	return workerContentBlockRe.MatchString(s)
 }
 
+// isContentBlockErrorBanner reports whether an unmarked assistant message or
+// screen line itself starts with a refusal / safety-classifier / content-filter
+// banner (as opposed to ordinary narrative prose mentioning those terms).
+func isContentBlockErrorBanner(msg string) bool {
+	s := trimWorkerErrorLine(strings.TrimSpace(msg))
+	if s == "" {
+		return false
+	}
+	first := firstLine(s)
+	if contentBlockBannerRe.MatchString(first) {
+		return true
+	}
+	// Tolerate a single wrapped short refusal message (<= 400 chars) whose
+	// leading banner wraps across lines.
+	if len(s) <= 400 {
+		flat := strings.Join(strings.Fields(s), " ")
+		if contentBlockBannerRe.MatchString(flat) {
+			return true
+		}
+	}
+	return false
+}
+
+// isClaudeSafetyClassifierToolResult matches Claude Code's runtime harness
+// tool_result error emitted when a safety classifier aborts a tool call
+// (e.g. "Not run: ... stopped by a safety classifier.").
+func isClaudeSafetyClassifierToolResult(out string) bool {
+	s := strings.TrimSpace(out)
+	if s == "" || len(s) > 600 {
+		return false
+	}
+	flat := strings.Join(strings.Fields(s), " ")
+	return claudeSafetyClassifierToolResRe.MatchString(flat)
+}
+
+// isSafetyClassifierToolResult reports whether a tool_result output represents
+// an upstream safety classifier / content filtering refusal rather than
+// ordinary command stdout.
+func isSafetyClassifierToolResult(out string, isErr bool) bool {
+	if isClaudeSafetyClassifierToolResult(out) {
+		return true
+	}
+	if !isErr {
+		return false
+	}
+	return isContentBlockErrorBanner(out)
+}
+
 func isGenericStreamCutError(msg string) bool {
 	s := strings.TrimSpace(msg)
 	if s == "" {
@@ -79,7 +148,8 @@ type claudeTailRecord struct {
 	StreamCutError    json.RawMessage `json:"streamCutError"`
 	Cause             json.RawMessage `json:"cause"`
 	Message           struct {
-		Content json.RawMessage `json:"content"`
+		StopReason string          `json:"stop_reason"`
+		Content    json.RawMessage `json:"content"`
 	} `json:"message"`
 }
 
@@ -235,7 +305,48 @@ func matchClaudeTailRecordContentBlock(rec claudeTailRecord) string {
 			return clean
 		}
 	}
+	if strings.EqualFold(strings.TrimSpace(rec.Message.StopReason), "refusal") {
+		return "Response stopped by safety classifier (stop_reason: refusal)"
+	}
 	return ""
+}
+
+func extractClaudeToolResultRefusal(raw json.RawMessage) (reason string, hasToolResult bool, hasUserText bool) {
+	if !hasNonNullJSON(raw) {
+		return "", false, false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return "", false, strings.TrimSpace(s) != ""
+	}
+	var blocks []struct {
+		Type    string          `json:"type"`
+		Text    string          `json:"text"`
+		Content json.RawMessage `json:"content"`
+		IsError bool            `json:"is_error"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return "", false, false
+	}
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_result":
+			hasToolResult = true
+			out := textOf(b.Content)
+			if isSafetyClassifierToolResult(out, b.IsError) && reason == "" {
+				if clean := sanitizeContentBlockReason(out); clean != "" {
+					reason = clean
+				} else {
+					reason = clip(oneLine(out), 200)
+				}
+			}
+		case "text":
+			if strings.TrimSpace(b.Text) != "" {
+				hasUserText = true
+			}
+		}
+	}
+	return reason, hasToolResult, hasUserText
 }
 
 func parseClaudeTailContentBlockError(data []byte) string {
@@ -257,7 +368,8 @@ func parseClaudeTailContentBlockError(data []byte) string {
 		}
 		hasStreamCutErr := hasNonNullJSON(rec.StreamCutError)
 		isSysAPIError := rec.Type == "system" && rec.Subtype == "api_error"
-		isAPIErrorRec := rec.IsAPIErrorMessage || hasStreamCutErr || isSysAPIError
+		isRefusalAssistant := rec.Type == "assistant" && strings.EqualFold(strings.TrimSpace(rec.Message.StopReason), "refusal")
+		isAPIErrorRec := rec.IsAPIErrorMessage || hasStreamCutErr || isSysAPIError || isRefusalAssistant
 		if isAPIErrorRec {
 			// Never cross from the latest API error record into an older turn's
 			// isApiErrorMessage record.
@@ -279,10 +391,25 @@ func parseClaudeTailContentBlockError(data []byte) string {
 		}
 		switch rec.Type {
 		case "assistant":
+			if hasNonNullJSON(rec.Message.Content) {
+				if txt := strings.TrimSpace(textOf(rec.Message.Content)); isContentBlockErrorBanner(txt) {
+					if clean := sanitizeContentBlockReason(txt); clean != "" {
+						return clean
+					}
+					return clip(oneLine(txt), 200)
+				}
+			}
 			// A normal non-error assistant message means either the turn
 			// recovered or we crossed before the error's turn boundary.
 			return ""
 		case "user":
+			if reason, hasToolRes, hasUserTxt := extractClaudeToolResultRefusal(rec.Message.Content); reason != "" {
+				return reason
+			} else if hasToolRes && !hasUserTxt {
+				// Tool-result entries belong to the in-progress turn; keep
+				// walking back to inspect the preceding assistant stop_reason.
+				continue
+			}
 			if !rec.IsMeta {
 				return ""
 			}

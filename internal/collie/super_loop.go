@@ -1863,6 +1863,12 @@ func (sp *Super) processBlockedRouterPane(ctx context.Context, live map[string]l
 					}
 					return
 				}
+				if handled, escalated := sp.handleRouterRefusalFallbackDialog(ctx, plan.blockedRouterPane, rr.Text, opts, now); handled {
+					if escalated {
+						delete(live, routerName)
+					}
+					return
+				}
 			}
 		}
 		if !routerAuthStopped && !routerAuthPending {

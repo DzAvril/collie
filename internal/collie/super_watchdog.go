@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -1403,13 +1404,17 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 	// open automatically") without stalling for StallMinutes or pressing Esc
 	// into an infinite Select-login-method loop, after a short re-scan confirms
 	// the sign-in screen is persistent rather than transient command output.
-	if wall, ok := detectCLIAuthWallEx(res.Text, sp.routerScreenOptions(ctx, a.Pane, res.Text)); ok {
+	opts := sp.routerScreenOptions(ctx, a.Pane, res.Text)
+	if wall, ok := detectCLIAuthWallEx(res.Text, opts); ok {
 		if sp.confirmAuthWall(routerName, a.Pane, wall, now) {
 			sp.handleRouterAuthWall(ctx, a.Pane, a.Kind, wall)
 		}
 		return
 	}
 	sp.clearAuthWallPending(routerName)
+	if handled, _ := sp.handleRouterRefusalFallbackDialog(ctx, a.Pane, res.Text, opts, now); handled {
+		return
+	}
 	h := progressHash(res.Text)
 	txStamp, hasTx := sp.routerBoundTranscriptStamp(a, turnSession)
 	sp.mu.Lock()
@@ -1609,4 +1614,254 @@ func progressHashWithHint(screen string) (string, bool) {
 		b.WriteByte('\n')
 	}
 	return fmt.Sprintf("%x", sha1.Sum([]byte(b.String()))), hasInterruptHint
+}
+
+// ---------------------------------------------------------------- refusal fallback dialog
+
+type refusalFallbackDialog struct {
+	Reason        string
+	SwitchChoice  *Choice
+	DismissChoice *Choice
+}
+
+var (
+	// refusalFallbackHeaderRe matches Claude Code 2.1.x's interactive
+	// refusal_fallback_prompt banner shown when upstream safeguards flag a
+	// message and offer switching to a fallback model.
+	refusalFallbackHeaderRe = regexp.MustCompile(`(?i)(?:this\s+model['’]s\s+safeguards\s+flagged\s+this\s+(?:message|request|response)|safeguards\s+flagged\s+this\s+(?:message|request|response))`)
+
+	// refusalFallbackSwitchChoiceRe matches a menu option that retries/switches
+	// to an alternative or fallback model.
+	refusalFallbackSwitchChoiceRe = regexp.MustCompile(`(?i)(?:\b(?:switch|fall\s*back)\s+to\b|\bretry\s+(?:with|using|on)\b|\bcontinue\s+with\b|\buse\s+(?:claude|sonnet|haiku|opus|fallback|another|a\s+different)\b|^yes\b[^\n]{0,40}\b(?:switch|retry|fallback|sonnet|haiku|opus|model)\b|切换(?:到|至)?.*模型|使用备用模型|换.*模型重试)`)
+
+	// refusalFallbackNoSwitchRe vetoes negative/cancel choices from ever being
+	// picked as SwitchChoice.
+	refusalFallbackNoSwitchRe = regexp.MustCompile(`(?i)(?:^no\b|\bcancel\b|\bdismiss\b|\bkeep\s+current\b|\bstay\s+on\b|\bdon['’]t\s+switch\b|\bnot\s+now\b|\bpersist\b|\bsettings\.json\b|取消|保持当前|暂不)`)
+
+	// refusalFallbackDismissChoiceRe matches safe dismissal options on a
+	// refusal fallback popup.
+	refusalFallbackDismissChoiceRe = regexp.MustCompile(`(?i)^(?:\s*)(?:no\b|cancel|dismiss|keep\s+current|stay\s+on|don['’]t\s+switch|not\s+now|close|stop|取消|关闭|保持当前|暂不)`)
+)
+
+func refusalFallbackHeaderLines(a Approval) []string {
+	if strings.TrimSpace(a.Question) != "" {
+		return strings.Split(strings.ReplaceAll(a.Question, "\r\n", "\n"), "\n")
+	}
+	sLines := strings.Split(strings.ReplaceAll(a.Screen, "\r\n", "\n"), "\n")
+	var out []string
+	for _, l := range sLines {
+		if numberedRe.MatchString(l) || cursorRe.MatchString(l) {
+			break
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func matchRefusalFallbackHeader(lines []string, ignoreSpans []string) string {
+	for _, raw := range lines {
+		t := strings.TrimSpace(raw)
+		if t == "" || isToolOutputLine(t) || looksLikeToolJSONLine(t) ||
+			isCodeOrDiffLine(t) || isDetectorSourceOrGrepLine(t) ||
+			lineEchoesIgnoreSpan(t, ignoreSpans) {
+			continue
+		}
+		clean := trimWorkerErrorLine(t)
+		if clean == "" {
+			continue
+		}
+		if quotaDialogMetaProseRe.MatchString(clean) {
+			continue
+		}
+		if refusalFallbackHeaderRe.MatchString(clean) {
+			return clip(clean, 200)
+		}
+	}
+	return ""
+}
+
+// isRefusalFallbackApproval reports whether a parsed approval menu is Claude
+// Code's refusal_fallback_prompt so screenAsks() also recognizes cursor-only
+// layouts without a key-hint footer.
+func isRefusalFallbackApproval(a Approval) bool {
+	if a.idleBelow || a.after > maxBelowMenu || len(a.Choices) < 2 {
+		return false
+	}
+	if quotaDialogPermVetoRe.MatchString(a.Question) {
+		return false
+	}
+	return matchRefusalFallbackHeader(refusalFallbackHeaderLines(a), nil) != ""
+}
+
+// detectRefusalFallbackDialog detects Claude Code 2.1.x's interactive
+// refusal_fallback_prompt ("This model's safeguards flagged this message.")
+// while strictly rejecting tool-permission/trust dialogs and meta/design prose.
+func detectRefusalFallbackDialog(screen string, opts cliAuthDetectOptions) (refusalFallbackDialog, bool) {
+	if strings.TrimSpace(screen) == "" {
+		return refusalFallbackDialog{}, false
+	}
+	if _, isBypassPerm := isBypassCommandApprovalDialog(screen); isBypassPerm {
+		return refusalFallbackDialog{}, false
+	}
+	a := parseApproval(screen)
+	if a.idleBelow || a.after > maxBelowMenu || len(a.Choices) < 1 {
+		return refusalFallbackDialog{}, false
+	}
+	if !screenAsks(screen) && a.cursors != 1 {
+		return refusalFallbackDialog{}, false
+	}
+	if quotaDialogPermVetoRe.MatchString(a.Question) {
+		return refusalFallbackDialog{}, false
+	}
+
+	headerLines := refusalFallbackHeaderLines(a)
+	for _, raw := range headerLines {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		if approvalTabLineRe.MatchString(t) || strings.ContainsAny(t, "☐☒") {
+			return refusalFallbackDialog{}, false
+		}
+		if quotaDialogMetaProseRe.MatchString(trimWorkerErrorLine(t)) {
+			return refusalFallbackDialog{}, false
+		}
+	}
+	reason := matchRefusalFallbackHeader(headerLines, opts.IgnoreSpans)
+	if reason == "" {
+		return refusalFallbackDialog{}, false
+	}
+
+	var sw, dismiss *Choice
+	for i := range a.Choices {
+		c := a.Choices[i]
+		lbl := strings.TrimSpace(c.Label)
+		full := strings.TrimSpace(lbl + " " + strings.TrimSpace(c.Desc))
+		if quotaDialogPermChoiceRe.MatchString(lbl) {
+			return refusalFallbackDialog{}, false
+		}
+		if sw == nil && !refusalFallbackNoSwitchRe.MatchString(lbl) && refusalFallbackSwitchChoiceRe.MatchString(full) {
+			cp := c
+			sw = &cp
+			continue
+		}
+		if dismiss == nil && (refusalFallbackDismissChoiceRe.MatchString(lbl) || quotaDialogDismissChoiceRe.MatchString(lbl)) {
+			cp := c
+			dismiss = &cp
+		}
+	}
+	return refusalFallbackDialog{
+		Reason:        reason,
+		SwitchChoice:  sw,
+		DismissChoice: dismiss,
+	}, true
+}
+
+const routerRefusalDialogLoopWindow = 2 * time.Minute
+
+// handleRouterRefusalFallbackDialog detects and handles Claude Code 2.1.x's
+// refusal_fallback_prompt on the live router pane so the router never hangs
+// indefinitely waiting on the interactive prompt:
+//   - In bypass mode (AskPermissions == false): auto-selects the safe fallback
+//     model switch choice once; if no switch choice exists or the popup recurs
+//     within routerRefusalDialogLoopWindow, dismisses it and escalates to
+//     handleRouterRefusalFromDialog (clean cold-switch or recovery card).
+//   - In ask-before-tool mode (AskPermissions == true): leaves keys untouched
+//     and surfaces a deduplicated actionable prompt/switch card in chat:main.
+func (sp *Super) handleRouterRefusalFallbackDialog(ctx context.Context, pane, screen string, opts cliAuthDetectOptions, now time.Time) (handled bool, escalated bool) {
+	if sp == nil || sp.s == nil || sp.s.herdr == nil || strings.TrimSpace(pane) == "" {
+		return false, false
+	}
+	dlg, ok := detectRefusalFallbackDialog(screen, opts)
+	if !ok {
+		return false, false
+	}
+	if now.IsZero() {
+		now = sp.now()
+		if now.IsZero() {
+			now = time.Now()
+		}
+	}
+
+	sp.mu.Lock()
+	ask := sp.st != nil && sp.st.Settings.AskPermissions
+	if ask {
+		alreadyNotified := sp.routerRefusalNotifiedPane == pane
+		if !alreadyNotified {
+			sp.routerRefusalNotifiedPane = pane
+		}
+		curKind, curModel := sp.activeRouterTargetLocked()
+		curKey := routerTargetKey(curKind, curModel)
+		prevFB := sp.routerFallbackLocked().clone()
+		blocked := slices.Clone(sp.routerBlockedTriggersLocked())
+		for _, id := range sp.routerTurnTriggers {
+			if id != "" && !slices.Contains(blocked, id) {
+				blocked = append(blocked, id)
+			}
+		}
+		asked := sp.routerAskedAt
+		deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)
+		sp.mu.Unlock()
+		if !alreadyNotified {
+			exhaustedSet := map[string]bool{curKey: true}
+			if prevFB != nil {
+				for _, k := range prevFB.ExhaustedKeys {
+					exhaustedSet[k] = true
+				}
+			}
+			sp.postRefusalRecoveryCard(ctx, pane, curKind, curModel, curKey, prevFB != nil && prevFB.Active, false, dlg.Reason, prevFB, exhaustedSet, blocked, asked, deliverAfter, false, now)
+		}
+		return true, false
+	}
+
+	if sp.lastAnswer == nil {
+		sp.lastAnswer = map[string]time.Time{}
+	}
+	if prev := sp.lastAnswer[pane]; !prev.IsZero() && now.Sub(prev) < 3*time.Second {
+		sp.mu.Unlock()
+		return true, false
+	}
+	sp.lastAnswer[pane] = now
+	repeated := sp.routerRefusalDialogPane == pane &&
+		!sp.routerRefusalDialogAt.IsZero() &&
+		now.Sub(sp.routerRefusalDialogAt) < routerRefusalDialogLoopWindow &&
+		sp.routerRefusalDialogCount >= 1
+	sp.mu.Unlock()
+
+	if dlg.SwitchChoice != nil && !repeated {
+		if err := sp.choose(ctx, pane, *dlg.SwitchChoice); err != nil {
+			log.Printf("router refusal_fallback_prompt choose failed on %s: %v", pane, err)
+			return true, false
+		}
+		sp.s.herdr.invalidateScreenProbe(pane)
+		sp.mu.Lock()
+		sp.routerRefusalDialogPane = pane
+		sp.routerRefusalDialogAt = now
+		sp.routerRefusalDialogCount++
+		if sp.lastScreen == nil {
+			sp.lastScreen = map[string]screenMark{}
+		}
+		m := sp.lastScreen[routerName]
+		m.since = now
+		m.flag = false
+		sp.lastScreen[routerName] = m
+		sp.mu.Unlock()
+		log.Printf("router: auto-answered refusal_fallback_prompt on %s (%s)", pane, clip(dlg.SwitchChoice.Label, 80))
+		return true, false
+	}
+
+	// No safe switch option or repeated safeguard prompt on the same pane:
+	// dismiss the popup and escalate to clean cold-switch / recovery card.
+	var dismissErr error
+	if dlg.DismissChoice != nil {
+		dismissErr = sp.choose(ctx, pane, *dlg.DismissChoice)
+	} else {
+		dismissErr = sp.s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": pane, "keys": []string{"esc"}}, nil)
+	}
+	if dismissErr != nil {
+		log.Printf("router refusal_fallback_prompt dismiss failed on %s: %v", pane, dismissErr)
+	}
+	sp.s.herdr.invalidateScreenProbe(pane)
+	sp.handleRouterRefusalFromDialog(ctx, pane, dlg.Reason)
+	return true, true
 }

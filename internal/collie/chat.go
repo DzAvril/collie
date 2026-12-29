@@ -145,10 +145,12 @@ func (t *transcript) currentTurnTailIsError() bool {
 			continue
 		}
 		if m.Kind == "tool" {
-			return m.Error || strings.EqualFold(strings.TrimSpace(m.Status), "error")
+			st := strings.ToLower(strings.TrimSpace(m.Status))
+			return m.Error || st == "error" || st == "refusal"
 		}
 		if m.Kind == "assistant" {
-			return m.Error || routerTranscriptAssistantLooksError(strings.TrimSpace(m.Text))
+			st := strings.ToLower(strings.TrimSpace(m.Status))
+			return m.Error || st == "refusal" || routerTranscriptAssistantLooksError(strings.TrimSpace(m.Text))
 		}
 		return false
 	}

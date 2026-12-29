@@ -1629,7 +1629,7 @@ func screenAsks(screen string) bool {
 		return false
 	}
 	if a.Choices[0].Text == "" {
-		return a.Hint != "" && a.cursors == 1
+		return (a.Hint != "" || isRefusalFallbackApproval(a)) && a.cursors == 1
 	}
 	return a.Hint != "" || a.cursors == 1
 }

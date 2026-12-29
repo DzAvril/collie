@@ -176,6 +176,11 @@ type routerRuntime struct {
 	routerRestartQueuedSilent bool                  // silent flag for the queued follow-up restart
 	routerRenamePoll          time.Duration         // optional test override for canonical rename polling (default 150ms)
 	routerRenamePendingMax    time.Duration         // optional test override for launch_pending rename wait ceiling (default 65s)
+	routerLastRefusalSwitchAt time.Time             // anti-oscillation cooldown timestamp for automatic refusal fallback cold-switch
+	routerRefusalDialogPane   string                // pane ID where refusal_fallback_prompt was auto-answered
+	routerRefusalDialogAt     time.Time             // when refusal_fallback_prompt was last auto-answered on routerRefusalDialogPane
+	routerRefusalDialogCount  int                   // consecutive auto-answers on routerRefusalDialogPane within cooldown window
+	routerRefusalNotifiedPane string                // pane ID already surfaced to human in ask-before-tool mode
 }
 
 // workerRuntime holds per-worker and pane-level liveness, turn/prompt/ack

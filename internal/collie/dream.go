@@ -1421,7 +1421,8 @@ func (sp *Super) dreamArgsLocked() []string {
 	if st.WorkerModel == "" || kinds[st.RouterKind] == "" || kinds[st.WorkerKind] != kinds[st.RouterKind] {
 		args = sp.routerArgsLocked()
 	} else {
-		args = append(append([]string{}, st.RouterArgs...), modelArgs(st.RouterKind, st.WorkerModel, st.WorkerEffort)...)
+		extra, _ := sanitizeClaudeFallbackModelArgs(st.RouterArgs, kinds[st.RouterKind] == "claude", st.WorkerModel)
+		args = append(extra, modelArgs(st.RouterKind, st.WorkerModel, st.WorkerEffort)...)
 		args = withBypass(args, st.RouterKind, st.AskPermissions)
 	}
 	if kinds[st.RouterKind] == "claude" && sp.dir != "" {

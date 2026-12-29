@@ -3068,6 +3068,7 @@ const (
 	routerUnflushedReasonIdleCold        = "idle_cold_cache"
 	routerUnflushedReasonQuotaSwitch     = "quota_switch"
 	routerUnflushedReasonContextOverflow = "context_overflow"
+	routerUnflushedReasonRefusalSwitch   = "refusal_switch"
 )
 
 func (p *routerUnflushedPrev) usesTranscriptTail() bool {
@@ -3114,13 +3115,16 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 	} else if p.Kind != "" {
 		refs = append(refs, "kind "+p.Kind)
 	}
-	if p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow {
+	if p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow || p.Reason == routerUnflushedReasonRefusalSwitch {
 		if len(refs) == 0 && !hasExcerpt {
 			return ""
 		}
 		cause := "cold-switched due to quota exhaustion without a memory handover"
-		if p.Reason == routerUnflushedReasonContextOverflow {
+		switch p.Reason {
+		case routerUnflushedReasonContextOverflow:
 			cause = "hit the context length limit and cold-switched without a memory handover"
+		case routerUnflushedReasonRefusalSwitch:
+			cause = "stopped by an upstream safety classifier and cold-switched to a clean session without a memory handover"
 		}
 		refPart := ""
 		extraRead := ""

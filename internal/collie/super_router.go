@@ -551,6 +551,10 @@ func (sp *Super) resetRouterTurnStateLocked() {
 	sp.routerNeedsBypassRelaunch = false
 	sp.routerBypassPane = ""
 	sp.routerBypassSession = ""
+	sp.routerRefusalDialogPane = ""
+	sp.routerRefusalDialogAt = time.Time{}
+	sp.routerRefusalDialogCount = 0
+	sp.routerRefusalNotifiedPane = ""
 	delete(sp.authWallPending, routerName)
 	sp.resetRouterWatchdogLocked()
 }
@@ -1007,11 +1011,8 @@ func (sp *Super) closeRouterWorkspaces(ctx context.Context, paneID string) {
 		return
 	}
 	if paneID != "" {
-		var p Pane
-		if err := sp.s.herdr.Call(ctx, "pane.get", map[string]any{"pane_id": paneID}, &struct {
-			Pane *Pane `json:"pane"`
-		}{&p}); err == nil && p.WorkspaceID != "" {
-			sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": p.WorkspaceID}, nil)
+		if wsID := sp.workspaceOfPane(ctx, paneID); wsID != "" {
+			sp.s.herdr.Call(ctx, "workspace.close", map[string]any{"workspace_id": wsID}, nil)
 		}
 	}
 	sp.closeWorkspaces(ctx, routerLabel)
@@ -1523,7 +1524,8 @@ func isAgentErrLine(line string) bool {
 	}
 	body := trimWorkerErrorLine(l)
 	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
-		agentErrPrefixRe.MatchString(l) || matchCLIAuthBannerLine(l) != "" {
+		agentErrPrefixRe.MatchString(l) || matchCLIAuthBannerLine(l) != "" ||
+		isContentBlockErrorBanner(body) {
 		return true
 	}
 	if !agentQuotaErrRe.MatchString(l) {
@@ -1558,7 +1560,8 @@ func isRouterNormalAssistantLine(trimmed string) bool {
 		return false
 	}
 	if agentHardNonQuotaErrRe.MatchString(body) || cliAuthUnindentedErrCodeRe.MatchString(body) ||
-		agentErrPrefixRe.MatchString(body) || matchCLIAuthBannerLine(trimmed) != "" {
+		agentErrPrefixRe.MatchString(body) || matchCLIAuthBannerLine(trimmed) != "" ||
+		isContentBlockErrorBanner(body) {
 		return false
 	}
 	if (workerSummaryLeadRe.MatchString(body) || routerAssistantFatalLeadRe.MatchString(body)) &&
@@ -1683,11 +1686,20 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		return msg
 	}
 	for i := start; i < len(lines); i++ {
-		if boundary.ignored(i) {
+		if boundary.relayLines[i] {
 			continue
 		}
 		l := strings.TrimSpace(lines[i])
 		if l == "" {
+			continue
+		}
+		if boundary.toolLines[i] {
+			// Claude Code prints tool-call safety classifier refusals under a
+			// tool block as "⎿  Not run: ... stopped by a safety classifier.".
+			// Surface those while continuing to ignore ordinary tool stdout.
+			if strings.HasPrefix(l, "⎿") && isClaudeSafetyClassifierToolResult(stripToolOutputPrefix(l)) {
+				return formatErrBlock(i, l)
+			}
 			continue
 		}
 		if isCollieRelayOrMetaLine(l) || isToolCallHeaderLine(l) || isDetectorSourceOrGrepLine(l) ||
@@ -1726,8 +1738,78 @@ func routerTranscriptAssistantLooksError(text string) bool {
 	return matchCLIAuthBannerLine(lead) != "" || isAgentErrLine(lead)
 }
 
+// transcriptMessageRefusalReason extracts a sanitized refusal/content-block
+// reason from a single transcript message when it was explicitly marked as a
+// safety-classifier refusal or carries an unmistakable refusal/block banner.
+func transcriptMessageRefusalReason(m *Message) string {
+	if m == nil {
+		return ""
+	}
+	stLow := strings.ToLower(strings.TrimSpace(m.Status))
+	if stLow == "refusal" {
+		raw := firstNonEmpty(strings.TrimSpace(m.Output), strings.TrimSpace(m.Text))
+		if clean := sanitizeContentBlockReason(raw); clean != "" {
+			return clean
+		}
+		if raw != "" {
+			return clip(oneLine(raw), 200)
+		}
+		return "Response stopped by safety classifier (stop_reason: refusal)"
+	}
+	switch m.Kind {
+	case "tool":
+		if isSafetyClassifierToolResult(m.Output, m.Error) {
+			if clean := sanitizeContentBlockReason(m.Output); clean != "" {
+				return clean
+			}
+			return clip(oneLine(m.Output), 200)
+		}
+	case "assistant":
+		txt := strings.TrimSpace(m.Text)
+		if txt == "" {
+			return ""
+		}
+		if (m.Error && isWorkerContentBlockedError(txt)) || isContentBlockErrorBanner(txt) {
+			if clean := sanitizeContentBlockReason(txt); clean != "" {
+				return clean
+			}
+			return clip(oneLine(txt), 200)
+		}
+	}
+	return ""
+}
+
+// transcriptTurnRefusalError inspects the latest foreground turn after
+// lastUserIdx and returns a sanitized refusal reason if the turn ended on a
+// safety classifier / content filter refusal without a subsequent clean
+// assistant recovery.
+func transcriptTurnRefusalError(msgs []*Message, lastUserIdx int) string {
+	if lastUserIdx < 0 || len(msgs)-1 <= lastUserIdx {
+		return ""
+	}
+	for i := len(msgs) - 1; i > lastUserIdx; i-- {
+		m := msgs[i]
+		if m == nil || m.background || m.Kind == "thought" {
+			continue
+		}
+		if reason := transcriptMessageRefusalReason(m); reason != "" {
+			return reason
+		}
+		if m.Kind == "assistant" && !m.Error && m.Phase != "interim" {
+			st := strings.ToLower(strings.TrimSpace(m.Status))
+			if (st == "" || st == "done") && strings.TrimSpace(m.Text) != "" && !routerTranscriptAssistantLooksError(m.Text) {
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
 func transcriptTailCleanAfterUser(msgs []*Message, lastUserIdx int) bool {
 	if lastUserIdx < 0 || len(msgs)-1 <= lastUserIdx {
+		return false
+	}
+	if transcriptTurnRefusalError(msgs, lastUserIdx) != "" {
 		return false
 	}
 	last := msgs[len(msgs)-1]
@@ -1750,19 +1832,17 @@ func transcriptTailCleanAfterUser(msgs []*Message, lastUserIdx int) bool {
 	return true
 }
 
-// routerTurnCleanInLocalTranscript reports whether the router's local
-// structured JSONL transcript already proves the current turn finished cleanly
-// with a normal non-error assistant reply. When true, routerSettled trusts the
-// structured transcript instead of fragile PTY screen scraping; when false
-// (missing/remote transcript, turn not recorded, or missing/abnormal tail),
-// routerSettled falls back to PTY inspection.
-func (sp *Super) routerTurnCleanInLocalTranscript(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) bool {
+// inspectRouterLocalTranscriptTurn evaluates the router's local structured
+// JSONL transcript for the current turn, returning whether the turn ended
+// cleanly with a normal non-error assistant reply, and — if the turn ended on
+// a safety-classifier / content-filter refusal — the sanitized refusal reason.
+func (sp *Super) inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) (clean bool, refusalErr string) {
 	if sp == nil || sp.s == nil || !isHubLocalPane(pane) {
-		return false
+		return false, ""
 	}
 	msgs, userCount, _, ok := sp.loadRouterTranscriptDetailed(sp.s, kind, sess, pane, routerDir)
 	if !ok || len(msgs) == 0 {
-		return false
+		return false, ""
 	}
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -1772,15 +1852,29 @@ func (sp *Super) routerTurnCleanInLocalTranscript(kind, sess, pane, routerDir st
 		}
 	}
 	if lastUserIdx < 0 {
-		return false
+		return false, ""
 	}
 	turnMatched := (preUserCnt > 0 && userCount > preUserCnt) ||
 		(len(turnTriggers) > 0 && userMsgMatchesAnyTrigger(msgs[lastUserIdx].Text, turnTriggers)) ||
 		(msgs[lastUserIdx].StartedAt > 0 && !asked.IsZero() && msgs[lastUserIdx].StartedAt >= asked.Add(-5*time.Second).UnixMilli())
 	if !turnMatched {
-		return false
+		return false, ""
 	}
-	return transcriptTailCleanAfterUser(msgs, lastUserIdx)
+	if refusal := transcriptTurnRefusalError(msgs, lastUserIdx); refusal != "" {
+		return false, refusal
+	}
+	return transcriptTailCleanAfterUser(msgs, lastUserIdx), ""
+}
+
+// routerTurnCleanInLocalTranscript reports whether the router's local
+// structured JSONL transcript already proves the current turn finished cleanly
+// with a normal non-error assistant reply. When true, routerSettled trusts the
+// structured transcript instead of fragile PTY screen scraping; when false
+// (missing/remote transcript, turn not recorded, or missing/abnormal tail),
+// routerSettled falls back to PTY inspection.
+func (sp *Super) routerTurnCleanInLocalTranscript(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) bool {
+	clean, refusalErr := sp.inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir, preUserCnt, turnTriggers, asked)
+	return clean && refusalErr == ""
 }
 
 // routerSettled runs once after the router finishes a turn that we prompted.
@@ -1879,12 +1973,41 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		return
 	}
 	var (
-		wall    cliAuthWall
-		hasWall bool
-		msg     string
+		wall       cliAuthWall
+		hasWall    bool
+		msg        string
+		refusalErr string
 	)
-	if !sp.routerTurnCleanInLocalTranscript(effKind, turnSession, pane, routerDir, preUserCnt, turnTriggers, asked) {
+	turnClean, txRefusal := sp.inspectRouterLocalTranscriptTurn(effKind, turnSession, pane, routerDir, preUserCnt, turnTriggers, asked)
+	if txRefusal != "" {
+		refusalErr = txRefusal
+	} else if !turnClean {
 		wall, hasWall, msg = sp.inspectRouterScreen(ctx, pane, rr.Text)
+		if !hasWall && msg != "" {
+			if isWorkerContentBlockedError(msg) {
+				refusalErr = sanitizeContentBlockReason(msg)
+				if refusalErr == "" {
+					refusalErr = clip(oneLine(msg), 200)
+				}
+			} else if isGenericStreamCutError(msg) && normalizeRouterLiveKind(effKind) == "claude" && isHubLocalPane(pane) && sp.s != nil {
+				txPath, _ := sp.s.findTranscript("claude", "id", turnSession, pane, routerDir)
+				if txPath == "" && turnSession != "" {
+					txPath, _ = sp.s.findTranscript("claude", "", "", pane, routerDir)
+				}
+				if tailBlock := readClaudeTailContentBlockError(txPath); tailBlock != "" {
+					refusalErr = tailBlock
+				}
+			}
+		}
+	}
+	if refusalErr != "" {
+		sp.verifyInstructionsGuard(true)
+		refusalTriggers := turnTriggers
+		if hadAnyReply && len(unansweredIDs) > 0 {
+			refusalTriggers = unansweredIDs
+		}
+		sp.handleRouterRefusal(ctx, pane, refusalErr, refusalTriggers, asked, deliverAfter)
+		return
 	}
 	if hasWall {
 		sp.verifyInstructionsGuard(true)
@@ -2153,6 +2276,9 @@ func classifyRouterTurnError(msg string) routerErrorClass {
 	if isRegionRestrictedError(s) {
 		return routerErrRegionTransient
 	}
+	if isWorkerContentBlockedError(s) {
+		return routerErrPermanent
+	}
 	if routerPermanentErrRe.MatchString(s) {
 		return routerErrPermanent
 	}
@@ -2260,6 +2386,8 @@ func formatRouterErrorNotice(rawMsg string, class routerErrorClass, retries int)
 			return "Collie 当前会话上下文超出模型限制，可以发起交接或重启会话后再试"
 		case code == "auth":
 			return "Collie 当前引擎登录态或鉴权失效，请重新登录后再试，或在 自动化 → 设置 里更换引擎"
+		case code == "refusal":
+			return "Collie 当前回合触发了上游安全分类器拦截，未能发出回复；请切换模型/引擎或开干净新会话后重试"
 		default:
 			return "Collie 当前请求被模型服务拒绝，请稍后再试，或在 自动化 → 设置 里切换模型或引擎"
 		}
@@ -2642,17 +2770,117 @@ func (sp *Super) startRouterProcessWithName(ctx context.Context, rkind string, e
 	return sp.s.startAgent(ctx, "", rkind, launchName, sp.routerDir(), routerLabel, args)
 }
 
+// isClaudeRouterArgsTarget reports whether routerKind (or its local TUI plugin)
+// launches a Claude Code CLI process that accepts Claude-specific flags like
+// --fallback-model.
+func (sp *Super) isClaudeRouterArgsTargetLocked(kind string, plugin *AgentPluginSpec) bool {
+	if kinds[kind] == "claude" {
+		return true
+	}
+	if plugin != nil && plugin.Protocol == "tui" {
+		return normalizeKindToken(customCommandDetectKind(plugin.toLaunchOverride(), plugin.ID)) == "claude"
+	}
+	return false
+}
+
+// filterFallbackModelCSV prunes empty entries, duplicates, and any model token
+// matching activeModel (which Claude Code rejects as a self-fallback conflict).
+func filterFallbackModelCSV(raw, activeModel string) string {
+	active := strings.TrimSpace(activeModel)
+	parts := strings.Split(raw, ",")
+	kept := make([]string, 0, len(parts))
+	seen := make(map[string]bool, len(parts))
+	for _, p := range parts {
+		m := strings.TrimSpace(p)
+		if m == "" {
+			continue
+		}
+		if active != "" && strings.EqualFold(m, active) {
+			continue
+		}
+		low := strings.ToLower(m)
+		if seen[low] {
+			continue
+		}
+		seen[low] = true
+		kept = append(kept, m)
+	}
+	return strings.Join(kept, ",")
+}
+
+// sanitizeClaudeFallbackModelArgs preserves user-configured --fallback-model
+// flags cleanly for Claude targets (pruning values that collide with
+// activeModel) while stripping the Claude-only flag for non-Claude engines so
+// switching/falling back to Codex/Agy/Cursor never fails on unknown flags.
+// Returns the sanitized extra args and whether an explicit --fallback-model
+// flag was present in extraArgs.
+func sanitizeClaudeFallbackModelArgs(extraArgs []string, isClaude bool, activeModel string) (out []string, hasExplicit bool) {
+	if len(extraArgs) == 0 {
+		return nil, false
+	}
+	out = make([]string, 0, len(extraArgs))
+	for i := 0; i < len(extraArgs); i++ {
+		a := strings.TrimSpace(extraArgs[i])
+		switch {
+		case a == "--fallback-model":
+			hasExplicit = true
+			val := ""
+			if i+1 < len(extraArgs) {
+				i++
+				val = extraArgs[i]
+			}
+			if !isClaude {
+				continue
+			}
+			if cleaned := filterFallbackModelCSV(val, activeModel); cleaned != "" {
+				out = append(out, "--fallback-model", cleaned)
+			}
+		case strings.HasPrefix(a, "--fallback-model="):
+			hasExplicit = true
+			val := strings.TrimPrefix(a, "--fallback-model=")
+			if !isClaude {
+				continue
+			}
+			if cleaned := filterFallbackModelCSV(val, activeModel); cleaned != "" {
+				out = append(out, "--fallback-model="+cleaned)
+			}
+		default:
+			out = append(out, extraArgs[i])
+		}
+	}
+	return out, hasExplicit
+}
+
 // routerArgsLocked: the extra launch flags plus the chosen model, effort, and
 // bypass flag. All router engines share the same clean launch model without
 // engine-layer tool/directory hard-locks.
 func (sp *Super) routerArgsLocked() []string {
 	st := sp.effectiveRouterSettingsLocked()
-	if p := sp.localStandalonePluginFor(st.RouterKind); p != nil {
+	p := sp.localStandalonePluginFor(st.RouterKind)
+	isClaude := sp.isClaudeRouterArgsTargetLocked(st.RouterKind, p)
+	extra, hasExplicitFallback := sanitizeClaudeFallbackModelArgs(st.RouterArgs, isClaude, st.RouterModel)
+	fb := sp.routerFallbackLocked()
+	fbActive := fb != nil && fb.Active
+	autoFallbackModel := ""
+	if isClaude && !hasExplicitFallback && !fbActive &&
+		normalizeRouterWebKind(st.RouterFallbackKind) == "claude" &&
+		strings.TrimSpace(st.RouterModel) != "" {
+		if fm := filterFallbackModelCSV(st.RouterFallbackModel, st.RouterModel); fm != "" && modelNameRe.MatchString(fm) {
+			autoFallbackModel = fm
+		}
+	}
+	if p != nil {
 		effort := resolvePluginEffort(st.RouterKind, st.RouterModel, st.RouterEffort, p.supportsEffort(), p.DefaultEffort, st.EngineDefaultEfforts)
-		args := append(append([]string{}, st.RouterArgs...), modelArgsForPlugin(p, st.RouterModel, effort)...)
+		args := append(extra, modelArgsForPlugin(p, st.RouterModel, effort)...)
+		if autoFallbackModel != "" {
+			args = append(args, "--fallback-model", autoFallbackModel)
+		}
 		return withBypassPlugin(args, p, st.AskPermissions)
 	}
-	args := append(append([]string{}, st.RouterArgs...), modelArgsWithDefaults(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)...)
+	args := append(extra, modelArgsWithDefaults(st.RouterKind, st.RouterModel, st.RouterEffort, st.EngineDefaultEfforts)...)
+	if autoFallbackModel != "" {
+		args = append(args, "--fallback-model", autoFallbackModel)
+	}
 	return withBypass(args, st.RouterKind, st.AskPermissions)
 }
 
@@ -3564,6 +3792,9 @@ func (sp *Super) verifyRouterPendingAck(ctx context.Context, live map[string]liv
 		log.Printf("router delivery ack deferred (dialog): triggers=%v pane=%s mid_turn=%v attempt=%d elapsed=%s",
 			due.TriggerIDs, checkPane, due.WasMidTurn, due.Attempts, now.Sub(due.DeliveredAt).Round(time.Millisecond))
 		sp.s.herdr.invalidateScreenProbe(checkPane)
+		if handled, _ := sp.handleRouterRefusalFallbackDialog(ctx, checkPane, rr.Text, sp.routerScreenOptions(ctx, checkPane, rr.Text, due.Prompt), now); handled {
+			return true
+		}
 		if !askPermissions {
 			sp.trustOwnDir(ctx, checkPane)
 		}

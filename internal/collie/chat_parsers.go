@@ -183,7 +183,9 @@ func (t *transcript) claudeLine(line []byte) bool {
 			return false
 		}
 		subLow := strings.ToLower(strings.TrimSpace(e.Subtype))
-		if !e.IsError && !strings.HasPrefix(subLow, "error") && !t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
+		stopLow := strings.ToLower(strings.TrimSpace(e.Message.StopReason))
+		if !e.IsError && !strings.HasPrefix(subLow, "error") && subLow != "refusal" && stopLow != "refusal" &&
+			!t.hasRunningToolInCurrentTurn() && !t.currentTurnTailIsError() {
 			t.turnEndUserCount = t.userCount
 			t.turnEndClean = true
 		} else {
@@ -206,6 +208,18 @@ func (t *transcript) claudeLine(line []byte) bool {
 	if len(e.Message.Content) == 0 {
 		if e.Type == "assistant" {
 			t.noteRawAssistant(tsMs)
+			if strings.EqualFold(strings.TrimSpace(e.Message.StopReason), "refusal") {
+				t.turnEndClean = false
+				t.interruptTailThoughts(tsMs)
+				if n := len(t.msgs); n > 0 && e.Message.ID != "" && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" {
+					t.msgs[n-1].Error = true
+					t.msgs[n-1].Status = "refusal"
+				} else {
+					t.add(&Message{Kind: "assistant", Text: "Response stopped by safety classifier (stop_reason: refusal).", Error: true, Status: "refusal", StartedAt: tsMs})
+				}
+				t.lastID = e.Message.ID
+				return true
+			}
 		}
 		return false
 	}
@@ -263,11 +277,22 @@ func (t *transcript) claudeLine(line []byte) bool {
 		for _, b := range blocks {
 			switch b.Type {
 			case "tool_result":
+				out := textOf(b.Content)
+				refusalTool := isSafetyClassifierToolResult(out, b.IsError)
 				if m := t.tools[b.ToolUseID]; m != nil {
-					attachToolOutput(m, textOf(b.Content), b.IsError)
+					attachToolOutput(m, out, b.IsError || refusalTool)
+					if refusalTool {
+						m.Status = "refusal"
+						t.turnEndClean = false
+					}
 					if tsMs > 0 && m.StartedAt > 0 && tsMs >= m.StartedAt {
 						m.DurationMs = tsMs - m.StartedAt
 					}
+					changed = true
+				} else if refusalTool {
+					t.turnEndClean = false
+					t.interruptTailThoughts(tsMs)
+					t.add(&Message{Kind: "assistant", Text: clip(strings.TrimSpace(out), maxOutput), Error: true, Status: "refusal", StartedAt: tsMs})
 					changed = true
 				}
 			case "text":
@@ -304,8 +329,11 @@ func (t *transcript) claudeLine(line []byte) bool {
 			Input    json.RawMessage `json:"input"`
 		}
 		json.Unmarshal(e.Message.Content, &blocks)
+		stopLow := strings.ToLower(strings.TrimSpace(e.Message.StopReason))
+		isRefusalStop := stopLow == "refusal"
 		changed := false
 		sawToolUse := false
+		sawText := false
 		for bi, b := range blocks {
 			switch b.Type {
 			case "thinking":
@@ -343,16 +371,28 @@ func (t *transcript) claudeLine(line []byte) bool {
 				if strings.TrimSpace(b.Text) == "" {
 					continue
 				}
-				if e.IsAPIErrorMessage {
+				sawText = true
+				isBlockBanner := isContentBlockErrorBanner(b.Text)
+				isRefusalMsg := isRefusalStop || isBlockBanner || (e.IsAPIErrorMessage && isWorkerContentBlockedError(b.Text))
+				isErrMsg := e.IsAPIErrorMessage || isRefusalMsg
+				if isErrMsg {
 					t.interruptTailThoughts(tsMs)
 				} else {
 					t.finishRunningThoughts(tsMs)
 				}
+				status := ""
+				if isRefusalMsg {
+					status = "refusal"
+					t.turnEndClean = false
+				}
 				// Claude Code streams one API message as several entries; merge them.
-				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == e.IsAPIErrorMessage {
+				if n := len(t.msgs); n > 0 && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" && t.msgs[n-1].Error == isErrMsg {
 					t.msgs[n-1].Text += "\n\n" + b.Text
+					if status != "" {
+						t.msgs[n-1].Status = status
+					}
 				} else {
-					t.add(&Message{Kind: "assistant", Text: b.Text, Error: e.IsAPIErrorMessage, StartedAt: tsMs})
+					t.add(&Message{Kind: "assistant", Text: b.Text, Error: isErrMsg, Status: status, StartedAt: tsMs})
 				}
 				changed = true
 			case "tool_use":
@@ -372,15 +412,31 @@ func (t *transcript) claudeLine(line []byte) bool {
 				if b.ID != "" {
 					m.StepID = "tool:" + b.ID
 				}
-				m.Status = "running"
+				if isRefusalStop {
+					m.Error = true
+					m.Status = "refusal"
+				} else {
+					m.Status = "running"
+				}
 				m.StartedAt = tsMs
 				t.tools[b.ID] = m
 				t.add(m)
 				changed = true
 			}
 		}
-		stopLow := strings.ToLower(strings.TrimSpace(e.Message.StopReason))
 		switch {
+		case isRefusalStop:
+			t.turnEndClean = false
+			t.interruptTailThoughts(tsMs)
+			if !sawText && !sawToolUse {
+				if n := len(t.msgs); n > 0 && e.Message.ID != "" && t.lastID == e.Message.ID && t.msgs[n-1].Kind == "assistant" {
+					t.msgs[n-1].Error = true
+					t.msgs[n-1].Status = "refusal"
+				} else {
+					t.add(&Message{Kind: "assistant", Text: "Response stopped by safety classifier (stop_reason: refusal).", Error: true, Status: "refusal", StartedAt: tsMs})
+				}
+				changed = true
+			}
 		case sawToolUse || stopLow == "tool_use":
 			t.turnEndClean = false
 			if stopLow == "tool_use" {

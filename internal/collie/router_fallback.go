@@ -481,7 +481,12 @@ func (sp *Super) archiveRouterSessionBeforeSwitchWithReason(ctx context.Context,
 		Transcript: trPath,
 	}
 	sp.mu.Lock()
-	if prevPtr.hasRef() || sp.routerPrevUnflushed == nil {
+	if sp.routerPrevUnflushed != nil && sp.routerPrevUnflushed.Reason == routerUnflushedReasonRefusalSwitch &&
+		reason != routerUnflushedReasonRefusalSwitch && !alive &&
+		(prevPtr.Session == "" || prevPtr.Session == sp.routerPrevUnflushed.Session) {
+		// Keep the refusal_switch marker when a recovery card click restarts
+		// after the polluted pane was already archived and closed.
+	} else if prevPtr.hasRef() || sp.routerPrevUnflushed == nil {
 		sp.routerPrevUnflushed = prevPtr
 	}
 	sp.setLastHandoverSessionLocked("")
@@ -619,7 +624,7 @@ func cleanColdSwitchUserMessageWithExcludes(raw string, excludeTriggerIDs, exclu
 	s = stripBracketedBlock(s, coldSwitchTailStartMarker, coldSwitchTailEndMarker)
 	s = stripBracketedBlock(s, sessionStartHandoffStartPrefix, sessionStartHandoffEndMarker)
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || strings.HasPrefix(trimmed, "[collie] Handover.") || isSystemRetryPrompt(trimmed) {
+	if trimmed == "" || strings.HasPrefix(trimmed, "[collie] Handover.") || isSystemRetryPrompt(trimmed) || isContentBlockErrorBanner(trimmed) {
 		return ""
 	}
 	lines := strings.Split(s, "\n")
@@ -689,7 +694,7 @@ func cleanColdSwitchAssistantMessage(m *Message) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	trimmed := strings.TrimSpace(s)
-	if trimmed == "" || strings.HasPrefix(trimmed, "⚠") {
+	if trimmed == "" || strings.HasPrefix(trimmed, "⚠") || isContentBlockErrorBanner(trimmed) {
 		return ""
 	}
 	if exhausted, _ := classifyRouterQuotaError(trimmed); exhausted && len(trimmed) < 400 {
@@ -989,6 +994,382 @@ func (sp *Super) handleRouterQuotaExhausted(ctx context.Context, pane, rawErr st
 	}
 
 	sp.postQuotaSwitchRecoveryCard(ctx, curKind, curModel, curKey, primaryKind, primaryModel, wasFallbackActive, rawErr, reset, prevFB, exhaustedSet, blocked, now)
+}
+
+const routerRefusalFallbackCooldown = 2 * time.Minute
+
+// handleRouterRefusal handles a router turn interrupted by an upstream safety
+// classifier / content-filter refusal without a real reply:
+//   - Never marks triggers as silent_ack and never retries in the polluted
+//     original session (avoiding post-refusal prompt injection loops).
+//   - If a configured, installed, non-looping fallback engine/model is ready
+//     and outside the anti-oscillation cooldown, cold-switches to a clean new
+//     session on the fallback engine and re-queues the unanswered triggers.
+//   - Otherwise archives & closes the polluted session and immediately posts a
+//     clear recovery card with one-click switch and clean-new-session retry
+//     options (mirrored across Web UI and IM channels).
+func (sp *Super) handleRouterRefusal(
+	ctx context.Context,
+	pane, rawErr string,
+	turnTriggers []string,
+	asked time.Time,
+	deliverAfter map[string]int64,
+) {
+	now := sp.now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	sp.mu.Lock()
+	curKind, curModel := sp.activeRouterTargetLocked()
+	curKey := routerTargetKey(curKind, curModel)
+
+	fbKind := normalizeRouterWebKind(sp.st.Settings.RouterFallbackKind)
+	fbModel := strings.TrimSpace(sp.st.Settings.RouterFallbackModel)
+
+	prevFB := sp.routerFallbackLocked().clone()
+	wasFallbackActive := prevFB != nil && prevFB.Active
+	autoAlreadyUsed := prevFB != nil && prevFB.AutoSwitchUsed
+	inCooldown := !sp.routerLastRefusalSwitchAt.IsZero() && now.Sub(sp.routerLastRefusalSwitchAt) < routerRefusalFallbackCooldown
+	canLaunchNow := !sp.st.Settings.Paused && !sp.isHubUpdatingLocked() && !sp.handoverBusyLocked() && sp.dream == nil && !sp.routerLaunching
+
+	blocked := slices.Clone(sp.routerBlockedTriggersLocked())
+	for _, id := range turnTriggers {
+		if id != "" && !slices.Contains(blocked, id) {
+			blocked = append(blocked, id)
+		}
+	}
+	for _, id := range sp.routerTurnTriggers {
+		if id != "" && !slices.Contains(blocked, id) {
+			blocked = append(blocked, id)
+		}
+	}
+	if deliverAfter == nil && len(sp.routerTurnDeliverAfter) > 0 {
+		deliverAfter = cloneDeliverAfter(sp.routerTurnDeliverAfter)
+	}
+	sp.routerRetries = 0
+	sp.cancelRouterRetryLocked()
+	sp.mu.Unlock()
+
+	log.Printf("router safety refusal (%s/%s, triggers=%d, fallback=%s/%s, inCooldown=%v): rawErr=%q",
+		curKind, curModel, len(blocked), fbKind, fbModel, inCooldown, clip(oneLine(rawErr), 240))
+
+	var qSnap QuotaSnapshot
+	hasQuota := false
+	if sp != nil && sp.s != nil && sp.s.quota != nil {
+		qSnap, hasQuota = sp.s.quota.CachedSnapshot()
+	}
+
+	exhaustedSet := map[string]bool{curKey: true}
+	if prevFB != nil {
+		for _, k := range prevFB.ExhaustedKeys {
+			exhaustedSet[k] = true
+		}
+	}
+
+	canAutoSwitch := false
+	resolvedFBKind := ""
+	if canLaunchNow && fbKind != "" && !wasFallbackActive && !autoAlreadyUsed && !inCooldown {
+		fbKey := routerTargetKey(fbKind, fbModel)
+		fbCanon := canonicalQuotaPoolKind(fbKind)
+		fbEffModel := fbModel
+		fbEffLabel := ""
+		if fbEffModel == "" {
+			fbEffModel, fbEffLabel = sp.cachedDefaultModelForKind(ctx, fbKind)
+			if fbEffModel == "" && fbCanon == "agy" {
+				fbEffModel = defaultAgyRouterModel
+			}
+		}
+		_, fbPct, _ := resolveModelQuotaPool(qSnap, hasQuota, fbCanon, fbEffModel, fbEffLabel, now)
+		if !sameRouterTarget(curKind, curModel, fbKind, fbModel) && !exhaustedSet[fbKey] && fbPct != 0 {
+			if sp.s == nil {
+				resolvedFBKind = fbKind
+				canAutoSwitch = true
+			} else if _, rwk, installed := sp.s.isRouterEngineInstalled(fbKind); installed {
+				resolvedFBKind = rwk
+				canAutoSwitch = true
+			}
+		}
+	}
+
+	if canAutoSwitch {
+		sp.executeAutoRefusalFallback(ctx, pane, curKind, curModel, curKey, resolvedFBKind, fbModel, prevFB, blocked, now)
+		return
+	}
+
+	sp.postRefusalRecoveryCard(ctx, pane, curKind, curModel, curKey, wasFallbackActive, inCooldown, rawErr, prevFB, exhaustedSet, blocked, asked, deliverAfter, true, now)
+}
+
+func (sp *Super) handleRouterRefusalFromDialog(ctx context.Context, pane, rawErr string) {
+	sp.mu.Lock()
+	turnTriggers := slices.Clone(sp.routerTurnTriggers)
+	asked := sp.routerAskedAt
+	deliverAfter := cloneDeliverAfter(sp.routerTurnDeliverAfter)
+	sp.routerAskedAt = time.Time{}
+	sp.routerAskedChat = false
+	sp.routerRestoredTurn = nil
+	sp.clearRouterPendingAcksLocked()
+	sp.mu.Unlock()
+	sp.verifyInstructionsGuard(true)
+	sp.handleRouterRefusal(ctx, pane, rawErr, turnTriggers, asked, deliverAfter)
+}
+
+func (sp *Super) executeAutoRefusalFallback(
+	ctx context.Context,
+	pane, fromKind, fromModel, fromKey, toKind, toModel string,
+	prevFB *routerFallbackState,
+	blocked []string,
+	now time.Time,
+) {
+	sp.mu.Lock()
+	sp.routerLastRefusalSwitchAt = now
+	guard := sp.takeInstructionsGuardLocked()
+	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(guard)
+
+	histRef := sp.archiveRouterSessionBeforeSwitchWithReason(
+		ctx,
+		routerUnflushedReasonRefusalSwitch,
+		"Collie · 触发安全拦截冷切前的会话（"+now.Format("01-02 15:04")+"）",
+	)
+
+	nextFB := prevFB.clone()
+	if nextFB == nil {
+		nextFB = &routerFallbackState{}
+	}
+	nextFB.Active = true
+	nextFB.FromKind = fromKind
+	nextFB.FromModel = fromModel
+	nextFB.ToKind = toKind
+	nextFB.ToModel = toModel
+	nextFB.ActivatedAt = now
+	nextFB.AutoSwitchUsed = true
+	nextFB.markExhausted(fromKey)
+
+	fromLabel := sp.formatRouterTargetLabel(fromKind, fromModel)
+	toLabel := sp.formatRouterTargetLabel(toKind, toModel)
+	noticeText := fmt.Sprintf(
+		"当前模型（%s）触发了上游安全分类器拦截，未能发出回复；已自动冷切至备用 %s 的干净新会话并重投刚才的消息（原主模型偏好未改，随时可在顶栏切回）",
+		fromLabel, toLabel,
+	)
+
+	sp.mu.Lock()
+	sp.setRouterFallbackLocked(nextFB)
+	sp.routerErr = nil
+	sp.routerNeedsNetRebuild = false
+	sp.requeueTriggersForRouterLocked(blocked)
+	sp.clearBlockedTriggersLocked()
+	sp.clearActiveTurnCheckpointLocked()
+	sp.routerTurnTriggers = nil
+	sp.routerTurnDeliverAfter = nil
+	sp.routerTurnPane = ""
+	sp.routerTurnSession = ""
+	sp.routerTurnPreUserCnt = 0
+	superseded := sp.resolveOpenSwitchCardsLocked("已自动切至备用 "+toLabel, now)
+
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
+	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
+	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, targetChan != "") {
+		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
+		n.entryID = e.ID
+		n.suppressMention = true
+		n.targetChannel = targetChan
+	}
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
+	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
+	seenURL := sp.seenURL
+	eCopy := *e
+	eCopy.suppressFeishuMention = true
+	eCopy.replyChannel = targetChan
+	eCopy.instantBroadcast = targetChan == "" && instantOther
+	mgr := sp.integrations
+	sp.notifyPendingUpdateWakeLocked()
+	sp.mu.Unlock()
+	sp.flush()
+
+	if err := sp.writeRouterFiles(); err != nil {
+		log.Printf("router refusal fallback writeRouterFiles: %v", err)
+	}
+	if err := sp.restartRouterOverlapped(ctx, pane, true); err != nil {
+		log.Printf("router refusal fallback restart: %v", err)
+	}
+	if instant {
+		link := sp.resolveJumpLink(seenURL, "")
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
+	}
+	if mgr != nil && len(superseded) > 0 {
+		for _, sid := range superseded {
+			sid := sid
+			go mgr.SyncResolved(context.Background(), sid, "已自动切至备用 "+toLabel, "")
+		}
+	}
+}
+
+func (sp *Super) buildRefusalSwitchOptions(ctx context.Context, curKind, curModel string, exhaustedSet map[string]bool, rawErr string) []RouterSwitchOption {
+	curKind = normalizeRouterWebKind(curKind)
+	curModel = strings.TrimSpace(curModel)
+
+	altOpts := sp.buildQuotaSwitchOptions(ctx, curKind, curModel, exhaustedSet, rawErr)
+	maxAlt := quotaSwitchMaxOptions
+	if curKind != "" && maxAlt > 1 {
+		maxAlt = quotaSwitchMaxOptions - 1
+	}
+	out := make([]RouterSwitchOption, 0, quotaSwitchMaxOptions)
+	for _, opt := range altOpts {
+		if len(out) >= maxAlt {
+			break
+		}
+		out = append(out, opt)
+	}
+	if curKind != "" {
+		out = append(out, RouterSwitchOption{
+			Label: "开干净新会话重试",
+			Kind:  curKind,
+			Model: curModel,
+		})
+	}
+	return out
+}
+
+func (sp *Super) postRefusalRecoveryCard(
+	ctx context.Context,
+	pane, curKind, curModel, curKey string,
+	wasFallbackActive, inCooldown bool,
+	rawErr string,
+	prevFB *routerFallbackState,
+	exhaustedSet map[string]bool,
+	blocked []string,
+	asked time.Time,
+	deliverAfter map[string]int64,
+	closePollutedPane bool,
+	now time.Time,
+) {
+	if closePollutedPane {
+		sp.archiveRouterSessionBeforeSwitchWithReason(
+			ctx,
+			routerUnflushedReasonRefusalSwitch,
+			"Collie · 触发安全拦截关闭前的会话（"+now.Format("01-02 15:04")+"）",
+		)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		sp.closeRouterWorkspaces(closeCtx, pane)
+		cancel()
+	}
+
+	switchOpts := sp.buildRefusalSwitchOptions(ctx, curKind, curModel, exhaustedSet, rawErr)
+	optLabels := make([]string, len(switchOpts))
+	for i, o := range switchOpts {
+		optLabels[i] = o.Label
+	}
+
+	curLabel := sp.formatRouterTargetLabel(curKind, curModel)
+	var text string
+	switch {
+	case !closePollutedPane && len(switchOpts) > 0:
+		text = fmt.Sprintf("当前模型（%s）触发了上游安全分类器拦截并弹出切换确认弹窗。可在终端确认，或直接点下方按钮切换模型 / 开干净新会话重试：", curLabel)
+	case !closePollutedPane:
+		text = fmt.Sprintf("当前模型（%s）触发了上游安全分类器拦截并弹出切换确认弹窗，请在终端确认或在 自动化 → 设置 中更换引擎。", curLabel)
+	case wasFallbackActive && len(switchOpts) > 0:
+		text = fmt.Sprintf("备用模型（%s）本轮也触发了上游安全分类器拦截，未能发出回复；已关闭被污染会话并停止自动切换。点下方按钮切换模型或开干净新会话重试：", curLabel)
+	case inCooldown && len(switchOpts) > 0:
+		text = fmt.Sprintf("当前模型（%s）本轮再次触发上游安全分类器拦截，未能发出回复；冷却期内暂不自动切换，已关闭被污染会话。点下方按钮切换模型或开干净新会话重试：", curLabel)
+	case len(switchOpts) > 0:
+		text = fmt.Sprintf("当前模型（%s）本轮触发了上游安全分类器拦截，未能发出回复；已关闭被污染会话以免后续追问受影响。点下方按钮切换引擎或开干净新会话重试：", curLabel)
+	default:
+		text = fmt.Sprintf("当前模型（%s）本轮触发了上游安全分类器拦截，未能发出回复；已关闭被污染会话，请在 自动化 → 设置 中切换引擎或重发消息。", curLabel)
+	}
+
+	nextFB := prevFB.clone()
+	if nextFB == nil {
+		nextFB = &routerFallbackState{}
+	}
+	nextFB.markExhausted(curKey)
+	if wasFallbackActive {
+		nextFB.AutoSwitchUsed = true
+	}
+
+	sp.mu.Lock()
+	if closePollutedPane {
+		sp.setRouterFallbackLocked(nextFB)
+		sp.recordBlockedTriggersLocked(blocked)
+		sp.markMissedChatTriggersLocked(blocked, asked, deliverAfter, "refusal", now)
+		sp.settleRunningTimerTriggersLocked(blocked, timerRunStatusFailed, firstLine(rawErr), now)
+		sp.resetRouterTurnStateLocked()
+		sp.routerLastPrompts = nil
+		sp.routerLaunchAt = time.Time{}
+		sp.routerWasAlive = false
+		sp.routerErr = classifyRouterError(curKind, rawErr, 0)
+	} else {
+		sp.recordBlockedTriggersLocked(blocked)
+	}
+
+	var reuseID string
+	for i := len(sp.st.Entries) - 1; i >= 0 && i >= len(sp.st.Entries)-6; i-- {
+		prev := sp.st.Entries[i]
+		if prev == nil || prev.Role != "collie" || prev.Tone != "quota-switch" {
+			continue
+		}
+		if prev.Pick != nil || sp.st.Dismissed[prev.ID] {
+			continue
+		}
+		if prev.Text == text && slices.Equal(prev.Options, optLabels) && now.Sub(prev.At) < 2*time.Minute {
+			reuseID = prev.ID
+			break
+		}
+	}
+	if reuseID != "" {
+		guard := sp.takeInstructionsGuardLocked()
+		sp.notifyPendingUpdateWakeLocked()
+		sp.mu.Unlock()
+		sp.enforceInstructionsGuard(guard)
+		sp.flush()
+		return
+	}
+
+	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
+	var superseded []string
+	var e *Entry
+	if len(switchOpts) > 0 {
+		e = sp.addEntryReplyLocked("collie", mainThread, text, routerName, "quota-switch", nil, optLabels, false)
+		e.SwitchOptions = switchOpts
+		superseded = sp.supersedeOpenSwitchCardsLocked(e.ID, now)
+	} else {
+		e = sp.addEntryLocked("event", mainThread, text, routerName, "error")
+	}
+	if targetChan != "" {
+		sp.pinEntryChannelLocked(e, targetChan)
+	}
+
+	instantFeishu := (targetChan == "" || targetChan == feishuKind) && sp.feishu != nil && sp.feishu.CanSendFallback()
+	instantOther := sp.integrations != nil && sp.integrations.ShouldInstantEvent(targetChan)
+	instant := sp.integrations != nil && (instantFeishu || instantOther)
+	queuedInstant := instant && sp.reserveInstantNoticeLocked(e.ID)
+	seenURL := sp.seenURL
+	eCopy := *e
+	eCopy.Options = slices.Clone(e.Options)
+	eCopy.SwitchOptions = slices.Clone(e.SwitchOptions)
+	eCopy.replyChannel = targetChan
+	eCopy.instantBroadcast = targetChan == "" && instantOther
+	mgr := sp.integrations
+	guard := sp.takeInstructionsGuardLocked()
+	sp.notifyPendingUpdateWakeLocked()
+	sp.mu.Unlock()
+	sp.enforceInstructionsGuard(guard)
+	sp.flush()
+
+	if instant {
+		link := sp.resolveJumpLink(seenURL, "")
+		go sp.sendInstantReply(&eCopy, link, queuedInstant)
+	}
+	if mgr != nil && len(superseded) > 0 {
+		for _, sid := range superseded {
+			sid := sid
+			go mgr.SyncResolved(context.Background(), sid, "已被更新的切换选项顶替", "")
+		}
+	}
 }
 
 func (sp *Super) executeAutoQuotaFallback(
