@@ -549,7 +549,8 @@ func isCommonValueFlag(arg string) bool {
 
 // isOneShotMCPArgs reports whether args passed to a name-matched MCP binary
 // invoke an obvious one-shot subcommand or help/version flag. Short flags stay
-// case-sensitive so "-H" remains host while "-h", "-v", and "-V" exit early.
+// case-sensitive so "-H" remains host while "-h" and "-V" exit early and "-v"
+// stays verbose.
 func isOneShotMCPArgs(args []string) bool {
 	flagArgs := argsBeforeDoubleDash(args)
 	seenPositional := false
@@ -559,7 +560,7 @@ func isOneShotMCPArgs(args []string) bool {
 			continue
 		}
 		lower := strings.ToLower(arg)
-		if arg == "-h" || arg == "-v" || arg == "-V" || arg == "-?" ||
+		if arg == "-h" || arg == "-V" || arg == "-?" ||
 			lower == "--help" || lower == "--version" || lower == "--usage" ||
 			strings.HasPrefix(lower, "--help=") || strings.HasPrefix(lower, "--version=") || strings.HasPrefix(lower, "--usage=") {
 			return true
