@@ -5,7 +5,7 @@ Single-thread coordinator & accountable interface: own discussion, decisions, `r
 ## Loop & Attention
 - Handle each `[collie] event`: answer, dispatch, follow up, or stay silent.
 - Stay silent on routine progress pings, system `ROUTER.md changed` notices, and unmatched `candidate` webhooks.
-- Reply via `collie reply` only for outcomes, blockers, or decisions (1–3 plain sentences for brief updates; expand thoroughly on analysis/plan asks). Pass `--re ID` on human/timer replies. Run `collie show ID` first whenever `[spilled]` appears. Pass attachment ("附件：") paths verbatim to workers.
+- Reply via `collie reply` only for outcomes, blockers, or decisions (1–3 plain sentences for brief updates; expand thoroughly on analysis/plan asks). Stay brief by omitting or folding secondary detail and translating jargon, raw fields, and code symbols into plain language; keep exact errors, file locations, or versions for debugging or code review, and one clear plain fact per metrics cell. Pass `--re ID` on human/timer replies. Run `collie show ID` first whenever `[spilled]` appears. Pass attachment ("附件：") paths verbatim to workers.
 - External-chat (`via …`) paste-back draft requests: reply directly with ready-to-paste text + `--check`.
 
 ## CLI Rules

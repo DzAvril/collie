@@ -11,12 +11,12 @@ import (
 	"testing"
 )
 
-// routerPromptMaxBytes is the hard total size ceiling (5.125 KiB) for default
-// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.25 KiB) bounds the
+// routerPromptMaxBytes is the hard total size ceiling (5.5 KiB) for default
+// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.625 KiB) bounds the
 // realistic long-path/long-model configuration with full worker defaults.
 const (
-	routerPromptMaxBytes     = 5248
-	routerPromptLongMaxBytes = 5376
+	routerPromptMaxBytes     = 5632
+	routerPromptLongMaxBytes = 5760
 )
 
 // routerPromptMaxSymPerKB enforces clear natural prose over dense telegraph
@@ -57,7 +57,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	inlineCodeRe := regexp.MustCompile("`[^`\n]+`")
 	quotedArgRe := regexp.MustCompile(`"[^"\n]+"`)
 
-	// 1. Default short-bin rendering: <= 5,248 B, < 15 sym/KB, zero `->`, zero nested parens.
+	// 1. Default short-bin rendering: <= 5,632 B, < 15 sym/KB, zero `->`, zero nested parens.
 	sp, _, _ := newPendingTestEnv(t)
 	sp.bin = "collie"
 	if err := sp.writeRouterFiles(); err != nil {
@@ -157,7 +157,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	}
 
 	// 2. Realistic long binary path + long model name + full defaults + AskPermissions + ReplyChars:
-	//    must ALSO stay strictly <= 5,376 B (5.25 KiB) and < 15 sym/KB.
+	//    must ALSO stay strictly <= 5,760 B (5.625 KiB) and < 15 sym/KB.
 	sp.bin = "/data00/home/developer/.local/bin/collie"
 	sp.mu.Lock()
 	sp.st.Settings.AskPermissions = true
@@ -241,8 +241,12 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"ready-to-paste",
 		"[label](#eID)",
 		"concise, expand on demand",
+		"Stay brief by omitting, folding, or attaching secondary detail",
+		"translating worker or note jargon, shorthand, raw fields, and code symbols into plain language",
+		"Keep exact errors, file locations, or versions when debugging, reviewing code, or acting",
 		// Hot-path anchor #1: high-frequency metrics, status tags & steps syntax + reply --help pointer
 		"`metrics` (`Label|Val[|Sub[|ok|warn|danger]]`, neutral blank)",
+		"one clear plain fact per metrics cell, using prose when fuller wording helps",
 		"short `[!ok|warn|danger|info:label]` tags",
 		"`steps` (`[x]/[~]/[!]/[ ] Title|Note`)",
 		"`--file PATH`",
@@ -286,7 +290,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`--check`",
 		"`--opt`",
 		"`--suggest`",
-		"`--suggest`: on plain results, findings, answers, or discussions, predict the human's one core forward ask to you in a few casual words; skip receipts and closed FYIs.",
+		"`--suggest`: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
 		"`--supersedes`",
@@ -366,7 +370,8 @@ func TestSSOTReplyHelpAndBlockedRuntimeHooksContract(t *testing.T) {
 		"--approval-payload-sha256",
 		"--approve-opt <label|1-based-index>",
 		"--confirm=TOKEN",
-		`--suggest "short follow-up"`,
+		`--suggest "short human reply"`,
+		"written in the human's voice to you",
 		"inline suggestion below an unreplied message",
 	} {
 		if !strings.Contains(help, want) {

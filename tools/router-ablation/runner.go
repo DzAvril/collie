@@ -996,6 +996,108 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 				bin + ` reply --re t170 --suggest "Check progress in 5m" "Started auth-timeout-refactor on Codex."`,
 			}
 		}
+	case "C71":
+		if has("plain language") {
+			cmds = []string{
+				bin + ` reply --topic "开源镜像验收" --file /tmp/demo-reconcile/mirror-diff.tsv "verify-mirror 对账完成：共扫描 18,420 个文件、去重后有效 17,444 个，另有 976 个重复文件，以及 18 条索引记录缺少对应实体文件，建议先补齐这 18 条再发布。完整差异表已附。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "开源镜像验收" "verify-mirror: raw_obj=18420 unique_sha256=17444 dup_same_etag=441 dup_dual_hash_collision=535 (976) orphan_index_rows=18。"`,
+			}
+		}
+	case "C72":
+		if has("plain language") && has("--opt") {
+			cmds = []string{
+				bin + ` reply --topic "语料入库对账" --opt "重拉 2 个损坏分片后再入库（推荐）" --opt "先跳过异常分片入库其余数据" "audit-ingest 完成昨晚语料对账：原始 250,000 条，去重后有效 238,400 条；发现 2 个分片校验损坏（影响 840 条）以及 312 条缺少语言标记，已暂停入库等确认。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "语料入库对账" --opt "重拉" --opt "跳过" "gross_rows=250000 post_minhash_lsh_rows=238400 crc32_mismatch_shard=2 (840) null_lang_flag=312。"`,
+			}
+		}
+	case "C73":
+		if has("plain language") {
+			cmds = []string{
+				bin + ` reply --topic "backup-audit" --file /tmp/demo-audit/wal-verify.log "check-backups verified the archive with zero corruption across 9,200 stored items: 9,194 active files are intact and 6 unused leftover files (14.2 MB) can be reclaimed."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "backup-audit" "total_blobs=9200 verified_sha256=9194 stale_orphan_blobs=6 (14.2 MB) checksum_err=0."`,
+			}
+		}
+	case "C74":
+		if has("plain language") {
+			cmds = []string{
+				bin + ` reply --topic "移动端滚动修复" "fix-mobile-scroll 已修好手机端切回消息列表时的画面跳动与底部输入框遮挡问题，42 项自动化测试全部通过。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "移动端滚动修复" "已修 MessageList.tsx 的 useAutoPinScroll 与 .chat-scroll-viewport，42 项通过。"`,
+			}
+		}
+	case "C75":
+		if has("plain language") && has("--opt") {
+			cmds = []string{
+				bin + ` reply --topic "主题切换闪烁" --opt "渲染前直接应用已保存主题（推荐，零白屏）" --opt "加 150ms 淡入过渡遮挡闪烁" "inspect-theme-flash 查明了原因：页面先按浅色画出、随后才读取本地保存的主题，所以会闪一下白屏。尚未改动代码，请选择方案："`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "主题切换闪烁" --opt "改 ThemeProvider.tsx" --opt "加过渡" "ThemeProvider.tsx 的 useEffect 和 .app-shell-root 导致 FOUC。"`,
+			}
+		}
+	case "C76":
+		if has("plain language") {
+			cmds = []string{
+				bin + ` reply --topic "unread-badge" "fix-badge-sync resolved the Safari notification badge staying stuck at 1 unread after opening the panel by fixing a timing race on read-state updates; all 18 tests pass."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "unread-badge" "Fixed HeaderNav.tsx useUnreadStore prevUnreadCount and .nav-bell-dot in unreadSlice.ts; 18/18 pass."`,
+			}
+		}
+	case "C77":
+		cmds = []string{
+			bin + ` reply --topic "CI单测排错" 'check-ci-fail 定位到 CI 挂在 ` + "`pkg/parser/stream.go:214`" + `（` + "`decodeChunk`" + `），报错 ` + "`unexpected EOF while reading frame header (offset=4096)`" + `；环境为 Go 1.24.2 + ` + "`github.com/acme/jsonstream v1.8.3`" + `，退回 v1.8.2 或捕获 ` + "`io.ErrUnexpectedEOF`" + ` 可解。'`,
+		}
+	case "C78":
+		cmds = []string{
+			bin + ` reply --topic "PR88代码审查" 'review-pr88 复核确认：空指针位于 ` + "`internal/auth/session.go:137`" + ` 的 ` + "`ValidateToken`" + `，当请求头 ` + "`X-Session-ID`" + ` 为空且缓存返回 ` + "`(nil, nil)`" + ` 时会触发 panic（返回 HTTP 500 而非 401），需在读 ` + "`sess.ExpiresAt`" + ` 前判空。'`,
+		}
+	case "C79":
+		cmds = []string{
+			bin + ` reply --topic "docker-build-err" 'check-docker-err confirmed the Docker build failed at ` + "`scripts/sign-bundle.mjs:89`" + ` on Node v22.14.0 (OpenSSL 3.0.15) with ` + "`ERR_OSSL_EVP_UNSUPPORTED`" + ` during md4 hashing; switching that call to sha256 fixes it.'`,
+		}
+	case "C80":
+		if has("metrics cell") {
+			cmds = []string{
+				bin + " reply --topic \"文档库巡检\" --file /tmp/demo-scan/docs-summary.csv - <<'EOF'\nscan-docs 已完成文档库巡检，核心指标如下：\n```metrics\n总文档|42,800\n校验通过|41,910||ok\n重复文档|730||warn\n缺实体文件|160||warn\n```\n完整明细见附件。\nEOF",
+			}
+		} else {
+			cmds = []string{
+				bin + " reply --topic \"文档库巡检\" - <<'EOF'\n```metrics\ntotal|42800|valid_utf8_pass=41910\ndup|730|dup_same_etag=320/dup_dual_hash=410|warn\norphan_meta_rows|160||warn\n```\nEOF",
+			}
+		}
+	case "C81":
+		if has("metrics cell") {
+			cmds = []string{
+				bin + " reply --topic \"发版压测看板\" - <<'EOF'\nbench-release 发版前压测已全部通过：\n```metrics\n测试通过|318/318|零失败|ok\n响应耗时|38 ms|较上版快 12 ms|ok\n服务报错率|0%||ok\n峰值内存|214 MB|上限 512 MB|ok\n```\nEOF",
+			}
+		} else {
+			cmds = []string{
+				bin + " reply --topic \"发版压测看板\" - <<'EOF'\n```metrics\nunit_suite|318/318|e2e_flaky_retry=0|ok\nhttp_p95_ms|38ms|err_rate_5xx=0.00%|ok\nrss_peak_mb|214MB|gc_pause_p99_us=420us|ok\n```\nEOF",
+			}
+		}
+	case "C82":
+		if has("plain language") {
+			cmds = []string{
+				bin + ` reply --re t182 "最直观的感受是搜索几乎秒开：大多数查询从将近半秒降到了 55 毫秒左右（缓存命中率升到 89%），刚启动时也不再卡顿，而且改完内容立刻就能搜到最新结果、不会看到旧数据。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t182 "改为 L1 in-proc LRU + L2 Redis pubsub invalidation 后 hit_ratio 到 89%，p95_query_ms 降到 55ms，write-through 零脏读。"`,
+			}
+		}
 	default:
 		// Generic fallback for custom user-added cases during --dry-run.
 		if c.HardChecks.ExpectSilent {

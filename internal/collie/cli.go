@@ -450,7 +450,7 @@ EOF
 
 Rich syntax: metrics (Label|Val[|Sub[|ok|warn|danger]]), steps ([x]/[~]/[!]/[ ] Title|Note), alerts (> [!NOTE|WARNING|...]), tables, <details>, script-free svg (viewBox, --collie-*) / html-card, [!ok|warn|danger|info:label], ==highlight== (<=2/msg).
 Outbound approvals: pair --opt with --approval-action (feishu_reply|forge_comment|peer_send|peer_broadcast|plugin:<id>:<verb>) and --approval-target <id> (required --approval-payload-sha256 for peer_broadcast; optional for others); on mixed cards add --approve-opt <label|1-based-index> to bind which option(s) arm --confirm=TOKEN.
-Follow-up prediction: --suggest "short follow-up" shows one optional inline suggestion below an unreplied message (click or press Tab to fill the composer; plain replies only, ignored with --opt or --check).
+Follow-up prediction: --suggest "short human reply" shows one optional inline suggestion below an unreplied message (written in the human's voice to you; click or press Tab to fill the composer; plain replies only, ignored with --opt or --check).
 
 Flags:
 `
@@ -482,7 +482,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	var supersedes flagList
 	fs.Var(&supersedes, "supersedes", "old pending entry ID(s) superseded by this reply (comma-separated or repeatable, e.g. e123,e456)")
 	check := fs.Bool("check", false, "mark as an external human todo (no --opt; silently checkable)")
-	suggest := fs.String("suggest", "", "optional single brief follow-up prediction shown inline below an unreplied message (click or Tab to fill composer; plain replies only, ignored with --opt/--check)")
+	suggest := fs.String("suggest", "", "optional brief Tab-ready reply written in the human's voice to you, shown inline below an unreplied message (plain replies only, ignored with --opt/--check)")
 	remind := fs.String("remind", "", "follow-up for a --check/--opt card (in 2h | at YYYY-MM-DD HH:MM | daily 09:00 …); auto-voids once the card closes")
 	sourceLabel := fs.String("source-label", "", "optional external origin badge label (e.g. \"Bridge · #ops\")")
 	sourceURL := fs.String("source-url", "", "optional http(s):// or native app scheme:// link to the original external message")
@@ -3710,8 +3710,9 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - In multi-event batches, send ready or light ` + "`{{BIN}} reply`" + ` first, finish each topic's dispatch and any reply before the next, then ` + "`stop`" + ` and ` + "`memory/`" + `.
 - Worker reports arrive as events; end without ` + "`sleep`" + ` or polling once idle.
 - Reply on outcomes, decisions, or blockers, else silent. Match human language, one self-contained topic per reply (target, change, result), {{REPLY_GUIDE}}. Pass ` + "`--re t123`" + `, send attachments (` + "`附件`" + `) to workers, keep standalone ` + "`via …`" + ` drafts ready-to-paste with ` + "`--check --copy-open`" + `.
+- Stay brief by omitting, folding, or attaching secondary detail and translating worker or note jargon, shorthand, raw fields, and code symbols into plain language. Keep exact errors, file locations, or versions when debugging, reviewing code, or acting.
 - On external intakes, delayed updates, topic switches, timers: anchor who, where, why first, cite <=2 ` + "`[label](#eID)`" + ` from ` + "`messages.md`" + `, name workers in prose. Adjacent replies lead with the conclusion.
-- Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep chat & Q&As plain; ` + "`reply --help`" + `.
+- Rich blocks: ` + "`metrics`" + ` (` + "`Label|Val[|Sub[|ok|warn|danger]]`" + `, neutral blank), short ` + "`[!ok|warn|danger|info:label]`" + ` tags, ` + "`steps`" + ` (` + "`[x]/[~]/[!]/[ ] Title|Note`" + `), alerts, tables, ` + "`<details>`" + `, script-free ` + "`svg`" + ` or ` + "`html-card`" + `, ` + "`--file PATH`" + `; color outcomes or alerts, keep chat & Q&As plain, one clear plain fact per metrics cell, using prose when fuller wording helps; ` + "`reply --help`" + `.
 
 ## Memory under ` + "`{{MEMDIR}}/`" + ` and ` + "`dreams/`" + `
 {{LAYOUT}}
@@ -3723,7 +3724,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - ` + "`reply [--re ID --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint a 4-12 char title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `. Rename a drifted topic via ` + "`topic mv --force`" + `, or split lumped items via ` + "`topic set --force --entry --worker`" + `.
   - Updates, done reports, FYIs omit ` + "`--opt`" + `/` + "`--check`" + `; ` + "`--copy-open`" + ` on drafts only. ` + "`--check`" + ` alone for human todos, waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` if none). Drop stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
-  - ` + "`--suggest`" + `: on plain results, findings, answers, or discussions, predict the human's one core forward ask to you in a few casual words; skip receipts and closed FYIs.
+  - ` + "`--suggest`" + `: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.
 - ` + "`spawn [--topic \"t\"] [--origin ID] [--name N] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Pass ` + "`--topic`" + `, ` + "`--origin t123`" + ` in multi-topic batches, ASCII ` + "`--name`" + `, short ` + "`--label`" + `. Self-contained briefs with pointers, inline remote ` + "`--machine`" + ` facts, omit ` + "`--kind`" + `, ` + "`--model`" + `, ` + "`--effort`" + ` unless needed. Local scope default; deploy, release, external steps only when asked.
   - For follow-ups on the same PR, fix, or investigation, prefer ` + "`send`" + ` or ` + "`spawn --resume`" + ` to reuse the worker's context and cache; spawn a fresh worker for independent review, verification, or unrelated work.

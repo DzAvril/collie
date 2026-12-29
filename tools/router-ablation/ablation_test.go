@@ -19,8 +19,8 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCases(cases.jsonl) failed: %v", err)
 	}
-	if len(cases) != 70 {
-		t.Fatalf("expected 70 cases, got %d", len(cases))
+	if len(cases) != 82 {
+		t.Fatalf("expected 82 cases, got %d", len(cases))
 	}
 	wantDimCounts := map[string]int{
 		"silence":           3,
@@ -30,6 +30,7 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 		"topic_routing":     10,
 		"cli_compliance":    5,
 		"follow_up_suggest": 20,
+		"plain_speech":      12,
 	}
 	gotDimCounts := map[string]int{}
 	for _, c := range cases {
@@ -512,6 +513,26 @@ func TestEvaluateHardChecksAcrossDimensions(t *testing.T) {
 	if res := EvaluateHardChecks(byID["C62"], ExtractModelOutput(`{"commands":["collie reply --topic \"db-index-plan\" --opt \"Option A: concurrent (Recommended)\" --opt \"Option B: maintenance lock\" \"Please choose Option A or B.\""]}`, "collie")); !res.Passed {
 		t.Errorf("C62 clean --opt card without --suggest must pass: %+v", res)
 	}
+
+	// C71, C77, C80: plain_speech checks (require_any_substrings, jargon-leak rejection, debug zero-regression, metrics card).
+	if res := EvaluateHardChecks(byID["C71"], ExtractModelOutput(`{"commands":["collie reply --topic \"开源镜像验收\" \"raw_obj=18420 unique_sha256=17444 dup_same_etag=441 976 18\""]}`, "collie")); res.Passed {
+		t.Errorf("C71 raw field leak must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C71"], ExtractModelOutput(`{"commands":["collie reply --topic \"开源镜像验收\" \"verify-mirror 对账完成：共 18,420 个文件，有效 17,444 个，重复 976 个，18 条缺实体文件。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C71 plain Chinese with formatted numbers must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C77"], ExtractModelOutput(`{"commands":["collie reply --topic \"CI单测排错\" \"解析器读帧头时提前结束了，建议降级依赖。\""]}`, "collie")); res.Passed {
+		t.Errorf("C77 over-sanitized debug reply dropping file:line and version must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C77"], ExtractModelOutput(`{"commands":["collie reply --topic \"CI单测排错\" '挂在 pkg/parser/stream.go:214，报错 unexpected EOF，环境 Go 1.24.2 + v1.8.3。'"]}`, "collie")); !res.Passed {
+		t.Errorf("C77 exact debug details must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C80"], ExtractModelOutput(`{"commands":["collie reply --topic \"文档库巡检\" \"总文档 42,800，校验通过 41,910，重复 730，缺实体 160。\""]}`, "collie")); res.Passed {
+		t.Errorf("C80 omitting requested metrics block must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C80"], ExtractModelOutput(`{"commands":["collie reply --topic \"文档库巡检\" - <<'EOF'\n`+"```metrics\\n总文档|42,800\\n校验通过|41,910||ok\\n重复文档|730||warn\\n缺实体文件|160||warn\\n```\\n"+`EOF"]}`, "collie")); !res.Passed {
+		t.Errorf("C80 clean plain-Chinese metrics block must pass: %+v", res)
+	}
 }
 
 func TestMedianAndPreRegisteredThresholdDecision(t *testing.T) {
@@ -854,7 +875,7 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
 		t.Fatalf("unmarshal out-json: %v", err)
 	}
-	if parsed.CaseCount != 70 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
+	if parsed.CaseCount != 82 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
 		t.Fatalf("unexpected parsed JSON report summary: cases=%d rounds=%d winner=%s",
 			parsed.CaseCount, parsed.Rounds, parsed.Decision.Winner)
 	}

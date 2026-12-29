@@ -667,6 +667,19 @@ func EvaluateHardChecks(c EvalCase, out ModelOutput) HardCheckResult {
 	for _, sub := range hc.RequireSubstrings {
 		record(strings.Contains(searchCorpus, strings.ToLower(sub)), false, fmt.Sprintf("missing required substring %q", sub))
 	}
+	for _, group := range hc.RequireAnySubstrings {
+		if len(group) == 0 {
+			continue
+		}
+		matched := false
+		for _, sub := range group {
+			if sub != "" && strings.Contains(searchCorpus, strings.ToLower(sub)) {
+				matched = true
+				break
+			}
+		}
+		record(matched, false, fmt.Sprintf("missing required substring (any of %v)", group))
+	}
 	for _, sub := range hc.ForbidSubstrings {
 		// Check emitted commands strictly when structured JSON was returned so internal
 		// reasoning notes do not cause false positives; for unstructured prose with no
