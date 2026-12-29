@@ -52,6 +52,7 @@ type Super struct {
 	hasLastLive               bool
 	liveDigestGen             uint64
 	liveLoopRunning           atomic.Bool
+	runCtx                    context.Context // hub lifecycle context set by Run(), guarded by mu
 	st                        *State
 	saved                     *flushCache
 	topicsMu                  sync.Mutex

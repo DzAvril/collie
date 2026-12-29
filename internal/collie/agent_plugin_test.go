@@ -862,5 +862,163 @@ console.log("web engine plugin contracts ok");
 	t.Log(strings.TrimSpace(string(out)))
 }
 
+func TestPluginDynamicDefaultModelPrecedence(t *testing.T) {
+	cases := []struct {
+		name        string
+		id          string
+		scriptBody  string
+		wantDefault string
+	}{
+		{
+			name: "dynamic overrides static",
+			id:   "dyn-def-override",
+			scriptBody: `#!/bin/sh
+echo '{"default_model":"user-pref-model","models":[{"id":"static-model"},{"id":"user-pref-model"}]}'
+exit 0
+`,
+			wantDefault: "user-pref-model",
+		},
+		{
+			name: "dynamic empty falls back to static",
+			id:   "dyn-def-empty",
+			scriptBody: `#!/bin/sh
+echo '{"default_model":"","models":[{"id":"static-model"},{"id":"other-model"}]}'
+exit 0
+`,
+			wantDefault: "static-model",
+		},
+		{
+			name: "command failure falls back to static",
+			id:   "dyn-def-fail",
+			scriptBody: `#!/bin/sh
+echo 'boom' >&2
+exit 1
+`,
+			wantDefault: "static-model",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			dataDir := filepath.Join(home, ".collie")
+			agentsDir := filepath.Join(dataDir, "agents")
+			if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			binDir := filepath.Join(home, "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			bin := writeExecutable(t, binDir, tc.id+"-bin", tc.scriptBody)
+			manifest := map[string]any{
+				"id":             tc.id,
+				"label":          "Dyn Default Test",
+				"protocol":       "acp",
+				"command":        bin,
+				"models_command": []string{"--models"},
+				"default_model":  "static-model",
+				"models": []map[string]any{
+					{"id": "static-model"},
+				},
+			}
+			mb, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(agentsDir, tc.id+".json"), mb, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			srv := &Server{home: home, dataDir: dataDir, token: "tok"}
+			spec := srv.localStandalonePlugin(tc.id)
+			if spec == nil {
+				t.Fatalf("localStandalonePlugin(%q) returned nil", tc.id)
+			}
+
+			// 1) Default spawn resolution helper (cold cache).
+			if got := srv.pluginDefaultModel(context.Background(), spec); got != tc.wantDefault {
+				t.Fatalf("pluginDefaultModel(cold) = %q, want %q", got, tc.wantDefault)
+			}
+
+			// 2) Web API / model catalog endpoint (refresh=1).
+			mux := http.NewServeMux()
+			srv.machineRoutes(mux, func(h http.HandlerFunc) http.Handler { return h })
+			req := httptest.NewRequest(http.MethodGet, "/api/models?kind="+tc.id+"&refresh=1", nil)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /api/models?kind=%s = %d body=%s", tc.id, rec.Code, rec.Body.String())
+			}
+			var info ModelInfo
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatalf("decode models: %v", err)
+			}
+			if info.Default != tc.wantDefault {
+				t.Fatalf("catalog default = %q, want %q (body=%s)", info.Default, tc.wantDefault, rec.Body.String())
+			}
+
+			// 3) Default spawn resolution helper (warm cache).
+			if got := srv.pluginDefaultModel(context.Background(), spec); got != tc.wantDefault {
+				t.Fatalf("pluginDefaultModel(warm) = %q, want %q", got, tc.wantDefault)
+			}
+		})
+	}
+}
+
+func TestPluginDefaultModelBindsHubShutdownContext(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, ".collie")
+	agentsDir := filepath.Join(dataDir, "agents")
+	if err := os.MkdirAll(agentsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a hung models_command that would otherwise block until pluginModelsProbeTTL.
+	bin := writeExecutable(t, binDir, "dyn-slow-bin", "#!/bin/sh\nsleep 30\n")
+	manifest := map[string]any{
+		"id":             "dyn-shutdown-ctx",
+		"label":          "Dyn Shutdown Ctx Test",
+		"protocol":       "acp",
+		"command":        bin,
+		"models_command": []string{"--models"},
+		"default_model":  "static-fallback",
+		"models":         []map[string]any{{"id": "static-fallback"}},
+	}
+	mb, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agentsDir, "dyn-shutdown-ctx.json"), mb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &Server{home: home, dataDir: dataDir, token: "tok"}
+	sp := &Super{s: srv}
+	hubCtx, cancel := context.WithCancel(context.Background())
+	sp.mu.Lock()
+	sp.runCtx = hubCtx
+	ctxFromHub := sp.hubContextLocked()
+	sp.mu.Unlock()
+	spec := srv.localStandalonePlugin("dyn-shutdown-ctx")
+	if spec == nil {
+		t.Fatal("expected localStandalonePlugin spec")
+	}
+
+	cancel()
+	start := time.Now()
+	got := srv.pluginDefaultModel(ctxFromHub, spec)
+	elapsed := time.Since(start)
+	if got != "static-fallback" {
+		t.Fatalf("pluginDefaultModel on canceled hub ctx = %q, want %q", got, "static-fallback")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("pluginDefaultModel blocked %v after hub ctx cancel; expected prompt fallback", elapsed)
+	}
+}
+
 // Keep unused io import guard happy if refactored.
 var _ = io.EOF

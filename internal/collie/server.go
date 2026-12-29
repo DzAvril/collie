@@ -1328,6 +1328,9 @@ func (s *Server) launchAgent(w http.ResponseWriter, r *http.Request) {
 		s.sup.mu.Unlock()
 	}
 	if plugin != nil {
+		if strings.TrimSpace(body.Model) == "" && !contains(body.Args, "--resume") {
+			body.Model = s.pluginDefaultModel(ctx, plugin)
+		}
 		effort = resolvePluginEffort(kind, body.Model, body.Effort, plugin.supportsEffort(), plugin.DefaultEffort, engDefaults)
 		if !(plugin.Protocol == "acp" && body.Model == "" && body.Effort == "" && effort == "" && contains(body.Args, "--resume")) {
 			mArgs = modelArgsForPlugin(plugin, body.Model, effort)

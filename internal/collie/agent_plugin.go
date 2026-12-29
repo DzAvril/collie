@@ -1053,7 +1053,7 @@ func (s *Server) pluginModels(ctx context.Context, info *ModelInfo, spec *AgentP
 					}
 					info.Models = models
 				}
-				if info.Default == "" && def != "" {
+				if def != "" {
 					info.Default = def
 				}
 				if spec.supportsEffort() {
@@ -1092,6 +1092,46 @@ func (s *Server) pluginModels(ctx context.Context, info *ModelInfo, spec *AgentP
 			info.Models = append(info.Models, opt)
 		}
 	}
+}
+
+// pluginDefaultModel resolves a plugin's effective default model for launches
+// that omit --model, preferring dynamic models_command default_model over the
+// static plugin.json default_model.
+func (s *Server) pluginDefaultModel(ctx context.Context, spec *AgentPluginSpec) string {
+	if spec == nil {
+		return ""
+	}
+	if len(spec.ModelsCommand) == 0 {
+		return spec.DefaultModel
+	}
+	cacheKey := "plugin:" + spec.fingerprint()
+	modelCache.Lock()
+	mk := modelCache.m[cacheKey]
+	if mk.info != nil && time.Since(mk.at) <= modelCacheTTL {
+		def := mk.info.Default
+		modelCache.Unlock()
+		if def != "" {
+			return def
+		}
+		return spec.DefaultModel
+	}
+	modelCache.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pctx, cancel := context.WithTimeout(ctx, pluginModelsProbeTTL)
+	defer cancel()
+	info := &ModelInfo{Kind: spec.ID}
+	s.pluginModels(pctx, info, spec)
+	if len(info.Models) > 0 {
+		modelCache.Lock()
+		modelCache.m[cacheKey] = modelMark{at: time.Now(), info: info}
+		modelCache.Unlock()
+	}
+	if info.Default != "" {
+		return info.Default
+	}
+	return spec.DefaultModel
 }
 
 // ---------------------------------------------------------------- ACP plugin provider

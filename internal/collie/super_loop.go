@@ -16,7 +16,20 @@ import (
 
 // ---------------------------------------------------------------- run loop
 
+func (sp *Super) hubContextLocked() context.Context {
+	if sp != nil && sp.runCtx != nil {
+		return sp.runCtx
+	}
+	return context.Background()
+}
+
 func (sp *Super) Run(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sp.mu.Lock()
+	sp.runCtx = ctx
+	sp.mu.Unlock()
 	sp.liveLoopRunning.Store(true)
 	defer sp.liveLoopRunning.Store(false)
 	// A new build may change the router's instructions: the next session

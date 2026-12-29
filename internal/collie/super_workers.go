@@ -982,6 +982,13 @@ func (sp *Super) spawnWithOptions(kind, cwd, task, thread, name, label, by, mach
 			effort = sp.st.Settings.WorkerEffort
 		}
 	}
+	if localPlugin != nil && resume == "" && strings.TrimSpace(model) == "" && sp.s != nil {
+		hubCtx := sp.hubContextLocked()
+		sp.mu.Unlock()
+		dynModel := sp.s.pluginDefaultModel(hubCtx, localPlugin)
+		sp.mu.Lock()
+		model = dynModel
+	}
 	if localPlugin != nil {
 		effort = resolvePluginEffort(kind, model, effort, localPlugin.supportsEffort(), localPlugin.DefaultEffort, sp.st.Settings.EngineDefaultEfforts)
 	} else if remotePlugin != nil {
