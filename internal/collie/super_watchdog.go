@@ -317,12 +317,19 @@ func (sp *Super) watchdogAt(ctx context.Context, live map[string]liveAgent, rout
 const workerWatchdogRescanInterval = 15 * time.Second
 
 func (sp *Super) watchWorker(ctx context.Context, obs workerObservation, a liveAgent, stall time.Duration, now time.Time) {
+	sp.watchWorkerAt(ctx, obs, a, stall, now, false)
+}
+
+func (sp *Super) watchWorkerAt(ctx context.Context, obs workerObservation, a liveAgent, stall time.Duration, now time.Time, useLiveClock bool) {
 	if a.Pane == "" || (obs.paneID != "" && a.Pane != "" && obs.paneID != a.Pane) {
 		return
 	}
 	res, err := sp.s.herdr.Read(ctx, a.Pane, "detection", "text", 0)
 	if err != nil {
 		return
+	}
+	if useLiveClock {
+		now = sp.now()
 	}
 	h, workingHint := progressHashWithHint(res.Text)
 	sp.mu.Lock()
@@ -860,7 +867,8 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 			break
 		}
 		if rerr == nil {
-			if matched, confirmed := sp.handleWorkerScreenAuthWall(obs, foundPane, rr.Text, now); matched {
+			sampleAt := sp.now()
+			if matched, confirmed := sp.handleWorkerScreenAuthWall(obs, foundPane, rr.Text, sampleAt); matched {
 				if !confirmed {
 					unanswered = true
 				}
@@ -869,7 +877,7 @@ func (sp *Super) recoverStartingWorkersBatch(ctx context.Context, limit int) {
 			if sp.handleWorkerQuotaDialog(qctx, obs, foundPane, rr.Text, "init") {
 				continue
 			}
-			if matched, confirmed := sp.handleWorkerScreenStartupQuota(obs, foundPane, rr.Text, now); matched {
+			if matched, confirmed := sp.handleWorkerScreenStartupQuota(obs, foundPane, rr.Text, sampleAt); matched {
 				if !confirmed {
 					unanswered = true
 				}
@@ -1027,6 +1035,10 @@ func (sp *Super) watchStartingWorkersAt(ctx context.Context, live map[string]liv
 //   - past hard threshold (3m) with no active agent → fail + close workspace + notify Router
 //   - otherwise → emit a deduplicated startup watchdog warning with screen tail.
 func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live map[string]liveAgent, now time.Time) {
+	sp.checkStartingWorkerAt(ctx, ref, live, now, false)
+}
+
+func (sp *Super) checkStartingWorkerAt(ctx context.Context, ref workerRef, live map[string]liveAgent, now time.Time, useLiveClock bool) {
 	if sp.s == nil || sp.s.herdr == nil {
 		return
 	}
@@ -1127,6 +1139,7 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 
 	var rr ReadResult
 	var haveScreen bool
+	sampleAt := now
 	if paneID != "" && (paneExists || !herdrReachable) {
 		var rerr error
 		rr, rerr = sp.s.herdr.Read(ctx, paneID, "detection", "text", 0)
@@ -1134,6 +1147,9 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 			haveScreen = true
 			paneExists = true
 			herdrReachable = true
+			if useLiveClock {
+				sampleAt = sp.now()
+			}
 		} else if isHerdrNotFoundErr(rerr) {
 			paneExists = false
 			herdrReachable = true
@@ -1163,13 +1179,13 @@ func (sp *Super) checkStartingWorker(ctx context.Context, ref workerRef, live ma
 	sp.rememberActiveWorkerPane(obs.workerRef)
 
 	if haveScreen {
-		if matched, _ := sp.handleWorkerScreenAuthWall(obs, paneID, rr.Text, now); matched {
+		if matched, _ := sp.handleWorkerScreenAuthWall(obs, paneID, rr.Text, sampleAt); matched {
 			return
 		}
 		if sp.handleWorkerQuotaDialog(ctx, obs, paneID, rr.Text, "init") {
 			return
 		}
-		if matched, _ := sp.handleWorkerScreenStartupQuota(obs, paneID, rr.Text, now); matched {
+		if matched, _ := sp.handleWorkerScreenStartupQuota(obs, paneID, rr.Text, sampleAt); matched {
 			return
 		}
 	}
