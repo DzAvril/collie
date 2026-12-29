@@ -5893,6 +5893,53 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   background: var(--tc-sep-bg);
   pointer-events: none;
 }
+.tc-sep.tc-recent-sep {
+  background: var(--tc-recent-sep-bg);
+}
+
+/* Restrained visual cue for the single persistent recent-unpinned slot (hairline dashed border + subtle clock icon) */
+.tc-pin-item.is-recent {
+  padding: 0 10px;
+  border: 1px dashed var(--tc-recent-border);
+  color: var(--fg-2);
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+@media (hover: hover) {
+  .tc-pin-item.is-recent:not(.is-selected):hover {
+    border-color: var(--tc-recent-border-hover);
+    background: var(--tc-hover-bg);
+    color: var(--fg);
+  }
+}
+.tc-pin-item.is-recent.is-selected {
+  background: var(--tc-pill-bg);
+  border: 1px dashed var(--tc-recent-border-hover);
+  color: var(--fg);
+}
+.tc-track.is-gliding .tc-pin-item.is-recent.is-selected {
+  background: transparent;
+}
+.tc-recent-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 11.5px;
+  height: 11.5px;
+  color: currentColor;
+  opacity: .58;
+  transition: opacity 120ms ease;
+}
+.tc-recent-ico svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tc-pin-item.is-recent:is(.is-selected, :hover) .tc-recent-ico { opacity: .82; }
 
 /* Active-only 5px status micro-dots (idle topics omit dot completely with 0px footprint) */
 .tc-pin-dot {
@@ -6069,6 +6116,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 @container collie-top (inline-size <= 840px) {
   .tc-pin-item { max-width: 116px; }
   .tc-seg-item { padding: 0 9px; }
+  .tc-pin-item.is-recent { padding: 0 8px; }
   .tsb-rename-form { padding: 0 9px; max-width: min(220px, 100%); }
   .tsb-rename-form .tsb-title-input { max-inline-size: 192px; }
 }
@@ -6077,8 +6125,9 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .topic-crumb:not(.is-active) { display: none; }
   .topic-crumb.is-renaming { display: inline-flex; }
   .topic-crumb { height: auto; padding: 0; background: transparent; border-radius: 0; }
-  .tc-main-item, .tc-sep, .tc-thumb, .tc-pin-item:not(.is-selected) { display: none; }
+  .tc-main-item, .tc-sep, .tc-thumb, .tc-recent-ico, .tc-pin-item:not(.is-selected) { display: none; }
   .tc-pin-item.is-selected { max-width: 100%; height: 28px; }
+  .tc-pin-item.is-recent.is-selected { border: none; padding: 0 11px; }
   .tsb-rename-form { max-width: 100%; }
 }
 
@@ -6098,10 +6147,11 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   }
   .topic-crumb:not(.is-active) { display: none; }
   .tc-track { overflow: visible; mask: none; -webkit-mask-image: none; animation: none; }
-  .tc-main-item, .tc-sep, .tc-thumb, .tc-pin-item:not(.is-selected) { display: none; }
+  .tc-main-item, .tc-sep, .tc-thumb, .tc-recent-ico, .tc-pin-item:not(.is-selected) { display: none; }
   .tc-pin-item.is-selected {
     height: 30px; max-width: 100%; padding: 0 11px; border-radius: 999px; font-size: 13.5px;
   }
+  .tc-pin-item.is-recent.is-selected { border: none; }
   .topic-crumb.is-renaming { display: flex; flex: 1 1 auto; max-width: none; padding: 0 0 0 34px; }
   .topic-crumb.is-renaming .tc-track { flex: 1 1 auto; width: 100%; }
   .tsb-mob-back svg { width: 18px; height: 18px; }
@@ -6136,6 +6186,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 @media (pointer: coarse) {
   .topic-crumb { height: 34px; }
   .tc-seg-item { height: 32px; padding-inline: 12px; }
+  .tc-pin-item.is-recent { padding-inline: 11px; }
   .tsb-rename-form { height: 32px; padding-inline: 12px; }
   .tsb-rename-form .tsb-title-input { font-size: 16px; line-height: 1.3; }
   .tsb-mob-back { width: 34px; height: 34px; min-width: 34px; min-height: 34px; position: relative; }
@@ -6147,11 +6198,13 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
   .tc-pin-item.is-selected, .tsb-rename-form { height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.tc-seg-item, .tc-pin-dot, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
+  :is(.tc-seg-item, .tc-pin-dot, .tc-recent-ico, .tc-sep, .tc-track, .tsb-dot, .tsb-rename-form, .tsb-title-input, .tsb-more-btn, .tsb-mob-back, .tsb-more-item, .topic-slice-retry, #super-thread.is-tf-pending) { transition: none; }
 }
 @media (forced-colors: active) {
   .topic-crumb { border: 0; background: transparent; }
   .tc-seg-item.is-selected, .tc-thumb { outline: 1px solid Highlight; outline-offset: -1px; background: transparent; color: Highlight; }
+  .tc-pin-item.is-recent { border: 1px dashed ButtonBorder; }
+  .tc-pin-item.is-recent.is-selected { border-color: Highlight; }
   .tc-sep { background: GrayText; }
   .tc-pin-dot, .tsb-dot { background: Highlight; forced-color-adjust: none; }
   .topic-crumb[data-drop]::after { background: Highlight; }

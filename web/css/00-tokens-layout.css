@@ -96,6 +96,9 @@
   --tc-pill-bg: color-mix(in srgb, var(--fg) 6.5%, transparent);
   --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 11%, transparent);
+  --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 9%, transparent);
+  --tc-recent-border: color-mix(in oklab, var(--fg) 15%, transparent);
+  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 26%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 50%, var(--fg-2));
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
@@ -297,6 +300,9 @@
     --tc-pill-bg: color-mix(in srgb, var(--fg) 11.5%, transparent);
     --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
     --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
+    --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
+    --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
+    --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
     --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
     --like-fg: #ff85a8;
     --like-fg-hover: #ff9ab7;
@@ -426,6 +432,9 @@
   --tc-pill-bg: color-mix(in srgb, var(--fg) 11.5%, transparent);
   --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
+  --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
+  --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
+  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
   --like-fg: #ff85a8;
   --like-fg-hover: #ff9ab7;

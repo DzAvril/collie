@@ -2817,7 +2817,7 @@
     const nextBodyKey = computeSuperBodyKey({
       isEmptyChat, allEntries, msgCtx, curDayStamp, pendList, actionPendIds, pinList, onbActiveNow, routerAuthErr, routerRegionErr, routerNetworkErr, topicFilterKey,
     });
-    if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo);
+    if (typeof syncTopicStageUI === "function") syncTopicStageUI(knownThreadInfo, null, opts?.noEnterAnim ? { immediate: true, keepMobAnim: true } : null);
 
     lastSuperFastSig = computeSuperFastSig(allEntries);
     if (view === "collie" && !cachePreAuth) {

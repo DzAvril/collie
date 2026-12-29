@@ -5,6 +5,7 @@
 
   const SCHEMA_VERSION = 1;
   const KEY_PREFIX = "collie.snap.";
+  const LAST_UNPINNED_TOPIC_KEY = "collie.lastUnpinnedTopicRoot";
   const MAX_ENTRIES = 45;
   const MAX_PENDING = 40;
   const MAX_PINNED = 40;
@@ -526,7 +527,7 @@
       if (t.has_waiting_timer) item.has_waiting_timer = true;
       const wtNext = validWaitingTimerTime(t.waiting_timer_next_run);
       if (wtNext) item.waiting_timer_next_run = wtNext;
-      for (const key of ["pinned", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
+      for (const key of ["pinned", "closed", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
         if (typeof t[key] === "boolean") item[key] = t[key];
       }
       for (const key of ["preview_role", "focus_id", "full_title", "branch_count", "progress", "active_workers", "worker_links"]) {
@@ -540,7 +541,13 @@
       return item;
     };
     if (Array.isArray(rawSup.topics) && rawSup.topics.length) {
-      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).slice(0, 30).map(compactTopic);
+      const seen = new Set();
+      const recentRoot = readLastUnpinnedTopicRoot(opts);
+      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).filter((t, i) => {
+        const id = String(t.root_id);
+        if (seen.has(id) || (i >= 30 && !t.pinned && (!recentRoot || id !== recentRoot))) return false;
+        return seen.add(id);
+      }).map(compactTopic);
     }
     if (Array.isArray(rawSup.threads) && rawSup.threads.length) {
       compactSup.threads = rawSup.threads.filter((t) => t?.root_id && t.entry_ids?.some((id) => keptEntryIDs.has(id))).map(compactTopic);
@@ -848,6 +855,18 @@
     }
   }
 
+  function readLastUnpinnedTopicRoot(opts) {
+    const explicit = typeof opts?.lastUnpinnedTopicRoot === "string" ? opts.lastUnpinnedTopicRoot.trim() : "";
+    if (explicit) return explicit;
+    try {
+      const storage = resolveStorage(opts?.storage);
+      const raw = storage && typeof storage.getItem === "function" ? storage.getItem(LAST_UNPINNED_TOPIC_KEY) : "";
+      return String(raw || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
   function writeNow(payload, opts = {}) {
     if (!opts.allowDemo && typeof window !== "undefined" && window.__collieDemo) {
       return { ok: false, skipped: "demo" };
@@ -862,8 +881,9 @@
     const now = typeof opts.now === "number" ? opts.now : Date.now();
     const maxBytes = Math.max(2048, Number(opts.maxBytes) || MAX_BYTES);
     const maxEntries = Math.max(1, Number(opts.maxEntries) || MAX_ENTRIES);
+    const recentRoot = readLastUnpinnedTopicRoot({ ...opts, storage });
 
-    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries });
+    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries, lastUnpinnedTopicRoot: recentRoot });
     const envelope = {
       v: SCHEMA_VERSION,
       origin,
@@ -895,6 +915,7 @@
       for (const k of listSnapKeys(storage, origin)) safeRemove(storage, k);
       const retryCompacted = compactPayload(payload?.sup, payload?.state, {
         maxEntries: Math.min(maxEntries, QUOTA_RETRY_ENTRIES),
+        lastUnpinnedTopicRoot: recentRoot,
       });
       const retryEnv = {
         v: SCHEMA_VERSION,
