@@ -61,6 +61,7 @@ const (
 	peerErrCodeSelfAdd              = "peer_self_add"
 	peerErrCodeLoopbackCard         = "peer_loopback_card"
 	peerErrCodeLoopbackOnlyGenerate = "peer_loopback_only_generate"
+	peerErrCodeGatewayAuthRequired  = "peer_gateway_auth_required"
 	peerErrCodeHumanUIRequired      = "human_ui_required"
 	peerErrCodeAutoSendRateLimited  = "peer_auto_send_rate_limited"
 
@@ -2897,26 +2898,232 @@ func classifyPeer401(hdr http.Header, body []byte, expectedHubID string) (peer40
 }
 
 func isConfirmedPeerBlocked403(hdr http.Header, body []byte, expectedHubID string) (confirmed bool, hubMismatch bool) {
+	kind, mismatch := classifyPeer403(hdr, body, expectedHubID)
+	return kind == "blocked", mismatch
+}
+
+// isKnownPeerAuthHeader reports whether val matches one of Collie's canonical
+// X-Collie-Auth values emitted by /api/peer/* handlers.
+func isKnownPeerAuthHeader(val string) bool {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case peerAuthValUnauthorized, peerAuthValRevoked, peerAuthValBlocked, peerAuthValPaused, peerAuthValPending:
+		return true
+	default:
+		return false
+	}
+}
+
+func isTargetHubHeaderMatch(hdr http.Header, expectedHubID string) bool {
+	exp := strings.TrimSpace(expectedHubID)
+	if hdr == nil || exp == "" {
+		return false
+	}
+	return strings.TrimSpace(hdr.Get(peerHubIDHeaderName)) == exp
+}
+
+func containsWord(s, word string) bool {
+	if s == "" || word == "" {
+		return false
+	}
+	for off := 0; off < len(s); {
+		i := strings.Index(s[off:], word)
+		if i < 0 {
+			return false
+		}
+		start := off + i
+		end := start + len(word)
+		leftOK := start == 0 || !isWordChar(s[start-1])
+		rightOK := end == len(s) || !isWordChar(s[end])
+		if leftOK && rightOK {
+			return true
+		}
+		off = start + 1
+	}
+	return false
+}
+
+func isWordChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func isGatewayAuthErrorMsg(msg string) bool {
+	low := strings.ToLower(strings.TrimSpace(msg))
+	if low == "" {
+		return false
+	}
+	if low == "unauthorized access" || low == "forbidden" {
+		return true
+	}
+	return strings.Contains(low, "auth_required") ||
+		strings.Contains(low, "auth required") ||
+		strings.Contains(low, "authentication required") ||
+		strings.Contains(low, "login required") ||
+		containsWord(low, "sso")
+}
+
+// classifyPeer403 distinguishes genuine target Collie Hub 403 responses
+// ("blocked" / "confirmed") from mismatched hubs ("mismatch") or outer
+// reverse-proxy / SSO gateway 403 rejections ("gateway").
+func classifyPeer403(hdr http.Header, body []byte, expectedHubID string) (kind string, hubMismatch bool) {
 	if isRemoteHubMismatch(hdr, expectedHubID) {
-		return false, true
+		return "mismatch", true
 	}
 	if hdr != nil {
-		authVal := strings.ToLower(strings.TrimSpace(hdr.Get(peerAuthHeaderName)))
-		if authVal != "" {
-			return authVal == peerAuthValBlocked, false
+		if authVal := strings.ToLower(strings.TrimSpace(hdr.Get(peerAuthHeaderName))); authVal != "" {
+			if authVal == peerAuthValBlocked {
+				return "blocked", false
+			}
+			if isKnownPeerAuthHeader(authVal) {
+				return "confirmed", false
+			}
+			return "gateway", false
+		}
+		if strings.TrimSpace(hdr.Get("WWW-Authenticate")) != "" {
+			return "gateway", false
+		}
+		if isTargetHubHeaderMatch(hdr, expectedHubID) {
+			return "confirmed", false
 		}
 		ct := strings.ToLower(strings.TrimSpace(hdr.Get("Content-Type")))
-		if !strings.Contains(ct, "application/json") {
-			return false, false
+		if ct != "" && !strings.Contains(ct, "application/json") {
+			return "gateway", false
 		}
 	}
 	var obj struct {
+		OK    *bool  `json:"ok"`
 		Error string `json:"error"`
 	}
-	if json.Unmarshal(body, &obj) != nil {
-		return false, false
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return "gateway", false
 	}
-	return strings.EqualFold(strings.TrimSpace(obj.Error), "peer blocked"), false
+	low := strings.ToLower(strings.TrimSpace(obj.Error))
+	switch low {
+	case "peer blocked":
+		return "blocked", false
+	case "peer paused", "peer inbox paused", "peer pending", "peer pending approval", "peer not in pull mode":
+		return "confirmed", false
+	}
+	if isGatewayAuthErrorMsg(low) {
+		return "gateway", false
+	}
+	if obj.OK != nil && !*obj.OK {
+		return "confirmed", false
+	}
+	return "gateway", false
+}
+
+// isConfirmedPeer403 distinguishes genuine target Collie Hub 403 responses
+// from outer reverse-proxy or SSO gateway 403 rejections.
+func isConfirmedPeer403(hdr http.Header, body []byte, expectedHubID string) (confirmed bool, hubMismatch bool) {
+	kind, mismatch := classifyPeer403(hdr, body, expectedHubID)
+	return kind == "blocked" || kind == "confirmed", mismatch
+}
+
+// isConfirmedPeerPairAuthError checks whether a 401/403 from /api/peer/pair/activate
+// came from the genuine target Collie Hub rather than an outer authenticating proxy
+// or a different Collie Hub.
+func isConfirmedPeerPairAuthError(statusCode int, hdr http.Header, body []byte, expectedHubID string) (confirmed bool, gatewayAuth bool) {
+	if statusCode == http.StatusUnauthorized {
+		cls, _ := classifyPeer401(hdr, body, expectedHubID)
+		if cls == peer401ConfirmedCollie {
+			return true, false
+		}
+		return false, !isRemoteHubMismatch(hdr, expectedHubID)
+	}
+	if statusCode == http.StatusForbidden {
+		conf, mismatch := isConfirmedPeer403(hdr, body, expectedHubID)
+		if conf {
+			return true, false
+		}
+		return false, !mismatch
+	}
+	return false, false
+}
+
+// classifyPeerAcceptFailure determines whether a non-success response from
+// POST /api/peer/pair/accept should be retried against remaining candidate
+// addresses (e.g. outer reverse-proxy/SSO gateway 401/403/302/HTML login page,
+// wrong Hub, or 5xx) or treated as a genuine rejection from the target Hub
+// (including legacy headerless 400/422 JSON responses without an "ok" field).
+func classifyPeerAcceptFailure(statusCode int, hdr http.Header, body []byte, expectedHubID string) (retryable bool, gatewayAuth bool, msg string) {
+	var parsed struct {
+		OK    *bool  `json:"ok"`
+		Error string `json:"error"`
+	}
+	jsonOK := json.Unmarshal(body, &parsed) == nil
+	msg = strings.TrimSpace(parsed.Error)
+
+	if isRemoteHubMismatch(hdr, expectedHubID) {
+		return true, false, fmt.Sprintf("对端 Hub 标识不匹配（HTTP %d）", statusCode)
+	}
+	if statusCode >= 300 && statusCode < 400 {
+		return true, true, fmt.Sprintf("被重定向拦截（HTTP %d）", statusCode)
+	}
+	if hdr != nil {
+		if authVal := strings.TrimSpace(hdr.Get(peerAuthHeaderName)); authVal != "" {
+			if isKnownPeerAuthHeader(authVal) {
+				if msg == "" {
+					msg = fmt.Sprintf("对端返回 HTTP %d", statusCode)
+				}
+				return false, false, msg
+			}
+			return true, statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden, fmt.Sprintf("命中异常网关响应（HTTP %d）", statusCode)
+		}
+		if strings.TrimSpace(hdr.Get("WWW-Authenticate")) != "" {
+			return true, true, fmt.Sprintf("命中需要鉴权的反向代理或网关（HTTP %d）", statusCode)
+		}
+		if isTargetHubHeaderMatch(hdr, expectedHubID) {
+			if msg == "" {
+				msg = fmt.Sprintf("对端返回 HTTP %d", statusCode)
+			}
+			return false, false, msg
+		}
+		ct := strings.ToLower(strings.TrimSpace(hdr.Get("Content-Type")))
+		if ct != "" && !strings.Contains(ct, "application/json") {
+			isAuth := statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden || statusCode == http.StatusOK
+			return true, isAuth, fmt.Sprintf("命中非 JSON 网关响应（HTTP %d）", statusCode)
+		}
+	}
+	if statusCode >= 500 {
+		if msg == "" {
+			msg = fmt.Sprintf("对端返回 HTTP %d", statusCode)
+		}
+		return true, false, msg
+	}
+	if !jsonOK {
+		isAuth := statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden || statusCode == http.StatusOK
+		return true, isAuth, fmt.Sprintf("命中非 JSON 网关响应（HTTP %d）", statusCode)
+	}
+
+	explicitOKFalse := parsed.OK != nil && !*parsed.OK
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+		if !explicitOKFalse || isGatewayAuthErrorMsg(msg) {
+			if msg == "" {
+				msg = fmt.Sprintf("HTTP %d", statusCode)
+			}
+			return true, true, fmt.Sprintf("命中需要鉴权的反向代理或网关（%s）", msg)
+		}
+	}
+	if statusCode == http.StatusOK && (parsed.OK == nil || !*parsed.OK) {
+		if !explicitOKFalse || isGatewayAuthErrorMsg(msg) {
+			if msg == "" {
+				msg = "响应缺少 Collie 协议标识"
+			}
+			return true, true, msg
+		}
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("对端返回 HTTP %d", statusCode)
+	}
+	return false, false, msg
+}
+
+func newGatewayAuthFallbackError(addrs []string, lastErr error) error {
+	msg := fmt.Sprintf("对端候选地址命中了需要鉴权的反向代理或网关，且直连地址不可达（已探测 %s）。请确认双方网络可直连，或让对方配置无需网关鉴权的可达地址后重新生成名片。", strings.Join(addrs, ", "))
+	if lastErr != nil {
+		msg += fmt.Sprintf("（最后错误：%v）", lastErr)
+	}
+	return &peerCodedError{code: peerErrCodeGatewayAuthRequired, msg: msg}
 }
 
 func (pm *PeerManager) authFailMinGapDuration() time.Duration {
@@ -3681,6 +3888,7 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		chosenAAddr string
 		acceptResp  peerPairAcceptResp
 		lastDialErr error
+		gatewayHit  bool
 		// loopbackSelfHit records that a loopback candidate answered with this
 		// machine's own hub_id. That proves the card's loopback address points
 		// back at us rather than at a sibling Collie instance (which would
@@ -3696,6 +3904,9 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
+			if errors.Is(err, errPeerRedirectBlocked) {
+				gatewayHit = true
+			}
 			lastDialErr = err
 			continue
 		}
@@ -3703,39 +3914,51 @@ func (pm *PeerManager) PairWithInvite(ctx context.Context, rawInvite, nameOverri
 		resp.Body.Close()
 		var parsed peerPairAcceptResp
 		_ = json.Unmarshal(raw, &parsed)
-		if resp.StatusCode != http.StatusOK || !parsed.OK {
-			msg := strings.TrimSpace(parsed.Error)
-			if msg == "" {
-				msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
-			}
-			// A loopback card whose target hub differs from ours dialed this
-			// very machine (possibly an old Collie card). Skip that candidate
-			// and try the remaining addrs; same-machine multi-instance pairing
-			// still works because a sibling instance answers with its own ID.
-			isSelfAdd := parsed.Code == peerErrCodeSelfAdd || msg == errPeerSelfAdd.msg
-			if isSelfAdd && inv.HubID != selfHubID && classifyPeerAddr(addr) == peerAddrLoopback {
-				loopbackSelfHit = true
-				lastDialErr = nil
-				continue
-			}
-			// Logical errors (invalid code, expired, blocked, reverse-probe failed) must not retry other addrs.
-			// Never forward a remote peer's 401 verbatim to the local owner UI, which treats 401 as local session expiry.
-			status := resp.StatusCode
-			if status < 400 || status >= 600 || status == http.StatusUnauthorized {
-				status = http.StatusBadGateway
-			}
-			if (status == http.StatusUnprocessableEntity || (status == http.StatusBadRequest && len(advertisedSelfAddrs) == 0)) && !strings.Contains(msg, "升级") {
-				msg += "（如当前设备无法被对方直连，请确保对方已升级至最新版 Collie）"
-			}
-			return nil, status, fmt.Errorf("%s", msg)
+		if resp.StatusCode == http.StatusOK && parsed.OK && !isRemoteHubMismatch(resp.Header, inv.HubID) {
+			chosenAAddr = addr
+			acceptResp = parsed
+			break
 		}
-		chosenAAddr = addr
-		acceptResp = parsed
-		break
+		msg := strings.TrimSpace(parsed.Error)
+		if msg == "" {
+			msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
+		}
+		// A loopback card whose target hub differs from ours dialed this
+		// very machine (possibly an old Collie card). Skip that candidate
+		// and try the remaining addrs; same-machine multi-instance pairing
+		// still works because a sibling instance answers with its own ID.
+		isSelfAdd := parsed.Code == peerErrCodeSelfAdd || msg == errPeerSelfAdd.msg
+		if isSelfAdd && inv.HubID != selfHubID && classifyPeerAddr(addr) == peerAddrLoopback {
+			loopbackSelfHit = true
+			lastDialErr = nil
+			continue
+		}
+		retryable, gwAuth, detail := classifyPeerAcceptFailure(resp.StatusCode, resp.Header, raw, inv.HubID)
+		if retryable {
+			if gwAuth {
+				gatewayHit = true
+			}
+			lastDialErr = errors.New(detail)
+			continue
+		}
+		// Logical errors (invalid code, expired, blocked, reverse-probe failed) from
+		// the genuine target Hub must not retry other addrs.
+		// Never forward a remote peer's 401 verbatim to the local owner UI, which treats 401 as local session expiry.
+		status := resp.StatusCode
+		if status < 400 || status >= 600 || status == http.StatusUnauthorized {
+			status = http.StatusBadGateway
+		}
+		if (status == http.StatusUnprocessableEntity || (status == http.StatusBadRequest && len(advertisedSelfAddrs) == 0)) && !strings.Contains(msg, "升级") {
+			msg += "（如当前设备无法被对方直连，请确保对方已升级至最新版 Collie）"
+		}
+		return nil, status, fmt.Errorf("%s", msg)
 	}
 	if chosenAAddr == "" {
 		if loopbackSelfHit && !hasNonLoopbackAddr(inv.Addrs) {
 			return nil, http.StatusBadRequest, errPeerLoopbackCard
+		}
+		if gatewayHit {
+			return nil, http.StatusBadGateway, newGatewayAuthFallbackError(inv.Addrs, lastDialErr)
 		}
 		return nil, http.StatusBadGateway, fmt.Errorf("无法连接到对端 Hub（已探测 %s）：%v", strings.Join(inv.Addrs, ", "), lastDialErr)
 	}
@@ -4011,45 +4234,9 @@ func (pm *PeerManager) ApprovePeer(ctx context.Context, id, nameOverride, modeOv
 			OutboundTokenForB: tokForB,
 			ProtocolVer:       peerProtocolVer,
 		})
-		client := newPeerHTTPClient(6 * time.Second)
-		var (
-			chosenAddr  string
-			actResp     peerPairActivateResp
-			lastDialErr error
-		)
-		for _, addr := range p.Addrs {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/pair/activate", bytes.NewReader(actBody))
-			if err != nil {
-				lastDialErr = err
-				continue
-			}
-			req.Header.Set("Authorization", "Bearer "+tokAtoB)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := client.Do(req)
-			if err != nil {
-				lastDialErr = err
-				continue
-			}
-			raw, _ := io.ReadAll(io.LimitReader(resp.Body, peerMaxReqBytes))
-			resp.Body.Close()
-			var parsed peerPairActivateResp
-			_ = json.Unmarshal(raw, &parsed)
-			if resp.StatusCode == http.StatusOK && parsed.OK {
-				chosenAddr = addr
-				actResp = parsed
-				break
-			}
-			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-				return nil, http.StatusConflict, fmt.Errorf("对方已撤回好友申请或拒绝连接，请点击「拒绝」清理该条记录")
-			}
-			msg := strings.TrimSpace(parsed.Error)
-			if msg == "" {
-				msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
-			}
-			lastDialErr = errors.New(msg)
-		}
-		if chosenAddr == "" {
-			return nil, http.StatusBadGateway, fmt.Errorf("无法联系对方完成激活（对方 Hub 当前不在线），请待对方在线后重试：%v", lastDialErr)
+		chosenAddr, actResp, errCode, err := activateRemotePeer(ctx, p.Addrs, p.HubID, tokAtoB, actBody, "对方已撤回好友申请或拒绝连接，请点击「拒绝」清理该条记录", "无法联系对方完成激活（对方 Hub 当前不在线），请待对方在线后重试")
+		if err != nil {
+			return nil, errCode, err
 		}
 		p.InboundHash = hashToken(tokForB)
 		p.Addrs = moveAddrFirst(selectPeerAddrs(append(p.Addrs, actResp.Addrs...), 6), chosenAddr)
@@ -4305,45 +4492,9 @@ func (pm *PeerManager) approvePendingRepair(ctx context.Context, p *Peer, repair
 			OutboundTokenForB: tokForB,
 			ProtocolVer:       peerProtocolVer,
 		})
-		client := newPeerHTTPClient(6 * time.Second)
-		var (
-			chosenAddr  string
-			actResp     peerPairActivateResp
-			lastDialErr error
-		)
-		for _, addr := range nextAddrs {
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/pair/activate", bytes.NewReader(actBody))
-			if err != nil {
-				lastDialErr = err
-				continue
-			}
-			req.Header.Set("Authorization", "Bearer "+tokAtoB)
-			req.Header.Set("Content-Type", "application/json")
-			resp, err := client.Do(req)
-			if err != nil {
-				lastDialErr = err
-				continue
-			}
-			raw, _ := io.ReadAll(io.LimitReader(resp.Body, peerMaxReqBytes))
-			resp.Body.Close()
-			var parsed peerPairActivateResp
-			_ = json.Unmarshal(raw, &parsed)
-			if resp.StatusCode == http.StatusOK && parsed.OK {
-				chosenAddr = addr
-				actResp = parsed
-				break
-			}
-			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-				return nil, http.StatusConflict, fmt.Errorf("对方已撤回重配申请或拒绝连接，请点击「忽略」清理该条请求")
-			}
-			msg := strings.TrimSpace(parsed.Error)
-			if msg == "" {
-				msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
-			}
-			lastDialErr = errors.New(msg)
-		}
-		if chosenAddr == "" {
-			return nil, http.StatusBadGateway, fmt.Errorf("无法联系对方完成重配激活（对方 Hub 当前不在线），请待对方在线后重试：%v", lastDialErr)
+		chosenAddr, actResp, errCode, err := activateRemotePeer(ctx, nextAddrs, p.HubID, tokAtoB, actBody, "对方已撤回重配申请或拒绝连接，请点击「忽略」清理该条请求", "无法联系对方完成重配激活（对方 Hub 当前不在线），请待对方在线后重试")
+		if err != nil {
+			return nil, errCode, err
 		}
 		nextInboundHash = hashToken(tokForB)
 		nextAddrs = moveAddrFirst(selectPeerAddrs(append(nextAddrs, actResp.Addrs...), 6), chosenAddr)
@@ -4458,7 +4609,7 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 		pm.notifyChanged()
 		if repairOutTok != "" && len(stagedRepair.Addrs) > 0 {
 			addrs := append([]string(nil), stagedRepair.Addrs...)
-			go notifyRemoteRevoke(addrs, repairOutTok, "rejected")
+			go notifyRemoteRevoke(addrs, p.HubID, repairOutTok, "rejected")
 		}
 		return false, http.StatusOK, nil
 	}
@@ -4541,7 +4692,7 @@ func (pm *PeerManager) RejectPeer(ctx context.Context, id string, block bool) (b
 
 	if outTok != "" && len(p.Addrs) > 0 {
 		addrs := append([]string(nil), p.Addrs...)
-		go notifyRemoteRevoke(addrs, outTok, reason)
+		go notifyRemoteRevoke(addrs, p.HubID, outTok, reason)
 	}
 	return block, http.StatusOK, nil
 }
@@ -4820,12 +4971,76 @@ func (pm *PeerManager) RevokePeer(ctx context.Context, id string, block bool) (b
 	// Best-effort remote revoke notification (3s timeout, never blocks local revocation).
 	if outTok != "" && len(p.Addrs) > 0 {
 		addrs := append([]string(nil), p.Addrs...)
-		go notifyRemoteRevoke(addrs, outTok, reason)
+		go notifyRemoteRevoke(addrs, p.HubID, outTok, reason)
 	}
 	return block, http.StatusOK, nil
 }
 
-func notifyRemoteRevoke(addrs []string, outTok, reason string) {
+func activateRemotePeer(ctx context.Context, addrs []string, expectedHubID, tokAtoB string, actBody []byte, conflictMsg, offlinePrefix string) (string, peerPairActivateResp, int, error) {
+	client := newPeerHTTPClient(6 * time.Second)
+	var (
+		lastDialErr error
+		gatewayHit  bool
+	)
+	for _, addr := range addrs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, addr+"/api/peer/pair/activate", bytes.NewReader(actBody))
+		if err != nil {
+			lastDialErr = err
+			continue
+		}
+		req.Header.Set("Authorization", "Bearer "+tokAtoB)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			if errors.Is(err, errPeerRedirectBlocked) {
+				gatewayHit = true
+			}
+			lastDialErr = err
+			continue
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, peerMaxReqBytes))
+		resp.Body.Close()
+		var parsed peerPairActivateResp
+		jsonOK := json.Unmarshal(raw, &parsed) == nil
+		ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+		isHTML := ct != "" && !strings.Contains(ct, "application/json")
+		if resp.StatusCode == http.StatusOK && !isHTML && jsonOK && parsed.OK && !isRemoteHubMismatch(resp.Header, expectedHubID) {
+			return addr, parsed, http.StatusOK, nil
+		}
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 || strings.TrimSpace(resp.Header.Get("WWW-Authenticate")) != "" {
+			gatewayHit = true
+			lastDialErr = fmt.Errorf("对端候选地址被网关拦截（HTTP %d）", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode == http.StatusOK && (isHTML || !jsonOK || !parsed.OK) {
+			gatewayHit = true
+			lastDialErr = fmt.Errorf("命中非 JSON 网关响应或缺少 Collie 协议标识（HTTP %d）", resp.StatusCode)
+			continue
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			confirmed, gwAuth := isConfirmedPeerPairAuthError(resp.StatusCode, resp.Header, raw, expectedHubID)
+			if confirmed {
+				return "", peerPairActivateResp{}, http.StatusConflict, fmt.Errorf("%s", conflictMsg)
+			}
+			if gwAuth {
+				gatewayHit = true
+			}
+			lastDialErr = fmt.Errorf("对端候选地址被网关拦截（HTTP %d）", resp.StatusCode)
+			continue
+		}
+		msg := strings.TrimSpace(parsed.Error)
+		if msg == "" {
+			msg = fmt.Sprintf("对端返回 HTTP %d", resp.StatusCode)
+		}
+		lastDialErr = errors.New(msg)
+	}
+	if gatewayHit {
+		return "", peerPairActivateResp{}, http.StatusBadGateway, newGatewayAuthFallbackError(addrs, lastDialErr)
+	}
+	return "", peerPairActivateResp{}, http.StatusBadGateway, fmt.Errorf("%s：%v", offlinePrefix, lastDialErr)
+}
+
+func notifyRemoteRevoke(addrs []string, expectedHubID, outTok, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"reason": reason})
@@ -4839,10 +5054,26 @@ func notifyRemoteRevoke(addrs []string, outTok, reason string) {
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err == nil {
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			resp.Body.Close()
-			if resp.StatusCode < 500 {
-				return
+			if isRemoteHubMismatch(resp.Header, expectedHubID) {
+				continue
+			}
+			if resp.StatusCode == http.StatusOK {
+				var ack struct {
+					OK bool `json:"ok"`
+				}
+				if json.Unmarshal(raw, &ack) == nil && ack.OK {
+					return
+				}
+			} else if resp.StatusCode == http.StatusUnauthorized {
+				if cls, _ := classifyPeer401(resp.Header, raw, expectedHubID); cls == peer401ConfirmedCollie {
+					return
+				}
+			} else if resp.StatusCode == http.StatusForbidden {
+				if confirmed, _ := isConfirmedPeer403(resp.Header, raw, expectedHubID); confirmed {
+					return
+				}
 			}
 		}
 	}
@@ -5118,7 +5349,7 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 			}, http.StatusOK
 		}
 		if resp.StatusCode == http.StatusForbidden {
-			if blocked, _ := isConfirmedPeerBlocked403(resp.Header, raw, p.HubID); blocked {
+			if blocked, mismatch := isConfirmedPeerBlocked403(resp.Header, raw, p.HubID); blocked {
 				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
 				return PeerPingResult{
 					OK:        false,
@@ -5130,6 +5361,23 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 					Degraded:  true,
 					Error:     "对方已拉黑当前连接",
 				}, http.StatusOK
+			} else if mismatch {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "hub_id mismatch"
+					mismatchLat = lat
+				}
+				lastErr = "hub_id mismatch"
+				continue
+			}
+			if confirmed, _ := isConfirmedPeer403(resp.Header, raw, p.HubID); !confirmed {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "proxy/gateway 403"
+					mismatchLat = lat
+				}
+				lastErr = "HTTP 403 (proxy/gateway)"
+				continue
 			}
 			return PeerPingResult{OK: false, PeerID: p.ID, Addr: addr, LatencyMs: lat, Paused: true, LinkMode: linkMode, Error: "对方已暂停接收"}, http.StatusOK
 		}
@@ -5173,7 +5421,7 @@ func (pm *PeerManager) PingPeer(ctx context.Context, id string) (PeerPingResult,
 		}, http.StatusOK
 	}
 	if mismatchAddr != "" {
-		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("peer addr mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
 		return PeerPingResult{
 			OK:        false,
 			PeerID:    p.ID,
@@ -5857,9 +6105,22 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		msg := strings.TrimSpace(remoteResp.Error)
 		switch statusCode {
 		case http.StatusForbidden:
-			if blocked, _ := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
+			if blocked, mismatch := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
 				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
 				return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("%s 已拉黑当前连接，无法发信", p.Name)
+			} else if mismatch {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "hub_id mismatch"
+				}
+				continue
+			}
+			if confirmed, _ := isConfirmedPeer403(respHdr, respBytes, p.HubID); !confirmed {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "proxy/gateway 403"
+				}
+				continue
 			}
 			return PeerSendResult{}, http.StatusForbidden, fmt.Errorf("%s 当前已暂停接收好友来信", p.Name)
 		case http.StatusTooManyRequests:
@@ -5885,7 +6146,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("%s 返回鉴权失败（第 %d/%d 次，%s），暂保留连接，请稍后重试", p.Name, count, peerAuthFailThreshold, confirmed401Addr)
 	}
 	if mismatchAddr != "" {
-		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("peer addr mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
 		return PeerSendResult{}, http.StatusBadGateway, fmt.Errorf("发往 %s 失败：地址失配或非 Collie 网关拦截（%s）", p.Name, mismatchAddr)
 	}
 

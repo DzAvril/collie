@@ -1359,9 +1359,23 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 		msg := strings.TrimSpace(remoteResp.Error)
 		switch statusCode {
 		case http.StatusForbidden:
-			if blocked, _ := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
+			if blocked, mismatch := isConfirmedPeerBlocked403(respHdr, respBytes, p.HubID); blocked {
 				_ = pm.handleRemoteRevokeWithAddr(p, peerReasonRemoteBlocked, addr)
 				recView.Error = "对方已拉黑当前连接"
+			} else if mismatch {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "hub_id mismatch"
+					mismatchLat = lat
+				}
+				continue
+			} else if confirmed, _ := isConfirmedPeer403(respHdr, respBytes, p.HubID); !confirmed {
+				if mismatchAddr == "" {
+					mismatchAddr = addr
+					mismatchDetail = "proxy/gateway 403"
+					mismatchLat = lat
+				}
+				continue
 			} else {
 				recView.Error = "对方已暂停接收好友来信"
 			}
@@ -1394,7 +1408,7 @@ func (pm *PeerManager) deliverOneBroadcastRecipient(ctx context.Context, p *Peer
 		return recView
 	}
 	if mismatchAddr != "" {
-		pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+		pm.recordTransientPeerError(p.ID, fmt.Sprintf("peer addr mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
 		recView.Addr = mismatchAddr
 		recView.LatencyMs = mismatchLat
 		recView.Error = fmt.Sprintf("地址失配或非 Collie 网关拦截（%s）", mismatchAddr)

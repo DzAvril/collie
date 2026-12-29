@@ -6847,13 +6847,19 @@ window.__collieRegisterPanels = function(__H) {
     return peerAddrsLoopbackOnly(addrs);
   }
 
-  // Stable backend error codes (peer_loopback_only_generate / peer_loopback_card)
-  // let the UI show localized guidance instead of the raw Chinese message.
+  // Stable backend error codes (peer_loopback_only_generate / peer_loopback_card
+  // / peer_gateway_auth_required) let the UI show localized guidance instead of
+  // raw backend or gateway strings.
   function peerErrorText(err) {
     const code = String(err?.code || "");
     if (code === "peer_loopback_only_generate") return tx("peer.loopbackOnlyGenErr", err?.message || "");
     if (code === "peer_loopback_card") return tx("peer.loopbackCardErr", err?.message || "");
-    return err?.message || "";
+    if (code === "peer_gateway_auth_required") return tx("peer.gatewayAuthErr", err?.message || "");
+    const rawMsg = String(err?.message || "").trim();
+    if (/^auth_required$/i.test(rawMsg)) {
+      return tx("peer.gatewayAuthErr", "对端地址命中了需要鉴权的反向代理或网关，且直连地址不可达。请确认双方网络可直连，或让对方配置无需网关鉴权的可达地址后重试。");
+    }
+    return rawMsg;
   }
 
   function patchPeerQRCard() {
@@ -7884,7 +7890,7 @@ window.__collieRegisterPanels = function(__H) {
       if (__S.view === "auto" && __S.autoTab === "integrations") loadAuto();
     } catch (err) {
       if (__S.intModalDraft === d) { d.busyPeerId = ""; patchPeerHeaderAndList(); }
-      toast(err.message, "attn");
+      toast(peerErrorText(err) || err.message, "attn");
     }
   }
 

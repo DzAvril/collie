@@ -210,6 +210,9 @@ func (s *Server) peerPairAccept(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, body)
 		return
 	}
+	if hubID, _, _ := pm.Identity(); hubID != "" {
+		w.Header().Set(peerHubIDHeaderName, hubID)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -479,7 +482,7 @@ func (s *Server) superPeersApprove(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	view, code, err := pm.ApprovePeer(ctx, r.PathValue("id"), body.Name, body.Mode, body.Note, s.peerAddrs(r))
 	if err != nil {
-		writeJSON(w, peerUpstreamHTTPStatus(code), map[string]any{"error": err.Error()})
+		writePeerErrorJSON(w, peerUpstreamHTTPStatus(code), err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "peer": view})

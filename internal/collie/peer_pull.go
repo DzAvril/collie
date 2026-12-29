@@ -1184,7 +1184,7 @@ func (pm *PeerManager) nextPollBackoff(cur time.Duration) time.Duration {
 	return next
 }
 
-func (pm *PeerManager) flushPullAck(client *http.Client, addrs []string, outTok string, ackIDs []string) bool {
+func (pm *PeerManager) flushPullAck(client *http.Client, addrs []string, expectedHubID, outTok string, ackIDs []string) bool {
 	if len(ackIDs) == 0 || outTok == "" || len(addrs) == 0 {
 		return true
 	}
@@ -1201,13 +1201,40 @@ func (pm *PeerManager) flushPullAck(client *http.Client, addrs []string, outTok 
 		if err != nil {
 			continue
 		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, peerPollMaxRespBytes))
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, peerPollMaxRespBytes))
 		resp.Body.Close()
-		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNoContent {
+		if isRemoteHubMismatch(resp.Header, expectedHubID) {
+			continue
+		}
+		if resp.StatusCode == http.StatusNoContent {
 			return true
 		}
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return false
+		if resp.StatusCode == http.StatusOK {
+			ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+			if ct != "" && !strings.Contains(ct, "application/json") {
+				continue
+			}
+			if len(strings.TrimSpace(string(raw))) > 0 {
+				var ack struct {
+					OK *bool `json:"ok"`
+				}
+				if json.Unmarshal(raw, &ack) != nil || (ack.OK != nil && !*ack.OK) {
+					continue
+				}
+			}
+			return true
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			if cls, _ := classifyPeer401(resp.Header, raw, expectedHubID); cls == peer401ConfirmedCollie {
+				return false
+			}
+			continue
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			if confirmed, _ := isConfirmedPeer403(resp.Header, raw, expectedHubID); confirmed {
+				return false
+			}
+			continue
 		}
 	}
 	return false
@@ -1317,6 +1344,15 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 					}
 					continue
 				}
+				if !blocked {
+					if confirmed, _ := isConfirmedPeer403(resp.Header, body, p.HubID); !confirmed {
+						if mismatchAddr == "" {
+							mismatchAddr = addr
+							mismatchDetail = "proxy/gateway 403"
+						}
+						continue
+					}
+				}
 				gotResp = true
 				statusCode = resp.StatusCode
 				respBody = body
@@ -1361,7 +1397,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				continue
 			}
 			if mismatchAddr != "" {
-				pm.recordTransientPeerError(p.ID, fmt.Sprintf("HTTP 401 mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
+				pm.recordTransientPeerError(p.ID, fmt.Sprintf("peer addr mismatch (%s) @ %s", mismatchDetail, mismatchAddr))
 			}
 			if p.Status == "auth_failed" {
 				if !sleepContext(ctx, jitterDuration(pm.pollAuthFailedDuration())) {
@@ -1422,7 +1458,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				pendingAck = acked
 			}
 			if hit429 {
-				if len(pendingAck) > 0 && pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), outTok, pendingAck) {
+				if len(pendingAck) > 0 && pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), p.HubID, outTok, pendingAck) {
 					pendingAck = nil
 				}
 				if !sleepContext(ctx, pm.pollRetry429Duration()) {
@@ -1431,7 +1467,7 @@ func (pm *PeerManager) runPoller(ctx context.Context, pl *peerPoller) {
 				continue
 			}
 			if transientErr {
-				if len(pendingAck) > 0 && pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), outTok, pendingAck) {
+				if len(pendingAck) > 0 && pm.flushPullAck(client, moveAddrFirst(p.Addrs, workingAddr), p.HubID, outTok, pendingAck) {
 					pendingAck = nil
 				}
 				backoff = pm.nextPollBackoff(backoff)
