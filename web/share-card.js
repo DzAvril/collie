@@ -4230,6 +4230,13 @@
         const m = model.messages[mi];
         if (mi > 0 && prevRole === "collie" && m.role === "user") {
           html += `<div class="sc-turn-sep" aria-hidden="true"></div>`;
+        } else if (mi > 0 && prevRole === m.role) {
+          const sepTime = model.hideTime ? "" : String(m.time || "").trim();
+          if (sepTime) {
+            html += `<div class="sc-msg-sep has-time" role="separator" aria-label="${esc(sepTime)}"><span class="sc-msg-sep-line" aria-hidden="true"></span><time class="sc-msg-sep-time"${m.at ? ` datetime="${esc(m.at)}"` : ""}>${esc(sepTime)}</time><span class="sc-msg-sep-line" aria-hidden="true"></span></div>`;
+          } else {
+            html += `<div class="sc-msg-sep" aria-hidden="true"><span class="sc-msg-sep-line"></span></div>`;
+          }
         }
         if (m.role === "user") {
           const singleBlock = m.blocks.length === 1;
@@ -6553,6 +6560,11 @@
         if (mi > 0 && prevRole === "collie" && m.role === "user") {
           ops.push({ kind: "turn-sep", y: y + 2 });
           y += 18;
+        } else if (mi > 0 && prevRole === m.role) {
+          const sepTime = model.hideTime ? "" : String(m.time || "").trim();
+          if (m.role === "collie") y += 12;
+          ops.push({ kind: "msg-sep", y: y + (sepTime ? 8 : 4), time: sepTime });
+          y += sepTime ? 26 : 18;
         }
 
         if (m.role === "user") {
@@ -6739,6 +6751,29 @@
           }
         } else if (op.kind === "turn-sep") {
           drawGlassDivider(ctx, x0, oy, innerW, pal);
+        } else if (op.kind === "msg-sep") {
+          const inset = 10;
+          if (op.time) {
+            ctx.save();
+            ctx.font = `400 11px ${pal.monoFont}`;
+            const tw = measureTextWidth(ctx, op.time);
+            const gap = 10;
+            const segW = Math.max(16, Math.floor((innerW - inset * 2 - tw - gap * 2) / 2));
+            ctx.globalAlpha = 0.78;
+            drawGlassDivider(ctx, x0 + inset, oy, segW, pal);
+            drawGlassDivider(ctx, x0 + innerW - inset - segW, oy, segW, pal);
+            ctx.globalAlpha = 0.76;
+            ctx.fillStyle = pal.fg3;
+            ctx.textBaseline = "middle";
+            ctx.textAlign = "center";
+            ctx.fillText(op.time, Math.round(x0 + innerW / 2), oy);
+            ctx.restore();
+          } else {
+            ctx.save();
+            ctx.globalAlpha = 0.72;
+            drawGlassDivider(ctx, x0 + inset, oy, innerW - inset * 2, pal);
+            ctx.restore();
+          }
         } else if (op.kind === "editorial-q") {
           // Frosted inset glass question well (radius 14px) with crisp outer hairline & subtle inner specular edges
           ctx.save();

@@ -2002,6 +2002,31 @@ dialog.sc-sheet[data-closing]::backdrop {
   background: var(--sc-glass-divider);
   margin: 2px 0;
 }
+.sc-msg-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  padding-inline: 10px;
+}
+.sc-msg-sep-line {
+  flex: 1 1 auto;
+  min-width: 16px;
+  height: 1px;
+  background: var(--sc-glass-divider);
+  opacity: .78;
+}
+.sc-msg-sep-time {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--sc-fg-3);
+  opacity: .76;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
 
 /* Frosted Inset Glass Question Well */
 .sc-turn-user {
