@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -179,6 +181,7 @@ type quotaManager struct {
 	tokenUsage           *tokenUsageCollector
 	now                  func() time.Time
 	detect               func() []string
+	engineOverride       func(canonKind string) (EngineLaunchOverride, bool)
 	collectors           map[string]quotaCollectorFunc
 	pluginCollect        func(ctx context.Context, forceRefresh bool) []pluginQuotaProbeResult
 	pluginCollectOne     func(ctx context.Context, kind string, forceRefresh bool) (pluginQuotaProbeResult, bool)
@@ -234,7 +237,7 @@ func newQuotaManager(home, dataDir string) *quotaManager {
 		subs:                 map[chan struct{}]struct{}{},
 	}
 	qm.detect = func() []string {
-		return detectQuotaAgents(qm.home)
+		return qm.detectAgents()
 	}
 	qm.collectors = map[string]quotaCollectorFunc{
 		"agy":    qm.collectAgy,
@@ -409,6 +412,108 @@ func detectQuotaAgents(home string) []string {
 	return out
 }
 
+func (qm *quotaManager) effectiveEngineOverride(canonKind string) (EngineLaunchOverride, bool) {
+	if qm == nil {
+		return EngineLaunchOverride{}, false
+	}
+	norm := strings.ToLower(strings.TrimSpace(canonKind))
+	if c, ok := kinds[norm]; ok {
+		norm = c
+	}
+	if qm.engineOverride != nil {
+		ov, ok := qm.engineOverride(norm)
+		if ok && strings.TrimSpace(ov.Command) != "" {
+			return ov, true
+		}
+		return EngineLaunchOverride{}, false
+	}
+	if strings.TrimSpace(qm.collieDir) != "" {
+		for _, p := range discoverAgentPluginsCached(qm.collieDir).Plugins {
+			if p.BuiltinOverride && p.ID == norm && p.Protocol == "tui" && strings.TrimSpace(p.Command) != "" {
+				return p.toLaunchOverride(), true
+			}
+		}
+	}
+	return EngineLaunchOverride{}, false
+}
+
+type quotaCommandSpec struct {
+	bin        string
+	args       []string
+	env        map[string]string
+	overridden bool
+	rawCommand string
+	sig        string
+}
+
+func (qm *quotaManager) resolveQuotaCommand(canonKind string) quotaCommandSpec {
+	norm := strings.ToLower(strings.TrimSpace(canonKind))
+	if c, ok := kinds[norm]; ok {
+		norm = c
+	}
+	if ov, ok := qm.effectiveEngineOverride(norm); ok && strings.TrimSpace(ov.Command) != "" {
+		rawCmd := strings.TrimSpace(ov.Command)
+		bin := resolvePluginCommand(rawCmd, qm.home)
+		var args []string
+		for _, a := range ov.Args {
+			if t := strings.TrimSpace(a); t != "" {
+				args = append(args, t)
+			}
+		}
+		env := cloneStringMap(ov.Env)
+		var sig strings.Builder
+		sig.WriteString("ov:")
+		sig.WriteString(rawCmd)
+		sig.WriteByte('|')
+		sig.WriteString(bin)
+		if len(args) > 0 {
+			sig.WriteByte('|')
+			sig.WriteString(strings.Join(args, "\x00"))
+		}
+		if len(env) > 0 {
+			keys := make([]string, 0, len(env))
+			for k := range env {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			h := sha256.New()
+			for _, k := range keys {
+				_, _ = h.Write([]byte(k))
+				_, _ = h.Write([]byte{'='})
+				_, _ = h.Write([]byte(env[k]))
+				_, _ = h.Write([]byte{0})
+			}
+			sig.WriteByte('|')
+			sig.WriteString("env:")
+			sig.WriteString(hex.EncodeToString(h.Sum(nil)))
+		}
+		return quotaCommandSpec{
+			bin:        bin,
+			args:       args,
+			env:        env,
+			overridden: true,
+			rawCommand: rawCmd,
+			sig:        sig.String(),
+		}
+	}
+	bin := findBin(binForKind(norm), qm.home)
+	return quotaCommandSpec{
+		bin: bin,
+		sig: "default:" + bin,
+	}
+}
+
+func (qm *quotaManager) detectAgents() []string {
+	var out []string
+	for _, k := range quotaAgentOrder {
+		spec := qm.resolveQuotaCommand(k)
+		if spec.bin != "" || spec.overridden {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func (s *Server) quotaMgr() *quotaManager {
 	if s == nil {
 		return nil
@@ -420,6 +525,10 @@ func (s *Server) quotaMgr() *quotaManager {
 				dir = s.collieDataDir()
 			}
 			s.quota = newQuotaManager(s.home, dir)
+			s.quota.engineOverride = func(canonKind string) (EngineLaunchOverride, bool) {
+				ov, _, ok := s.effectiveEngineOverride(canonKind)
+				return ov, ok
+			}
 			if pm := s.sup.localPlugins(); pm != nil {
 				s.quota.pluginMgr = pm
 			}
@@ -2017,27 +2126,49 @@ func (qm *quotaManager) clearAgyBackoff() {
 func (qm *quotaManager) collectAgy(ctx context.Context) AgentQuota {
 	now := qm.now()
 	nowStr := now.UTC().Format(time.RFC3339)
-	bin := findBin("agy", qm.home)
-	if bin == "" {
+	spec := qm.resolveQuotaCommand("agy")
+	if spec.bin == "" {
+		if spec.overridden {
+			return AgentQuota{
+				Kind: "agy", Name: "Antigravity", Status: "error", Source: "cli",
+				UpdatedAt: nowStr, Note: fmt.Sprintf("找不到 Antigravity 覆盖命令（%s）", spec.rawCommand),
+			}
+		}
 		return AgentQuota{}
 	}
-	cred := agyCredentialState(qm.home)
-	if !cred.hasCreds {
+	credHome := qm.home
+	if spec.overridden {
+		if h := strings.TrimSpace(spec.env["HOME"]); h != "" {
+			credHome = h
+		}
+	}
+	cred := agyCredentialState(credHome)
+	backoffSig := cred.fingerprint
+	if spec.overridden {
+		backoffSig = spec.sig + "|" + cred.fingerprint
+	} else if !cred.hasCreds {
 		res := agyUnauthenticatedQuota(nowStr)
-		qm.recordAgyBackoff(cred.fingerprint, res, now)
+		qm.recordAgyBackoff(backoffSig, res, now)
 		return res
 	}
-	if cached, ok := qm.checkAgyBackoff(cred.fingerprint, now); ok {
+	if cached, ok := qm.checkAgyBackoff(backoffSig, now); ok {
 		return cached
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, qm.getAgyTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "-p", "/usage", "--output-format", "json")
+	cmdArgs := make([]string, 0, len(spec.args)+4)
+	cmdArgs = append(cmdArgs, spec.args...)
+	cmdArgs = append(cmdArgs, "-p", "/usage", "--output-format", "json")
+	cmd := exec.CommandContext(cctx, spec.bin, cmdArgs...)
 	if d := darwinSafeSubprocessDir(qm.home); d != "" {
 		cmd.Dir = d
 	}
-	cmd.Env = agyHeadlessEnv(os.Environ())
+	baseEnv := sanitizePluginBaseEnv(os.Environ())
+	if len(spec.env) > 0 {
+		baseEnv = mergePluginEnv(baseEnv, spec.env)
+	}
+	cmd.Env = agyHeadlessEnv(baseEnv)
 	cmd.WaitDelay = 500 * time.Millisecond
 	var stdout bytes.Buffer
 	stderrWatcher := newAgyAuthPromptWatcher(cancel)
@@ -2047,7 +2178,7 @@ func (qm *quotaManager) collectAgy(ctx context.Context) AgentQuota {
 	stderrStr := stderrWatcher.String()
 	if stderrWatcher.Triggered() {
 		res := agyUnauthenticatedQuota(nowStr)
-		qm.recordAgyBackoff(cred.fingerprint, res, qm.now())
+		qm.recordAgyBackoff(backoffSig, res, qm.now())
 		return res
 	}
 	if errors.Is(cctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
@@ -2056,14 +2187,14 @@ func (qm *quotaManager) collectAgy(ctx context.Context) AgentQuota {
 			strings.Contains(lowErr, "not logged in") || strings.Contains(lowErr, "please sign in") ||
 			strings.Contains(lowErr, "visit the url to log in") {
 			res := agyUnauthenticatedQuota(nowStr)
-			qm.recordAgyBackoff(cred.fingerprint, res, qm.now())
+			qm.recordAgyBackoff(backoffSig, res, qm.now())
 			return res
 		}
 		res := AgentQuota{
 			Kind: "agy", Name: "Antigravity", Status: "error", Source: "cli",
 			UpdatedAt: nowStr, Note: "读取额度超时", timedOut: true,
 		}
-		qm.recordAgyBackoff(cred.fingerprint, res, qm.now())
+		qm.recordAgyBackoff(backoffSig, res, qm.now())
 		return res
 	}
 	exitCode := 0
@@ -2080,7 +2211,7 @@ func (qm *quotaManager) collectAgy(ctx context.Context) AgentQuota {
 	}
 	res := parseAgyUsageOutput(stdout.Bytes(), stderrStr, exitCode, nowStr)
 	if isAgyUnauthenticatedQuota(res) || res.timedOut {
-		qm.recordAgyBackoff(cred.fingerprint, res, qm.now())
+		qm.recordAgyBackoff(backoffSig, res, qm.now())
 	} else if res.Status == "ok" || (res.Status == "degraded" && res.Plan == "API Key 模式") {
 		qm.clearAgyBackoff()
 	}
@@ -2390,11 +2521,18 @@ func (r *codexRateLimitsRaw) modelSlug() string {
 
 func (qm *quotaManager) collectCodex(ctx context.Context) AgentQuota {
 	nowStr := qm.now().UTC().Format(time.RFC3339)
-	bin := findBin("codex", qm.home)
-	if bin == "" {
+	spec := qm.resolveQuotaCommand("codex")
+	if spec.bin == "" {
+		if spec.overridden {
+			return AgentQuota{
+				Kind: "codex", Name: "Codex", Status: "error", Source: "cli",
+				UpdatedAt: nowStr, Note: fmt.Sprintf("找不到 Codex 覆盖命令（%s）", spec.rawCommand),
+			}
+		}
 		return AgentQuota{}
 	}
-	if codexUsesCustomProviderSettings(qm.codexHome) {
+	codexHome := qm.effectiveCodexHome(spec)
+	if codexUsesCustomProviderSettings(codexHome) {
 		return AgentQuota{
 			Kind: "codex", Name: "Codex", Plan: "API / 网关模式", Status: "degraded",
 			Source: "config", UpdatedAt: nowStr, Note: "当前走 API 通道，无订阅周期窗口",
@@ -2403,7 +2541,7 @@ func (qm *quotaManager) collectCodex(ctx context.Context) AgentQuota {
 	cctx, cancel := context.WithTimeout(ctx, qm.getCodexTimeout())
 	defer cancel()
 
-	raw, err := fetchCodexAppServerRateLimits(cctx, bin)
+	raw, err := fetchCodexAppServerRateLimitsWithSpec(cctx, spec.bin, spec.args, spec.env)
 	timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded)
 	if err == nil && len(raw) > 0 {
 		ag := parseCodexAppServerRateLimits(raw, nowStr)
@@ -2411,13 +2549,13 @@ func (qm *quotaManager) collectCodex(ctx context.Context) AgentQuota {
 			return ag
 		}
 		// If app-server returned null windows, try 0ms rollout JSONL fallback before degrading.
-		if local, ok := qm.collectCodexRolloutOnly(); ok {
+		if local, ok := qm.collectCodexRolloutOnlyForHome(codexHome); ok {
 			return local
 		}
 		return ag
 	}
 	// app-server failed or timed out: try 0ms local rollout JSONL fallback.
-	if local, ok := qm.collectCodexRolloutOnly(); ok {
+	if local, ok := qm.collectCodexRolloutOnlyForHome(codexHome); ok {
 		return local
 	}
 	note := "读取 Codex 额度超时或服务不可用"
@@ -2430,11 +2568,57 @@ func (qm *quotaManager) collectCodex(ctx context.Context) AgentQuota {
 	}
 }
 
+func (qm *quotaManager) effectiveCodexHome(spec quotaCommandSpec) string {
+	if spec.overridden && len(spec.env) > 0 {
+		if v := strings.TrimSpace(spec.env["CODEX_HOME"]); v != "" {
+			if strings.HasPrefix(v, "~/") {
+				base := strings.TrimSpace(spec.env["HOME"])
+				if base == "" {
+					base = qm.home
+				}
+				if base != "" {
+					return filepath.Join(base, v[2:])
+				}
+			}
+			return v
+		}
+		if h := strings.TrimSpace(spec.env["HOME"]); h != "" {
+			return filepath.Join(h, ".codex")
+		}
+	}
+	return qm.codexHome
+}
+
+func (qm *quotaManager) effectiveClaudeConfigDir(spec quotaCommandSpec) string {
+	if spec.overridden && len(spec.env) > 0 {
+		if v := strings.TrimSpace(spec.env["CLAUDE_CONFIG_DIR"]); v != "" {
+			if strings.HasPrefix(v, "~/") {
+				base := strings.TrimSpace(spec.env["HOME"])
+				if base == "" {
+					base = qm.home
+				}
+				if base != "" {
+					return filepath.Join(base, v[2:])
+				}
+			}
+			return v
+		}
+		if h := strings.TrimSpace(spec.env["HOME"]); h != "" {
+			return filepath.Join(h, ".claude")
+		}
+	}
+	return qm.claudeConfigDir
+}
+
 func (qm *quotaManager) collectCodexRolloutOnly() (AgentQuota, bool) {
-	if codexUsesCustomProviderSettings(qm.codexHome) {
+	return qm.collectCodexRolloutOnlyForHome(qm.effectiveCodexHome(qm.resolveQuotaCommand("codex")))
+}
+
+func (qm *quotaManager) collectCodexRolloutOnlyForHome(codexHome string) (AgentQuota, bool) {
+	if codexUsesCustomProviderSettings(codexHome) {
 		return AgentQuota{}, false
 	}
-	rl, modTime, ok := readCodexRolloutRateLimits(qm.codexHome)
+	rl, modTime, ok := readCodexRolloutRateLimits(codexHome)
 	if !ok || rl == nil {
 		return AgentQuota{}, false
 	}
@@ -2673,9 +2857,22 @@ func unquoteTOMLValue(raw string) string {
 // fetchCodexAppServerRateLimits queries a short-lived `codex app-server --listen stdio://`
 // for `account/rateLimits/read` (with excludeResetCreditDetails: true).
 func fetchCodexAppServerRateLimits(ctx context.Context, bin string) (json.RawMessage, error) {
-	cmd := exec.CommandContext(ctx, bin, "app-server", "--listen", "stdio://")
+	return fetchCodexAppServerRateLimitsWithSpec(ctx, bin, nil, nil)
+}
+
+func fetchCodexAppServerRateLimitsWithSpec(ctx context.Context, bin string, prefixArgs []string, env map[string]string) (json.RawMessage, error) {
+	cmdArgs := make([]string, 0, len(prefixArgs)+3)
+	cmdArgs = append(cmdArgs, prefixArgs...)
+	cmdArgs = append(cmdArgs, "app-server", "--listen", "stdio://")
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
 	if d := darwinSafeSubprocessDir(""); d != "" {
 		cmd.Dir = d
+	}
+	baseEnv := sanitizePluginBaseEnv(os.Environ())
+	if len(env) > 0 {
+		cmd.Env = mergePluginEnv(baseEnv, env)
+	} else {
+		cmd.Env = baseEnv
 	}
 	cmd.WaitDelay = 500 * time.Millisecond
 	in, err := cmd.StdinPipe()
@@ -2989,27 +3186,47 @@ func parseCodexRolloutFileRateLimits(path string, size int64, mod time.Time) (*c
 func (qm *quotaManager) collectClaude(ctx context.Context) AgentQuota {
 	now := qm.now().UTC()
 	nowStr := now.Format(time.RFC3339)
-	bin := findBin("claude", qm.home)
-	if bin == "" {
+	spec := qm.resolveQuotaCommand("claude")
+	if spec.bin == "" {
+		if spec.overridden {
+			return AgentQuota{
+				Kind: "claude", Name: "Claude Code", Status: "error", Source: "cli",
+				UpdatedAt: nowStr, Note: fmt.Sprintf("找不到 Claude Code 覆盖命令（%s）", spec.rawCommand),
+			}
+		}
 		return AgentQuota{}
 	}
 
+	claudeDir := qm.effectiveClaudeConfigDir(spec)
+
 	// 1. Check optional read-only statusLine cache file (written if the user opted in).
-	if ag, ok := qm.readClaudeStatuslineCache(now); ok {
-		return ag
+	// Skip the Hub-default cache when an engine override points to a different Claude config dir.
+	if claudeDir == qm.claudeConfigDir {
+		if ag, ok := qm.readClaudeStatuslineCache(now); ok {
+			return ag
+		}
 	}
 
 	// 2. Non-invasive read-only auth check (`claude auth status`, discarding all PII).
 	cctx, cancel := context.WithTimeout(ctx, quotaStatusTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "auth", "status")
+	cmdArgs := make([]string, 0, len(spec.args)+2)
+	cmdArgs = append(cmdArgs, spec.args...)
+	cmdArgs = append(cmdArgs, "auth", "status")
+	cmd := exec.CommandContext(cctx, spec.bin, cmdArgs...)
 	if d := darwinSafeSubprocessDir(qm.home); d != "" {
 		cmd.Dir = d
 	}
+	baseEnv := sanitizePluginBaseEnv(os.Environ())
+	if len(spec.env) > 0 {
+		cmd.Env = mergePluginEnv(baseEnv, spec.env)
+	} else {
+		cmd.Env = baseEnv
+	}
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, err := cmd.Output()
-	hasCustomAPI := claudeUsesCustomAPISettings(qm.claudeConfigDir)
-	limitNote := scanClaudeRecentRateLimitNote(qm.claudeConfigDir, now)
+	hasCustomAPI := claudeUsesCustomAPISettings(claudeDir)
+	limitNote := scanClaudeRecentRateLimitNote(claudeDir, now)
 
 	if err != nil && len(bytes.TrimSpace(out)) == 0 {
 		if limitNote != "" {
@@ -3034,10 +3251,13 @@ func (qm *quotaManager) collectClaude(ctx context.Context) AgentQuota {
 
 func (qm *quotaManager) collectClaudeLocalOnly() (AgentQuota, bool) {
 	now := qm.now().UTC()
-	if ag, ok := qm.readClaudeStatuslineCache(now); ok {
-		return ag, true
+	claudeDir := qm.effectiveClaudeConfigDir(qm.resolveQuotaCommand("claude"))
+	if claudeDir == qm.claudeConfigDir {
+		if ag, ok := qm.readClaudeStatuslineCache(now); ok {
+			return ag, true
+		}
 	}
-	if note := scanClaudeRecentRateLimitNote(qm.claudeConfigDir, now); note != "" {
+	if note := scanClaudeRecentRateLimitNote(claudeDir, now); note != "" {
 		return AgentQuota{
 			Kind: "claude", Name: "Claude Code", Plan: "订阅态", Status: "degraded",
 			Source: "session", UpdatedAt: now.Format(time.RFC3339), Note: note,
@@ -3342,17 +3562,30 @@ func extractClaudeLimitFromTranscript(path string, size int64) string {
 
 func (qm *quotaManager) collectCursor(ctx context.Context) AgentQuota {
 	nowStr := qm.now().UTC().Format(time.RFC3339)
-	bin := findBin("cursor-agent", qm.home)
-	if bin == "" {
+	spec := qm.resolveQuotaCommand("cursor")
+	if spec.bin == "" {
+		if spec.overridden {
+			return AgentQuota{
+				Kind: "cursor", Name: "Cursor", Status: "error", Source: "cli",
+				UpdatedAt: nowStr, Note: fmt.Sprintf("找不到 Cursor 覆盖命令（%s）", spec.rawCommand),
+			}
+		}
 		return AgentQuota{}
 	}
 	cctx, cancel := context.WithTimeout(ctx, quotaCursorTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, bin, "status")
+	cmdArgs := make([]string, 0, len(spec.args)+1)
+	cmdArgs = append(cmdArgs, spec.args...)
+	cmdArgs = append(cmdArgs, "status")
+	cmd := exec.CommandContext(cctx, spec.bin, cmdArgs...)
 	if d := darwinSafeSubprocessDir(qm.home); d != "" {
 		cmd.Dir = d
 	}
-	cmd.Env = append(cursorEnv(os.Environ()), "NO_COLOR=1")
+	baseEnv := sanitizePluginBaseEnv(os.Environ())
+	if len(spec.env) > 0 {
+		baseEnv = mergePluginEnv(baseEnv, spec.env)
+	}
+	cmd.Env = append(cursorEnv(baseEnv), "NO_COLOR=1")
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, err := cmd.CombinedOutput()
 	return parseCursorStatusOutput(string(out), err == nil, nowStr)
