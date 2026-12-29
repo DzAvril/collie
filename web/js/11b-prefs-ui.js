@@ -113,7 +113,8 @@
     const dark = t === "dark" || (t === "system" && darkMQ.matches);
     syncThemeColor(t, dark, c);
     if (freeze) {
-      void root.offsetHeight;
+      // Keep .is-theme-switching active across the paint frame and clear it on the 2nd rAF
+      // without forcing a synchronous full-document layout flush (offsetHeight).
       const done = () => {
         themeRAF = 0;
         root.classList.remove(sw);

@@ -585,12 +585,21 @@
     const detail = activeThreadTopic();
     const cached = _topicRenderKeyCache;
     if (cached && cached.topics === topics && cached.threads === threads && cached.detail === detail) return cached.key;
-    const st = { h1: 2166136261, h2: 0x811c9dc5 ^ 0x5bd1e995 };
-    hashTopicValue(st, topics);
-    hashTopicValue(st, threads);
+    let h1, h2;
+    if (cached && cached.topics === topics && cached.threads === threads && typeof cached.baseH1 === "number") {
+      h1 = cached.baseH1;
+      h2 = cached.baseH2;
+    } else {
+      const base = { h1: 2166136261, h2: 0x811c9dc5 ^ 0x5bd1e995 };
+      hashTopicValue(base, topics);
+      hashTopicValue(base, threads);
+      h1 = base.h1;
+      h2 = base.h2;
+    }
+    const st = { h1, h2 };
     hashTopicValue(st, detail);
     const key = `${Array.isArray(topics) ? topics.length : 0}:${Array.isArray(threads) ? threads.length : 0}:${detail?.root_id || ""}:${st.h1 >>> 0}:${st.h2 >>> 0}`;
-    _topicRenderKeyCache = { topics, threads, detail, key };
+    _topicRenderKeyCache = { topics, threads, detail, key, baseH1: h1, baseH2: h2 };
     return key;
   }
   function topicThread(topic, byId) {

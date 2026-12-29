@@ -4067,6 +4067,7 @@
     let swrDeferredMobColdLanding = false;
     try {
     clearSideHydrating();
+    if (typeof canTransitionDisplay === "function") canTransitionDisplay();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     restoreGatewayAuthHashFromSession();
     stripLarkJumpParams();

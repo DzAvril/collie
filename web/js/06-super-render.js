@@ -2411,13 +2411,23 @@
     scheduleCollieLayoutBatch({ unreadAnchor: { scroller, box, allEntries, forceBottom } });
   }
 
-  function applySuperHoldRestoreScroll(scroller, holdRestore, opts) {
+  function applySuperHoldRestoreScroll(scroller, holdRestore, opts, box = null) {
     clearScrollReadTimer();
     ScrollController.cancelPendingRAFs();
+    const runPreReadRestore = (snap) => {
+      const pre = typeof preReadCollieAnchorGeometry === "function" ? preReadCollieAnchorGeometry(scroller, snap, box || $("#super-thread")) : null;
+      const beforeTop = pre ? pre.scrollTop : scroller.scrollTop;
+      ScrollController.restoreGeometry(scroller, snap, pre);
+      const afterTop = ScrollController.readingPosition?.scrollTop;
+      const dist = pre && pre.clientHeight > 0 && typeof afterTop === "number"
+        ? Math.max(0, pre.scrollHeight - afterTop - pre.clientHeight)
+        : undefined;
+      return { beforeTop, afterTop, dist };
+    };
     if (opts?.once) {
       ScrollController.clearRestore();
-      ScrollController.restoreGeometry(scroller, holdRestore);
-      updateSuperJump();
+      const { dist } = runPreReadRestore(holdRestore);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
       return;
     }
     ScrollController.setRestore(holdRestore, 340);
@@ -2425,16 +2435,17 @@
       applyInitialAnchor();
       return;
     }
-    ScrollController.restoreGeometry(scroller, holdRestore);
-    updateSuperJump();
+    {
+      const { dist } = runPreReadRestore(holdRestore);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
+    }
     const runRestorePass = (allowFollowup) => {
       const curRestore = ScrollController.restore;
-      if (view !== "collie" || !curRestore) return;
-      const beforeTop = scroller.scrollTop;
-      ScrollController.restoreGeometry(scroller, curRestore);
-      captureViewScroll("collie", null, navCur);
-      updateSuperJump();
-      if (allowFollowup && Math.abs(scroller.scrollTop - beforeTop) > 2) {
+      if (view !== "collie" || !curRestore || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
+      const { beforeTop, afterTop, dist } = runPreReadRestore(curRestore);
+      captureViewScroll("collie", null, navCur, typeof afterTop === "number" ? { atBottom: !!curRestore.atBottom, scrollTop: afterTop } : null);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
+      if (allowFollowup && typeof afterTop === "number" && Math.abs(afterTop - beforeTop) > 2) {
         ScrollController.scheduleRestoreRAF(() => runRestorePass(false));
       }
     };
@@ -2693,8 +2704,9 @@
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
       && !forceBottom && !holdRestore && !activeThreadRoot && !activeJumping && !scrolling && !anchorWin && !scrollLock && view === "collie";
     const needDistRead = !forceBottom && !drawerFreezeMain && !anchorWin && !holdRestore && !initialBottomLock && !stickBottomLock && !shouldApplyUnreadAnchor;
-    const pre = (force && forceBottom)
-      ? { ch: 0, st: 0, dist: 0, nearBottom: true }
+    const skipPreRead = !!((forceBottom || holdRestore) && (force || opts?.noEnterAnim));
+    const pre = skipPreRead
+      ? { ch: 0, st: 0, dist: 0, nearBottom: holdRestore ? !!holdRestore.atBottom : true }
       : readSuperScrollerMetrics(scroller);
     const distBefore = needDistRead ? pre.dist : 0;
     const atBottom = forceBottom ? true : (drawerFreezeMain || anchorWin) ? false : holdRestore ? !!holdRestore.atBottom
@@ -2776,7 +2788,7 @@
     const firstNewExternalId = extArrivals.firstId;
     const { liveVisibleMain, liveVisibleAtBottom } = resolveSuperLiveVisibility(collieEl, scroller, {
       atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
-      preCh: pre.ch, skipLayoutRead: !!(force && forceBottom),
+      preCh: pre.ch, skipLayoutRead: skipPreRead,
     });
     const { curThreadInfo, knownThreadInfo } = syncSuperUnreadAndThreads(allEntries, knownEntries, isEmptyChat, {
       shouldApplyUnreadAnchor, atBottom, liveVisibleMain, liveVisibleAtBottom, newExternalArrivals, scroller, box,

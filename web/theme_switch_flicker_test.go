@@ -220,7 +220,7 @@ assert.equal(offsetHeightReads, 0, "cold boot must not force layout flush");
 assert.equal(rafQueue.size, 0, "cold boot must not schedule rAF");
 assert.equal(events.some((e) => e.startsWith("add:")), false, "cold boot must not touch root classList");
 
-// 2. Switching theme adds is-theme-switching before syncThemeColor, flushes offsetHeight while active,
+// 2. Switching theme adds is-theme-switching before syncThemeColor without forcing offsetHeight reflow,
 //    clears on double rAF, and updates segmented buttons in place without renderPrefs().
 events.length = 0;
 ctx.__T.handlePrefClick({
@@ -230,7 +230,7 @@ ctx.__T.handlePrefClick({
 assert.equal(classes.has("is-theme-switching"), true, "theme switch must keep is-theme-switching active for first frame");
 assert.equal(events.indexOf("add:is-theme-switching") < events.findIndex((e) => e.startsWith("syncThemeColor:")), true, "class must be added before theme/color mutations");
 assert.equal(events.some((e) => e === "syncThemeColor:dark:dark:border-collie:frozen=true"), true, "syncThemeColor must run while transitions are frozen");
-assert.equal(events.some((e) => e === "flush:offsetHeight:frozen=true"), true, "offsetHeight flush must run while transitions are frozen");
+assert.equal(offsetHeightReads, 0, "applyLook must not force synchronous root.offsetHeight reflow during theme switch");
 assert.equal(renderPrefsCalls, 0, "theme switch must not rebuild #prefs-body via renderPrefs");
 assert.equal(innerHTMLWrites, 0, "theme switch must not rewrite #prefs-body.innerHTML");
 assert.equal(themeBtns[0].classList.contains("on"), false);

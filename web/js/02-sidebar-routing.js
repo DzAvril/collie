@@ -1215,7 +1215,7 @@
       if (nativeScroll) result = sc.scrollTo({ top, behavior });
       else sc.scrollTop = top;
       if (seq !== null && (behavior !== "smooth" || !nativeScroll)) {
-        noteCollieProgScrollPos(sc, atBottom, knownTop, skipUnpark);
+        noteCollieProgScrollPos(sc, atBottom, knownTop, true);
         if (!skipUnpark && view === "collie" && typeof unparkNearViewportRows === "function" && !isLayoutGliding()) {
           unparkNearViewportRows(sc);
         }
@@ -1271,10 +1271,10 @@
         }
       });
     },
-    snapToBottom(sc, markMs = 90, knownSH = -1, knownCH = -1) {
+    snapToBottom(sc, markMs = 90, knownSH = -1, knownCH = -1, skipUnpark = false) {
       const sh = knownSH >= 0 ? knownSH : sc.scrollHeight;
       const knownTop = knownSH >= 0 && knownCH >= 0 ? Math.max(0, sh - knownCH) : null;
-      this.writeTop(sc, sh, { markMs, atBottom: true, knownTop });
+      this.writeTop(sc, sh, { markMs, atBottom: true, knownTop, skipUnpark });
     },
     captureReadingAnchor(sc) {
       const snap = this.readingPosition;
@@ -1287,15 +1287,16 @@
       const snap = this.readingPosition;
       return this.stickBottom && snap?.atBottom && Math.abs(sc.scrollTop - snap.scrollTop) <= 0.5;
     },
-    rememberReadingPosition(sc, snap = null) {
+    rememberReadingPosition(sc, snap = null, knownTop = null) {
       if (!sc || view !== "collie" || collieTouchActive) return;
       if (!snap && !anchorWin && this.stickBottom && isCollieNearBottom(sc) && !isCollieAutoScrollLocked()) {
-        this.readingPosition = { atBottom: true, scrollTop: sc.scrollTop };
+        this.readingPosition = { atBottom: true, scrollTop: typeof knownTop === "number" ? knownTop : sc.scrollTop };
         return;
       }
       const anchor = snap?.anchorId && !snap.pinScreen && !snap.unreadSep ? snap : captureCollieAnchor(sc);
+      const top = typeof knownTop === "number" ? knownTop : sc.scrollTop;
       this.readingPosition = anchor
-        ? { ...anchor, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: sc.scrollTop }
+        ? { ...anchor, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: top }
         : null;
     },
     restoreGeometry(sc, snap, preRead = null) {
@@ -1306,13 +1307,14 @@
         const sh = preRead ? preRead.scrollHeight : sc.scrollHeight;
         const st = preRead ? preRead.scrollTop : sc.scrollTop;
         const top = Math.max(0, sh - ch);
-        if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch);
-        if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: preRead ? top : sc.scrollTop };
-        unparkNearViewportRows(sc);
+        if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch, true);
+        if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: top };
+        if (typeof unparkNearViewportRows === "function" && !isLayoutGliding()) unparkNearViewportRows(sc);
       } else {
-        const placed = applyCollieAnchor(sc, snap);
-        this.rememberReadingPosition(sc, placed ? snap : null);
-        return placed;
+        const out = applyCollieAnchorWithMeta(sc, snap, preRead);
+        this.rememberReadingPosition(sc, out.placed ? snap : null, out.top);
+        if (typeof unparkNearViewportRows === "function" && !isLayoutGliding()) unparkNearViewportRows(sc);
+        return out.placed;
       }
       return true;
     },
@@ -1667,44 +1669,130 @@
       fallbackIds,
     };
   }
-  function applyCollieAnchor(sc, snap) {
-    if (!sc || !snap) return false;
-    const box = $("#super-thread");
-    const applyDelta = (delta) => {
-      if (Math.abs(delta) > 0.5) {
-        const target = sc.scrollTop + delta;
-        ScrollController.writeTop(sc, target, { markMs: 120 });
-        return Math.abs(sc.scrollTop - target) <= 1;
-      }
-      return true;
-    };
-    if (snap.unreadSep && box) {
+  function preReadCollieAnchorGeometry(sc, snap, box = $("#super-thread")) {
+    if (!sc || !snap) return null;
+    const ch = sc.clientHeight;
+    if (ch <= 0) return { clientHeight: ch, scrollHeight: 0, scrollTop: 0 };
+    const sh = sc.scrollHeight;
+    const st = sc.scrollTop;
+    const pre = { clientHeight: ch, scrollHeight: sh, scrollTop: st };
+    if (snap.atBottom || !box || typeof sc.getBoundingClientRect !== "function") return pre;
+    if (snap.unreadSep) {
       const sep = $("#unread-sep", box);
-      if (sep) {
-        const sr = sc.getBoundingClientRect();
-        const mr = sep.getBoundingClientRect();
-        return applyDelta((mr.top - sr.top) - snap.anchorOffset);
+      if (sep && typeof sep.getBoundingClientRect === "function") {
+        pre.scRect = sc.getBoundingClientRect();
+        pre.sepRect = sep.getBoundingClientRect();
+        return pre;
       }
     }
-    if (snap.inlineBoxId && box) {
+    if (snap.inlineBoxId) {
       const iid = CSS.escape(snap.inlineBoxId);
       const inlineEl = box.querySelector?.(`form.reply-inline[data-inline-box="${iid}"]`);
       if (inlineEl && !inlineEl.hidden && typeof inlineEl.getBoundingClientRect === "function") {
-        const sr = sc.getBoundingClientRect();
         const ir = inlineEl.getBoundingClientRect();
         if (ir && ir.height > 0) {
-          const wantTop = (snap.pinScreen && typeof snap.inlineBoxScreenTop === "number")
-            ? snap.inlineBoxScreenTop
-            : (sr.top + snap.inlineBoxOffset);
-          return applyDelta(ir.top - wantTop);
+          pre.scRect = sc.getBoundingClientRect();
+          pre.inlineRect = ir;
+          return pre;
         }
       }
     }
-    if (snap.anchorId && box) {
+    if (snap.anchorId) {
       const eid = CSS.escape(snap.anchorId);
       const el = box.querySelector(`.msg[data-id="${eid}"], .event[data-id="${eid}"]`);
       if (el) {
-        const sr = sc.getBoundingClientRect();
+        pre.scRect = sc.getBoundingClientRect();
+        const blk = resolveCollieAnchorBlock(el, snap);
+        if (blk && typeof blk.getBoundingClientRect === "function") {
+          const br = blk.getBoundingClientRect();
+          if (br && br.height > 0) {
+            pre.blockRect = br;
+            return pre;
+          }
+        }
+        if (typeof el.getBoundingClientRect === "function") {
+          pre.anchorRect = el.getBoundingClientRect();
+          return pre;
+        }
+      }
+    }
+    if (Array.isArray(snap.fallbacks) && snap.fallbacks.length) {
+      for (let i = 0; i < snap.fallbacks.length; i++) {
+        const fb = snap.fallbacks[i];
+        if (!fb?.id) continue;
+        const fid = CSS.escape(fb.id);
+        const fbEl = box.querySelector(`.msg[data-id="${fid}"], .event[data-id="${fid}"]`);
+        if (!fbEl || typeof fbEl.getBoundingClientRect !== "function") continue;
+        pre.scRect = pre.scRect || sc.getBoundingClientRect();
+        pre.fbSpec = fb;
+        pre.fbRect = fbEl.getBoundingClientRect();
+        return pre;
+      }
+    }
+    return pre;
+  }
+  function applyCollieAnchorWithMeta(sc, snap, preRead = null) {
+    if (!sc || !snap) return { placed: false, top: null };
+    const box = $("#super-thread");
+    const hasPre = !!(preRead && typeof preRead.scrollTop === "number" && typeof preRead.scrollHeight === "number" && typeof preRead.clientHeight === "number");
+    const curTop = hasPre ? preRead.scrollTop : sc.scrollTop;
+    const ch = hasPre ? preRead.clientHeight : sc.clientHeight;
+    const sh = hasPre ? preRead.scrollHeight : sc.scrollHeight;
+    const maxTop = Math.max(0, sh - ch);
+    const applyDelta = (delta) => {
+      if (Math.abs(delta) > 0.5) {
+        const target = curTop + delta;
+        const clamped = Math.max(0, Math.min(maxTop, target));
+        ScrollController.writeTop(sc, target, { markMs: 120, knownTop: clamped, skipUnpark: true });
+        return { placed: Math.abs(clamped - target) <= 1, top: clamped };
+      }
+      return { placed: true, top: curTop };
+    };
+    if (snap.unreadSep && box) {
+      const sepRect = preRead?.sepRect || (() => {
+        const sep = $("#unread-sep", box);
+        return sep ? sep.getBoundingClientRect() : null;
+      })();
+      if (sepRect) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
+        return applyDelta((sepRect.top - sr.top) - snap.anchorOffset);
+      }
+    }
+    if (snap.inlineBoxId && box) {
+      const ir = preRead?.inlineRect || (() => {
+        const iid = CSS.escape(snap.inlineBoxId);
+        const inlineEl = box.querySelector?.(`form.reply-inline[data-inline-box="${iid}"]`);
+        return (inlineEl && !inlineEl.hidden && typeof inlineEl.getBoundingClientRect === "function")
+          ? inlineEl.getBoundingClientRect()
+          : null;
+      })();
+      if (ir && ir.height > 0) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.inlineBoxScreenTop === "number")
+          ? snap.inlineBoxScreenTop
+          : (sr.top + snap.inlineBoxOffset);
+        return applyDelta(ir.top - wantTop);
+      }
+    }
+    if (snap.anchorId && box) {
+      if (preRead?.blockRect) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.blockScreenTop === "number")
+          ? snap.blockScreenTop
+          : (sr.top + snap.blockOffset);
+        return applyDelta(preRead.blockRect.top - wantTop);
+      }
+      if (preRead?.anchorRect) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.screenTop === "number")
+          ? snap.screenTop
+          : (sr.top + snap.anchorOffset);
+        return applyDelta(preRead.anchorRect.top - wantTop);
+      }
+      const eid = CSS.escape(snap.anchorId);
+      const el = box.querySelector(`.msg[data-id="${eid}"], .event[data-id="${eid}"]`);
+      if (el) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
         const blk = resolveCollieAnchorBlock(el, snap);
         if (blk && typeof blk.getBoundingClientRect === "function") {
           const br = blk.getBoundingClientRect();
@@ -1723,7 +1811,15 @@
       }
     }
     if (box && Array.isArray(snap.fallbacks) && snap.fallbacks.length) {
-      const sr = sc.getBoundingClientRect();
+      if (preRead?.fbRect && preRead.fbSpec) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const fb = preRead.fbSpec;
+        const wantTop = (snap.pinScreen && typeof fb.screenTop === "number")
+          ? fb.screenTop
+          : (sr.top + fb.offset);
+        return applyDelta(preRead.fbRect.top - wantTop);
+      }
+      const sr = preRead?.scRect || sc.getBoundingClientRect();
       for (let i = 0; i < snap.fallbacks.length; i++) {
         const fb = snap.fallbacks[i];
         if (!fb?.id) continue;
@@ -1738,12 +1834,16 @@
       }
     }
     const fallback = (snap.useFromBottom && typeof snap.fromBottom === "number")
-      ? Math.max(0, sc.scrollHeight - snap.fromBottom)
+      ? Math.max(0, sh - snap.fromBottom)
       : snap.scrollTop;
-    if (Math.abs(sc.scrollTop - fallback) > 0.5) {
-      ScrollController.writeTop(sc, fallback, { markMs: 120 });
+    const clampedFb = Math.max(0, Math.min(maxTop, Number(fallback) || 0));
+    if (Math.abs(curTop - fallback) > 0.5) {
+      ScrollController.writeTop(sc, fallback, { markMs: 120, knownTop: clampedFb, skipUnpark: true });
     }
-    return false;
+    return { placed: false, top: clampedFb };
+  }
+  function applyCollieAnchor(sc, snap, preRead = null) {
+    return applyCollieAnchorWithMeta(sc, snap, preRead).placed;
   }
   function isCollieNearBottom(sc = viewScroller("collie")) {
     if (!sc || sc.clientHeight <= 0) return true;
@@ -1942,7 +2042,7 @@
     collieLayoutLock = lock;
     if (!opts.skipInitialApply) {
       applyColliePos(sc, snap);
-      updateSuperJump();
+      updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
     }
     const finish = () => {
       if (collieLayoutLock !== lock) return;
@@ -1950,7 +2050,7 @@
       if (view === "collie") {
         ScrollController.restoreGeometry(sc, snap);
         captureViewScroll("collie", null, navCur);
-        updateSuperJump();
+        updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
       }
     };
     if (!track) {
@@ -1976,7 +2076,7 @@
       lock.ro = new ResizeObserver(() => {
         if (collieLayoutLock !== lock || view !== "collie") return;
         applyColliePos(sc, snap);
-        updateSuperJump();
+        updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
       });
       try { lock.ro.observe(sc); } catch {}
     }
@@ -2025,9 +2125,26 @@
       sync = false;
     }
   }
-  function captureViewScroll(v = view, id = (v === "ext" ? extCur : current), idx = navCur) {
+  function captureViewScroll(v = view, id = (v === "ext" ? extCur : current), idx = navCur, preSnap = null) {
     if (!v) return null;
     if (v === "collie" && typeof todayViewActive !== "undefined" && todayViewActive) return null;
+    if (preSnap && typeof preSnap === "object") {
+      const routeKey = routeKeyFor(v, id);
+      const snap = {
+        routeKey,
+        atBottom: !!preSnap.atBottom,
+        scrollTop: Math.max(0, Number(preSnap.scrollTop) || 0),
+        anchorId: preSnap.anchorId || "",
+        anchorOffset: Number(preSnap.anchorOffset) || 0,
+      };
+      if (v === "collie") {
+        snap.readCursorId = readCursorId || "";
+        snap.wasUnreadAnchor = !!(collieInitialAnchor?.mode === "unread" || collieInitialAnchor?.mode === "unread-auto" || activeCollieRestore?.unreadSep);
+      }
+      if (typeof idx === "number") scrollByIdx.set(idx, snap);
+      if (routeKey) scrollByRoute.set(routeKey, snap);
+      return snap;
+    }
     if (v === "pane" && ($("#viewer")?.dataset.mode || curMode()) === "screen" && term?.buffer?.active) {
       const routeKey = routeKeyFor(v, id);
       const buf = term.buffer.active;
@@ -2177,6 +2294,7 @@
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
+      if (typeof cancelDeferredComposerSuggest === "function") cancelDeferredComposerSuggest();
       clearSuperEnterMarks($("#super-thread"));
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
@@ -2185,6 +2303,8 @@
       if (typeof stopMobSegThumbGlide === "function") stopMobSegThumbGlide();
       if (typeof clearPendingTopicSwitch === "function") clearPendingTopicSwitch({ cancel: true });
       gmIn(col, "");
+      const si = $("#super-input");
+      if (si && "inert" in si && !si.inert) si.inert = true;
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
         if (col.hidden || !col.classList.contains("is-parked")) {
@@ -2202,6 +2322,8 @@
       const wasParked = col.classList.contains("is-parked");
       collieMounted = true;
       if ("inert" in col && col.inert) col.inert = false;
+      const si = $("#super-input");
+      if (si && "inert" in si && si.inert) si.inert = false;
       if (col.hidden || wasParked) {
         col.hidden = false;
         col.classList.remove("is-parked");

@@ -773,6 +773,98 @@ async function runAll() {
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop topic exit adds zero is-mn-* classes");
       assert.equal(E.thumbAnims.length, 0, label + ": desktop never runs mobile thumb glide");
     }
+
+    // ─── Case 7 (R1 P2-3): Left todayDot visibility toggle keeps 0px thumb alignment + rapid tap reads before DOM mutation ───
+    {
+      const E = bootEnv(label, srcPath, { width: 390 });
+      const todayDot = E.getEl("#mob-seg-today-dot");
+      const chatDot = E.getEl("#mob-seg-chat-dot");
+      todayDot.hidden = true;
+      chatDot.hidden = true;
+      // Dynamic geometry matching real flexbox tab row: showing #mob-seg-today-dot widens #mob-seg-today
+      // and shifts #mob-seg-chat rightward by 10.5px; showing #mob-seg-chat-dot widens #mob-seg-chat by 10.5px.
+      Object.defineProperty(E.tabToday, "offsetWidth", {
+        configurable: true,
+        get() { return todayDot.hidden ? 54 : 64.5; },
+      });
+      Object.defineProperty(E.tabChat, "offsetLeft", {
+        configurable: true,
+        get() { return todayDot.hidden ? 59 : 69.5; },
+      });
+      Object.defineProperty(E.tabChat, "offsetWidth", {
+        configurable: true,
+        get() { return chatDot.hidden ? 70 : 80.5; },
+      });
+
+      // Start on Today with an active pending item (todayDot=warn visible, chatDot hidden because router is idle),
+      // and no today topics so once pending clears, ONLY todayDot hides on the Today -> Main switch.
+      E.T.setSup({
+        router: { status: "idle", alive: true },
+        entries: [],
+        topics: [],
+        workers: [],
+        pending: [{ id: "e99", topic: "Deploy", summary: "Approve?", options: ["Yes", "No"], at: new Date().toISOString() }],
+        todos: [],
+        pinned: [],
+      });
+      E.T.setBooted(false);
+      E.T.setView(undefined);
+      E.ctx.location.hash = "#/collie?view=today";
+      E.T.route();
+      E.T.setBooted(true);
+      assert.equal(todayDot.hidden, false, label + ": todayDot starts visible while pending exists");
+      assert.equal(chatDot.hidden, true, label + ": chatDot stays hidden (isolates left-side todayDot shift)");
+      assert.equal(E.tabChat.offsetLeft, 69.5, label + ": pre-write tabChat.offsetLeft includes 10.5px todayDot shift");
+      assert.equal(E.tabChat.offsetWidth, 70, label + ": pre-write tabChat.offsetWidth is 70px");
+
+      // Pending clears right as user taps 主对话 (ONLY todayDot hides -> tabChat shifts left 10.5px while chatDot stays hidden).
+      E.T.setSup({
+        router: { status: "idle", alive: true },
+        entries: [],
+        topics: [],
+        workers: [],
+        pending: [],
+        todos: [],
+        pinned: [],
+      });
+      E.tapSeg("chat");
+      assert.equal(todayDot.hidden, true, label + ": syncMobileHomeTopbar hides todayDot when no dot needed");
+      assert.equal(chatDot.hidden, true, label + ": chatDot remains hidden");
+      assert.equal(E.tabChat.offsetLeft, 59, label + ": post-write tabChat.offsetLeft shifts back to 59px");
+      assert.equal(E.tabChat.offsetWidth, 70, label + ": post-write tabChat.offsetWidth stays 70px");
+      // dotChanging defers post-mutation offset measurement to pre-paint rAF (0 click-frame forced reflow).
+      if (E.thumbAnims.length === 0) E.flushOneRAF();
+      assert.equal(E.thumbAnims.length, 1, label + ": thumb still glides smoothly when left todayDot toggles");
+      assert.equal(E.thumbEl.style.left, "59px", label + ": thumb lands on exact post-mutation tabChat.offsetLeft (59px, 0px misalignment)");
+      assert.equal(E.thumbEl.style.width, "70px", label + ": thumb lands on exact tabChat.offsetWidth (70px)");
+      E.thumbAnims[0].finish();
+
+      // Rapid Main -> Today -> Main: exitTodayView must read tab offsets BEFORE mutating switch classes on #v-collie / #today-pane.
+      E.tapSeg("today");
+      const vCollie = E.getEl("#v-collie");
+      const tdPane = E.getEl("#today-pane");
+      const events = [];
+      const origColRemove = vCollie.classList.remove.bind(vCollie.classList);
+      vCollie.classList.remove = (...cs) => {
+        if (cs.includes("is-today-switching") || cs.includes("is-today-view")) events.push("mutate:" + cs.join(","));
+        return origColRemove(...cs);
+      };
+      const origPaneRemove = tdPane.classList.remove.bind(tdPane.classList);
+      tdPane.classList.remove = (...cs) => {
+        if (cs.includes("is-mn-tab-back") || cs.includes("is-today-exiting")) events.push("mutate:" + cs.join(","));
+        return origPaneRemove(...cs);
+      };
+      const origLeftDesc = Object.getOwnPropertyDescriptor(E.tabChat, "offsetLeft");
+      Object.defineProperty(E.tabChat, "offsetLeft", {
+        configurable: true,
+        get() { events.push("read:tabChat.offsetLeft"); return origLeftDesc.get.call(this); },
+      });
+      E.tapSeg("chat");
+      const firstRead = events.indexOf("read:tabChat.offsetLeft");
+      const firstMutate = events.findIndex((e) => e.startsWith("mutate:"));
+      assert.ok(firstRead >= 0, label + ": rapid tap reads tabChat.offsetLeft");
+      assert.ok(firstMutate > firstRead, label + ": exitTodayView reads tab offsets BEFORE mutating switch classes (" + events.join(" -> ") + ")");
+    }
   }
   console.log("OK: Mobile nav view transitions tests passed");
 }

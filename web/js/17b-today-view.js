@@ -38,6 +38,43 @@
   var _todayResizeTimer = 0;
   var _todayAnimState = { recent: null, done: null, timers: null, quiet: null };
   var _todayScrollAnim = null;
+  var _todayInAnimRAF = 0;
+  var _todayNeedsBatchDepth = 0;
+  var _todayNeedsBatchVal = null;
+  var _todayCapsBatch = null;
+  var _todayPayloadJsonCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function withTodayNeedsBatch(fn) {
+    _todayNeedsBatchDepth++;
+    try {
+      return fn();
+    } finally {
+      _todayNeedsBatchDepth--;
+      if (_todayNeedsBatchDepth <= 0) {
+        _todayNeedsBatchDepth = 0;
+        _todayNeedsBatchVal = null;
+        _todayCapsBatch = null;
+      }
+    }
+  }
+  function setTodayScrollTopIfNeeded(sc, targetTop, knownCurTop = -1) {
+    if (!sc) return;
+    const top = Math.max(0, Number(targetTop) || 0);
+    if (knownCurTop >= 0 && knownCurTop === top) return;
+    if (knownCurTop < 0 && (Number(sc.scrollTop) || 0) === top) return;
+    sc.scrollTop = top;
+  }
+
+  function todayScroller() {
+    return (typeof viewScroller === "function" ? viewScroller("collie") : null) || todayPaneEl || $("#today-pane") || null;
+  }
+
+  function getTodayCached(dateStr = "") {
+    const clean = String(dateStr || "").trim();
+    const reqDate = isServerTodayYMD(clean) ? "" : clean;
+    const cacheKey = reqDate || TODAY_LIVE_KEY;
+    return _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
+  }
 
   function getTodaySectionCaps() {
     const w = typeof window !== "undefined" ? (Number(window.innerWidth) || 0) : 0;
@@ -48,7 +85,12 @@
     return { recent: 3, done: 2, timers: 4 };
   }
   function syncTodaySectionCaps() {
+    if (_todayNeedsBatchDepth > 0 && _todayCapsBatch) {
+      TODAY_SECTION_CAP = _todayCapsBatch;
+      return TODAY_SECTION_CAP;
+    }
     TODAY_SECTION_CAP = getTodaySectionCaps();
+    if (_todayNeedsBatchDepth > 0) _todayCapsBatch = TODAY_SECTION_CAP;
     return TODAY_SECTION_CAP;
   }
 
@@ -1255,6 +1297,8 @@
   }
 
   function collectTodayNeedsItems(now = Date.now()) {
+    const useBatch = _todayNeedsBatchDepth > 0 && arguments.length === 0;
+    if (useBatch && _todayNeedsBatchVal !== null) return _todayNeedsBatchVal;
     const out = [];
     const seenPane = new Set();
     const seenId = new Set();
@@ -1364,6 +1408,7 @@
         });
       }
     }
+    if (useBatch) _todayNeedsBatchVal = out;
     return out;
   }
 
@@ -1855,13 +1900,22 @@
     const extra = `${_todayExtraShown.recent}:${_todayExtraShown.done}:${_todayExtraShown.timers}:${_todayQuietShown}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
-    try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
+    if (_todayPayloadJsonCache && typeof data === "object" && _todayPayloadJsonCache.has(data)) {
+      payloadKey = _todayPayloadJsonCache.get(data);
+    } else {
+      try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
+      if (_todayPayloadJsonCache && typeof data === "object") _todayPayloadJsonCache.set(data, payloadKey);
+    }
     const effUnread = _todayUnreadOnly && countTodayUnread(data) > 0 ? 1 : 0;
     const effFilter = !effUnread && _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
     return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {
+    return withTodayNeedsBatch(() => _renderTodayViewBody(data, errText, opts));
+  }
+
+  function _renderTodayViewBody(data, errText = "", opts = null) {
     if (!todayPaneEl) return false;
     if (errText && !data) {
       cancelAllTodayListAnims(false);
@@ -1912,15 +1966,14 @@
       if (isToday) syncTodayMobBar(data);
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (todayViewActive) {
+        const knownTop = typeof opts?.knownScrollTop === "number" ? opts.knownScrollTop : -1;
         if (_todayPendingRestoreTop !== null) {
           const targetTop = _todayPendingRestoreTop;
           _todayPendingRestoreTop = null;
-          const sc = viewScroller("collie");
-          if (sc) sc.scrollTop = targetTop;
+          setTodayScrollTopIfNeeded(todayScroller(), targetTop, knownTop);
         } else if (_todayNeedScrollTop) {
           _todayNeedScrollTop = false;
-          const sc = viewScroller("collie");
-          if (sc) sc.scrollTop = 0;
+          setTodayScrollTopIfNeeded(todayScroller(), 0, knownTop);
         }
         scheduleTodayBoundaryRefresh(data);
       }
@@ -2025,15 +2078,17 @@
     if (isToday) syncTodayMobBar(data);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (todayViewActive) {
+      const knownTop = typeof opts?.knownScrollTop === "number" ? opts.knownScrollTop : -1;
       if (_todayPendingRestoreTop !== null) {
         const targetTop = _todayPendingRestoreTop;
         _todayPendingRestoreTop = null;
-        const sc = viewScroller("collie");
-        if (sc) sc.scrollTop = targetTop;
+        // Full DOM rebuild may have expanded scrollHeight from a previously clamped state;
+        // always write targetTop directly without trusting any pre-rebuild scrollTop hint.
+        const sc = todayScroller();
+        if (sc) sc.scrollTop = Math.max(0, Number(targetTop) || 0);
       } else if (_todayNeedScrollTop) {
         _todayNeedScrollTop = false;
-        const sc = viewScroller("collie");
-        if (sc) sc.scrollTop = 0;
+        setTodayScrollTopIfNeeded(todayScroller(), 0, knownTop);
       }
       scheduleTodayBoundaryRefresh(data);
     }
@@ -2070,7 +2125,7 @@
     if (todayViewActive && !isSilent) {
       if (typeof disarmTodayLive === "function") disarmTodayLive();
       if (cached) {
-        renderTodayView(cached);
+        if (!opts.skipCachedRender) renderTodayView(cached);
       } else {
         cancelAllTodayListAnims(false);
         _todayData = null;
@@ -2251,8 +2306,14 @@
 
   function enterTodayView(dateStr = "", opts = {}) {
     if (!todayPaneEl) return;
-    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
-    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
+    _todayNeedsBatchDepth++;
+    try {
+      if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
+      if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
+      if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
+      syncTodaySectionCaps();
+      const preTdSc = todayScroller();
+      const prevTdScrollTop = preTdSc ? (Number(preTdSc.scrollTop) || 0) : 0;
     clearTodayIdleWarm();
     if (_todayRefreshTimer) { clearTimeout(_todayRefreshTimer); _todayRefreshTimer = 0; }
     const cleanDate = String(dateStr || "").trim();
@@ -2273,7 +2334,7 @@
       }
       exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true, forToday: true });
     } else if (!wasActive && view === "collie") {
-      const sc = viewScroller("collie");
+      const sc = preTdSc || viewScroller("collie");
       const scW = sc ? sc.clientWidth : 0;
       const scH = sc ? sc.clientHeight : 0;
       if (sc && scH > 0 && typeof captureColliePos === "function") {
@@ -2316,11 +2377,23 @@
         todayPaneEl.classList?.remove?.("is-today-in");
         playMobNavAnim(todayPaneEl, opts.navKind || (fromTopic ? "pop" : "tab-back"));
       } else {
+        if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
         if (todayPaneEl.classList?.contains?.("is-today-in")) {
           todayPaneEl.classList.remove("is-today-in");
-          void todayPaneEl.offsetWidth;
+          if (typeof requestAnimationFrame === "function") {
+            let ran = false;
+            const id = requestAnimationFrame(() => {
+              ran = true;
+              _todayInAnimRAF = 0;
+              if (todayViewActive && todayPaneEl && !todayPaneEl.hidden) todayPaneEl.classList?.add?.("is-today-in");
+            });
+            if (!ran) _todayInAnimRAF = id;
+          } else {
+            todayPaneEl.classList?.add?.("is-today-in");
+          }
+        } else {
+          todayPaneEl.classList?.add?.("is-today-in");
         }
-        todayPaneEl.classList?.add?.("is-today-in");
       }
     } else if (opts.immediate && typeof cancelMobNavAnim === "function") {
       cancelMobNavAnim(todayPaneEl);
@@ -2331,19 +2404,35 @@
       ScrollController.cancelAnchors?.();
       ScrollController.releaseBottomStick?.({ clearRestore: true, cancelRAF: true });
     }
-    const sc = viewScroller("collie");
+    const tdSc = preTdSc || todayScroller();
+    let preRenderedCached = false;
     if (!wasActive) {
+      const preCached = getTodayCached(todayViewDate);
       if (restoreTodayTop !== null) {
         _todayNeedScrollTop = false;
         _todayPendingRestoreTop = restoreTodayTop;
-        if (sc) sc.scrollTop = restoreTodayTop;
+        if (tdSc) tdSc.scrollTop = restoreTodayTop;
       } else {
         _todayPendingRestoreTop = null;
         _todayNeedScrollTop = true;
-        if (sc) sc.scrollTop = 0;
+        if (!preCached) setTodayScrollTopIfNeeded(tdSc, 0, prevTdScrollTop);
+      }
+      if (preCached) {
+        preRenderedCached = true;
+        // On topic return (restoreTodayTop !== null), never pass restoreTodayTop as knownScrollTop
+        // because pre-render tdSc.scrollTop may have been clamped by a shorter previous DOM.
+        renderTodayView(preCached, "", { knownScrollTop: restoreTodayTop !== null ? -1 : prevTdScrollTop });
       }
     }
-    loadTodayView(todayViewDate);
+    loadTodayView(todayViewDate, preRenderedCached ? { skipCachedRender: true } : {});
+    } finally {
+      _todayNeedsBatchDepth--;
+      if (_todayNeedsBatchDepth <= 0) {
+        _todayNeedsBatchDepth = 0;
+        _todayNeedsBatchVal = null;
+        _todayCapsBatch = null;
+      }
+    }
   }
 
   let _todaySentHintTimer = 0;
@@ -2454,59 +2543,64 @@
 
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
-    dismissTodaySentHint();
-    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
-    cancelAllTodayListAnims(true);
-    if (typeof disarmTodayLive === "function") disarmTodayLive();
-    if (opts.enteringTopic && view === "collie") {
-      const sc = viewScroller("collie");
-      _todaySavedScrollPos = { date: todayViewDate || "", scrollTop: Math.max(0, Number(sc?.scrollTop) || 0) };
-    } else {
-      _todaySavedScrollPos = null;
-    }
-    todayViewActive = false;
-    todayViewDate = "";
-    _todayRecentAttnOnly = false;
-    _todayUnreadOnly = false;
-    _todayNeedScrollTop = false;
-    _todayPendingRestoreTop = null;
-    _todayFgPending = 0;
-    clearTodayBoundaryTimer();
-    if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
-    setTodayLoadingSkeleton(false);
-    if (typeof cancelMobNavAnim === "function") {
-      cancelMobNavAnim(todayPaneEl);
-      cancelMobNavAnim(todayBodyEl);
-    }
-    if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
-    if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
-    const topbarOpts = opts.immediate ? { immediate: true } : null;
-    if (!opts.enteringTopic && typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
-    if (!opts.enteringTopic && typeof syncTopicStageUI === "function") {
-      _tsbUiSig = "";
-      syncTopicStageUI(null, null, topbarOpts);
-    }
-    if (!opts.enteringTopic) syncTodayMobBar();
-    renderTodayNeeds({ fromRenderToday: true });
-    const vCollieEl = $("#v-collie");
-    armTodayNotesTrans(vCollieEl, !!opts.immediate);
-    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
-    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
-    const preSc = view === "collie" ? viewScroller("collie") : null;
-    const preScW = preSc ? preSc.clientWidth : 0;
-    const preScH = preSc ? preSc.clientHeight : 0;
-    const cleanMainSig = _todayMainCleanSig;
-    const enterH = _todayMainEnterH;
-    _todayMainCleanSig = "";
-    _todayMainEnterH = 0;
-    const mobPendingHiddenByToday = narrow()
-      && !!vCollieEl?.classList?.contains?.("is-mob-home-bar")
-      && !!$("#pending-wrap")
-      && !$("#pending-wrap").hidden;
-    const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
-      && !opts.skipRestoreMain && !mobPendingHiddenByToday
-      && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW, preScH);
-    setTodayMainHidden(false);
+    return withTodayNeedsBatch(() => {
+      if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
+      if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
+      dismissTodaySentHint();
+      if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
+      cancelAllTodayListAnims(true);
+      if (typeof disarmTodayLive === "function") disarmTodayLive();
+      const tdSc = todayScroller();
+      if (opts.enteringTopic && view === "collie") {
+        _todaySavedScrollPos = { date: todayViewDate || "", scrollTop: Math.max(0, Number(tdSc?.scrollTop) || 0) };
+      } else {
+        _todaySavedScrollPos = null;
+      }
+      // Read main chat viewport geometry BEFORE any DOM mutations to avoid click-frame forced reflow.
+      const preSc = view === "collie" ? viewScroller("collie") : null;
+      const preScW = preSc ? preSc.clientWidth : 0;
+      const preScH = preSc ? preSc.clientHeight : 0;
+      const cleanMainSig = _todayMainCleanSig;
+      const enterH = _todayMainEnterH;
+      _todayMainCleanSig = "";
+      _todayMainEnterH = 0;
+      const vCollieEl = $("#v-collie");
+      const mobPendingHiddenByToday = narrow()
+        && !!vCollieEl?.classList?.contains?.("is-mob-home-bar")
+        && !!$("#pending-wrap")
+        && !$("#pending-wrap").hidden;
+      const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
+        && !opts.skipRestoreMain && !mobPendingHiddenByToday
+        && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW, preScH);
+
+      todayViewActive = false;
+      todayViewDate = "";
+      _todayRecentAttnOnly = false;
+      _todayUnreadOnly = false;
+      _todayNeedScrollTop = false;
+      _todayPendingRestoreTop = null;
+      _todayFgPending = 0;
+      clearTodayBoundaryTimer();
+      if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
+      setTodayLoadingSkeleton(false);
+      if (typeof cancelMobNavAnim === "function") {
+        cancelMobNavAnim(todayPaneEl);
+        cancelMobNavAnim(todayBodyEl);
+      }
+      if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+      if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
+      const topbarOpts = opts.immediate ? { immediate: true } : null;
+      if (!opts.enteringTopic && typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
+      if (!opts.enteringTopic && typeof syncTopicStageUI === "function") {
+        _tsbUiSig = "";
+        syncTopicStageUI(null, null, topbarOpts);
+      }
+      if (!opts.enteringTopic) syncTodayMobBar();
+      renderTodayNeeds({ fromRenderToday: true });
+      armTodayNotesTrans(vCollieEl, !!opts.immediate);
+      if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+      if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
+      setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
       todayPaneEl.hidden = true;
@@ -2575,24 +2669,24 @@
                 let finalDist = dist;
                 if (dist > 1 && !isCollieAutoScrollLocked($("#super-thread")) && !isSuperRowFlipActive()) {
                   ScrollController.readingPosition = { atBottom: true, scrollTop: Math.max(0, sh - ch) };
-                  ScrollController.snapToBottom?.(sc, 120, sh, ch);
+                  ScrollController.snapToBottom?.(sc, 120, sh, ch, true);
                   finalDist = 0;
                 }
-                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: Math.max(0, sh - ch) });
                 if (typeof updateSuperJump === "function") updateSuperJump({ dist: finalDist });
                 if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
               })) {
-                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: bottomTop });
                 if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
               }
             } else {
               ScrollController.restoreGeometry?.(sc, { atBottom: true });
               if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
-              if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+              if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: ScrollController.readingPosition?.scrollTop || 0 });
               if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
             }
           }
-          if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
+          if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 320 });
         }
         if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus();
         if (typeof scheduleTopicReadSync === "function" && typeof _hasAnyTopicUnread !== "undefined" && _hasAnyTopicUnread) {
@@ -2616,6 +2710,7 @@
     } else {
       _todaySavedMainPos = null;
     }
+    });
   }
 
   function scheduleTodayIdleWarm() {

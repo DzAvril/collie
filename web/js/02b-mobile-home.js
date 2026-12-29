@@ -678,7 +678,27 @@
     return true;
   }
 
+  let _mobSegGlideRAF = 0;
+  let _mobSegPreRead = null;
+
+  function captureMobSegGeomForNextSync() {
+    if (!narrow()) return null;
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    if (!segEl || segEl.hidden || !tabToday || !tabChat) return null;
+    const snap = {
+      todayL: tabToday.offsetLeft || 0,
+      todayW: tabToday.offsetWidth || 0,
+      chatL: tabChat.offsetLeft || 0,
+      chatW: tabChat.offsetWidth || 0,
+    };
+    _mobSegPreRead = snap;
+    return snap;
+  }
+
   function stopMobSegThumbGlide() {
+    if (_mobSegGlideRAF) { cancelAnimationFrame?.(_mobSegGlideRAF); _mobSegGlideRAF = 0; }
     if (_mobSegThumbTimer) { clearTimeout(_mobSegThumbTimer); _mobSegThumbTimer = 0; }
     if (_mobSegThumbAnim) {
       const a = _mobSegThumbAnim;
@@ -698,40 +718,57 @@
     }
   }
 
-  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl) {
-    stopMobSegThumbGlide();
-    if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
-    const nextWidth = nextEl.offsetWidth || 0;
-    const nextLeft = nextEl.offsetLeft || 0;
-    if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
-    if (typeof thumbEl.animate !== "function") return false;
-    const dx = prevLeft - nextLeft;
-    const sx = prevWidth / nextWidth;
-    thumbEl.hidden = false;
-    if (thumbEl.style) {
-      thumbEl.style.left = `${nextLeft}px`;
-      thumbEl.style.width = `${nextWidth}px`;
-      thumbEl.style.transformOrigin = "left center";
-    }
-    segEl.classList?.add?.("is-gliding");
-    try {
-      const anim = thumbEl.animate([
-        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-        { transform: "translate3d(0, 0, 0) scaleX(1)" },
-      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-      _mobSegThumbAnim = anim;
-      const done = () => {
-        if (_mobSegThumbAnim !== anim) return;
-        stopMobSegThumbGlide();
-      };
-      anim.onfinish = done;
-      anim.oncancel = done;
-      _mobSegThumbTimer = setTimeout(done, 270);
-      return true;
-    } catch {
+  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl, preNextLeft = -1, preNextWidth = -1, deferMeasure = false) {
+    const startGlide = (nextLeft, nextWidth) => {
       stopMobSegThumbGlide();
-      return false;
+      if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
+      if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
+      if (typeof thumbEl.animate !== "function") return false;
+      const dx = prevLeft - nextLeft;
+      const sx = prevWidth / nextWidth;
+      thumbEl.hidden = false;
+      if (thumbEl.style) {
+        thumbEl.style.left = `${nextLeft}px`;
+        thumbEl.style.width = `${nextWidth}px`;
+        thumbEl.style.transformOrigin = "left center";
+      }
+      segEl.classList?.add?.("is-gliding");
+      try {
+        const anim = thumbEl.animate([
+          { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
+          { transform: "translate3d(0, 0, 0) scaleX(1)" },
+        ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+        _mobSegThumbAnim = anim;
+        const done = () => {
+          if (_mobSegThumbAnim !== anim) return;
+          stopMobSegThumbGlide();
+        };
+        anim.onfinish = done;
+        anim.oncancel = done;
+        _mobSegThumbTimer = setTimeout(done, 270);
+        return true;
+      } catch {
+        stopMobSegThumbGlide();
+        return false;
+      }
+    };
+    if (preNextWidth > 0) return startGlide(preNextLeft, preNextWidth);
+    if (deferMeasure && typeof requestAnimationFrame === "function") {
+      stopMobSegThumbGlide();
+      let ran = false;
+      const id = requestAnimationFrame(() => {
+        ran = true;
+        _mobSegGlideRAF = 0;
+        if (!segEl || segEl.hidden || !nextEl || nextEl.isConnected === false) return;
+        startGlide(nextEl.offsetLeft || 0, nextEl.offsetWidth || 0);
+      });
+      if (!ran) _mobSegGlideRAF = id;
+      return true;
     }
+    // Read target geometry BEFORE stopMobSegThumbGlide() mutates classes/styles (zero click-frame forced reflow).
+    const nextWidth = nextEl?.offsetWidth || 0;
+    const nextLeft = nextEl?.offsetLeft || 0;
+    return startGlide(nextLeft, nextWidth);
   }
 
   document?.addEventListener?.("visibilitychange", () => {
@@ -1387,11 +1424,27 @@
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
       if (typeof syncElVH === "function") syncElVH(sideEl);
-      if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+      const toastElOpen = $("#toasts");
+      if (toastElOpen?.children?.length > 0 && typeof syncToastTopOffset === "function") {
+        if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+          requestAnimationFrame(() => { if (mobDrawerOpen && toastElOpen.children?.length > 0) syncToastTopOffset(toastElOpen); });
+        } else {
+          syncToastTopOffset(toastElOpen);
+        }
+      } else if (toastElOpen) {
+        toastElOpen.classList?.add?.("is-mob-sheet-top");
+        toastElOpen.style?.removeProperty?.("--toast-top");
+      }
       expandMobileEngineeringGroups();
       resetMobSheetStack({ immediate: true });
       const rootScroll = $("#mob-sheet-root-scroll");
-      if (rootScroll) rootScroll.scrollTop = 0;
+      if (rootScroll) {
+        if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+          requestAnimationFrame(() => { if (mobDrawerOpen && rootScroll.scrollTop !== 0) rootScroll.scrollTop = 0; });
+        } else if (rootScroll.scrollTop !== 0) {
+          rootScroll.scrollTop = 0;
+        }
+      }
       if (handleBtn) handleBtn.hidden = false;
       if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
@@ -1405,7 +1458,16 @@
       return;
     }
     appEl.classList.remove("mob-drawer-open");
-    if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+    const toastElClose = $("#toasts");
+    if (toastElClose?.children?.length > 0 && typeof syncToastTopOffset === "function") {
+      if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+        requestAnimationFrame(() => { if (!mobDrawerOpen && toastElClose.children?.length > 0) syncToastTopOffset(toastElClose); });
+      } else {
+        syncToastTopOffset(toastElClose);
+      }
+    } else if (toastElClose) {
+      toastElClose.classList?.remove?.("is-mob-sheet-top");
+    }
     if (mainEl) {
       if ("inert" in mainEl) mainEl.inert = false;
       mainEl.removeAttribute?.("aria-hidden");
@@ -1677,6 +1739,8 @@
       }
     }
     const lang = curLang();
+    const preSeg = _mobSegPreRead;
+    _mobSegPreRead = null;
     const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) {
       if (opts?.immediate) stopMobSegThumbGlide();
@@ -1685,18 +1749,34 @@
     _mobHomeBarSig = sig;
     const prevSeg = _mobSegLast;
     const wantGlide = !opts?.immediate && showHomeBar && !!prevSeg?.show && prevSeg.isToday !== isToday && narrow() && (typeof gmLive !== "function" || gmLive());
-    let prevLeft = 0, prevWidth = 0;
+    const dotChanging = !!(todayDot && todayDot.hidden !== !todayDotKind);
+    let prevLeft = 0, prevWidth = 0, nextLeft = -1, nextWidth = -1;
     if (wantGlide) {
       const prevTab = prevSeg.isToday ? tabToday : tabChat;
-      prevLeft = prevTab?.offsetLeft || 0;
-      prevWidth = prevTab?.offsetWidth || 0;
+      const nextTab = isToday ? tabToday : tabChat;
+      if (preSeg && preSeg.todayW > 0 && preSeg.chatW > 0) {
+        prevLeft = prevSeg.isToday ? preSeg.todayL : preSeg.chatL;
+        prevWidth = prevSeg.isToday ? preSeg.todayW : preSeg.chatW;
+        if (!dotChanging) {
+          nextLeft = isToday ? preSeg.todayL : preSeg.chatL;
+          nextWidth = isToday ? preSeg.todayW : preSeg.chatW;
+        }
+      } else {
+        prevLeft = prevTab?.offsetLeft || 0;
+        prevWidth = prevTab?.offsetWidth || 0;
+        if (!dotChanging) {
+          nextLeft = nextTab?.offsetLeft || 0;
+          nextWidth = nextTab?.offsetWidth || 0;
+        }
+      }
     } else if (!showHomeBar || opts?.immediate) {
       stopMobSegThumbGlide();
     }
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
     if (drawerBtn) {
-      drawerBtn.hidden = !showHomeBar;
-      drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+      if (drawerBtn.hidden !== !showHomeBar) drawerBtn.hidden = !showHomeBar;
+      const expStr = mobDrawerOpen ? "true" : "false";
+      if (drawerBtn.getAttribute?.("aria-expanded") !== expStr) drawerBtn.setAttribute("aria-expanded", expStr);
       if (showHomeBar) {
         const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
         const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
@@ -1706,43 +1786,50 @@
       }
     }
     if (drawerDot) {
-      drawerDot.hidden = !showHomeBar || !drawerDotKind;
-      drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      const ddHid = !showHomeBar || !drawerDotKind;
+      const ddCls = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      if (drawerDot.hidden !== ddHid) drawerDot.hidden = ddHid;
+      if (drawerDot.className !== ddCls) drawerDot.className = ddCls;
     }
     if (drawerCnt) {
-      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
-      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
-      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      const dcHid = !showHomeBar || !(drawerRunN > 0);
+      const dcTxt = drawerRunN > 0 ? String(drawerRunN) : "";
+      const dcCls = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      if (drawerCnt.hidden !== dcHid) drawerCnt.hidden = dcHid;
+      if (drawerCnt.textContent !== dcTxt) drawerCnt.textContent = dcTxt;
+      if (drawerCnt.className !== dcCls) drawerCnt.className = dcCls;
     }
-    if (segEl) segEl.hidden = !showHomeBar;
+    if (segEl && segEl.hidden !== !showHomeBar) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {
       const todayLbl = tx("today.tab", "今日");
       const chatLbl = tx("topic.mainAnchor", "主对话");
       const todayLblEl = tabToday.querySelector?.(".mob-seg-lbl");
       const chatLblEl = tabChat.querySelector?.(".mob-seg-lbl");
-      if (todayLblEl && todayLblEl.dataset) todayLblEl.dataset.lbl = todayLbl;
-      if (chatLblEl && chatLblEl.dataset) chatLblEl.dataset.lbl = chatLbl;
-      tabToday.classList.toggle("is-selected", isToday);
-      tabToday.setAttribute("aria-selected", isToday ? "true" : "false");
-      tabToday.tabIndex = isToday ? 0 : -1;
-      if (isToday) tabToday.setAttribute("focusgroupstart", "");
-      else tabToday.removeAttribute("focusgroupstart");
-      tabChat.classList.toggle("is-selected", !isToday);
-      tabChat.setAttribute("aria-selected", !isToday ? "true" : "false");
-      tabChat.tabIndex = !isToday ? 0 : -1;
-      if (!isToday) tabChat.setAttribute("focusgroupstart", "");
-      else tabChat.removeAttribute("focusgroupstart");
+      if (todayLblEl?.dataset && todayLblEl.dataset.lbl !== todayLbl) todayLblEl.dataset.lbl = todayLbl;
+      if (chatLblEl?.dataset && chatLblEl.dataset.lbl !== chatLbl) chatLblEl.dataset.lbl = chatLbl;
+      for (const [tab, on] of [[tabToday, isToday], [tabChat, !isToday]]) {
+        tab.classList.toggle("is-selected", on);
+        const selStr = on ? "true" : "false";
+        if (tab.getAttribute?.("aria-selected") !== selStr) tab.setAttribute("aria-selected", selStr);
+        const ti = on ? 0 : -1;
+        if (tab.tabIndex !== ti) tab.tabIndex = ti;
+        if (on) { if (!tab.hasAttribute?.("focusgroupstart")) tab.setAttribute("focusgroupstart", ""); }
+        else if (tab.hasAttribute?.("focusgroupstart")) tab.removeAttribute("focusgroupstart");
+      }
       if (todayDot) {
-        todayDot.hidden = !todayDotKind;
-        todayDot.className = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        const tdHid = !todayDotKind;
+        const tdCls = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        if (todayDot.hidden !== tdHid) todayDot.hidden = tdHid;
+        if (todayDot.className !== tdCls) todayDot.className = tdCls;
       }
       if (chatDot) {
-        chatDot.hidden = !chatDotOn;
-        chatDot.className = "mob-seg-dot is-info";
+        const cdHid = !chatDotOn;
+        if (chatDot.hidden !== cdHid) chatDot.hidden = cdHid;
+        if (chatDot.className !== "mob-seg-dot is-info") chatDot.className = "mob-seg-dot is-info";
       }
     }
     _mobSegLast = narrow() ? { show: showHomeBar, isToday } : null;
     if (wantGlide && thumbEl && tabToday && tabChat) {
-      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat);
+      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat, nextLeft, nextWidth, dotChanging);
     }
   }

@@ -9827,7 +9827,7 @@
       if (nativeScroll) result = sc.scrollTo({ top, behavior });
       else sc.scrollTop = top;
       if (seq !== null && (behavior !== "smooth" || !nativeScroll)) {
-        noteCollieProgScrollPos(sc, atBottom, knownTop, skipUnpark);
+        noteCollieProgScrollPos(sc, atBottom, knownTop, true);
         if (!skipUnpark && view === "collie" && typeof unparkNearViewportRows === "function" && !isLayoutGliding()) {
           unparkNearViewportRows(sc);
         }
@@ -9883,10 +9883,10 @@
         }
       });
     },
-    snapToBottom(sc, markMs = 90, knownSH = -1, knownCH = -1) {
+    snapToBottom(sc, markMs = 90, knownSH = -1, knownCH = -1, skipUnpark = false) {
       const sh = knownSH >= 0 ? knownSH : sc.scrollHeight;
       const knownTop = knownSH >= 0 && knownCH >= 0 ? Math.max(0, sh - knownCH) : null;
-      this.writeTop(sc, sh, { markMs, atBottom: true, knownTop });
+      this.writeTop(sc, sh, { markMs, atBottom: true, knownTop, skipUnpark });
     },
     captureReadingAnchor(sc) {
       const snap = this.readingPosition;
@@ -9899,15 +9899,16 @@
       const snap = this.readingPosition;
       return this.stickBottom && snap?.atBottom && Math.abs(sc.scrollTop - snap.scrollTop) <= 0.5;
     },
-    rememberReadingPosition(sc, snap = null) {
+    rememberReadingPosition(sc, snap = null, knownTop = null) {
       if (!sc || view !== "collie" || collieTouchActive) return;
       if (!snap && !anchorWin && this.stickBottom && isCollieNearBottom(sc) && !isCollieAutoScrollLocked()) {
-        this.readingPosition = { atBottom: true, scrollTop: sc.scrollTop };
+        this.readingPosition = { atBottom: true, scrollTop: typeof knownTop === "number" ? knownTop : sc.scrollTop };
         return;
       }
       const anchor = snap?.anchorId && !snap.pinScreen && !snap.unreadSep ? snap : captureCollieAnchor(sc);
+      const top = typeof knownTop === "number" ? knownTop : sc.scrollTop;
       this.readingPosition = anchor
-        ? { ...anchor, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: sc.scrollTop }
+        ? { ...anchor, atBottom: false, pinScreen: false, useFromBottom: false, scrollTop: top }
         : null;
     },
     restoreGeometry(sc, snap, preRead = null) {
@@ -9918,13 +9919,14 @@
         const sh = preRead ? preRead.scrollHeight : sc.scrollHeight;
         const st = preRead ? preRead.scrollTop : sc.scrollTop;
         const top = Math.max(0, sh - ch);
-        if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch);
-        if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: preRead ? top : sc.scrollTop };
-        unparkNearViewportRows(sc);
+        if (Math.abs(st - top) > 0.5) this.snapToBottom(sc, 120, sh, ch, true);
+        if (view === "collie") this.readingPosition = { atBottom: true, scrollTop: top };
+        if (typeof unparkNearViewportRows === "function" && !isLayoutGliding()) unparkNearViewportRows(sc);
       } else {
-        const placed = applyCollieAnchor(sc, snap);
-        this.rememberReadingPosition(sc, placed ? snap : null);
-        return placed;
+        const out = applyCollieAnchorWithMeta(sc, snap, preRead);
+        this.rememberReadingPosition(sc, out.placed ? snap : null, out.top);
+        if (typeof unparkNearViewportRows === "function" && !isLayoutGliding()) unparkNearViewportRows(sc);
+        return out.placed;
       }
       return true;
     },
@@ -10279,44 +10281,130 @@
       fallbackIds,
     };
   }
-  function applyCollieAnchor(sc, snap) {
-    if (!sc || !snap) return false;
-    const box = $("#super-thread");
-    const applyDelta = (delta) => {
-      if (Math.abs(delta) > 0.5) {
-        const target = sc.scrollTop + delta;
-        ScrollController.writeTop(sc, target, { markMs: 120 });
-        return Math.abs(sc.scrollTop - target) <= 1;
-      }
-      return true;
-    };
-    if (snap.unreadSep && box) {
+  function preReadCollieAnchorGeometry(sc, snap, box = $("#super-thread")) {
+    if (!sc || !snap) return null;
+    const ch = sc.clientHeight;
+    if (ch <= 0) return { clientHeight: ch, scrollHeight: 0, scrollTop: 0 };
+    const sh = sc.scrollHeight;
+    const st = sc.scrollTop;
+    const pre = { clientHeight: ch, scrollHeight: sh, scrollTop: st };
+    if (snap.atBottom || !box || typeof sc.getBoundingClientRect !== "function") return pre;
+    if (snap.unreadSep) {
       const sep = $("#unread-sep", box);
-      if (sep) {
-        const sr = sc.getBoundingClientRect();
-        const mr = sep.getBoundingClientRect();
-        return applyDelta((mr.top - sr.top) - snap.anchorOffset);
+      if (sep && typeof sep.getBoundingClientRect === "function") {
+        pre.scRect = sc.getBoundingClientRect();
+        pre.sepRect = sep.getBoundingClientRect();
+        return pre;
       }
     }
-    if (snap.inlineBoxId && box) {
+    if (snap.inlineBoxId) {
       const iid = CSS.escape(snap.inlineBoxId);
       const inlineEl = box.querySelector?.(`form.reply-inline[data-inline-box="${iid}"]`);
       if (inlineEl && !inlineEl.hidden && typeof inlineEl.getBoundingClientRect === "function") {
-        const sr = sc.getBoundingClientRect();
         const ir = inlineEl.getBoundingClientRect();
         if (ir && ir.height > 0) {
-          const wantTop = (snap.pinScreen && typeof snap.inlineBoxScreenTop === "number")
-            ? snap.inlineBoxScreenTop
-            : (sr.top + snap.inlineBoxOffset);
-          return applyDelta(ir.top - wantTop);
+          pre.scRect = sc.getBoundingClientRect();
+          pre.inlineRect = ir;
+          return pre;
         }
       }
     }
-    if (snap.anchorId && box) {
+    if (snap.anchorId) {
       const eid = CSS.escape(snap.anchorId);
       const el = box.querySelector(`.msg[data-id="${eid}"], .event[data-id="${eid}"]`);
       if (el) {
-        const sr = sc.getBoundingClientRect();
+        pre.scRect = sc.getBoundingClientRect();
+        const blk = resolveCollieAnchorBlock(el, snap);
+        if (blk && typeof blk.getBoundingClientRect === "function") {
+          const br = blk.getBoundingClientRect();
+          if (br && br.height > 0) {
+            pre.blockRect = br;
+            return pre;
+          }
+        }
+        if (typeof el.getBoundingClientRect === "function") {
+          pre.anchorRect = el.getBoundingClientRect();
+          return pre;
+        }
+      }
+    }
+    if (Array.isArray(snap.fallbacks) && snap.fallbacks.length) {
+      for (let i = 0; i < snap.fallbacks.length; i++) {
+        const fb = snap.fallbacks[i];
+        if (!fb?.id) continue;
+        const fid = CSS.escape(fb.id);
+        const fbEl = box.querySelector(`.msg[data-id="${fid}"], .event[data-id="${fid}"]`);
+        if (!fbEl || typeof fbEl.getBoundingClientRect !== "function") continue;
+        pre.scRect = pre.scRect || sc.getBoundingClientRect();
+        pre.fbSpec = fb;
+        pre.fbRect = fbEl.getBoundingClientRect();
+        return pre;
+      }
+    }
+    return pre;
+  }
+  function applyCollieAnchorWithMeta(sc, snap, preRead = null) {
+    if (!sc || !snap) return { placed: false, top: null };
+    const box = $("#super-thread");
+    const hasPre = !!(preRead && typeof preRead.scrollTop === "number" && typeof preRead.scrollHeight === "number" && typeof preRead.clientHeight === "number");
+    const curTop = hasPre ? preRead.scrollTop : sc.scrollTop;
+    const ch = hasPre ? preRead.clientHeight : sc.clientHeight;
+    const sh = hasPre ? preRead.scrollHeight : sc.scrollHeight;
+    const maxTop = Math.max(0, sh - ch);
+    const applyDelta = (delta) => {
+      if (Math.abs(delta) > 0.5) {
+        const target = curTop + delta;
+        const clamped = Math.max(0, Math.min(maxTop, target));
+        ScrollController.writeTop(sc, target, { markMs: 120, knownTop: clamped, skipUnpark: true });
+        return { placed: Math.abs(clamped - target) <= 1, top: clamped };
+      }
+      return { placed: true, top: curTop };
+    };
+    if (snap.unreadSep && box) {
+      const sepRect = preRead?.sepRect || (() => {
+        const sep = $("#unread-sep", box);
+        return sep ? sep.getBoundingClientRect() : null;
+      })();
+      if (sepRect) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
+        return applyDelta((sepRect.top - sr.top) - snap.anchorOffset);
+      }
+    }
+    if (snap.inlineBoxId && box) {
+      const ir = preRead?.inlineRect || (() => {
+        const iid = CSS.escape(snap.inlineBoxId);
+        const inlineEl = box.querySelector?.(`form.reply-inline[data-inline-box="${iid}"]`);
+        return (inlineEl && !inlineEl.hidden && typeof inlineEl.getBoundingClientRect === "function")
+          ? inlineEl.getBoundingClientRect()
+          : null;
+      })();
+      if (ir && ir.height > 0) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.inlineBoxScreenTop === "number")
+          ? snap.inlineBoxScreenTop
+          : (sr.top + snap.inlineBoxOffset);
+        return applyDelta(ir.top - wantTop);
+      }
+    }
+    if (snap.anchorId && box) {
+      if (preRead?.blockRect) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.blockScreenTop === "number")
+          ? snap.blockScreenTop
+          : (sr.top + snap.blockOffset);
+        return applyDelta(preRead.blockRect.top - wantTop);
+      }
+      if (preRead?.anchorRect) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const wantTop = (snap.pinScreen && typeof snap.screenTop === "number")
+          ? snap.screenTop
+          : (sr.top + snap.anchorOffset);
+        return applyDelta(preRead.anchorRect.top - wantTop);
+      }
+      const eid = CSS.escape(snap.anchorId);
+      const el = box.querySelector(`.msg[data-id="${eid}"], .event[data-id="${eid}"]`);
+      if (el) {
+        const sr = preRead?.scRect || sc.getBoundingClientRect();
         const blk = resolveCollieAnchorBlock(el, snap);
         if (blk && typeof blk.getBoundingClientRect === "function") {
           const br = blk.getBoundingClientRect();
@@ -10335,7 +10423,15 @@
       }
     }
     if (box && Array.isArray(snap.fallbacks) && snap.fallbacks.length) {
-      const sr = sc.getBoundingClientRect();
+      if (preRead?.fbRect && preRead.fbSpec) {
+        const sr = preRead.scRect || sc.getBoundingClientRect();
+        const fb = preRead.fbSpec;
+        const wantTop = (snap.pinScreen && typeof fb.screenTop === "number")
+          ? fb.screenTop
+          : (sr.top + fb.offset);
+        return applyDelta(preRead.fbRect.top - wantTop);
+      }
+      const sr = preRead?.scRect || sc.getBoundingClientRect();
       for (let i = 0; i < snap.fallbacks.length; i++) {
         const fb = snap.fallbacks[i];
         if (!fb?.id) continue;
@@ -10350,12 +10446,16 @@
       }
     }
     const fallback = (snap.useFromBottom && typeof snap.fromBottom === "number")
-      ? Math.max(0, sc.scrollHeight - snap.fromBottom)
+      ? Math.max(0, sh - snap.fromBottom)
       : snap.scrollTop;
-    if (Math.abs(sc.scrollTop - fallback) > 0.5) {
-      ScrollController.writeTop(sc, fallback, { markMs: 120 });
+    const clampedFb = Math.max(0, Math.min(maxTop, Number(fallback) || 0));
+    if (Math.abs(curTop - fallback) > 0.5) {
+      ScrollController.writeTop(sc, fallback, { markMs: 120, knownTop: clampedFb, skipUnpark: true });
     }
-    return false;
+    return { placed: false, top: clampedFb };
+  }
+  function applyCollieAnchor(sc, snap, preRead = null) {
+    return applyCollieAnchorWithMeta(sc, snap, preRead).placed;
   }
   function isCollieNearBottom(sc = viewScroller("collie")) {
     if (!sc || sc.clientHeight <= 0) return true;
@@ -10554,7 +10654,7 @@
     collieLayoutLock = lock;
     if (!opts.skipInitialApply) {
       applyColliePos(sc, snap);
-      updateSuperJump();
+      updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
     }
     const finish = () => {
       if (collieLayoutLock !== lock) return;
@@ -10562,7 +10662,7 @@
       if (view === "collie") {
         ScrollController.restoreGeometry(sc, snap);
         captureViewScroll("collie", null, navCur);
-        updateSuperJump();
+        updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
       }
     };
     if (!track) {
@@ -10588,7 +10688,7 @@
       lock.ro = new ResizeObserver(() => {
         if (collieLayoutLock !== lock || view !== "collie") return;
         applyColliePos(sc, snap);
-        updateSuperJump();
+        updateSuperJump(snap.atBottom ? { dist: 0 } : undefined);
       });
       try { lock.ro.observe(sc); } catch {}
     }
@@ -10637,9 +10737,26 @@
       sync = false;
     }
   }
-  function captureViewScroll(v = view, id = (v === "ext" ? extCur : current), idx = navCur) {
+  function captureViewScroll(v = view, id = (v === "ext" ? extCur : current), idx = navCur, preSnap = null) {
     if (!v) return null;
     if (v === "collie" && typeof todayViewActive !== "undefined" && todayViewActive) return null;
+    if (preSnap && typeof preSnap === "object") {
+      const routeKey = routeKeyFor(v, id);
+      const snap = {
+        routeKey,
+        atBottom: !!preSnap.atBottom,
+        scrollTop: Math.max(0, Number(preSnap.scrollTop) || 0),
+        anchorId: preSnap.anchorId || "",
+        anchorOffset: Number(preSnap.anchorOffset) || 0,
+      };
+      if (v === "collie") {
+        snap.readCursorId = readCursorId || "";
+        snap.wasUnreadAnchor = !!(collieInitialAnchor?.mode === "unread" || collieInitialAnchor?.mode === "unread-auto" || activeCollieRestore?.unreadSep);
+      }
+      if (typeof idx === "number") scrollByIdx.set(idx, snap);
+      if (routeKey) scrollByRoute.set(routeKey, snap);
+      return snap;
+    }
     if (v === "pane" && ($("#viewer")?.dataset.mode || curMode()) === "screen" && term?.buffer?.active) {
       const routeKey = routeKeyFor(v, id);
       const buf = term.buffer.active;
@@ -10789,6 +10906,7 @@
       if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus({ forceClear: true });
       if (typeof syncComposerFocusClass === "function") syncComposerFocusClass(false);
       if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
+      if (typeof cancelDeferredComposerSuggest === "function") cancelDeferredComposerSuggest();
       clearSuperEnterMarks($("#super-thread"));
       if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
       clearSuperFlipMarks($("#super-thread"));
@@ -10797,6 +10915,8 @@
       if (typeof stopMobSegThumbGlide === "function") stopMobSegThumbGlide();
       if (typeof clearPendingTopicSwitch === "function") clearPendingTopicSwitch({ cancel: true });
       gmIn(col, "");
+      const si = $("#super-input");
+      if (si && "inert" in si && !si.inert) si.inert = true;
       if (collieMounted || (!col.hidden && superBodyKey)) {
         collieMounted = true;
         if (col.hidden || !col.classList.contains("is-parked")) {
@@ -10814,6 +10934,8 @@
       const wasParked = col.classList.contains("is-parked");
       collieMounted = true;
       if ("inert" in col && col.inert) col.inert = false;
+      const si = $("#super-input");
+      if (si && "inert" in si && si.inert) si.inert = false;
       if (col.hidden || wasParked) {
         col.hidden = false;
         col.classList.remove("is-parked");
@@ -12139,7 +12261,27 @@
     return true;
   }
 
+  let _mobSegGlideRAF = 0;
+  let _mobSegPreRead = null;
+
+  function captureMobSegGeomForNextSync() {
+    if (!narrow()) return null;
+    const segEl = $("#mob-home-seg");
+    const tabToday = $("#mob-seg-today");
+    const tabChat = $("#mob-seg-chat");
+    if (!segEl || segEl.hidden || !tabToday || !tabChat) return null;
+    const snap = {
+      todayL: tabToday.offsetLeft || 0,
+      todayW: tabToday.offsetWidth || 0,
+      chatL: tabChat.offsetLeft || 0,
+      chatW: tabChat.offsetWidth || 0,
+    };
+    _mobSegPreRead = snap;
+    return snap;
+  }
+
   function stopMobSegThumbGlide() {
+    if (_mobSegGlideRAF) { cancelAnimationFrame?.(_mobSegGlideRAF); _mobSegGlideRAF = 0; }
     if (_mobSegThumbTimer) { clearTimeout(_mobSegThumbTimer); _mobSegThumbTimer = 0; }
     if (_mobSegThumbAnim) {
       const a = _mobSegThumbAnim;
@@ -12159,40 +12301,57 @@
     }
   }
 
-  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl) {
-    stopMobSegThumbGlide();
-    if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
-    const nextWidth = nextEl.offsetWidth || 0;
-    const nextLeft = nextEl.offsetLeft || 0;
-    if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
-    if (typeof thumbEl.animate !== "function") return false;
-    const dx = prevLeft - nextLeft;
-    const sx = prevWidth / nextWidth;
-    thumbEl.hidden = false;
-    if (thumbEl.style) {
-      thumbEl.style.left = `${nextLeft}px`;
-      thumbEl.style.width = `${nextWidth}px`;
-      thumbEl.style.transformOrigin = "left center";
-    }
-    segEl.classList?.add?.("is-gliding");
-    try {
-      const anim = thumbEl.animate([
-        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-        { transform: "translate3d(0, 0, 0) scaleX(1)" },
-      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
-      _mobSegThumbAnim = anim;
-      const done = () => {
-        if (_mobSegThumbAnim !== anim) return;
-        stopMobSegThumbGlide();
-      };
-      anim.onfinish = done;
-      anim.oncancel = done;
-      _mobSegThumbTimer = setTimeout(done, 270);
-      return true;
-    } catch {
+  function glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, nextEl, preNextLeft = -1, preNextWidth = -1, deferMeasure = false) {
+    const startGlide = (nextLeft, nextWidth) => {
       stopMobSegThumbGlide();
-      return false;
+      if (!segEl || !thumbEl || !nextEl || !(prevWidth > 0) || !narrow() || (typeof gmLive === "function" && !gmLive())) return false;
+      if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
+      if (typeof thumbEl.animate !== "function") return false;
+      const dx = prevLeft - nextLeft;
+      const sx = prevWidth / nextWidth;
+      thumbEl.hidden = false;
+      if (thumbEl.style) {
+        thumbEl.style.left = `${nextLeft}px`;
+        thumbEl.style.width = `${nextWidth}px`;
+        thumbEl.style.transformOrigin = "left center";
+      }
+      segEl.classList?.add?.("is-gliding");
+      try {
+        const anim = thumbEl.animate([
+          { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
+          { transform: "translate3d(0, 0, 0) scaleX(1)" },
+        ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+        _mobSegThumbAnim = anim;
+        const done = () => {
+          if (_mobSegThumbAnim !== anim) return;
+          stopMobSegThumbGlide();
+        };
+        anim.onfinish = done;
+        anim.oncancel = done;
+        _mobSegThumbTimer = setTimeout(done, 270);
+        return true;
+      } catch {
+        stopMobSegThumbGlide();
+        return false;
+      }
+    };
+    if (preNextWidth > 0) return startGlide(preNextLeft, preNextWidth);
+    if (deferMeasure && typeof requestAnimationFrame === "function") {
+      stopMobSegThumbGlide();
+      let ran = false;
+      const id = requestAnimationFrame(() => {
+        ran = true;
+        _mobSegGlideRAF = 0;
+        if (!segEl || segEl.hidden || !nextEl || nextEl.isConnected === false) return;
+        startGlide(nextEl.offsetLeft || 0, nextEl.offsetWidth || 0);
+      });
+      if (!ran) _mobSegGlideRAF = id;
+      return true;
     }
+    // Read target geometry BEFORE stopMobSegThumbGlide() mutates classes/styles (zero click-frame forced reflow).
+    const nextWidth = nextEl?.offsetWidth || 0;
+    const nextLeft = nextEl?.offsetLeft || 0;
+    return startGlide(nextLeft, nextWidth);
   }
 
   document?.addEventListener?.("visibilitychange", () => {
@@ -12848,11 +13007,27 @@
       appEl.classList.remove("mob-drawer-closing");
       appEl.classList.add("mob-drawer-open");
       if (typeof syncElVH === "function") syncElVH(sideEl);
-      if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+      const toastElOpen = $("#toasts");
+      if (toastElOpen?.children?.length > 0 && typeof syncToastTopOffset === "function") {
+        if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+          requestAnimationFrame(() => { if (mobDrawerOpen && toastElOpen.children?.length > 0) syncToastTopOffset(toastElOpen); });
+        } else {
+          syncToastTopOffset(toastElOpen);
+        }
+      } else if (toastElOpen) {
+        toastElOpen.classList?.add?.("is-mob-sheet-top");
+        toastElOpen.style?.removeProperty?.("--toast-top");
+      }
       expandMobileEngineeringGroups();
       resetMobSheetStack({ immediate: true });
       const rootScroll = $("#mob-sheet-root-scroll");
-      if (rootScroll) rootScroll.scrollTop = 0;
+      if (rootScroll) {
+        if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+          requestAnimationFrame(() => { if (mobDrawerOpen && rootScroll.scrollTop !== 0) rootScroll.scrollTop = 0; });
+        } else if (rootScroll.scrollTop !== 0) {
+          rootScroll.scrollTop = 0;
+        }
+      }
       if (handleBtn) handleBtn.hidden = false;
       if (sheetHeadBtn) sheetHeadBtn.hidden = false;
       if (closeBtn) closeBtn.hidden = false;
@@ -12866,7 +13041,16 @@
       return;
     }
     appEl.classList.remove("mob-drawer-open");
-    if (typeof syncToastTopOffset === "function") syncToastTopOffset($("#toasts"));
+    const toastElClose = $("#toasts");
+    if (toastElClose?.children?.length > 0 && typeof syncToastTopOffset === "function") {
+      if (typeof requestAnimationFrame === "function" && !opts.immediate) {
+        requestAnimationFrame(() => { if (!mobDrawerOpen && toastElClose.children?.length > 0) syncToastTopOffset(toastElClose); });
+      } else {
+        syncToastTopOffset(toastElClose);
+      }
+    } else if (toastElClose) {
+      toastElClose.classList?.remove?.("is-mob-sheet-top");
+    }
     if (mainEl) {
       if ("inert" in mainEl) mainEl.inert = false;
       mainEl.removeAttribute?.("aria-hidden");
@@ -13138,6 +13322,8 @@
       }
     }
     const lang = curLang();
+    const preSeg = _mobSegPreRead;
+    _mobSegPreRead = null;
     const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${mobDrawerOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotOn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) {
       if (opts?.immediate) stopMobSegThumbGlide();
@@ -13146,18 +13332,34 @@
     _mobHomeBarSig = sig;
     const prevSeg = _mobSegLast;
     const wantGlide = !opts?.immediate && showHomeBar && !!prevSeg?.show && prevSeg.isToday !== isToday && narrow() && (typeof gmLive !== "function" || gmLive());
-    let prevLeft = 0, prevWidth = 0;
+    const dotChanging = !!(todayDot && todayDot.hidden !== !todayDotKind);
+    let prevLeft = 0, prevWidth = 0, nextLeft = -1, nextWidth = -1;
     if (wantGlide) {
       const prevTab = prevSeg.isToday ? tabToday : tabChat;
-      prevLeft = prevTab?.offsetLeft || 0;
-      prevWidth = prevTab?.offsetWidth || 0;
+      const nextTab = isToday ? tabToday : tabChat;
+      if (preSeg && preSeg.todayW > 0 && preSeg.chatW > 0) {
+        prevLeft = prevSeg.isToday ? preSeg.todayL : preSeg.chatL;
+        prevWidth = prevSeg.isToday ? preSeg.todayW : preSeg.chatW;
+        if (!dotChanging) {
+          nextLeft = isToday ? preSeg.todayL : preSeg.chatL;
+          nextWidth = isToday ? preSeg.todayW : preSeg.chatW;
+        }
+      } else {
+        prevLeft = prevTab?.offsetLeft || 0;
+        prevWidth = prevTab?.offsetWidth || 0;
+        if (!dotChanging) {
+          nextLeft = nextTab?.offsetLeft || 0;
+          nextWidth = nextTab?.offsetWidth || 0;
+        }
+      }
     } else if (!showHomeBar || opts?.immediate) {
       stopMobSegThumbGlide();
     }
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
     if (drawerBtn) {
-      drawerBtn.hidden = !showHomeBar;
-      drawerBtn.setAttribute("aria-expanded", mobDrawerOpen ? "true" : "false");
+      if (drawerBtn.hidden !== !showHomeBar) drawerBtn.hidden = !showHomeBar;
+      const expStr = mobDrawerOpen ? "true" : "false";
+      if (drawerBtn.getAttribute?.("aria-expanded") !== expStr) drawerBtn.setAttribute("aria-expanded", expStr);
       if (showHomeBar) {
         const baseLbl = tx("side.mobDrawerOpenAria", "打开工作区抽屉");
         const suffix = drawerRunN > 0 ? ` · ${tx("collie.head.tasksRunning", "{n} 个任务在跑", { n: drawerRunN })}` : "";
@@ -13167,44 +13369,51 @@
       }
     }
     if (drawerDot) {
-      drawerDot.hidden = !showHomeBar || !drawerDotKind;
-      drawerDot.className = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      const ddHid = !showHomeBar || !drawerDotKind;
+      const ddCls = `mob-drawer-dot${drawerDotKind ? " is-" + drawerDotKind : ""}`;
+      if (drawerDot.hidden !== ddHid) drawerDot.hidden = ddHid;
+      if (drawerDot.className !== ddCls) drawerDot.className = ddCls;
     }
     if (drawerCnt) {
-      drawerCnt.hidden = !showHomeBar || !(drawerRunN > 0);
-      drawerCnt.textContent = drawerRunN > 0 ? String(drawerRunN) : "";
-      drawerCnt.className = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      const dcHid = !showHomeBar || !(drawerRunN > 0);
+      const dcTxt = drawerRunN > 0 ? String(drawerRunN) : "";
+      const dcCls = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      if (drawerCnt.hidden !== dcHid) drawerCnt.hidden = dcHid;
+      if (drawerCnt.textContent !== dcTxt) drawerCnt.textContent = dcTxt;
+      if (drawerCnt.className !== dcCls) drawerCnt.className = dcCls;
     }
-    if (segEl) segEl.hidden = !showHomeBar;
+    if (segEl && segEl.hidden !== !showHomeBar) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {
       const todayLbl = tx("today.tab", "今日");
       const chatLbl = tx("topic.mainAnchor", "主对话");
       const todayLblEl = tabToday.querySelector?.(".mob-seg-lbl");
       const chatLblEl = tabChat.querySelector?.(".mob-seg-lbl");
-      if (todayLblEl && todayLblEl.dataset) todayLblEl.dataset.lbl = todayLbl;
-      if (chatLblEl && chatLblEl.dataset) chatLblEl.dataset.lbl = chatLbl;
-      tabToday.classList.toggle("is-selected", isToday);
-      tabToday.setAttribute("aria-selected", isToday ? "true" : "false");
-      tabToday.tabIndex = isToday ? 0 : -1;
-      if (isToday) tabToday.setAttribute("focusgroupstart", "");
-      else tabToday.removeAttribute("focusgroupstart");
-      tabChat.classList.toggle("is-selected", !isToday);
-      tabChat.setAttribute("aria-selected", !isToday ? "true" : "false");
-      tabChat.tabIndex = !isToday ? 0 : -1;
-      if (!isToday) tabChat.setAttribute("focusgroupstart", "");
-      else tabChat.removeAttribute("focusgroupstart");
+      if (todayLblEl?.dataset && todayLblEl.dataset.lbl !== todayLbl) todayLblEl.dataset.lbl = todayLbl;
+      if (chatLblEl?.dataset && chatLblEl.dataset.lbl !== chatLbl) chatLblEl.dataset.lbl = chatLbl;
+      for (const [tab, on] of [[tabToday, isToday], [tabChat, !isToday]]) {
+        tab.classList.toggle("is-selected", on);
+        const selStr = on ? "true" : "false";
+        if (tab.getAttribute?.("aria-selected") !== selStr) tab.setAttribute("aria-selected", selStr);
+        const ti = on ? 0 : -1;
+        if (tab.tabIndex !== ti) tab.tabIndex = ti;
+        if (on) { if (!tab.hasAttribute?.("focusgroupstart")) tab.setAttribute("focusgroupstart", ""); }
+        else if (tab.hasAttribute?.("focusgroupstart")) tab.removeAttribute("focusgroupstart");
+      }
       if (todayDot) {
-        todayDot.hidden = !todayDotKind;
-        todayDot.className = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        const tdHid = !todayDotKind;
+        const tdCls = `mob-seg-dot${todayDotKind ? " is-" + todayDotKind : ""}`;
+        if (todayDot.hidden !== tdHid) todayDot.hidden = tdHid;
+        if (todayDot.className !== tdCls) todayDot.className = tdCls;
       }
       if (chatDot) {
-        chatDot.hidden = !chatDotOn;
-        chatDot.className = "mob-seg-dot is-info";
+        const cdHid = !chatDotOn;
+        if (chatDot.hidden !== cdHid) chatDot.hidden = cdHid;
+        if (chatDot.className !== "mob-seg-dot is-info") chatDot.className = "mob-seg-dot is-info";
       }
     }
     _mobSegLast = narrow() ? { show: showHomeBar, isToday } : null;
     if (wantGlide && thumbEl && tabToday && tabChat) {
-      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat);
+      glideMobSegThumb(segEl, thumbEl, prevLeft, prevWidth, isToday ? tabToday : tabChat, nextLeft, nextWidth, dotChanging);
     }
   }
   // ───────────────────────────── Collie (super-agent) view
@@ -20610,12 +20819,21 @@
     const detail = activeThreadTopic();
     const cached = _topicRenderKeyCache;
     if (cached && cached.topics === topics && cached.threads === threads && cached.detail === detail) return cached.key;
-    const st = { h1: 2166136261, h2: 0x811c9dc5 ^ 0x5bd1e995 };
-    hashTopicValue(st, topics);
-    hashTopicValue(st, threads);
+    let h1, h2;
+    if (cached && cached.topics === topics && cached.threads === threads && typeof cached.baseH1 === "number") {
+      h1 = cached.baseH1;
+      h2 = cached.baseH2;
+    } else {
+      const base = { h1: 2166136261, h2: 0x811c9dc5 ^ 0x5bd1e995 };
+      hashTopicValue(base, topics);
+      hashTopicValue(base, threads);
+      h1 = base.h1;
+      h2 = base.h2;
+    }
+    const st = { h1, h2 };
     hashTopicValue(st, detail);
     const key = `${Array.isArray(topics) ? topics.length : 0}:${Array.isArray(threads) ? threads.length : 0}:${detail?.root_id || ""}:${st.h1 >>> 0}:${st.h2 >>> 0}`;
-    _topicRenderKeyCache = { topics, threads, detail, key };
+    _topicRenderKeyCache = { topics, threads, detail, key, baseH1: h1, baseH2: h2 };
     return key;
   }
   function topicThread(topic, byId) {
@@ -30909,13 +31127,23 @@
     scheduleCollieLayoutBatch({ unreadAnchor: { scroller, box, allEntries, forceBottom } });
   }
 
-  function applySuperHoldRestoreScroll(scroller, holdRestore, opts) {
+  function applySuperHoldRestoreScroll(scroller, holdRestore, opts, box = null) {
     clearScrollReadTimer();
     ScrollController.cancelPendingRAFs();
+    const runPreReadRestore = (snap) => {
+      const pre = typeof preReadCollieAnchorGeometry === "function" ? preReadCollieAnchorGeometry(scroller, snap, box || $("#super-thread")) : null;
+      const beforeTop = pre ? pre.scrollTop : scroller.scrollTop;
+      ScrollController.restoreGeometry(scroller, snap, pre);
+      const afterTop = ScrollController.readingPosition?.scrollTop;
+      const dist = pre && pre.clientHeight > 0 && typeof afterTop === "number"
+        ? Math.max(0, pre.scrollHeight - afterTop - pre.clientHeight)
+        : undefined;
+      return { beforeTop, afterTop, dist };
+    };
     if (opts?.once) {
       ScrollController.clearRestore();
-      ScrollController.restoreGeometry(scroller, holdRestore);
-      updateSuperJump();
+      const { dist } = runPreReadRestore(holdRestore);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
       return;
     }
     ScrollController.setRestore(holdRestore, 340);
@@ -30923,16 +31151,17 @@
       applyInitialAnchor();
       return;
     }
-    ScrollController.restoreGeometry(scroller, holdRestore);
-    updateSuperJump();
+    {
+      const { dist } = runPreReadRestore(holdRestore);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
+    }
     const runRestorePass = (allowFollowup) => {
       const curRestore = ScrollController.restore;
-      if (view !== "collie" || !curRestore) return;
-      const beforeTop = scroller.scrollTop;
-      ScrollController.restoreGeometry(scroller, curRestore);
-      captureViewScroll("collie", null, navCur);
-      updateSuperJump();
-      if (allowFollowup && Math.abs(scroller.scrollTop - beforeTop) > 2) {
+      if (view !== "collie" || !curRestore || (typeof todayViewActive !== "undefined" && todayViewActive)) return;
+      const { beforeTop, afterTop, dist } = runPreReadRestore(curRestore);
+      captureViewScroll("collie", null, navCur, typeof afterTop === "number" ? { atBottom: !!curRestore.atBottom, scrollTop: afterTop } : null);
+      updateSuperJump(dist !== undefined ? { dist } : undefined);
+      if (allowFollowup && typeof afterTop === "number" && Math.abs(afterTop - beforeTop) > 2) {
         ScrollController.scheduleRestoreRAF(() => runRestorePass(false));
       }
     };
@@ -31191,8 +31420,9 @@
     const shouldApplyUnreadAnchor = (wantUnreadAnchor || !unreadAnchorApplied)
       && !forceBottom && !holdRestore && !activeThreadRoot && !activeJumping && !scrolling && !anchorWin && !scrollLock && view === "collie";
     const needDistRead = !forceBottom && !drawerFreezeMain && !anchorWin && !holdRestore && !initialBottomLock && !stickBottomLock && !shouldApplyUnreadAnchor;
-    const pre = (force && forceBottom)
-      ? { ch: 0, st: 0, dist: 0, nearBottom: true }
+    const skipPreRead = !!((forceBottom || holdRestore) && (force || opts?.noEnterAnim));
+    const pre = skipPreRead
+      ? { ch: 0, st: 0, dist: 0, nearBottom: holdRestore ? !!holdRestore.atBottom : true }
       : readSuperScrollerMetrics(scroller);
     const distBefore = needDistRead ? pre.dist : 0;
     const atBottom = forceBottom ? true : (drawerFreezeMain || anchorWin) ? false : holdRestore ? !!holdRestore.atBottom
@@ -31274,7 +31504,7 @@
     const firstNewExternalId = extArrivals.firstId;
     const { liveVisibleMain, liveVisibleAtBottom } = resolveSuperLiveVisibility(collieEl, scroller, {
       atBottom, suppressAutoBottom, holdRestore, activeJumping, shouldApplyUnreadAnchor,
-      preCh: pre.ch, skipLayoutRead: !!(force && forceBottom),
+      preCh: pre.ch, skipLayoutRead: skipPreRead,
     });
     const { curThreadInfo, knownThreadInfo } = syncSuperUnreadAndThreads(allEntries, knownEntries, isEmptyChat, {
       shouldApplyUnreadAnchor, atBottom, liveVisibleMain, liveVisibleAtBottom, newExternalArrivals, scroller, box,
@@ -39539,7 +39769,8 @@
     const dark = t === "dark" || (t === "system" && darkMQ.matches);
     syncThemeColor(t, dark, c);
     if (freeze) {
-      void root.offsetHeight;
+      // Keep .is-theme-switching active across the paint frame and clear it on the 2nd rAF
+      // without forcing a synchronous full-document layout flush (offsetHeight).
       const done = () => {
         themeRAF = 0;
         root.classList.remove(sw);
@@ -62490,6 +62721,43 @@
   var _todayResizeTimer = 0;
   var _todayAnimState = { recent: null, done: null, timers: null, quiet: null };
   var _todayScrollAnim = null;
+  var _todayInAnimRAF = 0;
+  var _todayNeedsBatchDepth = 0;
+  var _todayNeedsBatchVal = null;
+  var _todayCapsBatch = null;
+  var _todayPayloadJsonCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function withTodayNeedsBatch(fn) {
+    _todayNeedsBatchDepth++;
+    try {
+      return fn();
+    } finally {
+      _todayNeedsBatchDepth--;
+      if (_todayNeedsBatchDepth <= 0) {
+        _todayNeedsBatchDepth = 0;
+        _todayNeedsBatchVal = null;
+        _todayCapsBatch = null;
+      }
+    }
+  }
+  function setTodayScrollTopIfNeeded(sc, targetTop, knownCurTop = -1) {
+    if (!sc) return;
+    const top = Math.max(0, Number(targetTop) || 0);
+    if (knownCurTop >= 0 && knownCurTop === top) return;
+    if (knownCurTop < 0 && (Number(sc.scrollTop) || 0) === top) return;
+    sc.scrollTop = top;
+  }
+
+  function todayScroller() {
+    return (typeof viewScroller === "function" ? viewScroller("collie") : null) || todayPaneEl || $("#today-pane") || null;
+  }
+
+  function getTodayCached(dateStr = "") {
+    const clean = String(dateStr || "").trim();
+    const reqDate = isServerTodayYMD(clean) ? "" : clean;
+    const cacheKey = reqDate || TODAY_LIVE_KEY;
+    return _todayCache.get(cacheKey) || (reqDate ? null : (_todayServerTodayYMD ? _todayCache.get(_todayServerTodayYMD) : null));
+  }
 
   function getTodaySectionCaps() {
     const w = typeof window !== "undefined" ? (Number(window.innerWidth) || 0) : 0;
@@ -62500,7 +62768,12 @@
     return { recent: 3, done: 2, timers: 4 };
   }
   function syncTodaySectionCaps() {
+    if (_todayNeedsBatchDepth > 0 && _todayCapsBatch) {
+      TODAY_SECTION_CAP = _todayCapsBatch;
+      return TODAY_SECTION_CAP;
+    }
     TODAY_SECTION_CAP = getTodaySectionCaps();
+    if (_todayNeedsBatchDepth > 0) _todayCapsBatch = TODAY_SECTION_CAP;
     return TODAY_SECTION_CAP;
   }
 
@@ -63707,6 +63980,8 @@
   }
 
   function collectTodayNeedsItems(now = Date.now()) {
+    const useBatch = _todayNeedsBatchDepth > 0 && arguments.length === 0;
+    if (useBatch && _todayNeedsBatchVal !== null) return _todayNeedsBatchVal;
     const out = [];
     const seenPane = new Set();
     const seenId = new Set();
@@ -63816,6 +64091,7 @@
         });
       }
     }
+    if (useBatch) _todayNeedsBatchVal = out;
     return out;
   }
 
@@ -64307,13 +64583,22 @@
     const extra = `${_todayExtraShown.recent}:${_todayExtraShown.done}:${_todayExtraShown.timers}:${_todayQuietShown}`;
     const lock = `${_todayManualLock.recent ? 1 : 0}${_todayManualLock.done ? 1 : 0}${_todayManualLock.timers ? 1 : 0}`;
     let payloadKey = "";
-    try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
+    if (_todayPayloadJsonCache && typeof data === "object" && _todayPayloadJsonCache.has(data)) {
+      payloadKey = _todayPayloadJsonCache.get(data);
+    } else {
+      try { payloadKey = JSON.stringify(data); } catch { payloadKey = String(data.date || ""); }
+      if (_todayPayloadJsonCache && typeof data === "object") _todayPayloadJsonCache.set(data, payloadKey);
+    }
     const effUnread = _todayUnreadOnly && countTodayUnread(data) > 0 ? 1 : 0;
     const effFilter = !effUnread && _todayRecentAttnOnly && Array.isArray(data.recent) && data.recent.some(isTodayRecentNeedsYou) ? 1 : 0;
     return `${curLang()}|${_todayServerTodayYMD}|n:${needsN}|u:${effUnread}|f:${effFilter}|${caps.recent}:${caps.done}:${caps.timers}|${eff}|${exp}|${extra}|${lock}|${payloadKey}`;
   }
 
   function renderTodayView(data, errText = "", opts = null) {
+    return withTodayNeedsBatch(() => _renderTodayViewBody(data, errText, opts));
+  }
+
+  function _renderTodayViewBody(data, errText = "", opts = null) {
     if (!todayPaneEl) return false;
     if (errText && !data) {
       cancelAllTodayListAnims(false);
@@ -64364,15 +64649,14 @@
       if (isToday) syncTodayMobBar(data);
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (todayViewActive) {
+        const knownTop = typeof opts?.knownScrollTop === "number" ? opts.knownScrollTop : -1;
         if (_todayPendingRestoreTop !== null) {
           const targetTop = _todayPendingRestoreTop;
           _todayPendingRestoreTop = null;
-          const sc = viewScroller("collie");
-          if (sc) sc.scrollTop = targetTop;
+          setTodayScrollTopIfNeeded(todayScroller(), targetTop, knownTop);
         } else if (_todayNeedScrollTop) {
           _todayNeedScrollTop = false;
-          const sc = viewScroller("collie");
-          if (sc) sc.scrollTop = 0;
+          setTodayScrollTopIfNeeded(todayScroller(), 0, knownTop);
         }
         scheduleTodayBoundaryRefresh(data);
       }
@@ -64477,15 +64761,17 @@
     if (isToday) syncTodayMobBar(data);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
     if (todayViewActive) {
+      const knownTop = typeof opts?.knownScrollTop === "number" ? opts.knownScrollTop : -1;
       if (_todayPendingRestoreTop !== null) {
         const targetTop = _todayPendingRestoreTop;
         _todayPendingRestoreTop = null;
-        const sc = viewScroller("collie");
-        if (sc) sc.scrollTop = targetTop;
+        // Full DOM rebuild may have expanded scrollHeight from a previously clamped state;
+        // always write targetTop directly without trusting any pre-rebuild scrollTop hint.
+        const sc = todayScroller();
+        if (sc) sc.scrollTop = Math.max(0, Number(targetTop) || 0);
       } else if (_todayNeedScrollTop) {
         _todayNeedScrollTop = false;
-        const sc = viewScroller("collie");
-        if (sc) sc.scrollTop = 0;
+        setTodayScrollTopIfNeeded(todayScroller(), 0, knownTop);
       }
       scheduleTodayBoundaryRefresh(data);
     }
@@ -64522,7 +64808,7 @@
     if (todayViewActive && !isSilent) {
       if (typeof disarmTodayLive === "function") disarmTodayLive();
       if (cached) {
-        renderTodayView(cached);
+        if (!opts.skipCachedRender) renderTodayView(cached);
       } else {
         cancelAllTodayListAnims(false);
         _todayData = null;
@@ -64703,8 +64989,14 @@
 
   function enterTodayView(dateStr = "", opts = {}) {
     if (!todayPaneEl) return;
-    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
-    if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
+    _todayNeedsBatchDepth++;
+    try {
+      if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
+      if (typeof closeInlineRefSuggest === "function") closeInlineRefSuggest();
+      if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
+      syncTodaySectionCaps();
+      const preTdSc = todayScroller();
+      const prevTdScrollTop = preTdSc ? (Number(preTdSc.scrollTop) || 0) : 0;
     clearTodayIdleWarm();
     if (_todayRefreshTimer) { clearTimeout(_todayRefreshTimer); _todayRefreshTimer = 0; }
     const cleanDate = String(dateStr || "").trim();
@@ -64725,7 +65017,7 @@
       }
       exitTopicFilter({ rerender: false, skipHash: true, immediate: true, keepSubOrigin: true, forToday: true });
     } else if (!wasActive && view === "collie") {
-      const sc = viewScroller("collie");
+      const sc = preTdSc || viewScroller("collie");
       const scW = sc ? sc.clientWidth : 0;
       const scH = sc ? sc.clientHeight : 0;
       if (sc && scH > 0 && typeof captureColliePos === "function") {
@@ -64768,11 +65060,23 @@
         todayPaneEl.classList?.remove?.("is-today-in");
         playMobNavAnim(todayPaneEl, opts.navKind || (fromTopic ? "pop" : "tab-back"));
       } else {
+        if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
         if (todayPaneEl.classList?.contains?.("is-today-in")) {
           todayPaneEl.classList.remove("is-today-in");
-          void todayPaneEl.offsetWidth;
+          if (typeof requestAnimationFrame === "function") {
+            let ran = false;
+            const id = requestAnimationFrame(() => {
+              ran = true;
+              _todayInAnimRAF = 0;
+              if (todayViewActive && todayPaneEl && !todayPaneEl.hidden) todayPaneEl.classList?.add?.("is-today-in");
+            });
+            if (!ran) _todayInAnimRAF = id;
+          } else {
+            todayPaneEl.classList?.add?.("is-today-in");
+          }
+        } else {
+          todayPaneEl.classList?.add?.("is-today-in");
         }
-        todayPaneEl.classList?.add?.("is-today-in");
       }
     } else if (opts.immediate && typeof cancelMobNavAnim === "function") {
       cancelMobNavAnim(todayPaneEl);
@@ -64783,19 +65087,35 @@
       ScrollController.cancelAnchors?.();
       ScrollController.releaseBottomStick?.({ clearRestore: true, cancelRAF: true });
     }
-    const sc = viewScroller("collie");
+    const tdSc = preTdSc || todayScroller();
+    let preRenderedCached = false;
     if (!wasActive) {
+      const preCached = getTodayCached(todayViewDate);
       if (restoreTodayTop !== null) {
         _todayNeedScrollTop = false;
         _todayPendingRestoreTop = restoreTodayTop;
-        if (sc) sc.scrollTop = restoreTodayTop;
+        if (tdSc) tdSc.scrollTop = restoreTodayTop;
       } else {
         _todayPendingRestoreTop = null;
         _todayNeedScrollTop = true;
-        if (sc) sc.scrollTop = 0;
+        if (!preCached) setTodayScrollTopIfNeeded(tdSc, 0, prevTdScrollTop);
+      }
+      if (preCached) {
+        preRenderedCached = true;
+        // On topic return (restoreTodayTop !== null), never pass restoreTodayTop as knownScrollTop
+        // because pre-render tdSc.scrollTop may have been clamped by a shorter previous DOM.
+        renderTodayView(preCached, "", { knownScrollTop: restoreTodayTop !== null ? -1 : prevTdScrollTop });
       }
     }
-    loadTodayView(todayViewDate);
+    loadTodayView(todayViewDate, preRenderedCached ? { skipCachedRender: true } : {});
+    } finally {
+      _todayNeedsBatchDepth--;
+      if (_todayNeedsBatchDepth <= 0) {
+        _todayNeedsBatchDepth = 0;
+        _todayNeedsBatchVal = null;
+        _todayCapsBatch = null;
+      }
+    }
   }
 
   let _todaySentHintTimer = 0;
@@ -64906,59 +65226,64 @@
 
   function exitTodayView(opts = {}) {
     if (!todayViewActive) return;
-    dismissTodaySentHint();
-    if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
-    cancelAllTodayListAnims(true);
-    if (typeof disarmTodayLive === "function") disarmTodayLive();
-    if (opts.enteringTopic && view === "collie") {
-      const sc = viewScroller("collie");
-      _todaySavedScrollPos = { date: todayViewDate || "", scrollTop: Math.max(0, Number(sc?.scrollTop) || 0) };
-    } else {
-      _todaySavedScrollPos = null;
-    }
-    todayViewActive = false;
-    todayViewDate = "";
-    _todayRecentAttnOnly = false;
-    _todayUnreadOnly = false;
-    _todayNeedScrollTop = false;
-    _todayPendingRestoreTop = null;
-    _todayFgPending = 0;
-    clearTodayBoundaryTimer();
-    if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
-    setTodayLoadingSkeleton(false);
-    if (typeof cancelMobNavAnim === "function") {
-      cancelMobNavAnim(todayPaneEl);
-      cancelMobNavAnim(todayBodyEl);
-    }
-    if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
-    if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
-    const topbarOpts = opts.immediate ? { immediate: true } : null;
-    if (!opts.enteringTopic && typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
-    if (!opts.enteringTopic && typeof syncTopicStageUI === "function") {
-      _tsbUiSig = "";
-      syncTopicStageUI(null, null, topbarOpts);
-    }
-    if (!opts.enteringTopic) syncTodayMobBar();
-    renderTodayNeeds({ fromRenderToday: true });
-    const vCollieEl = $("#v-collie");
-    armTodayNotesTrans(vCollieEl, !!opts.immediate);
-    if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
-    if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
-    const preSc = view === "collie" ? viewScroller("collie") : null;
-    const preScW = preSc ? preSc.clientWidth : 0;
-    const preScH = preSc ? preSc.clientHeight : 0;
-    const cleanMainSig = _todayMainCleanSig;
-    const enterH = _todayMainEnterH;
-    _todayMainCleanSig = "";
-    _todayMainEnterH = 0;
-    const mobPendingHiddenByToday = narrow()
-      && !!vCollieEl?.classList?.contains?.("is-mob-home-bar")
-      && !!$("#pending-wrap")
-      && !$("#pending-wrap").hidden;
-    const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
-      && !opts.skipRestoreMain && !mobPendingHiddenByToday
-      && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW, preScH);
-    setTodayMainHidden(false);
+    return withTodayNeedsBatch(() => {
+      if (_todayInAnimRAF) { cancelAnimationFrame?.(_todayInAnimRAF); _todayInAnimRAF = 0; }
+      if (typeof captureMobSegGeomForNextSync === "function") captureMobSegGeomForNextSync();
+      dismissTodaySentHint();
+      if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
+      cancelAllTodayListAnims(true);
+      if (typeof disarmTodayLive === "function") disarmTodayLive();
+      const tdSc = todayScroller();
+      if (opts.enteringTopic && view === "collie") {
+        _todaySavedScrollPos = { date: todayViewDate || "", scrollTop: Math.max(0, Number(tdSc?.scrollTop) || 0) };
+      } else {
+        _todaySavedScrollPos = null;
+      }
+      // Read main chat viewport geometry BEFORE any DOM mutations to avoid click-frame forced reflow.
+      const preSc = view === "collie" ? viewScroller("collie") : null;
+      const preScW = preSc ? preSc.clientWidth : 0;
+      const preScH = preSc ? preSc.clientHeight : 0;
+      const cleanMainSig = _todayMainCleanSig;
+      const enterH = _todayMainEnterH;
+      _todayMainCleanSig = "";
+      _todayMainEnterH = 0;
+      const vCollieEl = $("#v-collie");
+      const mobPendingHiddenByToday = narrow()
+        && !!vCollieEl?.classList?.contains?.("is-mob-home-bar")
+        && !!$("#pending-wrap")
+        && !$("#pending-wrap").hidden;
+      const canFastRestore = !opts.enteringTopic && opts.rerender !== false && view === "collie"
+        && !opts.skipRestoreMain && !mobPendingHiddenByToday
+        && !!cleanMainSig && cleanMainSig === computeTodayMainRestoreSig(preScW, preScH);
+
+      todayViewActive = false;
+      todayViewDate = "";
+      _todayRecentAttnOnly = false;
+      _todayUnreadOnly = false;
+      _todayNeedScrollTop = false;
+      _todayPendingRestoreTop = null;
+      _todayFgPending = 0;
+      clearTodayBoundaryTimer();
+      if (_todayResizeTimer) { clearTimeout(_todayResizeTimer); _todayResizeTimer = 0; }
+      setTodayLoadingSkeleton(false);
+      if (typeof cancelMobNavAnim === "function") {
+        cancelMobNavAnim(todayPaneEl);
+        cancelMobNavAnim(todayBodyEl);
+      }
+      if (!opts.enteringTopic && !opts.skipHash) syncTodayHash("");
+      if (!opts.enteringTopic && typeof _collieSubEntryOrigin !== "undefined") _collieSubEntryOrigin = "";
+      const topbarOpts = opts.immediate ? { immediate: true } : null;
+      if (!opts.enteringTopic && typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
+      if (!opts.enteringTopic && typeof syncTopicStageUI === "function") {
+        _tsbUiSig = "";
+        syncTopicStageUI(null, null, topbarOpts);
+      }
+      if (!opts.enteringTopic) syncTodayMobBar();
+      renderTodayNeeds({ fromRenderToday: true });
+      armTodayNotesTrans(vCollieEl, !!opts.immediate);
+      if (typeof syncNotebookVisibility === "function") syncNotebookVisibility({ immediate: !!opts.immediate });
+      if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
+      setTodayMainHidden(false);
     vCollieEl?.classList?.remove?.("is-today-view");
     if (todayPaneEl) {
       todayPaneEl.hidden = true;
@@ -65027,24 +65352,24 @@
                 let finalDist = dist;
                 if (dist > 1 && !isCollieAutoScrollLocked($("#super-thread")) && !isSuperRowFlipActive()) {
                   ScrollController.readingPosition = { atBottom: true, scrollTop: Math.max(0, sh - ch) };
-                  ScrollController.snapToBottom?.(sc, 120, sh, ch);
+                  ScrollController.snapToBottom?.(sc, 120, sh, ch, true);
                   finalDist = 0;
                 }
-                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: Math.max(0, sh - ch) });
                 if (typeof updateSuperJump === "function") updateSuperJump({ dist: finalDist });
                 if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
               })) {
-                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+                if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: bottomTop });
                 if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
               }
             } else {
               ScrollController.restoreGeometry?.(sc, { atBottom: true });
               if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
-              if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur);
+              if (typeof captureViewScroll === "function") captureViewScroll("collie", null, navCur, { atBottom: true, scrollTop: ScrollController.readingPosition?.scrollTop || 0 });
               if (typeof maybeScheduleReadAtBottom === "function") maybeScheduleReadAtBottom();
             }
           }
-          if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 260 });
+          if (typeof scheduleUnparkSuperRows === "function") scheduleUnparkSuperRows(sc, { delayMs: 320 });
         }
         if (typeof syncCollieInlineFocus === "function") syncCollieInlineFocus();
         if (typeof scheduleTopicReadSync === "function" && typeof _hasAnyTopicUnread !== "undefined" && _hasAnyTopicUnread) {
@@ -65068,6 +65393,7 @@
     } else {
       _todaySavedMainPos = null;
     }
+    });
   }
 
   function scheduleTodayIdleWarm() {
@@ -75491,6 +75817,7 @@
     let swrDeferredMobColdLanding = false;
     try {
     clearSideHydrating();
+    if (typeof canTransitionDisplay === "function") canTransitionDisplay();
     if (typeof clearNotebookColdHydrating === "function") clearNotebookColdHydrating(false);
     restoreGatewayAuthHashFromSession();
     stripLarkJumpParams();
