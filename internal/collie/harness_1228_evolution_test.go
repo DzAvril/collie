@@ -462,12 +462,10 @@ func TestHarness1228SpawnResumeImplicitWarmSend(t *testing.T) {
 			{"model", map[string]any{"resume": "wk-ovr", "task": "check", "model": "o3"}, "model"},
 			{"effort", map[string]any{"resume": "wk-ovr", "task": "check", "effort": "high"}, "effort"},
 			{"name", map[string]any{"resume": "wk-ovr", "task": "check", "name": "wk-renamed"}, "name"},
-			{"topic", map[string]any{"resume": "wk-ovr", "task": "check", "topic": "Topic B"}, "topic"},
-			{"oneshot", map[string]any{"resume": "wk-ovr", "task": "check", "oneshot": true}, "oneshot"},
-			{"no_turn_end_wake", map[string]any{"resume": "wk-ovr", "task": "check", "no_turn_end_wake": true}, "no_turn_end_wake"},
-			{"label", map[string]any{"resume": "wk-ovr", "task": "check", "label": "v2"}, "label"},
-			{"origin", map[string]any{"resume": "wk-ovr", "task": "check", "origin": "e99"}, "origin"},
-			{"subscribe", map[string]any{"resume": "wk-ovr", "task": "check", "subscribe": true}, "subscribe"},
+			{"thread", map[string]any{"resume": "wk-ovr", "task": "check", "thread": "chat:other"}, "thread"},
+			{"cwd", map[string]any{"resume": "wk-ovr", "task": "check", "cwd": "/tmp/different-dir"}, "cwd"},
+			{"kind", map[string]any{"resume": "wk-ovr", "task": "check", "kind": "claude"}, "kind"},
+			{"machine", map[string]any{"resume": "wk-ovr", "task": "check", "machine": "remote-box"}, "machine"},
 			{"invalid_model", map[string]any{"resume": "wk-ovr", "task": "check", "model": "bad model; rm -rf"}, "invalid model or effort"},
 		}
 		for _, tc := range conflictCases {

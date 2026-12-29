@@ -302,22 +302,53 @@ func (sp *Super) isWorkerWarmIdleForResumeLocked(w *Worker) bool {
 }
 
 type implicitWarmSendParams struct {
-	Name          string
+	Name    string
+	Model   string
+	Effort  string
+	Thread  string
+	Cwd     string
+	Kind    string
+	Machine *string
+}
+
+type warmSendMetaUpdate struct {
+	Origin        string
 	Label         string
 	Topic         string
-	Origin        string
-	Model         string
-	Effort        string
-	Thread        string
 	OneShot       bool
 	NoTurnEndWake *bool
 	Subscribe     *bool
 }
 
-// checkImplicitWarmSendOverrides compares caller-supplied cold-resume flags
-// against a warm idle/done worker's live configuration. Any conflicting flag
-// forbids silently converting `spawn --resume` into warm `send`.
+// checkImplicitWarmSendOverrides compares caller-supplied process-level
+// cold-resume flags against a warm idle/done worker's live configuration.
+// Only flags that require recreating the underlying agent process (model,
+// effort, name, thread, cwd, kind, machine) reject implicit warm send with
+// 400; pure Hub metadata (origin, label, topic, oneshot, no_turn_end_wake,
+// subscribe) is applied atomically in-place only after warm send succeeds.
 func (sp *Super) checkImplicitWarmSendOverrides(name string, p implicitWarmSendParams) (conflicts []string, status string, stillWarm bool) {
+	var (
+		hasMachineReq bool
+		wantMachine   string
+		machines      []Machine
+		localHome     string
+	)
+	if sp.s != nil {
+		localHome = sp.s.home
+	}
+	if p.Machine != nil {
+		hasMachineReq = true
+		raw := strings.TrimSpace(*p.Machine)
+		if sp.s != nil && sp.s.herdr != nil {
+			wantMachine = sp.s.machineByName(raw)
+		} else if raw != "" && raw != "hub" && raw != "local" {
+			wantMachine = raw
+		}
+	}
+	if strings.TrimSpace(p.Cwd) != "" && sp.s != nil && sp.s.herdr != nil {
+		machines = sp.s.herdr.Machines()
+	}
+
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	w := sp.st.Workers[name]
@@ -325,47 +356,124 @@ func (sp *Super) checkImplicitWarmSendOverrides(name string, p implicitWarmSendP
 		return nil, "", false
 	}
 	curModel, curEffort := w.Model, w.Effort
-	if curModel == "" && curEffort == "" && w.Run != nil {
-		curModel, curEffort = w.Run[0], w.Run[1]
+	if w.Run != nil {
+		if curModel == "" {
+			curModel = w.Run[0]
+		}
+		if curEffort == "" {
+			curEffort = w.Run[1]
+		}
 	}
-	if p.Model != "" && p.Model != curModel {
+	if m := strings.TrimSpace(p.Model); m != "" && m != curModel {
 		conflicts = append(conflicts, "model")
 	}
-	if p.Effort != "" && p.Effort != curEffort {
+	if e := strings.TrimSpace(p.Effort); e != "" && e != curEffort {
 		conflicts = append(conflicts, "effort")
 	}
-	if n := strings.TrimSpace(p.Name); n != "" && n != w.Name {
-		conflicts = append(conflicts, "name")
+	if n := strings.TrimSpace(p.Name); n != "" {
+		normN := strings.Trim(workerNameRe.ReplaceAllString(strings.ToLower(n), "-"), "-")
+		if n != w.Name && normN != w.Name {
+			conflicts = append(conflicts, "name")
+		}
 	}
-	if p.Topic != "" && !strings.EqualFold(p.Topic, cleanTopic(w.Topic)) {
-		conflicts = append(conflicts, "topic")
+	if thr := strings.TrimSpace(p.Thread); thr != "" {
+		if normalizeThreadID(thr) != normalizeThreadID(w.Thread) {
+			conflicts = append(conflicts, "thread")
+		}
 	}
-	if p.OneShot && !w.OneShot {
-		conflicts = append(conflicts, "oneshot")
+	if cwd := strings.TrimSpace(p.Cwd); cwd != "" {
+		machineHome := ""
+		for _, mc := range machines {
+			if mc.ID == w.Machine || (w.Machine == "" && mc.Local) {
+				machineHome = mc.Home
+				break
+			}
+		}
+		if machineHome == "" && w.Machine == "" {
+			machineHome = localHome
+		}
+		wantCwd := path.Clean(expandIn(machineHome, cwd))
+		curCwd := strings.TrimSpace(w.Cwd)
+		if curCwd != "" {
+			curCwd = path.Clean(expandIn(machineHome, curCwd))
+		}
+		if wantCwd != curCwd {
+			conflicts = append(conflicts, "cwd")
+		}
 	}
-	if p.NoTurnEndWake != nil && *p.NoTurnEndWake != w.NoTurnEndWake {
-		conflicts = append(conflicts, "no_turn_end_wake")
+	if k := strings.TrimSpace(p.Kind); k != "" && canonicalEngineKind(k) != canonicalEngineKind(w.Kind) {
+		conflicts = append(conflicts, "kind")
 	}
-	if p.Label != "" && p.Label != cleanWorkerLabel(w.Label) {
-		conflicts = append(conflicts, "label")
+	if hasMachineReq && wantMachine != w.Machine {
+		conflicts = append(conflicts, "machine")
 	}
-	if orig := strings.TrimSpace(p.Origin); orig != "" && !strings.EqualFold(orig, strings.TrimSpace(w.OriginEntry)) {
-		conflicts = append(conflicts, "origin")
+	return conflicts, w.Status, true
+}
+
+// applyWarmSendMetaLocked atomically updates pure Hub metadata on an online
+// worker in-place after an implicit warm send has passed every delivery guard
+// and is committing its trigger under sp.mu.
+func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *warmSendMetaUpdate) (topicChanged bool) {
+	if sp == nil || wk == nil || meta == nil {
+		return false
 	}
-	if p.Subscribe != nil {
-		thrID := orStr(strings.TrimSpace(p.Thread), w.Thread)
+	if lbl := cleanWorkerLabel(meta.Label); lbl != "" {
+		wk.Label = lbl
+	}
+	explicitOrigin := strings.TrimSpace(meta.Origin)
+	originChanged := false
+	if explicitOrigin != "" {
+		resolved := sp.resolveExplicitOriginLocked(explicitOrigin)
+		resolved = sp.workerSpawnOriginLocked(explicitOrigin, resolved)
+		if resolved != "" && resolved != wk.OriginEntry {
+			wk.OriginEntry = resolved
+			originChanged = true
+		}
+	}
+	reqTP := cleanTopic(meta.Topic)
+	var explicitOriginTopic string
+	if explicitOrigin != "" {
+		explicitOriginTopic = sp.explicitSpawnOriginTopicLocked(explicitOrigin, wk.OriginEntry)
+	}
+	newTopic := ""
+	switch {
+	case reqTP != "":
+		if explicitOriginTopic != "" && !topicsConflict(explicitOriginTopic, reqTP) {
+			newTopic = explicitOriginTopic
+		} else {
+			newTopic = reqTP
+		}
+	case explicitOriginTopic != "":
+		newTopic = explicitOriginTopic
+	}
+	if newTopic != "" && newTopic != wk.Topic {
+		wk.Topic = newTopic
+		topicChanged = true
+	}
+	if (topicChanged || originChanged) && wk.Topic != "" && wk.OriginEntry != "" {
+		sp.bindEntryTopicLocked(wk.OriginEntry, wk.Topic)
+	}
+	if meta.OneShot {
+		wk.OneShot = true
+	}
+	if meta.NoTurnEndWake != nil {
+		wk.NoTurnEndWake = *meta.NoTurnEndWake
+	}
+	if meta.Subscribe != nil {
+		thrID := orStr(strings.TrimSpace(reqThread), wk.Thread)
 		if thrID == "" {
 			thrID = mainThread
 		}
-		curSub := false
-		if th := sp.st.Threads[thrID]; th != nil {
-			curSub = slices.Contains(th.Subscribers, w.Name)
-		}
-		if *p.Subscribe != curSub {
-			conflicts = append(conflicts, "subscribe")
+		th := sp.threadLocked(thrID)
+		if *meta.Subscribe {
+			if !contains(th.Subscribers, wk.Name) {
+				th.Subscribers = append(th.Subscribers, wk.Name)
+			}
+		} else {
+			th.Subscribers = remove(th.Subscribers, wk.Name)
 		}
 	}
-	return conflicts, w.Status, true
+	return topicChanged
 }
 
 func (sp *Super) resumeFrom(name string) (*Worker, error) {
