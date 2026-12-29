@@ -348,6 +348,71 @@ func TestHarness1229SpawnResumeWarmMetaAtomicUpdate(t *testing.T) {
 				wk.Label, wk.Topic, wk.OriginEntry, wk.OneShot, wk.NoTurnEndWake, want)
 		}
 	})
+
+	t.Run("unresolvable_origin_never_bleeds_stale_origin_topic_onto_parallel_worker", func(t *testing.T) {
+		t.Parallel()
+		srv, sp, mock := newWarmEnv(t)
+		attachRealAgentGetMock(srv, mock, nil)
+		// Parallel worker shares OriginEntry="e10" (Topic A) while owning distinct Topic="Topic B".
+		sp.mu.Lock()
+		sp.st.Workers["wk-warm"].OriginEntry = "e10"
+		sp.st.Workers["wk-warm"].Topic = "Topic B"
+		sp.st.Triggers = append(sp.st.Triggers, &Trigger{
+			ID: "t999", Source: "timer", Thread: mainThread, From: "m1",
+			Text: "scheduled check", Status: "delivered", At: time.Now().Add(-30 * time.Second),
+		})
+		sp.mu.Unlock()
+
+		rec := callSuperSpawn(t, srv, map[string]any{
+			"resume": "wk-warm",
+			"origin": "t999",
+			"task":   "follow up from unattributed trigger",
+		})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("warm send with unresolvable trigger origin: code=%d body=%s, want 202", rec.Code, rec.Body.String())
+		}
+		sp.mu.Lock()
+		wk := sp.st.Workers["wk-warm"]
+		gotOrigin, gotTopic := wk.OriginEntry, wk.Topic
+		sp.mu.Unlock()
+		if gotTopic != "Topic B" {
+			t.Fatalf("unresolvable --origin bled stale OriginEntry topic: got Topic=%q, want %q", gotTopic, "Topic B")
+		}
+		if gotOrigin != "e10" {
+			t.Fatalf("unresolvable --origin unexpectedly altered OriginEntry: got %q, want %q", gotOrigin, "e10")
+		}
+	})
+
+	t.Run("origin_only_binding_syncs_messages_md", func(t *testing.T) {
+		t.Parallel()
+		srv, sp, mock := newWarmEnv(t)
+		attachRealAgentGetMock(srv, mock, nil)
+		sp.mu.Lock()
+		sp.st.Workers["wk-warm"].Topic = "Topic B"
+		sp.mu.Unlock()
+
+		rec := callSuperSpawn(t, srv, map[string]any{
+			"resume": "wk-warm",
+			"origin": "e20",
+			"task":   "bind e20 to existing Topic B",
+		})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("origin-only warm send: code=%d body=%s, want 202", rec.Code, rec.Body.String())
+		}
+		sp.mu.Lock()
+		e20 := sp.findEntryLocked("e20")
+		sp.mu.Unlock()
+		if e20 == nil || e20.Topic != "Topic B" {
+			t.Fatalf("expected e20 bound to Topic B, got %+v", e20)
+		}
+		msgBytes, err := os.ReadFile(filepath.Join(sp.memDir(), "messages.md"))
+		if err != nil {
+			t.Fatalf("read memory/messages.md: %v", err)
+		}
+		if !strings.Contains(string(msgBytes), "Topic B") {
+			t.Fatalf("expected memory/messages.md to reflect newly bound Topic B:\n%s", string(msgBytes))
+		}
+	})
 }
 
 func TestHarness1229DreamIndexShardingAndAutoCompactBudget(t *testing.T) {
@@ -378,7 +443,9 @@ func TestHarness1229DreamIndexShardingAndAutoCompactBudget(t *testing.T) {
 			})
 		}
 
-		// dreamContextWindowLocked preserves full contextWindowSpec including AutoCompactWindow.
+		// dreamContextWindowLocked preserves full contextWindowSpec including AutoCompactWindow,
+		// and merges runtime AutoCompactWindow from routerUsage/canonical/probe when configured
+		// EngineOverrides only specifies ContextWindow.
 		_, sp, _ := newWorkerErrTestEnv(t, nil)
 		sp.mu.Lock()
 		sp.st.Settings.RouterKind = "cursor"
@@ -387,6 +454,33 @@ func TestHarness1229DreamIndexShardingAndAutoCompactBudget(t *testing.T) {
 		sp.mu.Unlock()
 		if !same || gotSpec.ContextWindow != 1000000 || gotSpec.AutoCompactWindow != 350000 {
 			t.Fatalf("dreamContextWindowLocked() = (%+v, %v), want ({1000000, 350000}, true)", gotSpec, same)
+		}
+
+		// Config override specifies ContextWindow=1M only -> still merges live AutoCompactWindow=350K.
+		sp.mu.Lock()
+		sp.st.Settings.EngineOverrides = map[string]EngineLaunchOverride{
+			"cursor": {ContextWindow: 1000000},
+		}
+		gotCfgMerged, sameCfg := sp.dreamContextWindowLocked()
+		sp.mu.Unlock()
+		if !sameCfg || gotCfgMerged.ContextWindow != 1000000 || gotCfgMerged.AutoCompactWindow != 350000 {
+			t.Fatalf("cfg override + routerUsage merge = (%+v, %v), want ({1000000, 350000}, true)", gotCfgMerged, sameCfg)
+		}
+		if gotBudget := dreamSessionLogBudgetForSpec(gotCfgMerged); gotBudget != dreamSessionBudgetDefault {
+			t.Fatalf("merged budget = %d, want %d (240 KiB)", gotBudget, dreamSessionBudgetDefault)
+		}
+
+		// When routerUsage omits AutoCompactWindow, probe spec still supplies AutoCompactWindow.
+		sp.mu.Lock()
+		sp.routerUsage = ctxUsage{Used: 120000, Window: 1000000}
+		sp.routerWindowProbe = &routerWindowProbeCache{
+			found: true,
+			spec:  contextWindowSpec{ContextWindow: 1000000, AutoCompactWindow: 350000},
+		}
+		gotProbeMerged, sameProbe := sp.dreamContextWindowLocked()
+		sp.mu.Unlock()
+		if !sameProbe || gotProbeMerged.ContextWindow != 1000000 || gotProbeMerged.AutoCompactWindow != 350000 {
+			t.Fatalf("cfg override + probe merge = (%+v, %v), want ({1000000, 350000}, true)", gotProbeMerged, sameProbe)
 		}
 	})
 
@@ -806,6 +900,175 @@ func TestHarness1229TaskStopExemptAndPostDoneBgWakeSuppression(t *testing.T) {
 					if !sp.oneShotReportEligibleLocked(w) {
 						t.Fatal("suppressed post-done zero-tool task-notification must preserve oneshot retire eligibility")
 					}
+				}
+			})
+		}
+	})
+
+	t.Run("waiting_working_waiting_done_post_done_bg_notification_excursion", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name            string
+			bgToolName      string
+			bgToolInput     map[string]any
+			priorHardWork   bool
+			wantTurns       int
+			wantOneShotElig bool
+			wantRetireArmed bool
+		}{
+			{
+				name:            "zero_tool_bg_excursion_returns_to_waiting_and_settles_quietly",
+				wantTurns:       0,
+				wantOneShotElig: true,
+				wantRetireArmed: true,
+			},
+			{
+				name:            "taskstop_only_bg_excursion_returns_to_waiting_and_settles_quietly",
+				bgToolName:      "TaskStop",
+				bgToolInput:     map[string]any{"task_id": "bg-1"},
+				wantTurns:       0,
+				wantOneShotElig: true,
+				wantRetireArmed: true,
+			},
+			{
+				name:            "prior_hard_blocked_work_never_erased_by_later_zero_tool_bg_excursion",
+				priorHardWork:   true,
+				wantTurns:       1,
+				wantOneShotElig: false,
+				wantRetireArmed: false,
+			},
+			{
+				name:            "substantive_bash_tool_during_bg_excursion_wakes_and_cancels_oneshot",
+				bgToolName:      "Bash",
+				bgToolInput:     map[string]any{"command": "cat bg1.log"},
+				wantTurns:       1,
+				wantOneShotElig: false,
+				wantRetireArmed: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+				var clkMu sync.Mutex
+				curNow := t0
+				setNow := func(ts time.Time) { clkMu.Lock(); curNow = ts; clkMu.Unlock() }
+
+				sessID := "sess-w2w-" + tc.name
+				srv, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+					{name: "wk-w2w", paneID: "w1:p1", wsID: "w1", kind: "claude", status: "working", session: sessID, cwd: "/tmp/work", screen: "Working..."},
+				})
+				t.Cleanup(sp.cancelAllWorkerOneShotRetires)
+				sp.nowFn = func() time.Time { clkMu.Lock(); defer clkMu.Unlock(); return curNow }
+				sp.workerFlushGrace = -1
+				sp.workerBgRecheckInterval = 5 * time.Second
+				sp.workerWaitingConfirmDelay = 4 * time.Second
+				sp.workerOneShotGrace = 2 * time.Minute
+
+				txPath := filepath.Join(srv.claudeConfigDir(), "projects", "proj-w2w", sessID+".jsonl")
+				u1 := claudeUserTextLine(t0.Add(-30*time.Second), "run task with 2 background jobs")
+				tuRep := claudeToolUseLine(t0.Add(-5*time.Second), "m1", "tu_rep", "Bash", map[string]any{"command": `collie report --done "audit finished"`})
+				trRep := claudeToolResultLine(t0.Add(-4500*time.Millisecond), "tu_rep", `{"ok": true}`)
+				a1 := claudeAssistantTextLine(t0.Add(-4*time.Second), "m2", "Reported completion.")
+				lines := []string{u1, tuRep, trRep, a1}
+				writeJSONLLines(t, txPath, lines)
+
+				sp.mu.Lock()
+				sp.st.Workers["wk-w2w"] = &Worker{
+					Name: "wk-w2w", Kind: "claude", Cwd: "/tmp/work", Task: "run task",
+					Thread: mainThread, PaneID: "w1:p1", WorkspaceID: "w1", Session: sessID,
+					CreatedBy: routerName, CreatedAt: t0.Add(-time.Minute), Status: workerStatusWorking,
+				}
+				sp.initWorkerRetryMapsLocked()
+				sp.workerTurnAt["wk-w2w"] = t0.Add(-30 * time.Second)
+				sp.mu.Unlock()
+
+				// 1) Report --done, then Turn 1 settles into `waiting` with 2 background tasks active.
+				reportAt := t0.Add(-5 * time.Second)
+				setNow(reportAt)
+				if err := sp.reportWorkerWithOpts("wk-w2w", "", "audit finished", true); err != nil {
+					t.Fatalf("reportWorkerWithOpts: %v", err)
+				}
+				setNow(t0)
+				mock.setPane("wk-w2w", "done", "Reported completion.\n❯ \n  ⏵⏵ bypass permissions on · 2 background tasks · ↓ to manage")
+				sp.tick(ctx)
+
+				sp.mu.Lock()
+				if sp.st.Workers["wk-w2w"].Status != workerStatusWaiting {
+					sp.mu.Unlock()
+					t.Fatalf("step 1: status=%q, want waiting", sp.st.Workers["wk-w2w"].Status)
+				}
+				sp.st.Triggers = nil
+				if tc.priorHardWork {
+					// Simulate an earlier hard post-report blocked dialog before the bg excursion.
+					sp.markWorkerPostReportWorkLocked("wk-w2w")
+					sp.cancelWorkerOneShotRetireLocked("wk-w2w")
+				}
+				sp.mu.Unlock()
+
+				// 2) Background task #1 exits -> `<task-notification>` transitions waiting -> working.
+				setNow(t0.Add(10 * time.Second))
+				lines = append(lines, claudeMonitorNotificationLine(t0.Add(10*time.Second), "task-notification"))
+				if tc.bgToolName != "" {
+					lines = append(lines,
+						claudeToolUseLine(t0.Add(11*time.Second), "m3", "tu_bg", tc.bgToolName, tc.bgToolInput),
+						claudeToolResultLine(t0.Add(11500*time.Millisecond), "tu_bg", "ok"),
+					)
+				}
+				lines = append(lines, claudeAssistantTextLine(t0.Add(12*time.Second), "m4", "Background task 1 exited; still waiting on task 2."))
+				writeJSONLLines(t, txPath, lines)
+
+				mock.setPane("wk-w2w", "working", "Working...")
+				sp.tick(ctx)
+				sp.mu.Lock()
+				if sp.st.Workers["wk-w2w"].Status != workerStatusWorking {
+					sp.mu.Unlock()
+					t.Fatalf("step 2: status=%q, want working", sp.st.Workers["wk-w2w"].Status)
+				}
+				sp.mu.Unlock()
+
+				// 3) `<task-notification>` turn ends while task #2 is STILL running (hasBg=true) -> working -> waiting.
+				setNow(t0.Add(13 * time.Second))
+				mock.setPane("wk-w2w", "done", "❯ \n  ⏵⏵ bypass permissions on · 1 background task · ↓ to manage")
+				sp.tick(ctx)
+				sp.mu.Lock()
+				if sp.st.Workers["wk-w2w"].Status != workerStatusWaiting {
+					sp.mu.Unlock()
+					t.Fatalf("step 3: status=%q, want waiting", sp.st.Workers["wk-w2w"].Status)
+				}
+				if tc.wantOneShotElig {
+					if sp.workerTurnAt["wk-w2w"].After(reportAt) {
+						sp.mu.Unlock()
+						t.Fatalf("step 3: workerTurnAt=%v remained after reportAt=%v", sp.workerTurnAt["wk-w2w"], reportAt)
+					}
+					if !sp.workerOneShotRetireArmedLocked("wk-w2w") {
+						sp.mu.Unlock()
+						t.Fatal("step 3: expected oneshot retire timer armed while back in waiting")
+					}
+				}
+				sp.mu.Unlock()
+
+				// 4) Background task #2 clears -> Beat 1 (t0+19s) -> Beat 2 (t0+24s) settles waiting -> done.
+				setNow(t0.Add(19 * time.Second))
+				mock.setPane("wk-w2w", "done", "❯ \n  ⏵⏵ bypass permissions on (shift+tab to cycle)")
+				sp.tick(ctx)
+				setNow(t0.Add(24 * time.Second))
+				sp.tick(ctx)
+
+				sp.mu.Lock()
+				defer sp.mu.Unlock()
+				w := sp.st.Workers["wk-w2w"]
+				if w.Status != workerStatusDone {
+					t.Fatalf("final status=%q, want %q", w.Status, workerStatusDone)
+				}
+				gotTurns := countFinishedTurnTriggers(sp.st.Triggers)
+				if gotTurns != tc.wantTurns {
+					t.Fatalf("finished-a-turn triggers=%d, want %d; triggers=%+v", gotTurns, tc.wantTurns, sp.st.Triggers)
+				}
+				if gotElig := sp.oneShotReportEligibleLocked(w); gotElig != tc.wantOneShotElig {
+					t.Fatalf("oneShotReportEligibleLocked=%v, want %v (turnAt=%v reportAt=%v)", gotElig, tc.wantOneShotElig, sp.workerTurnAt["wk-w2w"], w.ReportAt)
+				}
+				if gotArmed := sp.workerOneShotRetireArmedLocked("wk-w2w"); gotArmed != tc.wantRetireArmed {
+					t.Fatalf("workerOneShotRetireArmedLocked=%v, want %v", gotArmed, tc.wantRetireArmed)
 				}
 			})
 		}

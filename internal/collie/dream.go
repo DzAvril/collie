@@ -1655,31 +1655,31 @@ func (sp *Super) dreamContextWindowLocked() (spec contextWindowSpec, sameModelAs
 		dreamModel = st.WorkerModel
 	}
 	dreamArgs := sp.dreamArgsLocked()
-	var cfg contextWindowSpec
+	var resolved contextWindowSpec
 	if sp.s != nil {
-		cfg = sp.s.resolveConfiguredRouterWindow(dreamKind, dreamModel, st.EngineOverrides, st.AskPermissions)
-		if cfg.effectiveWindow() > 0 {
-			return cfg, sameModelAsRouter
-		}
+		resolved = sp.s.resolveConfiguredRouterWindow(dreamKind, dreamModel, st.EngineOverrides, st.AskPermissions)
 	}
 	if sameModelAsRouter {
 		if uSpec := sanitizeContextWindowSpec(sp.routerUsage.Window, sp.routerUsage.AutoCompactWindow); uSpec.effectiveWindow() > 0 {
-			return cfg.mergeFallback(uSpec), true
+			resolved = resolved.mergeFallback(uSpec)
 		}
 		if canon := sp.routerCanonicalLocked(); canon != nil &&
 			(canon.Kind == "" || normalizeRouterLiveKind(canon.Kind) == normalizeRouterLiveKind(dreamKind)) {
 			if cSpec := sanitizeContextWindowSpec(canon.ContextWindow, canon.AutoCompactWindow); cSpec.effectiveWindow() > 0 {
-				return cfg.mergeFallback(cSpec), true
+				resolved = resolved.mergeFallback(cSpec)
 			}
 		}
 		if p := sp.routerWindowProbe; p != nil && p.found && p.spec.effectiveWindow() > 0 {
-			return cfg.mergeFallback(p.spec), true
+			resolved = resolved.mergeFallback(p.spec)
 		}
 	}
-	if fb := sp.routerFallbackWindow(dreamKind, dreamModel, dreamArgs, cfg); fb.effectiveWindow() > 200000 || fb.effectiveAutoCompact() > 0 || validContextWindowTokens(fb.AutoCompactWindow) {
+	if resolved.effectiveWindow() > 0 {
+		return resolved, sameModelAsRouter
+	}
+	if fb := sp.routerFallbackWindow(dreamKind, dreamModel, dreamArgs, resolved); fb.effectiveWindow() > 200000 || fb.effectiveAutoCompact() > 0 || validContextWindowTokens(fb.AutoCompactWindow) {
 		return fb, sameModelAsRouter
 	}
-	return cfg, sameModelAsRouter
+	return resolved, sameModelAsRouter
 }
 
 // cleanDreamSessionUserText strips repeated session_start_inline / handover /

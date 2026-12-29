@@ -413,7 +413,7 @@ func (sp *Super) checkImplicitWarmSendOverrides(name string, p implicitWarmSendP
 // applyWarmSendMetaLocked atomically updates pure Hub metadata on an online
 // worker in-place after an implicit warm send has passed every delivery guard
 // and is committing its trigger under sp.mu.
-func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *warmSendMetaUpdate) (topicChanged bool) {
+func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *warmSendMetaUpdate) (messagesChanged bool) {
 	if sp == nil || wk == nil || meta == nil {
 		return false
 	}
@@ -422,18 +422,19 @@ func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *war
 	}
 	explicitOrigin := strings.TrimSpace(meta.Origin)
 	originChanged := false
+	resolvedOrigin := ""
 	if explicitOrigin != "" {
-		resolved := sp.resolveExplicitOriginLocked(explicitOrigin)
-		resolved = sp.workerSpawnOriginLocked(explicitOrigin, resolved)
-		if resolved != "" && resolved != wk.OriginEntry {
-			wk.OriginEntry = resolved
+		resolvedOrigin = sp.resolveExplicitOriginLocked(explicitOrigin)
+		resolvedOrigin = sp.workerSpawnOriginLocked(explicitOrigin, resolvedOrigin)
+		if resolvedOrigin != "" && resolvedOrigin != wk.OriginEntry {
+			wk.OriginEntry = resolvedOrigin
 			originChanged = true
 		}
 	}
 	reqTP := cleanTopic(meta.Topic)
 	var explicitOriginTopic string
 	if explicitOrigin != "" {
-		explicitOriginTopic = sp.explicitSpawnOriginTopicLocked(explicitOrigin, wk.OriginEntry)
+		explicitOriginTopic = sp.explicitSpawnOriginTopicLocked(explicitOrigin, resolvedOrigin)
 	}
 	newTopic := ""
 	switch {
@@ -446,12 +447,14 @@ func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *war
 	case explicitOriginTopic != "":
 		newTopic = explicitOriginTopic
 	}
+	topicChanged := false
 	if newTopic != "" && newTopic != wk.Topic {
 		wk.Topic = newTopic
 		topicChanged = true
 	}
+	boundEntry := false
 	if (topicChanged || originChanged) && wk.Topic != "" && wk.OriginEntry != "" {
-		sp.bindEntryTopicLocked(wk.OriginEntry, wk.Topic)
+		boundEntry = sp.bindEntryTopicLocked(wk.OriginEntry, wk.Topic)
 	}
 	if meta.OneShot {
 		wk.OneShot = true
@@ -473,7 +476,7 @@ func (sp *Super) applyWarmSendMetaLocked(wk *Worker, reqThread string, meta *war
 			th.Subscribers = remove(th.Subscribers, wk.Name)
 		}
 	}
-	return topicChanged
+	return topicChanged || boundEntry
 }
 
 func (sp *Super) resumeFrom(name string) (*Worker, error) {

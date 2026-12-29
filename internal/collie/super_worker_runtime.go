@@ -892,15 +892,17 @@ func inspectScreenPostReportTools(screen string) (sawReport, hasToolAfter bool, 
 }
 
 // markWorkerPostReportWorkLocked marks an active post-report tracker (or
-// persisted ReportAt) as having continued substantive lifecycle activity
-// (such as hitting a blocked dialog or receiving a follow-up prompt),
-// clearing closing-report dedup suppression for the remainder of the turn.
+// persisted ReportAt) as having confirmed irreversible post-report work
+// (such as hitting a blocked dialog, receiving a follow-up prompt, retry, or
+// verified tool/reply activity), clearing closing-report dedup suppression for
+// the remainder of the turn.
 func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 	if sp == nil || name == "" {
 		return
 	}
 	if rt, ok := sp.workerReportState[name]; ok {
 		rt.lifecycleWorked = true
+		rt.lifecycleFromWorkingOnly = false
 		sp.workerReportState[name] = rt
 		return
 	}
@@ -914,6 +916,42 @@ func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 				turnAt:          sp.workerTurnAt[name],
 				paneID:          w.PaneID,
 				lifecycleWorked: true,
+			}
+		}
+	}
+}
+
+// markWorkerEnteredWorkingPostReportLocked tentatively marks a post-report
+// worker as lifecycleWorked when herdr observes `working` (so active turns are
+// never treated as idle/retirable mid-flight), recording lifecycleFromWorkingOnly
+// only if no prior hard post-report work was already recorded. If the turn
+// subsequently settles as a verified zero-tool post-done `<task-notification>`,
+// that tentative working-entry mark can be unwound without ever erasing an
+// earlier blocked dialog, prompt, or real tool/reply.
+func (sp *Super) markWorkerEnteredWorkingPostReportLocked(name string) {
+	if sp == nil || name == "" {
+		return
+	}
+	if rt, ok := sp.workerReportState[name]; ok {
+		if !rt.lifecycleWorked {
+			rt.lifecycleWorked = true
+			rt.lifecycleFromWorkingOnly = true
+			sp.workerReportState[name] = rt
+		}
+		return
+	}
+	if sp.st != nil {
+		if w := sp.st.Workers[name]; w != nil && !w.ReportAt.IsZero() {
+			if sp.workerReportState == nil {
+				sp.workerReportState = map[string]workerReportTrack{}
+			}
+			sp.workerReportState[name] = workerReportTrack{
+				reportAt:                 w.ReportAt,
+				turnAt:                   sp.workerTurnAt[name],
+				paneID:                   w.PaneID,
+				oneShotDone:              sp.workerReportDoneExplicitLocked(w),
+				lifecycleWorked:          true,
+				lifecycleFromWorkingOnly: true,
 			}
 		}
 	}
@@ -1093,6 +1131,9 @@ func (sp *Super) shouldSuppressPostDoneBgNotificationLocked(
 		return false
 	}
 	if !sp.workerDoneWithoutPostReportSendLocked(w) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.lifecycleWorked && !rt.lifecycleFromWorkingOnly {
 		return false
 	}
 	if !turnAct.hasBackground && !turnAct.bgReplyOnly {
@@ -1618,6 +1659,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	}
 	if hasBg {
 		delete(sp.workerWaitingClearAt, w.Name)
+		suppressPostDoneBg := sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct)
 		if hasTranscript && (foundNew || turnAct.hasActivity || turnAct.hasBackground) {
 			// Advance transcript baseline while suppressing into/during waiting
 			// so a subsequent background-exit recheck never replays stale
@@ -1636,8 +1678,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			// work so the eventual background-clear settle never swallows that
 			// reply. When !hasTranscript, foundNew is only the raw screen tail
 			// fallback rather than newly written assistant output.
-			suppressPostDoneBgWhileWaiting := sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct)
-			if probeWorked || (hasTranscript && foundNew && !suppressPostDoneBgWhileWaiting) {
+			if probeWorked || (hasTranscript && foundNew && !suppressPostDoneBg) {
 				sp.markWorkerPostReportWorkLocked(w.Name)
 				sp.cancelWorkerOneShotRetireLocked(w.Name)
 			}
@@ -1654,6 +1695,21 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				sp.scheduleWorkerOneShotRetireWithOptsLocked(w, w.ReportAt, false, memPressured)
 			}
 			return
+		}
+		if suppressPostDoneBg && !probeWorked {
+			// A verified zero-tool post-done `<task-notification>` excursion
+			// (waiting/done -> working -> waiting) must not leave behind a
+			// bumped workerTurnAt or tentative working-entry lifecycleWorked
+			// mark that would leak a duplicate wake once background clears or
+			// permanently disable oneshot auto-retirement.
+			if sp.workerTurnAt[w.Name].After(w.ReportAt) {
+				sp.workerTurnAt[w.Name] = w.ReportAt
+			}
+			if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.lifecycleWorked && rt.lifecycleFromWorkingOnly {
+				rt.lifecycleWorked = false
+				rt.lifecycleFromWorkingOnly = false
+				sp.workerReportState[w.Name] = rt
+			}
 		}
 		sp.changedLocked()
 		log.Printf("worker %s: turn ended with background work active; suppressing mid-turn wake", w.Name)

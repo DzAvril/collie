@@ -498,9 +498,10 @@ type workerReportTrack struct {
 	reportAt          time.Time // when Report() was invoked
 	turnAt            time.Time // sp.workerTurnAt[name] at the time of Report()
 	paneID            string    // worker's pane ID when tracked
-	oneShotDone       bool      // true when `report --done` requested oneshot auto-hibernate for this report
-	lifecycleWorked   bool      // confirmed post-report work (new turn, blocked dialog, prompt, retry, tool activity)
-	waitingBg         bool      // transiently settled into waiting due to detected background work (clears dedup, does not veto oneshot retire)
+	oneShotDone              bool      // true when `report --done` requested oneshot auto-hibernate for this report
+	lifecycleWorked          bool      // confirmed post-report work (new turn, blocked dialog, prompt, retry, tool activity)
+	lifecycleFromWorkingOnly bool      // true only when lifecycleWorked came solely from entering `working` (reversible if turn settles as a verified zero-tool post-done background notification)
+	waitingBg                bool      // transiently settled into waiting due to detected background work (clears dedup, does not veto oneshot retire)
 	screenWorked      bool      // screen-level post-report work observed while no local transcript is available
 	screenInitialized bool      // true once first post-report working screen was sampled
 	sawReportOnScreen bool      // true if a `collie report` command line was observed on screen
