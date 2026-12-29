@@ -57,10 +57,10 @@ const demoI18n = fs.readFileSync(path.join(demoDir, "i18n.js"), "utf8");
 const demoShareJS = fs.readFileSync(path.join(demoDir, "share-card.js"), "utf8");
 const demoShareCSS = fs.readFileSync(path.join(demoDir, "share-card.css"), "utf8");
 
-// ─── 1. Static HTML / CSS / i18n / docs/demo sync contracts ───
-assert.equal(webI18n, demoI18n, "docs/demo/i18n.js matches web/i18n.js");
-assert.equal(webShareJS, demoShareJS, "docs/demo/share-card.js matches web/share-card.js");
-assert.equal(webShareCSS, demoShareCSS, "docs/demo/share-card.css matches web/share-card.css");
+// ─── 1. Static HTML / CSS / i18n / docs/demo contracts ───
+assert.equal(webI18n, demoI18n, "docs/demo/i18n.js strictly matches web/i18n.js byte-for-byte");
+assert.equal(demoShareJS, webShareJS, "docs/demo/share-card.js strictly matches web/share-card.js");
+assert.equal(demoShareCSS, webShareCSS, "docs/demo/share-card.css strictly matches web/share-card.css");
 
 for (const [label, html] of [["web/index.html", webHtml], ["docs/demo/index.html", demoHtml]]) {
   assert.equal(html.includes('id="sel-quote-pop" role="toolbar" focusgroup="toolbar wrap"'), true, label + ": desktop pop is an accessible toolbar");

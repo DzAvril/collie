@@ -1,8 +1,8 @@
 /* Collie — Chat Message Share Card Studio (Standalone zero-dependency module)
-   Pure frontend Canvas 2D 3x HD renderer with true pixel redaction,
-   Collie-native minimal styling, 760px/920px dual width, code syntax highlighting,
-   per-export temporary light/dark toggle, scannable ISO 18004 QR footer,
-   and Safari-safe synchronous ClipboardItem + fallback PNG preview.
+   Pure frontend Canvas 2D v3 Thick-Bezel Liquid Glass HD renderer with true pixel redaction,
+   harmonious 6-coat × light/dark optical palettes (13px dark / 9px melted-seam light bezel),
+   760px/920px dual width, syntax highlighting, per-export light/dark toggle, de-shelled footer
+   with 40px notched Collie emblem + glass-bezel ISO 18004 QR, and Safari-safe ClipboardItem.
    Bridged with app.js via window.__collieShareCard. */
 (() => {
   "use strict";
@@ -567,8 +567,10 @@
   }
 
   /* ──────────────────────────────────────────────────────────────────────────
-     2. Calibrated 6 Coats × Light / Dark Collie-Native Palettes
-        All text, muted, accent, status, code-ln & QR contrasts strictly ≥ 4.5:1.
+     2. 6 Coats × Light / Dark Collie-Native Palettes (SSOT: 00-tokens-layout.css)
+        COAT_CSS_TOKENS and HL_PALETTES mirror web/css/00-tokens-layout.css 1:1
+        (guarded by TestShareCardPaletteSingleSourceOfTruthWithTokensCSS);
+        derived canvas surfaces & muted ink floors meet WCAG AA >= 4.5:1.
      ────────────────────────────────────────────────────────────────────────── */
   const HL_PALETTES = {
     light: {
@@ -583,173 +585,89 @@
     },
   };
 
-  const PALETTE_PRESETS = {
+  const COAT_CSS_TOKENS = {
     "border-collie": {
       light: {
-        bg: "#ffffff", bg2: "#f7f7f6", bg3: "#efefed", stageBg: "#f2f2f0", cardBg: "#ffffff",
-        qBg: "#f7f7f6", qBorder: "#e9e9e6",
-        tableHead: "#f7f7f6",
-        codePillBg: "#f4f4f2", codePillBorder: "#e4e4e0", codePillFg: "#181816", codePillRadius: 5,
-        ruleStrong: "#111111", ruleMid: "#8e8e88", line: "#e9e9e6", line2: "#dcdcd8",
-        fg: "#111111", fg2: "#55554f", fg3: "#6b6b66",
-        accent: "#111111", onAccent: "#ffffff", paw: "#1f7a4d",
-        ok: "#1f7a4d", attn: "#9a4708", danger: "#b42318",
-        codeBg: "#f6f6f5", codeHead: "#efeff0", codeFg: "#1f2328", codeLn: "#6b6b66",
-        redactBg: "#ecece9", redactFg: "#55554f",
-        qrBg: "#ffffff", qrFg: "#111111", qrBorder: "#e4e4e0",
+        bg: "#ffffff", bg2: "#f7f7f6", bg3: "#efefed", line: "#e9e9e6", line2: "#dcdcd8",
+        fg: "#111111", fg2: "#55554f", fg3: "#8e8e88", accent: "#111111", onAccent: "#ffffff",
+        ok: "#15803d", attn: "#9e4908", danger: "#b42318", semOkDot: "#1f7a4d",
+        codeBg: "#f6f6f5", codeHead: "#efeff2", codeFg: "#1f2328", codeLn: "#9b9b94",
       },
       dark: {
-        bg: "#111113", bg2: "#151518", bg3: "#1b1b1f", stageBg: "#0a0a0c", cardBg: "#111113",
-        qBg: "#17171b", qBorder: "#26262b",
-        tableHead: "#18181c",
-        codePillBg: "#1c1c21", codePillBorder: "#2e2e36", codePillFg: "#ededeb", codePillRadius: 5,
-        ruleStrong: "#ededeb", ruleMid: "#52525b", line: "#26262b", line2: "#34343b",
-        fg: "#ededeb", fg2: "#a8a8a3", fg3: "#8c8c87",
-        accent: "#ededeb", onAccent: "#111113", paw: "#5ec48c",
-        ok: "#5ec48c", attn: "#e0a258", danger: "#e38c85",
-        codeBg: "#161619", codeHead: "#1e1e23", codeFg: "#e0e0da", codeLn: "#8c8c87",
-        redactBg: "#202026", redactFg: "#a8a8a3",
-        qrBg: "#f7f7f6", qrFg: "#111113", qrBorder: "#34343b",
+        bg: "#111113", bg2: "#151518", bg3: "#1b1b1f", line: "#26262b", line2: "#34343b",
+        fg: "#ededeb", fg2: "#a8a8a3", fg3: "#858580", accent: "#dcdcd9", onAccent: "#111113",
+        ok: "#58c285", attn: "#e0a258", danger: "#e38c85", semOkDot: "#5ec48c",
+        codeBg: "#161619", codeHead: "#1e1e23", codeFg: "#e0e0da", codeLn: "#6a6a66",
       },
     },
     shiba: {
       light: {
-        bg: "#f9f3e6", bg2: "#f0e7d4", bg3: "#e7ddc8", stageBg: "#ede4d2", cardBg: "#f9f3e6",
-        qBg: "#f0e7d4", qBorder: "#ded2bc",
-        tableHead: "#f2ead9",
-        codePillBg: "#eee4d0", codePillBorder: "#d3c4a9", codePillFg: "#241c15", codePillRadius: 5,
-        ruleStrong: "#281f17", ruleMid: "#8e7d69", line: "#ded2bc", line2: "#c7b698",
-        fg: "#241c15", fg2: "#524436", fg3: "#6b5a49",
-        accent: "#9e441f", onAccent: "#fffbf7", paw: "#1f7a4d",
-        ok: "#246642", attn: "#9a4218", danger: "#b42318",
-        codeBg: "#f2ead9", codeHead: "#e7ddc8", codeFg: "#2c2118", codeLn: "#665645",
-        redactBg: "#e4d8c1", redactFg: "#544535",
-        qrBg: "#fcf9f1", qrFg: "#241c15", qrBorder: "#d3c4a9",
+        bg: "#faf4e8", bg2: "#f2e9d8", bg3: "#e9dec9", line: "#e4d8c3", line2: "#d0bf9f",
+        fg: "#281f17", fg2: "#5c4d3e", fg3: "#705f4f", accent: "#9e441f", onAccent: "#fffbf7",
+        ok: "#2f6b48", attn: "#a44127", danger: "#b42318",
+        codeBg: "#efe6d4", codeHead: "#e6dac4", codeFg: "#382a1f", codeLn: "#857462",
       },
       dark: {
-        bg: "#181410", bg2: "#221c17", bg3: "#2b241e", stageBg: "#110e0b", cardBg: "#181410",
-        qBg: "#221c17", qBorder: "#312922",
-        tableHead: "#221c17",
-        codePillBg: "#2a231d", codePillBorder: "#43382e", codePillFg: "#f1e9dc", codePillRadius: 5,
-        ruleStrong: "#ded4c5", ruleMid: "#6b5e50", line: "#312922", line2: "#463b31",
-        fg: "#f1e9dc", fg2: "#bfb1a0", fg3: "#9c8d7c",
-        accent: "#d88354", onAccent: "#181410", paw: "#5ec48c",
-        ok: "#6eb588", attn: "#e3a054", danger: "#e3827a",
-        codeBg: "#1f1a15", codeHead: "#29221c", codeFg: "#e9dfce", codeLn: "#9b8c7b",
-        redactBg: "#2d251e", redactFg: "#b0a18f",
-        qrBg: "#f7f7f6", qrFg: "#181410", qrBorder: "#463b31",
+        bg: "#1c1713", bg2: "#241e19", bg3: "#2c251f", line: "#332b24", line2: "#463b31",
+        fg: "#f1e9dc", fg2: "#b9ab9b", fg3: "#988a7a", accent: "#d88354", onAccent: "#1b130e",
+        ok: "#6eb588", attn: "#e0886b", danger: "#e38c85",
+        codeBg: "#201a15", codeHead: "#29221c", codeFg: "#e9dfce", codeLn: "#7b6e60",
       },
     },
     husky: {
       light: {
-        bg: "#f3f6fa", bg2: "#e8eff6", bg3: "#dfe7f1", stageBg: "#e6edf5", cardBg: "#f3f6fa",
-        qBg: "#e8eff6", qBorder: "#d4dfec",
-        tableHead: "#ebf1f7",
-        codePillBg: "#e6edf5", codePillBorder: "#c5d3e3", codePillFg: "#141d27", codePillRadius: 5,
-        ruleStrong: "#172230", ruleMid: "#7d8ea3", line: "#d4dfec", line2: "#b9c8da",
-        fg: "#141d27", fg2: "#404f61", fg3: "#56667a",
-        accent: "#2c547e", onAccent: "#f9fbfe", paw: "#1f7a4d",
-        ok: "#1e6652", attn: "#9a4708", danger: "#b42318",
-        codeBg: "#ebf1f7", codeHead: "#dfe7f1", codeFg: "#1b2736", codeLn: "#536377",
-        redactBg: "#dae3ee", redactFg: "#455568",
-        qrBg: "#fafcff", qrFg: "#141d27", qrBorder: "#c5d3e3",
+        bg: "#f4f7fa", bg2: "#ebf0f6", bg3: "#e2e9f2", line: "#dce4ee", line2: "#c3d0df",
+        fg: "#151e29", fg2: "#475567", fg3: "#5a6a7e", accent: "#335982", onAccent: "#f9fbfe",
+        ok: "#256a57", attn: "#9e4908", danger: "#b42318",
+        codeBg: "#ebf0f6", codeHead: "#e1e8f1", codeFg: "#1f2e40", codeLn: "#748499",
       },
       dark: {
-        bg: "#10151c", bg2: "#18202b", bg3: "#202a38", stageBg: "#0a0e13", cardBg: "#10151c",
-        qBg: "#18202b", qBorder: "#242f3e",
-        tableHead: "#18202b",
-        codePillBg: "#202a38", codePillBorder: "#344459", codePillFg: "#eaf0f7", codePillRadius: 5,
-        ruleStrong: "#cfd9e6", ruleMid: "#53647a", line: "#242f3e", line2: "#35455b",
-        fg: "#eaf0f7", fg2: "#aab9ca", fg3: "#8a9bae",
-        accent: "#7ba6d4", onAccent: "#10151c", paw: "#5ec48c",
-        ok: "#63b49c", attn: "#e3a352", danger: "#e3827a",
-        codeBg: "#161d27", codeHead: "#202a38", codeFg: "#dce6f2", codeLn: "#8c9db0",
-        redactBg: "#222c3a", redactFg: "#9fb0c4",
-        qrBg: "#f7f7f6", qrFg: "#10151c", qrBorder: "#35455b",
+        bg: "#11161d", bg2: "#171e28", bg3: "#1e2734", line: "#242e3c", line2: "#344356",
+        fg: "#eaf0f7", fg2: "#a4b3c4", fg3: "#8596aa", accent: "#7ba6d4", onAccent: "#0f151d",
+        ok: "#63b49c", attn: "#e0a258", danger: "#e38c85",
+        codeBg: "#151b24", codeHead: "#1c2430", codeFg: "#dce6f2", codeLn: "#6a7b8f",
       },
     },
     "russian-blue": {
       light: {
-        bg: "#f2f6f5", bg2: "#e6eeee", bg3: "#dde6e6", stageBg: "#e4eceb", cardBg: "#f2f6f5",
-        qBg: "#e6eeee", qBorder: "#d1dedd",
-        tableHead: "#e9f0ef",
-        codePillBg: "#e4eceb", codePillBorder: "#c1d1d0", codePillFg: "#141f1e", codePillRadius: 5,
-        ruleStrong: "#162423", ruleMid: "#798f8e", line: "#d1dedd", line2: "#b6c8c7",
-        fg: "#141f1e", fg2: "#3e5150", fg3: "#536665",
-        accent: "#285b56", onAccent: "#f8fcfb", paw: "#1f7a4d",
-        ok: "#20674b", attn: "#9a4708", danger: "#b42318",
-        codeBg: "#e9f0ef", codeHead: "#dde6e6", codeFg: "#1a2a28", codeLn: "#506362",
-        redactBg: "#d7e2e1", redactFg: "#425554",
-        qrBg: "#f9fcfc", qrFg: "#141f1e", qrBorder: "#c1d1d0",
+        bg: "#f3f6f6", bg2: "#e9efef", bg3: "#e0e8e8", line: "#d9e2e2", line2: "#c1cfcf",
+        fg: "#15201f", fg2: "#465756", fg3: "#586b6a", accent: "#31615c", onAccent: "#f8fcfb",
+        ok: "#286b50", attn: "#9e4908", danger: "#b42318",
+        codeBg: "#e9efef", codeHead: "#dfe7e7", codeFg: "#1e302e", codeLn: "#728584",
       },
       dark: {
-        bg: "#101515", bg2: "#182121", bg3: "#202b2b", stageBg: "#0a0e0e", cardBg: "#101515",
-        qBg: "#182121", qBorder: "#243030",
-        tableHead: "#182121",
-        codePillBg: "#202b2b", codePillBorder: "#354747", codePillFg: "#e9f1f1", codePillRadius: 5,
-        ruleStrong: "#cedbdb", ruleMid: "#516666", line: "#243030", line2: "#364848",
-        fg: "#e9f1f1", fg2: "#a7b9b8", fg3: "#879b9a",
-        accent: "#79b0a9", onAccent: "#101515", paw: "#5ec48c",
-        ok: "#66b593", attn: "#e3a352", danger: "#e3827a",
-        codeBg: "#161e1e", codeHead: "#202b2b", codeFg: "#dae8e7", codeLn: "#8a9e9d",
-        redactBg: "#222d2d", redactFg: "#9db1b0",
-        qrBg: "#f7f7f6", qrFg: "#101515", qrBorder: "#364848",
+        bg: "#111616", bg2: "#181f1f", bg3: "#1f2828", line: "#253030", line2: "#364646",
+        fg: "#e9f1f1", fg2: "#a2b4b3", fg3: "#849897", accent: "#79b0a9", onAccent: "#0f1616",
+        ok: "#66b593", attn: "#e0a258", danger: "#e38c85",
+        codeBg: "#151c1c", codeHead: "#1c2525", codeFg: "#dae8e7", codeLn: "#697d7c",
       },
     },
     ragdoll: {
       light: {
-        bg: "#f7f5fa", bg2: "#edeaf4", bg3: "#e5e0ef", stageBg: "#eae6f2", cardBg: "#f7f5fa",
-        qBg: "#edeaf4", qBorder: "#dcd7e8",
-        tableHead: "#f0edf6",
-        codePillBg: "#ebe7f2", codePillBorder: "#cfc7de", codePillFg: "#1b1824", codePillRadius: 5,
-        ruleStrong: "#201c2b", ruleMid: "#87809c", line: "#dcd7e8", line2: "#c3bbd4",
-        fg: "#1b1824", fg2: "#4b465d", fg3: "#625c76",
-        accent: "#544b79", onAccent: "#fcfbfe", paw: "#1f7a4d",
-        ok: "#226655", attn: "#9a4708", danger: "#b42318",
-        codeBg: "#f0edf6", codeHead: "#e5e0ef", codeFg: "#231f30", codeLn: "#5f5973",
-        redactBg: "#e0daea", redactFg: "#4e4861",
-        qrBg: "#fcfbfe", qrFg: "#1b1824", qrBorder: "#cfc7de",
+        bg: "#f8f7fb", bg2: "#efedf5", bg3: "#e7e4f0", line: "#e3dfee", line2: "#cfc9df",
+        fg: "#1c1926", fg2: "#514c63", fg3: "#66607a", accent: "#58507d", onAccent: "#fcfbfe",
+        ok: "#286b5b", attn: "#9e4908", danger: "#b42318",
+        codeBg: "#eeebf5", codeHead: "#e4e0ef", codeFg: "#2b263b", codeLn: "#7d7792",
       },
       dark: {
-        bg: "#13121a", bg2: "#1d1b27", bg3: "#262333", stageBg: "#0d0c12", cardBg: "#13121a",
-        qBg: "#1d1b27", qBorder: "#2b2838",
-        tableHead: "#1d1b27",
-        codePillBg: "#262333", codePillBorder: "#3e3952", codePillFg: "#efecf6", codePillRadius: 5,
-        ruleStrong: "#d6d1e3", ruleMid: "#5d5773", line: "#2b2838", line2: "#3f3a52",
-        fg: "#efecf6", fg2: "#b2acc4", fg3: "#928ca6",
-        accent: "#a399ce", onAccent: "#13121a", paw: "#5ec48c",
-        ok: "#65b6a2", attn: "#e3a352", danger: "#e3827a",
-        codeBg: "#1a1824", codeHead: "#252232", codeFg: "#e2ddf0", codeLn: "#948ea8",
-        redactBg: "#282436", redactFg: "#a6a0bc",
-        qrBg: "#f7f7f6", qrFg: "#13121a", qrBorder: "#3f3a52",
+        bg: "#14131b", bg2: "#1c1a25", bg3: "#242130", line: "#2a2737", line2: "#3c384e",
+        fg: "#efecf6", fg2: "#ada7c0", fg3: "#8e88a4", accent: "#a399ce", onAccent: "#14121c",
+        ok: "#65b6a2", attn: "#e0a258", danger: "#e38c85",
+        codeBg: "#191722", codeHead: "#221f2d", codeFg: "#e2ddf0", codeLn: "#736d89",
       },
     },
     "black-cat": {
       light: {
-        bg: "#f5f5f7", bg2: "#eaeaf0", bg3: "#e3e3e9", stageBg: "#e8e8ee", cardBg: "#f5f5f7",
-        qBg: "#eaeaf0", qBorder: "#d8d8e0",
-        tableHead: "#eeeef2",
-        codePillBg: "#e8e8ee", codePillBorder: "#cccdd6", codePillFg: "#121215", codePillRadius: 5,
-        ruleStrong: "#141418", ruleMid: "#82828e", line: "#d8d8e0", line2: "#bebec9",
-        fg: "#121215", fg2: "#44444d", fg3: "#5d5d67",
-        accent: "#8c5c05", onAccent: "#fffdf8", paw: "#1f7a4d",
-        ok: "#1f6647", attn: "#8c5c05", danger: "#b42318",
-        codeBg: "#eeeef2", codeHead: "#e3e3e9", codeFg: "#1b1b21", codeLn: "#5b5b65",
-        redactBg: "#dedee5", redactFg: "#4b4b54",
-        qrBg: "#fcfcfd", qrFg: "#121215", qrBorder: "#cccdd6",
+        bg: "#f7f7f8", bg2: "#eeeef0", bg3: "#e5e5e8", line: "#e1e1e5", line2: "#ccccd2",
+        fg: "#121215", fg2: "#4a4a52", fg3: "#62626c", accent: "#8f6008", onAccent: "#fffdf8",
+        ok: "#25694b", attn: "#8f6008", danger: "#b42318",
+        codeBg: "#ececf0", codeHead: "#e2e2e7", codeFg: "#202026", codeLn: "#787884",
       },
       dark: {
-        bg: "#0e0e10", bg2: "#18181c", bg3: "#212127", stageBg: "#070709", cardBg: "#0e0e10",
-        qBg: "#18181c", qBorder: "#27272e",
-        tableHead: "#18181c",
-        codePillBg: "#212127", codePillBorder: "#373742", codePillFg: "#f2f2ee", codePillRadius: 5,
-        ruleStrong: "#d6d6dc", ruleMid: "#5b5b66", line: "#27272e", line2: "#3b3b46",
-        fg: "#f2f2ee", fg2: "#b4b4ba", fg3: "#909099",
-        accent: "#dda642", onAccent: "#0e0e10", paw: "#5ec48c",
-        ok: "#64b58d", attn: "#dda642", danger: "#e3827a",
-        codeBg: "#151519", codeHead: "#202026", codeFg: "#e6e6e2", codeLn: "#92929b",
-        redactBg: "#23232a", redactFg: "#a4a4ad",
-        qrBg: "#f7f7f6", qrFg: "#0e0e10", qrBorder: "#3b3b46",
+        bg: "#0d0d0f", bg2: "#151518", bg3: "#1c1c21", line: "#232329", line2: "#36363f",
+        fg: "#f3f3f1", fg2: "#afafb5", fg3: "#8f8f97", accent: "#dda642", onAccent: "#100d07",
+        ok: "#64b58d", attn: "#dda642", danger: "#e38c85",
+        codeBg: "#121216", codeHead: "#1b1b20", codeFg: "#e6e6e2", codeLn: "#71717a",
       },
     },
   };
@@ -776,6 +694,790 @@
     return { theme, isDark, globalTheme, isThemeOverridden: !!ov && ov !== globalTheme, coat, fontKey };
   }
 
+  function parseHexRgb(hex, fb = [16, 28, 50]) {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || "").trim());
+    return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : fb;
+  }
+  const rgbaStr = (rgb, a) => `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.max(0, Math.min(1, Number(a) || 0)).toFixed(4).replace(/\.?0+$/, (m) => (m.startsWith(".") ? "" : m))})`;
+  const mixRgb = (a, b, t) => [
+    Math.round(a[0] + (b[0] - a[0]) * t),
+    Math.round(a[1] + (b[1] - a[1]) * t),
+    Math.round(a[2] + (b[2] - a[2]) * t),
+  ];
+
+  // v3 Thick-Bezel Liquid Glass optical geometry:
+  // Dark keeps the rich 13px optical bezel (R29 -> R16 concentric);
+  // Light slims the bezel to 9px (R25 -> R16 concentric) with an inward-melted seam
+  // so the translucent glass rim flows seamlessly into the frosted reading surface.
+  const BEZEL_LIGHT = 9;
+  const BEZEL_DARK = 13;
+  const CARD_R_LIGHT = 25; // exact concentric: 25 - 9 = 16
+  const CARD_R_DARK = 29;  // exact concentric: 29 - 13 = 16
+  const INNER_R = 16;
+
+  function getBezelMetrics(isDark) {
+    if (isDark) {
+      return {
+        bezel: BEZEL_DARK,
+        cardR: CARD_R_DARK,
+        innerR: INNER_R,
+        contentPadX: 29,   // 13 + 29 = 42px from card outer edge
+        contentPadTop: 22, // 13 + 22 = 35px
+        contentPadBot: 20, // 13 + 20 = 33px
+      };
+    }
+    return {
+      bezel: BEZEL_LIGHT,
+      cardR: CARD_R_LIGHT,
+      innerR: INNER_R,
+      contentPadX: 33,     // 9 + 33 = 42px from card outer edge (zero reflow on light/dark toggle)
+      contentPadTop: 26,   // 9 + 26 = 35px
+      contentPadBot: 24,   // 9 + 24 = 33px
+    };
+  }
+
+  // Coat-derived low-chroma architectural studio seeds for v3 Thick-Bezel Liquid Glass across all 6 coats × light/dark.
+  // Only border-collie retains classic Collie forest-mint refraction & paw; the other 5 coats strictly derive
+  // zero-green harmonious studio tones and bezel dispersion from their own coat color families.
+  const COAT_ATMOSPHERE = {
+    "border-collie": {
+      light: {
+        stops: ["#e1e5eb", "#e7e9ee", "#eae9e6"],
+        orbs: [[136, 178, 224], [104, 184, 152], [218, 200, 180], [148, 178, 214]],
+        bezelOrbs: [[174, 212, 254], [126, 214, 178], [234, 216, 196], [172, 208, 248]],
+        ink: [22, 40, 68],
+        domeRgb: [96, 128, 168],
+        cardTint: [253, 254, 255],
+        cardBot: [251, 252, 254],
+        qTint: [241, 245, 251],
+        qBot: [236, 241, 248],
+        pillTint: [244, 247, 252],
+        pillBot: [236, 241, 248],
+        codePillTint: [235, 240, 248],
+        codeTint: [243, 246, 250],
+        codeHeadTint: [233, 238, 246],
+        halo: "#f7f9fc",
+        qrPadBg: "#ffffff",
+      },
+      dark: {
+        stops: ["#07090e", "#0b0e15", "#080a0f"],
+        orbs: [[74, 128, 210], [44, 142, 104], [74, 108, 170], [60, 90, 142]],
+        bezelOrbs: [[170, 216, 255], [92, 214, 164], [156, 198, 250], [116, 166, 232]],
+        bezelGlaze: [[162, 202, 252], [80, 112, 156], [48, 66, 96], [74, 104, 146], [146, 188, 240]],
+        cardBase: [19, 23, 33],
+        cardMid: [14, 17, 25],
+        cardBot: [17, 21, 30],
+        coreShade: [10, 13, 20],
+        codeTint: [10, 13, 20],
+        codeHeadTint: [20, 25, 36],
+        spec: [248, 252, 255],
+        specSoft: [215, 232, 255],
+        qrPadBg: "#dfe5ee",
+        halo: "#131722",
+      },
+    },
+    shiba: {
+      light: {
+        stops: ["#e8e3da", "#ede9e1", "#ebe4da"],
+        orbs: [[222, 180, 128], [218, 178, 138], [208, 172, 144], [210, 188, 158]],
+        bezelOrbs: [[242, 204, 156], [238, 202, 164], [232, 198, 170], [232, 210, 182]],
+        ink: [42, 31, 22],
+        domeRgb: [156, 132, 108],
+        cardTint: [255, 252, 247],
+        cardBot: [253, 249, 242],
+        qTint: [247, 240, 229],
+        qBot: [242, 234, 221],
+        pillTint: [249, 243, 233],
+        pillBot: [242, 235, 222],
+        codePillTint: [242, 234, 220],
+        codeTint: [247, 241, 231],
+        codeHeadTint: [238, 230, 216],
+        halo: "#faf6ef",
+        qrPadBg: "#fcf9f1",
+      },
+      dark: {
+        stops: ["#0c0907", "#120e0b", "#0a0806"],
+        orbs: [[162, 106, 56], [146, 96, 58], [118, 76, 50], [104, 76, 54]],
+        bezelOrbs: [[244, 196, 146], [224, 166, 118], [218, 174, 136], [192, 148, 110]],
+        bezelGlaze: [[230, 188, 148], [134, 100, 74], [82, 60, 44], [122, 92, 68], [214, 176, 140]],
+        cardBase: [28, 22, 18],
+        cardMid: [21, 17, 13],
+        cardBot: [25, 20, 16],
+        coreShade: [16, 13, 10],
+        codeTint: [16, 13, 10],
+        codeHeadTint: [29, 23, 18],
+        spec: [255, 249, 240],
+        specSoft: [244, 230, 212],
+        qrPadBg: "#ebe5da",
+        halo: "#1c1712",
+      },
+    },
+    husky: {
+      light: {
+        stops: ["#dfe5ec", "#e6eaf0", "#e9ecf1"],
+        orbs: [[126, 172, 228], [154, 186, 224], [176, 192, 214], [144, 176, 214]],
+        bezelOrbs: [[164, 206, 254], [186, 214, 248], [204, 216, 234], [174, 204, 242]],
+        ink: [20, 34, 54],
+        domeRgb: [98, 130, 170],
+        cardTint: [251, 253, 255],
+        cardBot: [248, 251, 254],
+        qTint: [237, 243, 250],
+        qBot: [231, 238, 248],
+        pillTint: [241, 246, 252],
+        pillBot: [233, 240, 249],
+        codePillTint: [232, 239, 248],
+        codeTint: [240, 245, 251],
+        codeHeadTint: [229, 237, 247],
+        halo: "#f4f7fb",
+        qrPadBg: "#fafcff",
+      },
+      dark: {
+        stops: ["#06090f", "#0b1019", "#070a11"],
+        orbs: [[68, 122, 202], [82, 116, 166], [56, 86, 138], [50, 78, 124]],
+        bezelOrbs: [[166, 214, 255], [146, 188, 240], [140, 182, 236], [118, 164, 224]],
+        bezelGlaze: [[158, 200, 252], [78, 112, 160], [46, 68, 100], [72, 104, 150], [142, 186, 242]],
+        cardBase: [18, 24, 36],
+        cardMid: [13, 18, 27],
+        cardBot: [16, 22, 32],
+        coreShade: [10, 14, 22],
+        codeTint: [10, 14, 22],
+        codeHeadTint: [19, 26, 39],
+        spec: [246, 251, 255],
+        specSoft: [214, 232, 254],
+        qrPadBg: "#dfe6ef",
+        halo: "#121824",
+      },
+    },
+    "russian-blue": {
+      light: {
+        stops: ["#e0e6e7", "#e6ebeb", "#eaecec"],
+        orbs: [[134, 174, 184], [156, 186, 196], [176, 190, 196], [146, 178, 188]],
+        bezelOrbs: [[168, 208, 218], [186, 216, 226], [204, 218, 224], [176, 210, 220]],
+        ink: [20, 36, 37],
+        domeRgb: [102, 134, 140],
+        cardTint: [251, 254, 254],
+        cardBot: [248, 252, 252],
+        qTint: [236, 244, 244],
+        qBot: [230, 239, 240],
+        pillTint: [240, 247, 247],
+        pillBot: [232, 241, 242],
+        codePillTint: [231, 240, 240],
+        codeTint: [239, 246, 246],
+        codeHeadTint: [228, 238, 238],
+        halo: "#f4f8f8",
+        qrPadBg: "#f9fcfc",
+      },
+      dark: {
+        stops: ["#060a0b", "#0b1112", "#070b0c"],
+        orbs: [[54, 112, 126], [64, 102, 118], [50, 84, 98], [44, 76, 90]],
+        bezelOrbs: [[146, 204, 218], [136, 186, 204], [132, 180, 198], [112, 164, 184]],
+        bezelGlaze: [[150, 202, 216], [76, 112, 124], [46, 68, 76], [70, 104, 116], [138, 188, 204]],
+        cardBase: [17, 25, 26],
+        cardMid: [13, 19, 20],
+        cardBot: [15, 23, 24],
+        coreShade: [10, 15, 16],
+        codeTint: [10, 15, 16],
+        codeHeadTint: [18, 27, 28],
+        spec: [245, 252, 253],
+        specSoft: [212, 234, 238],
+        qrPadBg: "#dee8e8",
+        halo: "#121b1c",
+      },
+    },
+    ragdoll: {
+      light: {
+        stops: ["#e5e2ec", "#eae8f0", "#eee9ec"],
+        orbs: [[170, 156, 218], [164, 184, 222], [214, 184, 198], [176, 170, 218]],
+        bezelOrbs: [[202, 190, 246], [194, 212, 246], [236, 208, 222], [206, 200, 244]],
+        ink: [30, 26, 46],
+        domeRgb: [128, 120, 162],
+        cardTint: [253, 252, 255],
+        cardBot: [251, 250, 254],
+        qTint: [243, 240, 250],
+        qBot: [238, 234, 247],
+        pillTint: [246, 244, 252],
+        pillBot: [240, 236, 248],
+        codePillTint: [239, 235, 248],
+        codeTint: [245, 243, 251],
+        codeHeadTint: [236, 232, 246],
+        halo: "#f7f5fb",
+        qrPadBg: "#fcfbfe",
+      },
+      dark: {
+        stops: ["#08070f", "#0e0c18", "#090810"],
+        orbs: [[108, 92, 176], [82, 102, 160], [118, 82, 124], [76, 72, 134]],
+        bezelOrbs: [[198, 184, 252], [164, 188, 242], [210, 174, 218], [168, 162, 232]],
+        bezelGlaze: [[190, 178, 244], [98, 90, 144], [60, 54, 90], [92, 84, 134], [178, 168, 232]],
+        cardBase: [23, 21, 34],
+        cardMid: [17, 15, 26],
+        cardBot: [20, 18, 30],
+        coreShade: [13, 12, 20],
+        codeTint: [13, 12, 20],
+        codeHeadTint: [24, 22, 36],
+        spec: [250, 248, 255],
+        specSoft: [226, 220, 248],
+        qrPadBg: "#e5e2ee",
+        halo: "#181624",
+      },
+    },
+    "black-cat": {
+      light: {
+        stops: ["#e2e3e8", "#e8e8ec", "#ece9e2"],
+        orbs: [[158, 166, 184], [216, 186, 136], [206, 186, 152], [164, 170, 188]],
+        bezelOrbs: [[190, 198, 218], [238, 212, 166], [228, 210, 178], [194, 200, 218]],
+        ink: [22, 22, 30],
+        domeRgb: [122, 124, 138],
+        cardTint: [253, 253, 254],
+        cardBot: [251, 251, 253],
+        qTint: [242, 242, 247],
+        qBot: [237, 237, 243],
+        pillTint: [245, 245, 249],
+        pillBot: [238, 238, 244],
+        codePillTint: [237, 237, 243],
+        codeTint: [244, 244, 248],
+        codeHeadTint: [235, 235, 241],
+        halo: "#f6f6f9",
+        qrPadBg: "#fcfcfd",
+      },
+      dark: {
+        stops: ["#050507", "#09090d", "#060608"],
+        orbs: [[158, 122, 58], [94, 102, 130], [104, 88, 60], [66, 70, 90]],
+        bezelOrbs: [[240, 204, 136], [168, 178, 212], [208, 186, 144], [144, 150, 180]],
+        bezelGlaze: [[214, 198, 166], [96, 94, 108], [56, 56, 68], [88, 86, 98], [198, 186, 160]],
+        cardBase: [19, 19, 25],
+        cardMid: [14, 14, 19],
+        cardBot: [17, 17, 22],
+        coreShade: [10, 10, 14],
+        codeTint: [10, 10, 14],
+        codeHeadTint: [20, 20, 27],
+        spec: [250, 249, 246],
+        specSoft: [228, 226, 220],
+        qrPadBg: "#e6e6e4",
+        halo: "#15151b",
+      },
+    },
+  };
+
+  function rgbToHex(rgb) {
+    return "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+  }
+  function hexLuminance(hex) {
+    const rgb = parseHexRgb(hex, [0, 0, 0]);
+    const ch = rgb.map((c) => {
+      const v = c / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  }
+  function hexContrast(a, b) {
+    const l1 = hexLuminance(a), l2 = hexLuminance(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  // Keep CSS token verbatim when it already satisfies minRatio against bgHex;
+  // otherwise mix minimally toward targetHex so exported static PNGs stay WCAG AA >= 4.5:1.
+  function ensureContrastHex(hex, bgHex, targetHex, minRatio = 4.6) {
+    if (hexContrast(hex, bgHex) >= minRatio) return hex;
+    const base = parseHexRgb(hex), target = parseHexRgb(targetHex);
+    let lo = 0, hi = 1, best = targetHex;
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      const cand = rgbToHex(mixRgb(base, target, mid));
+      if (hexContrast(cand, bgHex) >= minRatio) { best = cand; hi = mid; }
+      else lo = mid;
+    }
+    return best;
+  }
+
+  const PALETTE_PRESETS = Object.fromEntries(
+    Object.entries(COAT_CSS_TOKENS).map(([coat, pair]) => [
+      coat,
+      Object.fromEntries(
+        ["light", "dark"].map((mode) => {
+          const t = pair[mode];
+          const isDark = mode === "dark";
+          const atm = COAT_ATMOSPHERE[coat]?.[mode];
+          const fg3 = ensureContrastHex(ensureContrastHex(t.fg3, t.bg2, t.fg, 4.6), t.bg, t.fg, 4.6);
+          const codeLn = ensureContrastHex(t.codeLn, t.codeBg, t.codeFg, 4.6);
+          const redactFg = ensureContrastHex(t.fg2, t.bg3, t.fg, 4.6);
+          return [mode, {
+            bg: t.bg, bg2: t.bg2, bg3: t.bg3,
+            stageBg: atm?.stops?.[1] || t.bg2,
+            cardBg: t.bg,
+            qBg: t.bg2, qBorder: t.line,
+            tableHead: t.bg2,
+            codePillBg: t.bg3, codePillBorder: t.line2, codePillFg: t.fg, codePillRadius: 5.5,
+            ruleStrong: t.fg, ruleMid: t.line2,
+            line: t.line, line2: t.line2,
+            fg: t.fg, fg2: t.fg2, fg3,
+            accent: t.accent, onAccent: t.onAccent,
+            paw: coat === "border-collie" ? t.semOkDot : t.accent,
+            ok: t.ok, attn: t.attn, danger: t.danger,
+            codeBg: t.codeBg, codeHead: t.codeHead, codeFg: t.codeFg, codeLn,
+            redactBg: t.bg3, redactFg,
+            qrBg: isDark ? "#f7f7f6" : "#ffffff",
+            qrFg: isDark ? t.bg : t.fg,
+            qrBorder: t.line2,
+          }];
+        }),
+      ),
+    ]),
+  );
+
+  function buildGlassTheme(pal) {
+    const coat = Object.prototype.hasOwnProperty.call(COAT_ATMOSPHERE, pal.coat) ? pal.coat : "border-collie";
+    const atm = COAT_ATMOSPHERE[coat][pal.isDark ? "dark" : "light"];
+    const bm = getBezelMetrics(pal.isDark);
+    const okRgb = parseHexRgb(pal.ok, pal.isDark ? [94, 196, 140] : [31, 122, 77]);
+    const attnRgb = parseHexRgb(pal.attn, pal.isDark ? [224, 162, 88] : [154, 71, 8]);
+    const dangerRgb = parseHexRgb(pal.danger, pal.isDark ? [227, 140, 133] : [180, 35, 24]);
+
+    if (!pal.isDark) {
+      const ink = atm.ink;
+      const white = [255, 255, 255];
+      const o = atm.orbs;
+      const bo = atm.bezelOrbs;
+      const orbSpecs = [
+        { cxCard: 0.15, cyCard: 0.09, rxFactor: 0.34, ryFactor: 0.27, c0: o[0], a0: 0.27, mid: 0.50, a1: 0.09, t: 0.16 },
+        { cxCard: 0.91, cyCard: 0.30, rxFactor: 0.28, ryFactor: 0.30, c0: o[1], a0: 0.19, mid: 0.50, a1: 0.065, t: 0.22 },
+        { cxCard: 0.83, cyCard: 0.91, rxFactor: 0.33, ryFactor: 0.25, c0: o[2], a0: 0.21, mid: 0.52, a1: 0.065, t: 0.22 },
+        { cxCard: 0.11, cyCard: 0.87, rxFactor: 0.28, ryFactor: 0.25, c0: o[3], a0: 0.17, mid: 0.52, a1: 0.05, t: 0.20 },
+      ].map((s) => {
+        const c1 = mixRgb(s.c0, white, s.t);
+        return {
+          cxCard: s.cxCard,
+          cyCard: s.cyCard,
+          rxFactor: s.rxFactor,
+          ryFactor: s.ryFactor,
+          stops: [[0.0, rgbaStr(s.c0, s.a0)], [s.mid, rgbaStr(c1, s.a1)], [1.0, rgbaStr(c1, 0)]],
+        };
+      });
+
+      const bezelCaustics = [
+        {
+          cxCard: 0.14, cyCard: 0.05, rxFactor: 0.44, ryFactor: 0.32,
+          stops: [
+            [0.0, "rgba(255, 255, 255, 0.72)"],
+            [0.32, rgbaStr(bo[0], 0.34)],
+            [0.70, rgbaStr(mixRgb(bo[0], white, 0.12), 0.11)],
+            [1.0, rgbaStr(bo[0], 0)],
+          ],
+        },
+        {
+          cxCard: 0.98, cyCard: 0.30, rxFactor: 0.30, ryFactor: 0.38,
+          stops: [
+            [0.0, rgbaStr(bo[1], 0.30)],
+            [0.46, rgbaStr(mixRgb(bo[1], white, 0.24), 0.11)],
+            [1.0, rgbaStr(bo[1], 0)],
+          ],
+        },
+        {
+          cxCard: 0.86, cyCard: 0.97, rxFactor: 0.40, ryFactor: 0.28,
+          stops: [
+            [0.0, "rgba(255, 252, 246, 0.64)"],
+            [0.44, rgbaStr(bo[2], 0.22)],
+            [1.0, rgbaStr(bo[2], 0)],
+          ],
+        },
+        {
+          cxCard: 0.04, cyCard: 0.84, rxFactor: 0.28, ryFactor: 0.32,
+          stops: [
+            [0.0, rgbaStr(bo[3], 0.28)],
+            [0.50, rgbaStr(mixRgb(bo[3], white, 0.24), 0.09)],
+            [1.0, rgbaStr(bo[3], 0)],
+          ],
+        },
+      ];
+
+      const paneGrad = [
+        [0.0, "rgba(255, 255, 255, 0.91)"],
+        [0.48, rgbaStr(atm.cardTint, 0.94)],
+        [1.0, rgbaStr(atm.cardBot, 0.90)],
+      ];
+      const bezelCool = mixRgb(bo[0], white, 0.72);
+      const bezelMid = mixRgb(atm.domeRgb, white, 0.82);
+      const bezelWarm = mixRgb(bo[2], white, 0.76);
+      const trGlintSoft = mixRgb(bo[1], white, 0.68);
+      const blGlintSoft = mixRgb(bo[3], white, 0.66);
+      const tlBloomSoft = mixRgb(bo[0], white, 0.66);
+      const brBloomSoft = mixRgb(bo[2], white, 0.56);
+
+      return {
+        isDark: false,
+        bezel: bm.bezel,
+        cardR: bm.cardR,
+        innerR: bm.innerR,
+        backdropStops: [[0.0, atm.stops[0]], [0.50, atm.stops[1]], [1.0, atm.stops[2]]],
+        orbs: orbSpecs,
+        daylightLift: {
+          stops: [[0.0, "rgba(255, 255, 255, 0.36)"], [0.55, "rgba(255, 255, 255, 0.08)"], [1.0, "rgba(255, 255, 255, 0)"]],
+        },
+        bezelGlass: {
+          shadows: [
+            { oy: 7, blur: 15, color: rgbaStr(ink, 0.095) },
+            { oy: 2, blur: 4, color: rgbaStr(ink, 0.055) },
+          ],
+          outerCausticStops: [
+            [0.0, "rgba(255, 255, 255, 0.52)"],
+            [0.55, "rgba(255, 255, 255, 0.13)"],
+            [1.0, "rgba(255, 255, 255, 0)"],
+          ],
+          baseGrad: [
+            [0.0, "rgba(255, 255, 255, 0.56)"],
+            [0.26, rgbaStr(bezelCool, 0.34)],
+            [0.56, rgbaStr(bezelMid, 0.28)],
+            [0.82, rgbaStr(bezelWarm, 0.34)],
+            [1.0, "rgba(255, 255, 255, 0.52)"],
+          ],
+          bezelCaustics,
+          domeRgb: atm.domeRgb,
+          domeLightRgb: mixRgb(atm.domeRgb, white, 0.18),
+          domeWarmRgb: mixRgb(atm.domeRgb, bo[2], 0.24),
+          cardTintRgb: atm.cardTint,
+          outerRidgeGrad: [
+            [0.0, "rgba(255, 255, 255, 0.98)"],
+            [0.24, "rgba(255, 255, 255, 0.82)"],
+            [0.52, "rgba(255, 255, 255, 0.40)"],
+            [0.80, "rgba(255, 255, 255, 0.54)"],
+            [1.0, "rgba(255, 255, 255, 0.76)"],
+          ],
+          cornerGlints: {
+            tlCore: { rgb0: white, a0: 0.98, rgb1: white, a1: 0.64, radius: 195, lw: 1.5, d: 1.2 },
+            tlBloom: { rgb0: white, a0: 0.42, rgb1: tlBloomSoft, a1: 0.14, radius: 160, lw: 4.2, d: 3.1 },
+            brCore: { rgb0: white, a0: 0.72, rgb1: [255, 252, 246], a1: 0.30, radius: 155, lw: 1.35, d: 1.2 },
+            brBloom: { rgb0: [255, 253, 248], a0: 0.26, rgb1: brBloomSoft, a1: 0.08, radius: 120, lw: 3.8, d: 3.1 },
+            trGraze: { rgb0: white, a0: 0.58, rgb1: trGlintSoft, a1: 0.18, radius: 110, lw: 1.25, d: 1.2 },
+            blGraze: { rgb0: white, a0: 0.54, rgb1: blGlintSoft, a1: 0.15, radius: 105, lw: 1.25, d: 1.2 },
+          },
+          outerCutGrad: [
+            [0.0, rgbaStr(ink, 0.095)],
+            [0.50, rgbaStr(ink, 0.13)],
+            [1.0, rgbaStr(ink, 0.165)],
+          ],
+          paneGrad,
+          paneFeathers: {
+            top: [[0.0, "rgba(255, 255, 255, 0.50)"], [1.0, "rgba(255, 255, 255, 0)"]],
+            left: [[0.0, "rgba(255, 255, 255, 0.30)"], [1.0, "rgba(255, 255, 255, 0)"]],
+            bottom: [[0.0, rgbaStr(atm.qTint, 0.18)], [1.0, rgbaStr(atm.qTint, 0)]],
+          },
+          // Light mode eliminates BOTH the dark inner recess stroke AND sharp inner box hairline,
+          // replacing them with a multi-pass Gaussian-feathered frosted melt across the 9px inner boundary
+          innerRecessStroke: null,
+          innerFeatherPasses: [
+            { lw: 8.5, alpha: 0.14 },
+            { lw: 5.5, alpha: 0.24 },
+            { lw: 3.0, alpha: 0.34 },
+            { lw: 1.4, alpha: 0.28 },
+          ],
+          innerFeatherGrad: [
+            [0.0, "rgba(255, 255, 255, 0.34)"],
+            [0.50, rgbaStr(atm.cardTint, 0.26)],
+            [1.0, rgbaStr(atm.cardBot, 0.28)],
+          ],
+          innerFeatherWidth: 5.5,
+          innerHairlineGrad: null,
+          innerHairlineWidth: 0,
+        },
+        cardGlass: {
+          shadows: [
+            { oy: 7, blur: 15, color: rgbaStr(ink, 0.095) },
+            { oy: 2, blur: 4, color: rgbaStr(ink, 0.055) },
+          ],
+          fill: paneGrad,
+          coreLiftEnd: "rgba(255, 255, 255, 0)",
+          ringEnd: "rgba(255, 255, 255, 0)",
+        },
+        metaPill: {
+          bgTop: rgbaStr(atm.pillTint, 0.86),
+          bgBot: rgbaStr(atm.pillBot, 0.72),
+          border: rgbaStr(ink, 0.105),
+          topSpec: "rgba(255, 255, 255, 0.95)",
+        },
+        qrGlass: {
+          shadows: [{ oy: 2, blur: 6, color: rgbaStr(ink, 0.055) }],
+          fill: [[0.0, "rgba(255, 255, 255, 0.72)"], [1.0, rgbaStr(atm.codeHeadTint, 0.56)]],
+          border: rgbaStr(ink, 0.125),
+          innerSpec: [
+            [0.0, "rgba(255, 255, 255, 0.98)"],
+            [0.50, "rgba(255, 255, 255, 0.40)"],
+            [1.0, "rgba(255, 255, 255, 0.76)"],
+          ],
+        },
+        emblem: {
+          shadow: rgbaStr(ink, 0.08),
+          bgTop: "rgba(255, 255, 255, 0.96)",
+          bgBot: rgbaStr(atm.qBot, 0.86),
+          border: rgbaStr(ink, 0.125),
+          innerSpec: [
+            [0.0, "rgba(255, 255, 255, 1.0)"],
+            [0.55, "rgba(255, 255, 255, 0.28)"],
+            [1.0, "rgba(255, 255, 255, 0.65)"],
+          ],
+        },
+        dividerColor: rgbaStr(ink, 0.09),
+        dividerSheen: "rgba(255, 255, 255, 0.75)",
+        qBgTop: rgbaStr(atm.qTint, 0.74),
+        qBgBot: rgbaStr(atm.qBot, 0.62),
+        qBorder: rgbaStr(ink, 0.095),
+        qInnerTop: "rgba(255, 255, 255, 0.95)",
+        qInnerBot: "rgba(255, 255, 255, 0.64)",
+        qSealBg: "rgba(255, 255, 255, 0.94)",
+        qSealBorder: rgbaStr(ink, 0.125),
+        qSealFg: pal.fg2,
+        avatarBg: rgbaStr(atm.pillTint, 0.95),
+        avatarBorder: rgbaStr(ink, 0.125),
+        avatarTopSpec: "rgba(255, 255, 255, 0.96)",
+        codePillBg: rgbaStr(atm.codePillTint, 0.80),
+        codePillBorder: rgbaStr(ink, 0.12),
+        codePillFg: pal.codePillFg || pal.fg,
+        codePillRadius: 5.5,
+        codeBg: rgbaStr(atm.codeTint, 0.90),
+        codeHead: rgbaStr(atm.codeHeadTint, 0.86),
+        codeBorder: rgbaStr(ink, 0.11),
+        codeHeadLine: rgbaStr(ink, 0.085),
+        codeHeadSpec: "rgba(255, 255, 255, 0.92)",
+        codeLangBg: "rgba(255, 255, 255, 0.88)",
+        codeLangBorder: rgbaStr(ink, 0.105),
+        tableBg: rgbaStr(atm.codeTint, 0.82),
+        tableHeadBg: rgbaStr(atm.codeHeadTint, 0.84),
+        tableBorder: rgbaStr(ink, 0.11),
+        quoteBg: rgbaStr(atm.qTint, 0.66),
+        quoteBorder: rgbaStr(ink, 0.10),
+        calloutStyles: {
+          TIP: { bg: rgbaStr(okRgb, 0.072), border: rgbaStr(okRgb, 0.20), codeBg: "rgba(255, 255, 255, 0.82)", codeBorder: rgbaStr(okRgb, 0.20) },
+          WARNING: { bg: rgbaStr(attnRgb, 0.075), border: rgbaStr(attnRgb, 0.22), codeBg: "rgba(255, 255, 255, 0.82)", codeBorder: rgbaStr(attnRgb, 0.22) },
+          CAUTION: { bg: rgbaStr(dangerRgb, 0.072), border: rgbaStr(dangerRgb, 0.22), codeBg: "rgba(255, 255, 255, 0.82)", codeBorder: rgbaStr(dangerRgb, 0.22) },
+          NOTE: { bg: rgbaStr(atm.qTint, 0.68), border: rgbaStr(ink, 0.105), codeBg: "rgba(255, 255, 255, 0.82)", codeBorder: rgbaStr(ink, 0.12) },
+        },
+        emblemDiscBg: "rgba(255, 255, 255, 0.94)",
+        emblemDiscBorder: rgbaStr(ink, 0.125),
+        emblemHalo: atm.halo,
+        qrPadBg: atm.qrPadBg || pal.qrBg || "#ffffff",
+        qrInnerBorder: rgbaStr(ink, 0.08),
+      };
+    }
+
+    const sp = atm.spec;
+    const spSoft = atm.specSoft;
+    const o = atm.orbs;
+    const bo = atm.bezelOrbs;
+    const bgz = atm.bezelGlaze;
+    const darkBase = parseHexRgb(atm.stops[1], [11, 14, 21]);
+    const orbSpecs = [
+      { cxCard: 0.15, cyCard: 0.09, rxFactor: 0.34, ryFactor: 0.27, c0: o[0], a0: 0.29, mid: 0.50, a1: 0.095 },
+      { cxCard: 0.91, cyCard: 0.30, rxFactor: 0.28, ryFactor: 0.30, c0: o[1], a0: 0.21, mid: 0.50, a1: 0.065 },
+      { cxCard: 0.83, cyCard: 0.91, rxFactor: 0.32, ryFactor: 0.25, c0: o[2], a0: 0.19, mid: 0.52, a1: 0.055 },
+      { cxCard: 0.11, cyCard: 0.87, rxFactor: 0.28, ryFactor: 0.25, c0: o[3], a0: 0.16, mid: 0.52, a1: 0.045 },
+    ].map((s) => {
+      const c1 = mixRgb(s.c0, darkBase, 0.36);
+      const c2 = mixRgb(s.c0, darkBase, 0.62);
+      return {
+        cxCard: s.cxCard,
+        cyCard: s.cyCard,
+        rxFactor: s.rxFactor,
+        ryFactor: s.ryFactor,
+        stops: [[0.0, rgbaStr(s.c0, s.a0)], [s.mid, rgbaStr(c1, s.a1)], [1.0, rgbaStr(c2, 0)]],
+      };
+    });
+
+    const bezelCaustics = [
+      {
+        cxCard: 0.14, cyCard: 0.05, rxFactor: 0.44, ryFactor: 0.31,
+        stops: [
+          [0.0, rgbaStr(bo[0], 0.38)],
+          [0.44, rgbaStr(mixRgb(bo[0], darkBase, 0.30), 0.17)],
+          [0.80, rgbaStr(mixRgb(bo[0], darkBase, 0.52), 0.045)],
+          [1.0, rgbaStr(mixRgb(bo[0], darkBase, 0.65), 0)],
+        ],
+      },
+      {
+        cxCard: 0.98, cyCard: 0.30, rxFactor: 0.28, ryFactor: 0.38,
+        stops: [
+          [0.0, rgbaStr(bo[1], 0.28)],
+          [0.48, rgbaStr(mixRgb(bo[1], darkBase, 0.34), 0.10)],
+          [1.0, rgbaStr(mixRgb(bo[1], darkBase, 0.62), 0)],
+        ],
+      },
+      {
+        cxCard: 0.86, cyCard: 0.97, rxFactor: 0.40, ryFactor: 0.27,
+        stops: [
+          [0.0, rgbaStr(bo[2], 0.25)],
+          [0.48, rgbaStr(mixRgb(bo[2], darkBase, 0.34), 0.085)],
+          [1.0, rgbaStr(mixRgb(bo[2], darkBase, 0.60), 0)],
+        ],
+      },
+      {
+        cxCard: 0.04, cyCard: 0.84, rxFactor: 0.26, ryFactor: 0.30,
+        stops: [
+          [0.0, rgbaStr(bo[3], 0.22)],
+          [0.52, rgbaStr(mixRgb(bo[3], darkBase, 0.34), 0.06)],
+          [1.0, rgbaStr(mixRgb(bo[3], darkBase, 0.60), 0)],
+        ],
+      },
+    ];
+
+    const paneGrad = [
+      [0.0, rgbaStr(atm.cardBase, 0.895)],
+      [0.48, rgbaStr(atm.cardMid, 0.935)],
+      [1.0, rgbaStr(atm.cardBot, 0.905)],
+    ];
+    const outerCausticRgb = mixRgb(bo[0], darkBase, 0.22);
+    const outerCausticMid = mixRgb(bo[0], darkBase, 0.44);
+    const trGlint0 = mixRgb(bo[1], sp, 0.48);
+    const trGlint1 = mixRgb(bo[1], darkBase, 0.10);
+    const blGlint0 = mixRgb(bo[3], sp, 0.46);
+    const blGlint1 = mixRgb(bo[3], darkBase, 0.08);
+
+    return {
+      isDark: true,
+      bezel: bm.bezel,
+      cardR: bm.cardR,
+      innerR: bm.innerR,
+      backdropStops: [[0.0, atm.stops[0]], [0.50, atm.stops[1]], [1.0, atm.stops[2]]],
+      orbs: orbSpecs,
+      daylightLift: null,
+      bezelGlass: {
+        shadows: [
+          { oy: 7, blur: 15, color: "rgba(0, 0, 0, 0.56)" },
+          { oy: 2, blur: 4.5, color: "rgba(0, 0, 0, 0.36)" },
+        ],
+        outerCausticStops: [
+          [0.0, rgbaStr(outerCausticRgb, 0.12)],
+          [0.55, rgbaStr(outerCausticMid, 0.03)],
+          [1.0, rgbaStr(darkBase, 0)],
+        ],
+        baseGrad: [
+          [0.0, rgbaStr(bgz[0], 0.22)],
+          [0.24, rgbaStr(bgz[1], 0.24)],
+          [0.54, rgbaStr(bgz[2], 0.26)],
+          [0.82, rgbaStr(bgz[3], 0.23)],
+          [1.0, rgbaStr(bgz[4], 0.19)],
+        ],
+        bezelCaustics,
+        domeRgb: mixRgb(atm.coreShade, [0, 0, 0], 0.35),
+        domeLightRgb: mixRgb(atm.cardMid, [0, 0, 0], 0.22),
+        domeWarmRgb: mixRgb(atm.cardMid, [0, 0, 0], 0.30),
+        specRgb: sp,
+        specSoftRgb: spSoft,
+        specMidRgb: mixRgb(bo[0], darkBase, 0.28),
+        specTailRgb: mixRgb(bo[2], spSoft, 0.36),
+        outerRidgeGrad: [
+          [0.0, rgbaStr(sp, 0.78)],
+          [0.22, rgbaStr(spSoft, 0.42)],
+          [0.50, rgbaStr(mixRgb(bo[0], darkBase, 0.14), 0.13)],
+          [0.80, rgbaStr(mixRgb(bo[2], spSoft, 0.18), 0.18)],
+          [1.0, rgbaStr(spSoft, 0.36)],
+        ],
+        cornerGlints: {
+          tlCore: { rgb0: sp, a0: 0.78, rgb1: spSoft, a1: 0.34, radius: 210, lw: 1.6, d: 1.3 },
+          tlBloom: { rgb0: mixRgb(bo[0], sp, 0.42), a0: 0.24, rgb1: bo[0], a1: 0.08, radius: 175, lw: 6.4, d: 4.2 },
+          brCore: { rgb0: mixRgb(bo[2], sp, 0.48), a0: 0.38, rgb1: bo[2], a1: 0.13, radius: 165, lw: 1.4, d: 1.3 },
+          brBloom: { rgb0: bo[2], a0: 0.13, rgb1: mixRgb(bo[2], darkBase, 0.24), a1: 0.04, radius: 130, lw: 5.4, d: 4.2 },
+          trGraze: { rgb0: trGlint0, a0: 0.24, rgb1: trGlint1, a1: 0.07, radius: 115, lw: 1.3, d: 1.3 },
+          blGraze: { rgb0: blGlint0, a0: 0.22, rgb1: blGlint1, a1: 0.06, radius: 110, lw: 1.3, d: 1.3 },
+        },
+        outerCutGrad: [
+          [0.0, rgbaStr(spSoft, 0.30)],
+          [0.34, rgbaStr(mixRgb(bo[0], darkBase, 0.26), 0.15)],
+          [0.68, "rgba(0, 0, 0, 0.60)"],
+          [1.0, rgbaStr(mixRgb(bo[2], spSoft, 0.24), 0.20)],
+        ],
+        paneGrad,
+        paneFeathers: {
+          top: [[0.0, rgbaStr(spSoft, 0.048)], [1.0, rgbaStr(spSoft, 0)]],
+          left: [[0.0, rgbaStr(mixRgb(bo[0], spSoft, 0.45), 0.030)], [1.0, rgbaStr(spSoft, 0)]],
+          bottom: [[0.0, rgbaStr(mixRgb(bo[2], spSoft, 0.35), 0.025)], [1.0, rgbaStr(spSoft, 0)]],
+        },
+        innerRecessStroke: "rgba(0, 0, 0, 0.24)",
+        innerFeatherGrad: null,
+        innerFeatherWidth: 0,
+        innerHairlineGrad: [
+          [0.0, rgbaStr(sp, 0.25)],
+          [0.28, rgbaStr(spSoft, 0.11)],
+          [0.58, rgbaStr(mixRgb(bo[0], spSoft, 0.36), 0.055)],
+          [0.85, rgbaStr(mixRgb(bo[2], spSoft, 0.42), 0.095)],
+          [1.0, rgbaStr(spSoft, 0.16)],
+        ],
+        innerHairlineWidth: 0.88,
+      },
+      cardGlass: {
+        shadows: [
+          { oy: 7, blur: 15, color: "rgba(0, 0, 0, 0.56)" },
+          { oy: 2, blur: 4.5, color: "rgba(0, 0, 0, 0.36)" },
+        ],
+        fill: paneGrad,
+        coreLiftEnd: rgbaStr(atm.coreShade, 0),
+        ringEnd: rgbaStr(spSoft, 0),
+      },
+      metaPill: {
+        bgTop: "rgba(255, 255, 255, 0.064)",
+        bgBot: "rgba(255, 255, 255, 0.034)",
+        border: rgbaStr(spSoft, 0.13),
+        topSpec: rgbaStr(sp, 0.22),
+      },
+      qrGlass: {
+        shadows: [{ oy: 2, blur: 6, color: "rgba(0, 0, 0, 0.34)" }],
+        fill: [[0.0, rgbaStr(spSoft, 0.11)], [1.0, rgbaStr(mixRgb(bo[0], darkBase, 0.20), 0.055)]],
+        border: rgbaStr(spSoft, 0.19),
+        innerSpec: [
+          [0.0, rgbaStr(sp, 0.34)],
+          [0.45, rgbaStr(spSoft, 0.07)],
+          [1.0, rgbaStr(spSoft, 0.14)],
+        ],
+      },
+      emblem: {
+        shadow: "rgba(0, 0, 0, 0.40)",
+        bgTop: rgbaStr(spSoft, 0.13),
+        bgBot: rgbaStr(mixRgb(bo[0], darkBase, 0.18), 0.055),
+        border: rgbaStr(spSoft, 0.22),
+        innerSpec: [
+          [0.0, rgbaStr(sp, 0.40)],
+          [0.45, rgbaStr(spSoft, 0.06)],
+          [1.0, rgbaStr(spSoft, 0.14)],
+        ],
+      },
+      dividerColor: rgbaStr(spSoft, 0.095),
+      dividerSheen: "rgba(0, 0, 0, 0.25)",
+      qBgTop: "rgba(255, 255, 255, 0.056)",
+      qBgBot: "rgba(255, 255, 255, 0.036)",
+      qBorder: rgbaStr(spSoft, 0.11),
+      qInnerTop: rgbaStr(sp, 0.18),
+      qInnerBot: rgbaStr(spSoft, 0.08),
+      qSealBg: "rgba(255, 255, 255, 0.09)",
+      qSealBorder: rgbaStr(spSoft, 0.18),
+      qSealFg: pal.fg2,
+      avatarBg: "rgba(255, 255, 255, 0.075)",
+      avatarBorder: rgbaStr(spSoft, 0.17),
+      avatarTopSpec: rgbaStr(sp, 0.28),
+      codePillBg: "rgba(255, 255, 255, 0.085)",
+      codePillBorder: rgbaStr(spSoft, 0.14),
+      codePillFg: pal.codePillFg || pal.fg,
+      codePillRadius: 5.5,
+      codeBg: rgbaStr(atm.codeTint, 0.86),
+      codeHead: rgbaStr(atm.codeHeadTint, 0.88),
+      codeBorder: rgbaStr(spSoft, 0.115),
+      codeHeadLine: rgbaStr(spSoft, 0.085),
+      codeHeadSpec: rgbaStr(spSoft, 0.16),
+      codeLangBg: "rgba(255, 255, 255, 0.08)",
+      codeLangBorder: rgbaStr(spSoft, 0.13),
+      tableBg: rgbaStr(atm.codeTint, 0.78),
+      tableHeadBg: rgbaStr(atm.codeHeadTint, 0.86),
+      tableBorder: rgbaStr(spSoft, 0.115),
+      quoteBg: "rgba(255, 255, 255, 0.050)",
+      quoteBorder: rgbaStr(spSoft, 0.11),
+      calloutStyles: {
+        TIP: { bg: rgbaStr(okRgb, 0.085), border: rgbaStr(okRgb, 0.24), codeBg: "rgba(255, 255, 255, 0.09)", codeBorder: rgbaStr(spSoft, 0.14) },
+        WARNING: { bg: rgbaStr(attnRgb, 0.095), border: rgbaStr(attnRgb, 0.26), codeBg: "rgba(255, 255, 255, 0.09)", codeBorder: rgbaStr(spSoft, 0.14) },
+        CAUTION: { bg: rgbaStr(dangerRgb, 0.095), border: rgbaStr(dangerRgb, 0.26), codeBg: "rgba(255, 255, 255, 0.09)", codeBorder: rgbaStr(spSoft, 0.14) },
+        NOTE: { bg: "rgba(255, 255, 255, 0.056)", border: rgbaStr(spSoft, 0.12), codeBg: "rgba(255, 255, 255, 0.09)", codeBorder: rgbaStr(spSoft, 0.14) },
+      },
+      emblemDiscBg: rgbaStr(spSoft, 0.11),
+      emblemDiscBorder: rgbaStr(spSoft, 0.22),
+      emblemHalo: atm.halo,
+      qrPadBg: atm.qrPadBg || pal.qrBg || "#dfe5ee",
+      qrInnerBorder: "rgba(16, 24, 40, 0.16)",
+    };
+  }
+
   function resolvePalette(themeOverride = "") {
     const app = getActiveAppearance(themeOverride);
     const base = Object.assign({}, PALETTE_PRESETS[app.coat][app.theme]);
@@ -785,6 +1487,7 @@
     base.hl = HL_PALETTES[app.theme];
     base.bodyFont = FONT_STACKS[app.fontKey] || FONT_STACKS.sans;
     base.monoFont = FONT_STACKS.mono;
+    base.glass = buildGlassTheme(base);
     return base;
   }
 
@@ -3466,7 +4169,7 @@
           const langDisplay = model.sanitize && isSensitiveInlineCode(b.lang) ? "code · •••" : b.lang;
           const hlLines = tokenizeCodeBlock(b.lines.map((ln) => ln.text), b.lang);
           out += `<div class="sc-code">
-            <div class="sc-code-head"><span>${esc(langDisplay)}</span></div>
+            <div class="sc-code-head"><span class="sc-code-lang">${esc(langDisplay)}</span></div>
             <div class="sc-code-body">${b.lines.map((ln, li) => `
               <div${rCls("sc-code-line", ln.rid, allowRedact)}><span class="sc-code-ln">${li + 1}</span><span class="sc-code-txt">${renderCodeLineHtml(ln.text, model.sanitize, hlLines[li])}</span></div>`).join("")}
               ${b.omittedLines > 0 ? `<div class="sc-code-more">${esc(tr("share.moreLines", "… 其余 {n} 行已省略", { n: b.omittedLines }))}</div>` : ""}
@@ -3506,7 +4209,7 @@
           <span class="sc-topic-hash" aria-hidden="true">#</span>
           <span${rCls("sc-topic-txt", "topic")}>${renderInlineHtml(model.topic, model.sanitize)}</span>
         </span>
-        <span class="sc-eyebrow-meta">${esc(model.eyebrowMeta)}</span>
+        ${model.eyebrowMeta ? `<span class="sc-eyebrow-meta">${esc(model.eyebrowMeta)}</span>` : ""}
       </div>`;
     }
 
@@ -3577,36 +4280,47 @@
             <span class="sc-colophon-url">${esc(REPO_DISPLAY)}</span>
             <span class="sc-colophon-hint">${esc(tr("share.brandUrlHint", "扫码查看开源项目"))}</span>
           </span>
-          <span class="sc-qr-box">${qrToSvg(REPO_URL)}</span>
+          <span class="sc-qr-bezel"><span class="sc-qr-box">${qrToSvg(REPO_URL)}</span></span>
         </div>
       </footer>`;
     }
-    return html;
+    return `<div class="sc-glass-card"><div class="sc-glass-pane">${html}</div></div>`;
   }
 
   /* ──────────────────────────────────────────────────────────────────────────
-     6. Pure Frontend Canvas 2D Engine (3× HD Collie-Native Card, True Pixel Redaction)
+     6. Pure Frontend Canvas 2D Engine (v3 Thick-Bezel Liquid Glass HD Card)
      ────────────────────────────────────────────────────────────────────────── */
   const CARD_WIDTH_PRESETS = {
-    standard: { width: 760, padX: 36 }, // innerW = 688px
-    wide: { width: 920, padX: 36 },     // innerW = 848px
+    standard: { width: 760, padX: 42 }, // innerW = 676px (dark: 13+29, light: 9+33)
+    wide: { width: 920, padX: 42 },     // innerW = 836px (dark: 13+29, light: 9+33)
   };
+  const OUTER_PAD_X = 24;
+  const OUTER_PAD_Y = 24;
+  const CARD_R = CARD_R_DARK;
   const BROADSHEET_W = CARD_WIDTH_PRESETS.standard.width;
   const BROADSHEET_PAD_X = CARD_WIDTH_PRESETS.standard.padX;
   const BROADSHEET_INNER_W = BROADSHEET_W - BROADSHEET_PAD_X * 2;
   const EDITORIAL_Q_PAD_X = 16;
-  const EDITORIAL_Q_PAD_Y = 12;
-  const EDITORIAL_Q_BADGE_COL = 28;
+  const EDITORIAL_Q_PAD_Y = 13;
+  const EDITORIAL_Q_BADGE_COL = 30;
   const EDITORIAL_Q_LINE_H = 24;
   const EDITORIAL_Q_BLOCK_GAP = 8;
-  const COLOPHON_QR_SIZE = 48;
+  const COLOPHON_QR_SIZE = 54;
+  const COLOPHON_EMBLEM_SIZE = 40;
 
   function pickSafeExportScale(totalW, totalH) {
-    const area = Math.max(1, Math.round(totalW) * Math.round(totalH));
+    const w = Math.max(1, Number(totalW) || 1);
+    const h = Math.max(1, Number(totalH) || 1);
+    const fits = (s) => s > 0 && Math.round(w * s) * Math.round(h * s) <= SAFARI_MAX_CANVAS_AREA;
     for (const s of [3, 2, 1]) {
-      if (area * s * s <= SAFARI_MAX_CANVAS_AREA) return s;
+      if (fits(s)) return s;
     }
-    return Math.max(0.5, Math.floor(Math.sqrt(SAFARI_MAX_CANVAS_AREA / area) * 4) / 4);
+    let s = Math.floor(Math.sqrt(SAFARI_MAX_CANVAS_AREA / (w * h)) * 100) / 100;
+    while (s > 0.05 && !fits(s)) {
+      s = Math.floor((s - 0.01) * 100) / 100;
+    }
+    if (fits(s)) return s;
+    return Math.max(0.01, Math.sqrt(SAFARI_MAX_CANVAS_AREA / (w * h)) * 0.99);
   }
 
   function hRule(ctx, x, y, w, thickness, color) {
@@ -3768,42 +4482,516 @@
     ctx.restore();
   }
 
-  function drawQrCanvas(ctx, x, y, size, url, pal, scale = 3) {
+  function makeLinearGrad(ctx, x0, y0, x1, y1, stops, fallback = "transparent") {
+    if (typeof ctx.createLinearGradient !== "function") return fallback || (stops[0] && stops[0][1]) || "transparent";
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (const [pos, col] of stops) g.addColorStop(pos, col);
+    return g;
+  }
+
+  function makeRadialGrad(ctx, x0, y0, r0, x1, y1, r1, stops, fallback = "transparent") {
+    if (typeof ctx.createRadialGradient !== "function") return fallback || (stops[0] && stops[0][1]) || "transparent";
+    const g = ctx.createRadialGradient(x0, y0, r0, x1, y1, r1);
+    for (const [pos, col] of stops) g.addColorStop(pos, col);
+    return g;
+  }
+
+  function appendRoundRectSubpath(ctx, x, y, w, h, r) {
+    const rw = Math.max(0, Number(w) || 0);
+    const rh = Math.max(0, Number(h) || 0);
+    const rr = Math.max(0, Math.min(Number(r) || 0, rw / 2, rh / 2));
+    ctx.moveTo(x + rr, y);
+    if (typeof ctx.arcTo === "function") {
+      ctx.arcTo(x + rw, y, x + rw, y + rh, rr);
+      ctx.arcTo(x + rw, y + rh, x, y + rh, rr);
+      ctx.arcTo(x, y + rh, x, y, rr);
+      ctx.arcTo(x, y, x + rw, y, rr);
+    } else if (typeof ctx.quadraticCurveTo === "function") {
+      ctx.lineTo(x + rw - rr, y);
+      ctx.quadraticCurveTo(x + rw, y, x + rw, y + rr);
+      ctx.lineTo(x + rw, y + rh - rr);
+      ctx.quadraticCurveTo(x + rw, y + rh, x + rw - rr, y + rh);
+      ctx.lineTo(x + rr, y + rh);
+      ctx.quadraticCurveTo(x, y + rh, x, y + rh - rr);
+      ctx.lineTo(x, y + rr);
+      ctx.quadraticCurveTo(x, y, x + rr, y);
+    } else {
+      ctx.lineTo(x + rw, y);
+      ctx.lineTo(x + rw, y + rh);
+      ctx.lineTo(x, y + rh);
+    }
+    ctx.closePath();
+  }
+
+  function rectSubpath(ctx, x, y, w, h) {
+    if (typeof ctx.rect === "function") {
+      ctx.rect(x, y, w, h);
+    } else {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.closePath();
+    }
+  }
+
+  // Exterior-only whisper shadow rendered in physical pixel coordinates so shadowBlur/shadowOffsetY
+  // scale 1:1 with layout.scale across 3x / 2x / 1x Safari step-downs with zero AA seam bleed.
+  function drawExteriorShadows(ctx, totalW, totalH, x, y, w, h, r, shadows, scale = 1) {
+    if (!Array.isArray(shadows) || !shadows.length) return;
+    const sc = Math.max(0.01, Number(scale) || 1);
+    const usePhys = typeof ctx.setTransform === "function";
+    const k = usePhys ? sc : 1;
+    const tw = totalW * k;
+    const th = totalH * k;
+    const sx = x * k;
+    const sy = y * k;
+    const sw = w * k;
+    const shH = h * k;
+    const sr = Math.min(r * k, sw / 2, shH / 2);
+    const inset = usePhys ? Math.min(1.5, sw * 0.04, shH * 0.04) : 0;
+
+    for (const sh of shadows) {
+      ctx.save();
+      if (usePhys) ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      rectSubpath(ctx, 0, 0, tw, th);
+      appendRoundRectSubpath(ctx, sx, sy, sw, shH, sr);
+      ctx.clip("evenodd");
+
+      ctx.shadowColor = sh.color;
+      ctx.shadowBlur = sh.blur * sc;
+      ctx.shadowOffsetX = (sh.ox || 0) * sc;
+      ctx.shadowOffsetY = (sh.oy || 0) * sc;
+      roundRectPath(ctx, sx + inset, sy + inset, sw - inset * 2, shH - inset * 2, Math.max(0, sr - inset));
+      ctx.fillStyle = "rgba(0, 0, 0, 1)";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Pure Canvas 2D v3 Continuous-Meniscus Thick-Bezel Liquid Glass Card Engine:
+   *   - Dark mode: 13px smoked-crystal optical bezel (R29 -> R16 concentric) with gleaming TL shoulder,
+   *     4-corner coat-derived dispersion, smooth 22-step Fresnel meniscus, and restrained bright inner hairline.
+   *   - Light mode: 9px slimmed crystal bezel (R25 -> R16 concentric) with continuous inward luminance melt
+   *     into the frosted reading pane and zero dark inner groove (no acrylic-case double-border look).
+   */
+  function drawV3GlassCard(ctx, totalW, totalH, cardX, cardY, cardW, cardH, pal, scale = 1) {
+    const g = pal.glass || buildGlassTheme(pal);
+    const bg = g.bezelGlass;
+    const isDark = !!pal.isDark;
+    const bezel = g.bezel || (isDark ? BEZEL_DARK : BEZEL_LIGHT);
+    const cardR = g.cardR || (isDark ? CARD_R_DARK : CARD_R_LIGHT);
+    const innerR = g.innerR || INNER_R;
+    const inX = cardX + bezel;
+    const inY = cardY + bezel;
+    const inW = cardW - bezel * 2;
+    const inH = cardH - bezel * 2;
+
+    // 1. Compact grounding exterior shadows (physical-pixel even-odd clipped)
+    drawExteriorShadows(ctx, totalW, totalH, cardX, cardY, cardW, cardH, cardR, bg.shadows, scale);
+
+    // 1b. Subtle glass-transmitted caustic light hugging just outside bottom-right edge
     ctx.save();
+    ctx.beginPath();
+    rectSubpath(ctx, 0, 0, totalW, totalH);
+    appendRoundRectSubpath(ctx, cardX, cardY, cardW, cardH, cardR);
+    ctx.clip("evenodd");
+    ctx.save();
+    ctx.translate(cardX + cardW * 0.72, cardY + cardH + 2);
+    ctx.scale(1, 0.24);
+    ctx.fillStyle = makeRadialGrad(ctx, 0, 0, 0, 0, 0, cardW * 0.30, bg.outerCausticStops, "transparent");
+    ctx.fillRect(-cardW * 0.32, -cardW * 0.32, cardW * 0.64, cardW * 0.64);
+    ctx.restore();
+    ctx.restore();
+
+    // 2. THICK CONTINUOUS-MENISCUS LIQUID GLASS BEZEL (strictly clipped to outer-minus-inner annulus)
+    ctx.save();
+    ctx.beginPath();
+    appendRoundRectSubpath(ctx, cardX, cardY, cardW, cardH, cardR);
+    appendRoundRectSubpath(ctx, inX, inY, inW, inH, innerR);
+    ctx.clip("evenodd");
+
+    // 2a. Clear translucent optical glass base
+    ctx.fillStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, bg.baseGrad, bg.baseGrad[0][1]);
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+
+    // 2b. Amplified coat-derived internal optical dispersion inside the curved edge
+    for (const c of bg.bezelCaustics) {
+      const cx = cardX + cardW * c.cxCard;
+      const cy = cardY + cardH * c.cyCard;
+      const rx = Math.max(1, cardW * c.rxFactor);
+      const ry = Math.max(1, cardH * c.ryFactor);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, ry / rx);
+      ctx.fillStyle = makeRadialGrad(ctx, 0, 0, 0, 0, 0, rx, c.stops, "transparent");
+      ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    }
+
+    // 2c. Continuous smooth Fresnel optical meniscus (zero discrete rail seams)
+    const steps = isDark ? 22 : 18;
+    const span = Math.max(1, bezel - 1.1);
+    const stepW = span / steps;
+    for (let i = 0; i < steps; i++) {
+      const t = (i + 0.5) / steps; // 0 = outer curved rim, 1 = inner frosted pane
+      const d = 0.75 + t * span;
+      const lw = stepW * 1.65;
+
+      roundRectPath(ctx, cardX + d, cardY + d, cardW - d * 2, cardH - d * 2, Math.max(0, cardR - d));
+      ctx.lineWidth = lw;
+
+      if (!isDark) {
+        // Light mode 9px crystal rim: gleaming outer shoulder, delicate cool-glass body, smooth inward melt into frosted pane
+        const crown = Math.exp(-Math.pow((t - 0.12) / 0.19, 2));
+        const midPhase = Math.max(0, Math.min(1, (t - 0.14) / 0.62));
+        const dome = Math.pow(Math.sin(Math.PI * midPhase), 1.8);
+        const meltRaw = Math.max(0, Math.min(1, (t - 0.48) / 0.52));
+        const melt = meltRaw * meltRaw * (3 - 2 * meltRaw);
+
+        if (dome > 0.02) {
+          ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, [
+            [0.0, rgbaStr(bg.domeLightRgb, 0.032 * dome)],
+            [0.48, rgbaStr(bg.domeRgb, 0.052 * dome)],
+            [1.0, rgbaStr(bg.domeWarmRgb, 0.042 * dome)],
+          ], rgbaStr(bg.domeRgb, 0.04 * dome));
+          ctx.stroke();
+        }
+        if (crown > 0.02) {
+          ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, [
+            [0.0, rgbaStr([255, 255, 255], Math.min(0.82, crown * 0.58))],
+            [0.28, rgbaStr([248, 252, 255], Math.min(0.50, crown * 0.32))],
+            [0.54, rgbaStr([244, 249, 255], Math.min(0.28, crown * 0.15))],
+            [0.82, rgbaStr([252, 250, 247], Math.min(0.42, crown * 0.24))],
+            [1.0, rgbaStr([255, 255, 255], Math.min(0.62, crown * 0.40))],
+          ], rgbaStr([255, 255, 255], crown * 0.35));
+          ctx.stroke();
+        }
+        if (melt > 0.015) {
+          ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, [
+            [0.0, rgbaStr([255, 255, 255], 0.78 * melt)],
+            [0.50, rgbaStr(bg.cardTintRgb, 0.82 * melt)],
+            [1.0, rgbaStr(bg.cardTintRgb, 0.76 * melt)],
+          ], rgbaStr(bg.cardTintRgb, 0.78 * melt));
+          ctx.stroke();
+        }
+      } else {
+        // Dark mode 13px smoked-crystal rim (verbatim v3 optical balance)
+        const crown = Math.exp(-Math.pow((t - 0.10) / 0.17, 2));
+        const midPhase = Math.max(0, Math.min(1, (t - 0.16) / 0.76));
+        const dome = Math.pow(Math.sin(Math.PI * midPhase), 1.7);
+        const innerLift = Math.exp(-Math.pow((t - 0.90) / 0.19, 2));
+
+        if (dome > 0.02) {
+          ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, [
+            [0.0, rgbaStr(bg.domeLightRgb, 0.12 * dome)],
+            [0.48, rgbaStr(bg.domeRgb, 0.22 * dome)],
+            [1.0, rgbaStr(bg.domeWarmRgb, 0.16 * dome)],
+          ], rgbaStr(bg.domeRgb, 0.18 * dome));
+          ctx.stroke();
+        }
+        const hi = crown * 0.32 + innerLift * 0.10;
+        if (hi > 0.01) {
+          ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, [
+            [0.0, rgbaStr(bg.specRgb, Math.min(0.50, crown * 0.36 + innerLift * 0.10))],
+            [0.24, rgbaStr(bg.specSoftRgb, Math.min(0.28, crown * 0.18 + innerLift * 0.055))],
+            [0.52, rgbaStr(bg.specMidRgb, Math.min(0.14, crown * 0.065 + innerLift * 0.038))],
+            [0.80, rgbaStr(bg.specMidRgb, Math.min(0.18, crown * 0.105 + innerLift * 0.052))],
+            [1.0, rgbaStr(bg.specTailRgb, Math.min(0.32, crown * 0.21 + innerLift * 0.082))],
+          ], rgbaStr(bg.specSoftRgb, hi * 0.5));
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 2d. Razor-crisp directional outer specular ridge
+    roundRectPath(ctx, cardX + 1.2, cardY + 1.2, cardW - 2.4, cardH - 2.4, Math.max(0, cardR - 1.2));
+    ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, bg.outerRidgeGrad, bg.outerRidgeGrad[0][1]);
+    ctx.lineWidth = 1.35;
+    ctx.stroke();
+
+    // 2e. Silky curved-corner liquid glass specular arcs
+    const drawCornerGlint = (cx, cy, spec) => {
+      ctx.save();
+      roundRectPath(ctx, cardX + spec.d, cardY + spec.d, cardW - spec.d * 2, cardH - spec.d * 2, Math.max(0, cardR - spec.d));
+      ctx.strokeStyle = makeRadialGrad(ctx, cx, cy, 0, cx, cy, spec.radius, [
+        [0.0, rgbaStr(spec.rgb0, spec.a0)],
+        [0.36, rgbaStr(spec.rgb1, spec.a1)],
+        [0.74, rgbaStr(spec.rgb1, spec.a1 * 0.22)],
+        [1.0, rgbaStr(spec.rgb1, 0)],
+      ], rgbaStr(spec.rgb0, spec.a0));
+      ctx.lineWidth = spec.lw;
+      ctx.stroke();
+      ctx.restore();
+    };
+    const cg = bg.cornerGlints;
+    drawCornerGlint(cardX + 12, cardY + 12, cg.tlCore);
+    drawCornerGlint(cardX + (isDark ? 20 : 16), cardY + (isDark ? 20 : 16), cg.tlBloom);
+    drawCornerGlint(cardX + cardW - 12, cardY + cardH - 12, cg.brCore);
+    drawCornerGlint(cardX + cardW - (isDark ? 20 : 16), cardY + cardH - (isDark ? 20 : 16), cg.brBloom);
+    drawCornerGlint(cardX + cardW - 12, cardY + 12, cg.trGraze);
+    drawCornerGlint(cardX + 12, cardY + cardH - 12, cg.blGraze);
+
+    ctx.restore(); // end glass bezel annulus clip
+
+    // 2f. Outer TIR glass boundary cut-line
+    ctx.save();
+    roundRectPath(ctx, cardX + 0.45, cardY + 0.45, cardW - 0.9, cardH - 0.9, Math.max(0, cardR - 0.45));
+    ctx.strokeStyle = makeLinearGrad(ctx, cardX, cardY, cardX + cardW, cardY + cardH, bg.outerCutGrad, bg.outerCutGrad[0][1]);
+    ctx.lineWidth = isDark ? 0.9 : 0.85;
+    ctx.stroke();
+    ctx.restore();
+
+    // 3. INNER FROSTED READING PANE (R16 concentric inside liquid glass bezel)
+    ctx.save();
+    roundRectPath(ctx, inX, inY, inW, inH, innerR);
+    ctx.fillStyle = makeLinearGrad(ctx, inX, inY, inX + inW * 0.45, inY + inH, bg.paneGrad, pal.cardBg);
+    ctx.fill();
+    ctx.clip();
+
+    // Smooth inward optical depth feather along top, left & bottom edges
+    const fTop = isDark ? 24 : 22;
+    ctx.fillStyle = makeLinearGrad(ctx, inX, inY, inX, inY + fTop, bg.paneFeathers.top, "transparent");
+    ctx.fillRect(inX, inY, inW, fTop);
+
+    const fLeft = isDark ? 20 : 18;
+    ctx.fillStyle = makeLinearGrad(ctx, inX, inY, inX + fLeft, inY, bg.paneFeathers.left, "transparent");
+    ctx.fillRect(inX, inY, fLeft, inH);
+
+    const fBot = isDark ? 18 : 16;
+    ctx.fillStyle = makeLinearGrad(ctx, inX, inY + inH, inX, inY + inH - fBot, bg.paneFeathers.bottom, "transparent");
+    ctx.fillRect(inX, inY + inH - fBot, inW, fBot);
+    ctx.restore();
+
+    // 4. INNER SEAM: Dark keeps restrained optical hairline; Light uses multi-pass Gaussian melt (zero inner box line!)
+    ctx.save();
+    if (bg.innerRecessStroke) {
+      roundRectPath(ctx, inX - 0.35, inY - 0.35, inW + 0.7, inH + 0.7, innerR + 0.35);
+      ctx.strokeStyle = bg.innerRecessStroke;
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+    if (Array.isArray(bg.innerFeatherPasses) && bg.innerFeatherPasses.length) {
+      const meltRgb = bg.cardTintRgb || [255, 255, 255];
+      for (const pass of bg.innerFeatherPasses) {
+        roundRectPath(ctx, inX, inY, inW, inH, innerR);
+        ctx.strokeStyle = rgbaStr(meltRgb, pass.alpha);
+        ctx.lineWidth = pass.lw;
+        ctx.stroke();
+      }
+    } else if (bg.innerFeatherGrad && bg.innerFeatherWidth > 0) {
+      roundRectPath(ctx, inX, inY, inW, inH, innerR);
+      ctx.strokeStyle = makeLinearGrad(ctx, inX, inY, inX + inW, inY + inH, bg.innerFeatherGrad, bg.innerFeatherGrad[0][1]);
+      ctx.lineWidth = bg.innerFeatherWidth;
+      ctx.stroke();
+    }
+    if (bg.innerHairlineGrad && bg.innerHairlineWidth > 0) {
+      roundRectPath(ctx, inX + 0.45, inY + 0.45, inW - 0.9, inH - 0.9, Math.max(0, innerR - 0.45));
+      ctx.strokeStyle = makeLinearGrad(ctx, inX, inY, inX + inW, inY + inH, bg.innerHairlineGrad, bg.innerHairlineGrad[0][1]);
+      ctx.lineWidth = bg.innerHairlineWidth;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawMetaPill(ctx, x, y, w, h, pal) {
+    const g = pal.glass || buildGlassTheme(pal);
+    const mp = g.metaPill;
+    const r = h / 2;
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, r);
+    ctx.fillStyle = makeLinearGrad(ctx, x, y, x, y + h, [[0, mp.bgTop], [1, mp.bgBot]], mp.bgTop);
+    ctx.fill();
+    ctx.restore();
+
+    strokeRoundRect(ctx, x, y, w, h, r, mp.border, 0.95);
+
+    ctx.save();
+    ctx.beginPath();
+    rectSubpath(ctx, x, y, w, h * 0.5);
+    ctx.clip();
+    roundRectPath(ctx, x + 1, y + 1, w - 2, h - 2, Math.max(0, r - 1));
+    ctx.strokeStyle = makeLinearGrad(ctx, 0, y + 1, 0, y + h * 0.5, [[0, mp.topSpec], [1, "rgba(255, 255, 255, 0)"]], mp.topSpec);
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Retained reusable surface primitive for lightweight frosted glass elements.
+   */
+  function drawLiquidGlassSurface(ctx, totalW, totalH, x, y, w, h, r, spec, opts = {}) {
+    if (!spec) return;
+    const rr = Math.min(r, w / 2, h / 2);
+    const scale = opts.scale || 1;
+    const ringEnd = spec.ringEnd || "rgba(255, 255, 255, 0)";
+
+    if (spec.shadows && spec.shadows.length) {
+      drawExteriorShadows(ctx, totalW, totalH, x, y, w, h, rr, spec.shadows, scale);
+    }
+
+    ctx.save();
+    roundRectPath(ctx, x, y, w, h, rr);
+    ctx.fillStyle = makeLinearGrad(ctx, x, y, x, y + h, spec.fill, spec.fill[0]?.[1]);
+    ctx.fill();
+    ctx.restore();
+
+    if (spec.border) {
+      strokeRoundRect(ctx, x, y, w, h, rr, spec.border, 0.95);
+    } else if (spec.outerContourTop) {
+      ctx.save();
+      roundRectPath(ctx, x + 0.45, y + 0.45, w - 0.9, h - 0.9, Math.max(0, rr - 0.45));
+      ctx.strokeStyle = makeLinearGrad(ctx, x, y, x, y + h, [
+        [0.0, spec.outerContourTop],
+        [1.0, spec.outerContourBot || spec.outerContourTop],
+      ], spec.outerContourTop);
+      ctx.lineWidth = 0.95;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (spec.innerSpec) {
+      ctx.save();
+      roundRectPath(ctx, x + 1.0, y + 1.0, w - 2.0, h - 2.0, Math.max(0, rr - 1.0));
+      ctx.strokeStyle = makeLinearGrad(ctx, x, y, x + w, y + h, spec.innerSpec, spec.innerSpec[0]?.[1] || ringEnd);
+      ctx.lineWidth = opts.ringWidth || 0.95;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawGlassBackdrop(ctx, totalW, totalH, pal, cardBox = null) {
+    const g = pal.glass || buildGlassTheme(pal);
+    const cx0 = cardBox ? cardBox.x : OUTER_PAD_X;
+    const cy0 = cardBox ? cardBox.y : OUTER_PAD_Y;
+    const cw = cardBox ? cardBox.w : Math.max(1, totalW - OUTER_PAD_X * 2);
+    const ch = cardBox ? cardBox.h : Math.max(1, totalH - OUTER_PAD_Y * 2);
+
+    ctx.fillStyle = makeLinearGrad(ctx, 0, 0, totalW, totalH, g.backdropStops, pal.stageBg || pal.cardBg);
+    ctx.fillRect(0, 0, totalW, totalH);
+
+    // Tight card-hugging ambient micro-glow pools feeding the liquid glass edge refraction
+    for (const orb of g.orbs) {
+      const ox = cx0 + cw * orb.cxCard;
+      const oy = cy0 + ch * orb.cyCard;
+      const rx = Math.max(1, cw * orb.rxFactor);
+      const ry = Math.max(1, ch * orb.ryFactor);
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(1, ry / rx);
+      ctx.fillStyle = makeRadialGrad(ctx, 0, 0, 0, 0, 0, rx, orb.stops, "transparent");
+      ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+      ctx.restore();
+    }
+
+    // Soft daylight top-left ambient lift hugging just outside TL edge in light mode
+    if (!pal.isDark && g.daylightLift) {
+      ctx.save();
+      ctx.translate(cx0 + cw * 0.20, cy0 + 2);
+      ctx.scale(1, 0.34);
+      ctx.fillStyle = makeRadialGrad(ctx, 0, 0, 0, 0, 0, cw * 0.29, g.daylightLift.stops, "transparent");
+      ctx.fillRect(-cw * 0.31, -cw * 0.31, cw * 0.62, cw * 0.62);
+      ctx.restore();
+    }
+  }
+
+  function drawGlassDivider(ctx, x, y, w, pal) {
+    const g = pal.glass;
     const rx = Math.round(x);
     const ry = Math.round(y);
-    const sz = Math.round(size);
-    const radius = 6;
-    const qrBg = pal.qrBg || (pal.isDark ? "#f7f7f6" : "#ffffff");
-    const qrFg = pal.qrFg || "#111113";
-    const qrBorder = pal.qrBorder || (pal.isDark ? "#34343b" : "#e4e4e0");
-    fillRoundRect(ctx, rx, ry, sz, sz, radius, qrBg);
-    strokeRoundRect(ctx, rx, ry, sz, sz, radius, qrBorder, 1);
+    const rw = Math.round(w);
+    if (!g) {
+      hRule(ctx, rx, ry, rw, 1, pal.line);
+      return;
+    }
+    ctx.fillStyle = makeLinearGrad(ctx, rx, ry, rx + rw, ry, [
+      [0.0, "rgba(0, 0, 0, 0)"],
+      [0.03, g.dividerColor],
+      [0.97, g.dividerColor],
+      [1.0, "rgba(0, 0, 0, 0)"],
+    ], g.dividerColor);
+    ctx.fillRect(rx, ry, rw, 1);
+    if (!pal.isDark && g.dividerSheen) {
+      ctx.fillStyle = makeLinearGrad(ctx, rx, ry + 1, rx + rw, ry + 1, [
+        [0.0, "rgba(255, 255, 255, 0)"],
+        [0.05, g.dividerSheen],
+        [0.95, g.dividerSheen],
+        [1.0, "rgba(255, 255, 255, 0)"],
+      ], g.dividerSheen);
+      ctx.fillRect(rx, ry + 1, rw, 1);
+    }
+  }
+
+  // Scannable QR pad with intact quiet zone nestled inside a lightweight translucent liquid-glass bezel.
+  function drawGlassBezelQr(ctx, totalW, totalH, x, y, outerSize, url, pal, scale = 3) {
+    const g = pal.glass || buildGlassTheme(pal);
+    const ox = Math.round(x);
+    const oy = Math.round(y);
+    const sz = Math.round(outerSize);
+    const outerR = 12;
+    const pxScale = Math.max(0.01, Number(scale) || 3);
+
+    drawExteriorShadows(ctx, totalW, totalH, ox, oy, sz, sz, outerR, g.qrGlass.shadows, pxScale);
+
+    ctx.save();
+    roundRectPath(ctx, ox, oy, sz, sz, outerR);
+    ctx.fillStyle = makeLinearGrad(ctx, ox, oy, ox + sz, oy + sz, g.qrGlass.fill, g.qrGlass.fill[0][1]);
+    ctx.fill();
+    ctx.restore();
+
+    strokeRoundRect(ctx, ox, oy, sz, sz, outerR, g.qrGlass.border, 0.95);
+
+    ctx.save();
+    roundRectPath(ctx, ox + 1.0, oy + 1.0, sz - 2.0, sz - 2.0, outerR - 1.0);
+    ctx.strokeStyle = makeLinearGrad(ctx, ox, oy, ox + sz, oy + sz, g.qrGlass.innerSpec, g.qrGlass.innerSpec[0][1]);
+    ctx.lineWidth = 0.95;
+    ctx.stroke();
+    ctx.restore();
+
+    const bezel = 3.5;
+    const px = Math.round((ox + bezel) * pxScale) / pxScale;
+    const py = Math.round((oy + bezel) * pxScale) / pxScale;
+    const padSz = Math.round((sz - bezel * 2) * pxScale) / pxScale;
+    const padR = 8.5;
+
+    ctx.save();
+    roundRectPath(ctx, px, py, padSz, padSz, padR);
+    ctx.fillStyle = g.qrPadBg || pal.qrBg || (pal.isDark ? "#dfe5ee" : "#ffffff");
+    ctx.fill();
+    roundRectPath(ctx, px + 0.4, py + 0.4, padSz - 0.8, padSz - 0.8, Math.max(0, padR - 0.4));
+    ctx.strokeStyle = g.qrInnerBorder || pal.qrBorder;
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
 
     const m = buildQrMatrix(url);
     const N = m.length;
     const quiet = 2;
     const totalMods = N + quiet * 2;
-    const inner = Math.max(1, sz - 4);
-    const pxScale = Math.max(1, Number(scale) || 3);
+    const inner = Math.max(1, padSz - 4);
     const modDevPx = Math.max(1, Math.floor((inner * pxScale) / totalMods));
     const modLogical = modDevPx / pxScale;
     const qrSpan = modLogical * N;
-    const originX = Math.round((rx + (sz - qrSpan) / 2) * pxScale) / pxScale;
-    const originY = Math.round((ry + (sz - qrSpan) / 2) * pxScale) / pxScale;
+    const qx = Math.round((px + (padSz - qrSpan) / 2) * pxScale) / pxScale;
+    const qy = Math.round((py + (padSz - qrSpan) / 2) * pxScale) / pxScale;
 
-    ctx.fillStyle = qrFg;
+    ctx.fillStyle = pal.qrFg || "#0f1219";
     for (let r = 0; r < N; r++) {
       let c = 0;
       while (c < N) {
         if (!m[r][c]) { c++; continue; }
         let run = 1;
         while (c + run < N && m[r][c + run]) run++;
-        ctx.fillRect(originX + c * modLogical, originY + r * modLogical, run * modLogical, modLogical);
+        ctx.fillRect(qx + c * modLogical, qy + r * modLogical, run * modLogical, modLogical);
         c += run;
       }
     }
     ctx.restore();
+  }
+
+  function drawQrCanvas(ctx, x, y, size, url, pal, scale = 3) {
+    drawGlassBezelQr(ctx, Math.round(x + size + 16), Math.round(y + size + 16), x, y, size, url, pal, scale);
   }
 
   function drawRedactedBlockCanvas(ctx, x, y, w, h, pal, radius = 6) {
@@ -4260,7 +5448,7 @@
   }
 
   function layoutMetricsBlockCanvas(mCtx, b, availW, indentX, y, model, pal) {
-    const cols = b.items.length === 4 ? (availW >= 688 ? 4 : 2) : Math.min(3, Math.max(1, b.items.length));
+    const cols = b.items.length === 4 ? (availW >= BROADSHEET_INNER_W ? 4 : 2) : Math.min(3, Math.max(1, b.items.length));
     const colW = availW / cols;
     const labelFont = `500 ${METRIC_LABEL_FS}px ${pal.bodyFont}`;
     const deltaFont = `500 ${METRIC_DELTA_FS}px ${pal.bodyFont}`;
@@ -4910,10 +6098,11 @@
     ctx.textBaseline = "alphabetic";
     const padX = inlineCodePadX(fontSize);
     const codeHalfPad = padX / 2;
-    const codeFill = opts?.codeBg || (onDarkBubble ? "rgba(255,255,255,0.15)" : (pal.codePillBg || pal.bg2));
-    const codeBorder = opts?.codeBorder || (onDarkBubble ? "rgba(255,255,255,0.20)" : (pal.codePillBorder || pal.line2));
-    const codeFg = opts?.codeFg || (onDarkBubble ? color : (pal.codePillFg || color));
-    const codeRadius = opts?.codeRadius ?? pal.codePillRadius ?? 5;
+    const g = pal.glass;
+    const codeFill = opts?.codeBg || (onDarkBubble ? "rgba(255,255,255,0.15)" : (g?.codePillBg || pal.codePillBg || pal.bg2));
+    const codeBorder = opts?.codeBorder || (onDarkBubble ? "rgba(255,255,255,0.20)" : (g?.codePillBorder || pal.codePillBorder || pal.line2));
+    const codeFg = opts?.codeFg || (onDarkBubble ? color : (g?.codePillFg || pal.codePillFg || color));
+    const codeRadius = opts?.codeRadius ?? g?.codePillRadius ?? pal.codePillRadius ?? 5.5;
     const boldColor = opts?.boldColor || color;
     const align = opts?.align || "left";
     const boxW = Number(opts?.maxW || 0);
@@ -4942,7 +6131,7 @@
           cx += seg.w;
         } else if (seg.kind === "code") {
           const pillH = Math.round(fontSize * 1.28);
-          const py = ly - Math.round(fontSize * 0.96);
+          const py = ly - Math.round(fontSize * 0.90);
           ctx.save();
           if (codeRadius > 0) {
             fillRoundRect(ctx, cx + 1, py, seg.w - 2, pillH, codeRadius, codeFill);
@@ -5096,8 +6285,8 @@
   function layoutAiBlocksCanvas(mCtx, blocks, startY, availW, indentX, model, pal) {
     const ops = [];
     let y = startY;
-    const bodyFs = 14;
-    const bodyLh = 24;
+    const bodyFs = 14.5;
+    const bodyLh = 25.5;
 
     for (let bi = 0; bi < blocks.length; bi++) {
       const b = blocks[bi];
@@ -5122,20 +6311,20 @@
       } else if (b.type === "quote") {
         const qFs = 13.5;
         const qLh = 22;
-        const lines = layoutInlineLines(mCtx, b.text, Math.max(40, availW - 28), qFs, pal, model.sanitize, 400);
-        const h = lines.length * qLh + 18;
+        const lines = layoutInlineLines(mCtx, b.text, Math.max(40, availW - 32), qFs, pal, model.sanitize, 400);
+        const h = lines.length * qLh + 24;
         ops.push({ kind: "quote", rid: b.rid, xOff: indentX, availW, y, fs: qFs, lh: qLh, h, lines });
         y += h + 14;
       } else if (b.type === "callout") {
-        const headLh = 17;
-        const lh = 20;
+        const headLh = 19;
+        const lh = 22;
         const headTxt = b.extra ? `${calloutLabel(b.kind)} · ${plainInlineText(b.extra, model.sanitize)}` : calloutLabel(b.kind);
-        const headLines = layoutInlineLines(mCtx, headTxt, Math.max(40, availW - 28), 12, pal, false, 650);
+        const headLines = layoutInlineLines(mCtx, headTxt, Math.max(40, availW - 36), 12, pal, false, 700);
         const headH = Math.max(headLh, headLines.length * headLh);
-        const lines = b.text ? layoutInlineLines(mCtx, b.text, Math.max(40, availW - 28), 13, pal, model.sanitize, 400) : [];
-        const h = 10 + headH + (lines.length ? 4 + lines.length * lh + 10 : 10);
+        const lines = b.text ? layoutInlineLines(mCtx, b.text, Math.max(40, availW - 36), 13.5, pal, model.sanitize, 400) : [];
+        const h = 12 + headH + (lines.length ? 4 + lines.length * lh + 12 : 12);
         ops.push({ kind: "callout", rid: b.rid, xOff: indentX, availW, y, calloutKind: b.kind, headTxt, headLines, headLh, headH, lh, h, lines });
-        y += h + 14;
+        y += h + 16;
       } else if (b.type === "details") {
         const sumText = b.summary || tr("common.expandDetails", "展开详情");
         const headLh = 20;
@@ -5219,7 +6408,7 @@
         ops.push({ kind: "steps", xOff: indentX, availW, y, steps: stepLayouts, h: totalH });
         y += totalH + 14;
       } else if (b.type === "list") {
-        const textIndent = b.ordered ? 24 : 18;
+        const textIndent = b.ordered ? 24 : 20;
         const listItems = b.items.map((it) => {
           const lines = layoutInlineLines(mCtx, it.text, Math.max(40, availW - textIndent), bodyFs, pal, model.sanitize, 400);
           const ih = Math.max(bodyLh, lines.length * bodyLh);
@@ -5227,23 +6416,23 @@
         });
         let totalH = 0;
         for (let li = 0; li < listItems.length; li++) {
-          totalH += listItems[li].h + (li < listItems.length - 1 ? 6 : 0);
+          totalH += listItems[li].h + (li < listItems.length - 1 ? 8 : 0);
         }
         ops.push({ kind: "list", ordered: !!b.ordered, textIndent, xOff: indentX, availW, y, fs: bodyFs, lh: bodyLh, items: listItems, h: totalH });
-        y += totalH + 16;
+        y += totalH + 17;
       } else if (b.type === "code") {
-        const codeFont = `400 11.5px ${pal.monoFont}`;
-        const codeMaxW = Math.max(60, availW - 50);
+        const codeFont = `400 12px ${pal.monoFont}`;
+        const codeMaxW = Math.max(60, availW - 56);
         const hlLines = tokenizeCodeBlock(b.lines.map((ln) => ln.text), b.lang);
         const wrappedLines = b.lines.map((ln, idx) => {
           const safeToks = sanitizeCodeTokens(ln.text, hlLines[idx], model.sanitize, "[•••]");
           const sub = wrapCodeTokenLine(mCtx, safeToks, codeMaxW, codeFont);
-          return { rid: ln.rid, lnNum: idx + 1, subLines: sub, h: Math.max(19, sub.length * 18) };
+          return { rid: ln.rid, lnNum: idx + 1, subLines: sub, h: Math.max(20.5, sub.length * 20.5) };
         });
-        let bodyH = 10;
-        for (const wl of wrappedLines) bodyH += wl.h + 2;
-        if (b.omittedLines > 0) bodyH += 20;
-        const boxH = 28 + bodyH + 8;
+        let bodyH = 13;
+        for (const wl of wrappedLines) bodyH += wl.h;
+        if (b.omittedLines > 0) bodyH += 22;
+        const boxH = 34 + bodyH + 13;
         ops.push({
           kind: "code",
           rid: b.rid,
@@ -5302,18 +6491,20 @@
 
   function layoutCardCanvas(mCtx, model, pal) {
     const preset = CARD_WIDTH_PRESETS[model.widthMode === "wide" ? "wide" : "standard"];
+    const bm = getBezelMetrics(!!pal.isDark);
     const cardW = preset.width;
-    const padX = preset.padX;
+    const padX = bm.bezel + bm.contentPadX;
     const innerW = cardW - padX * 2;
-    const outerPad = 0;
+    const outerPadX = OUTER_PAD_X;
+    const outerPadY = OUTER_PAD_Y;
     const shortMode = model.shortMode !== undefined ? !!model.shortMode : isShortExcerptModel(model);
     const hasUser = model.hasUser !== undefined ? !!model.hasUser : model.messages.some((m) => m.role === "user");
     const ops = [];
-    let y = 24;
+    let y = bm.bezel + bm.contentPadTop;
 
     if (model.showEyebrow) {
       ops.push({ kind: "masthead", y });
-      y += shortMode ? 32 : 38;
+      y += shortMode ? 52 : 63;
     }
 
     if (shortMode) {
@@ -5330,11 +6521,11 @@
         laidBlocks.push({ rid: b.rid, lines, h, offsetY: quoteTextH });
         quoteTextH += h + (bi < m.blocks.length - 1 ? 16 : 0);
       }
-      let topBreath = model.showEyebrow ? 56 : 44;
-      let botBreath = model.showStamp ? 60 : 48;
+      let topBreath = model.showEyebrow ? 52 : 44;
+      let botBreath = model.showStamp ? 56 : 48;
       const accentRuleH = 22;
       const bylineH = 30;
-      const footerReserve = (model.showStamp ? 62 : 0) + 22;
+      const footerReserve = (model.showStamp ? 78 : 0) + 24;
       const naturalH = y + topBreath + accentRuleH + quoteTextH + bylineH + botBreath + footerReserve;
       const minShortH = model.showEyebrow && model.showStamp ? 420 : 340;
       if (naturalH < minShortH) {
@@ -5367,14 +6558,14 @@
         if (m.role === "user") {
           const badgeColW = EDITORIAL_Q_BADGE_COL;
           const textW = innerW - EDITORIAL_Q_PAD_X * 2 - badgeColW;
-          const fs = 14;
+          const fs = 14.5;
           const lh = EDITORIAL_Q_LINE_H;
           const laidBlocks = [];
           let totalTextH = 0;
           for (let bi = 0; bi < m.blocks.length; bi++) {
             const b = m.blocks[bi];
             const txt = b.type === "attach" ? formatUserAttachLabel(b) : b.text;
-            const lines = layoutInlineLines(mCtx, txt, textW, fs, pal, model.sanitize, 500);
+            const lines = layoutInlineLines(mCtx, txt, textW, fs, pal, model.sanitize, 400);
             const h = Math.max(lh, lines.length * lh);
             laidBlocks.push({ rid: b.rid, lines, h, offsetY: totalTextH });
             totalTextH += h + (bi < m.blocks.length - 1 ? EDITORIAL_Q_BLOCK_GAP : 0);
@@ -5392,39 +6583,45 @@
             contentH,
             h: blockH,
           });
-          y += blockH + 18;
+          y += blockH + 22;
         } else {
           if (prevRole !== "collie") {
             const bylineTag = model.isSelectionExcerpt
               ? tr("share.selBadge", "精选摘录")
               : (hasUser ? tr("share.aTag", "答") : "");
             ops.push({ kind: "broadsheet-byline", y, showAnswerTag: hasUser, bylineTag });
-            y += 32;
+            y += 39;
           }
           const laid = layoutAiBlocksCanvas(mCtx, m.blocks, y, innerW, 0, model, pal);
           for (const subOp of laid.ops) ops.push(subOp);
-          y = laid.endY + 2;
+          y = laid.endY + 4;
         }
         prevRole = m.role;
       }
-      y += 4;
+      y += 2;
     }
 
     if (model.showStamp) {
       ops.push({ kind: "colophon", y });
-      y += 62;
+      y += 71;
     }
 
-    const cardH = Math.round(y + 22);
-    const totalW = cardW;
-    const totalH = cardH;
+    const cardH = Math.ceil(y + bm.contentPadBot + bm.bezel);
+    const totalW = cardW + outerPadX * 2;
+    const totalH = cardH + outerPadY * 2;
     const scale = pickSafeExportScale(totalW, totalH);
-    return { cardW, cardH, padX, innerW, outerPad, totalW, totalH, scale, shortMode, ops };
+    return {
+      cardW, cardH, padX, innerW,
+      outerPad: outerPadX, outerPadX, outerPadY,
+      bezel: bm.bezel, cardR: bm.cardR, innerR: bm.innerR, contentPadX: bm.contentPadX,
+      totalW, totalH, scale, shortMode, ops,
+    };
   }
 
   function renderShareCanvas(model, palOverride = null) {
     if (!model) return null;
     const pal = palOverride || resolvePalette();
+    const g = pal.glass || buildGlassTheme(pal);
     const scratch = document.createElement("canvas");
     const mCtx = scratch.getContext("2d");
     const layout = layoutCardCanvas(mCtx, model, pal);
@@ -5435,18 +6632,21 @@
     const ctx = cv.getContext("2d");
     ctx.scale(layout.scale, layout.scale);
 
-    const { padX, innerW, totalW, totalH, ops } = layout;
-    const baseX = padX;
+    const { cardW, cardH, padX, innerW, outerPadX, outerPadY, totalW, totalH, ops } = layout;
+    const cardX = outerPadX;
+    const cardY = outerPadY;
+    const baseX = cardX + padX;
 
-    // Clean full-bleed Collie native surface
-    ctx.fillStyle = pal.cardBg;
-    ctx.fillRect(0, 0, totalW, totalH);
+    // Layer 1: Compact 24px quiet low-chroma studio backdrop + card-hugging micro-glow pools
+    drawGlassBackdrop(ctx, totalW, totalH, pal, { x: cardX, y: cardY, w: cardW, h: cardH });
+
+    // Layer 2: v3 Thick-Bezel Liquid Glass Slab (13px dark / 9px melted-seam light) + Inner Frosted Reading Pane
+    drawV3GlassCard(ctx, totalW, totalH, cardX, cardY, cardW, cardH, pal, layout.scale);
 
     const redacted = model.redactedIds;
     const pendingSvgTasks = [];
     const ruleStrong = pal.ruleStrong || pal.fg;
     const ruleMid = pal.ruleMid || pal.fg3;
-    const tableHeadBg = pal.tableHead || pal.bg2;
     const hlPal = pal.hl || HL_PALETTES[pal.isDark ? "dark" : "light"];
 
     const clipToWidth = (str, maxW) => {
@@ -5462,40 +6662,54 @@
 
     const paintOps = (opList) => {
       for (const op of opList) {
-        const oy = Math.round(op.y);
+        const oy = Math.round(cardY + op.y);
         const x0 = Math.round(baseX + (op.xOff || 0));
         const blockW = Math.round(op.availW || innerW);
 
         if (op.kind === "masthead") {
-          const textBaseY = oy + 13;
-          ctx.textBaseline = "alphabetic";
-          ctx.font = `400 11px ${pal.monoFont}`;
-          ctx.fillStyle = pal.fg3;
-          ctx.textAlign = "right";
+          // Deduplicated header: clean `# Topic` on left + subtle frosted meta pill on right
+          const headerH = 30;
+          const topicCenterY = oy + headerH / 2 + 0.5;
           const metaStr = String(model.eyebrowMeta || "");
-          const metaW = metaStr ? measureTextWidth(ctx, metaStr) : 0;
-          if (metaStr) ctx.fillText(metaStr, x0 + innerW, textBaseY);
+          let metaPillW = 0;
+
+          if (metaStr) {
+            ctx.font = `400 11px ${pal.monoFont}`;
+            const metaW = measureTextWidth(ctx, metaStr);
+            const metaPillH = 26;
+            metaPillW = Math.ceil(metaW + 22);
+            const metaPillX = x0 + innerW - metaPillW;
+            const metaPillY = oy + (headerH - metaPillH) / 2;
+            drawMetaPill(ctx, metaPillX, metaPillY, metaPillW, metaPillH, pal);
+            ctx.font = `400 11px ${pal.monoFont}`;
+            ctx.fillStyle = pal.fg2;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(metaStr, metaPillX + metaPillW / 2, metaPillY + metaPillH / 2 + 0.5);
+          }
+
           ctx.textAlign = "left";
-
-          ctx.font = `600 13.5px ${pal.monoFont}`;
+          ctx.textBaseline = "middle";
+          ctx.font = `700 15.5px ${pal.monoFont}`;
           ctx.fillStyle = pal.fg3;
-          ctx.fillText("#", x0, textBaseY);
+          ctx.fillText("#", x0, topicCenterY);
+          const hashW = measureTextWidth(ctx, "#");
 
-          const maxTopicW = Math.max(80, innerW - 14 - metaW - (metaW ? 18 : 0));
+          const topicX = x0 + hashW + 7;
+          const maxTopicW = Math.max(80, innerW - (hashW + 7) - (metaPillW ? metaPillW + 16 : 0));
           if (redacted.has("topic")) {
-            drawRedactedBlockCanvas(ctx, x0 + 14, oy, Math.min(210, maxTopicW), 18, pal, 5);
+            drawRedactedBlockCanvas(ctx, topicX, oy + 5, Math.min(220, maxTopicW), 20, pal, 6);
           } else {
-            ctx.font = `600 13.5px ${pal.bodyFont}`;
+            ctx.font = `700 15.5px ${pal.bodyFont}`;
             ctx.fillStyle = pal.fg;
             const topicTokens = tokenizeInline(model.topic, model.sanitize);
             const safeTopic = topicTokens.map((t) => (t.kind === "masked" ? "[•••]" : t.text)).join("");
-            ctx.fillText(clipToWidth(safeTopic, maxTopicW), x0 + 14, textBaseY);
+            ctx.fillText(clipToWidth(safeTopic, maxTopicW), topicX, topicCenterY);
           }
+          ctx.textBaseline = "alphabetic";
 
-          // Single crisp 1px Collie hairline divider
-          hRule(ctx, x0, oy + 24, innerW, 1, pal.line);
+          drawGlassDivider(ctx, x0, oy + headerH + 15, innerW, pal);
         } else if (op.kind === "pullquote") {
-          // Restrained Collie forest-green micro-bar (28px × 2px)
           fillRoundRect(ctx, x0, oy, 28, 2, 1, pal.paw || pal.accent);
 
           const textStartTop = oy + op.accentRuleH;
@@ -5524,22 +6738,54 @@
             ctx.fillText(tr("share.selBadge", "精选摘录"), Math.round(x0 + 21 + nameW + 17), attrY);
           }
         } else if (op.kind === "turn-sep") {
-          hRule(ctx, x0, oy, innerW, 1, pal.line);
+          drawGlassDivider(ctx, x0, oy, innerW, pal);
         } else if (op.kind === "editorial-q") {
-          // Light micro-gray rounded question container (radius 10px) for instant Q vs A hierarchy
-          fillRoundRect(ctx, x0, oy, innerW, op.h, 10, pal.qBg || pal.bg2);
-          strokeRoundRect(ctx, x0, oy, innerW, op.h, 10, pal.qBorder || pal.line, 1);
+          // Frosted inset glass question well (radius 14px) with crisp outer hairline & subtle inner specular edges
+          ctx.save();
+          roundRectPath(ctx, x0, oy, innerW, op.h, 14);
+          ctx.fillStyle = makeLinearGrad(ctx, x0, oy, x0, oy + op.h, [[0, g.qBgTop], [1, g.qBgBot]], g.qBgTop);
+          ctx.fill();
+          ctx.restore();
 
-          const boxSz = 20;
+          ctx.save();
+          roundRectPath(ctx, x0 + 0.45, oy + 0.45, innerW - 0.9, op.h - 0.9, 13.55);
+          ctx.strokeStyle = g.qBorder;
+          ctx.lineWidth = 0.95;
+          ctx.stroke();
+          ctx.restore();
+
+          // Inner top & bottom refraction rim highlights
+          ctx.save();
+          ctx.beginPath();
+          rectSubpath(ctx, x0 - 1, oy - 1, innerW + 2, 20);
+          ctx.clip();
+          roundRectPath(ctx, x0 + 1.1, oy + 1.1, innerW - 2.2, op.h - 2.2, 12.9);
+          ctx.strokeStyle = makeLinearGrad(ctx, 0, oy + 1, 0, oy + 18, [[0, g.qInnerTop], [1, "rgba(255,255,255,0)"]], g.qInnerTop);
+          ctx.lineWidth = 1.05;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.save();
+          ctx.beginPath();
+          rectSubpath(ctx, x0 - 1, oy + op.h - 16, innerW + 2, 17);
+          ctx.clip();
+          roundRectPath(ctx, x0 + 1.1, oy + 1.1, innerW - 2.2, op.h - 2.2, 12.9);
+          ctx.strokeStyle = makeLinearGrad(ctx, 0, oy + op.h - 1, 0, oy + op.h - 15, [[0, g.qInnerBot], [1, "rgba(255,255,255,0)"]], g.qInnerBot);
+          ctx.lineWidth = 0.95;
+          ctx.stroke();
+          ctx.restore();
+
+          // Micro-rounded `问` seal (22px, radius 7px)
+          const boxSz = 22;
           const bx = x0 + EDITORIAL_Q_PAD_X;
           const by0 = oy + EDITORIAL_Q_PAD_Y + 1;
-          fillRoundRect(ctx, bx, by0, boxSz, boxSz, 6, pal.cardBg);
-          strokeRoundRect(ctx, bx, by0, boxSz, boxSz, 6, pal.line2, 1);
+          fillRoundRect(ctx, bx, by0, boxSz, boxSz, 7, g.qSealBg);
+          strokeRoundRect(ctx, bx, by0, boxSz, boxSz, 7, g.qSealBorder, 1);
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.font = `600 11px ${pal.bodyFont}`;
-          ctx.fillStyle = pal.fg2;
-          ctx.fillText(tr("share.qSeal", "问"), bx + boxSz / 2, by0 + boxSz / 2);
+          ctx.font = `700 11.5px ${pal.bodyFont}`;
+          ctx.fillStyle = g.qSealFg;
+          ctx.fillText(tr("share.qSeal", "问"), bx + boxSz / 2, by0 + boxSz / 2 + 0.5);
           ctx.textAlign = "left";
           ctx.textBaseline = "alphabetic";
 
@@ -5549,36 +6795,44 @@
             if (redacted.has(blk.rid)) {
               drawRedactedBlockCanvas(ctx, tx, by, op.textW, blk.h, pal, 6);
             } else {
-              paintInlineLines(ctx, blk.lines, tx, by + 16, op.lh, op.fs, pal.fg, pal, false, 500, {
-                codeBg: pal.isDark ? pal.codePillBg : pal.cardBg,
-              });
+              paintInlineLines(ctx, blk.lines, tx, by + 17.5, op.lh, op.fs, pal.fg, pal, false, 400);
             }
           }
         } else if (op.kind === "broadsheet-byline") {
-          // Crisp 24px micro-rounded Collie avatar with bolder line weight
-          const sz = 24;
-          fillRoundRect(ctx, x0, oy, sz, sz, 7, pal.bg2);
-          strokeRoundRect(ctx, x0, oy, sz, sz, 7, pal.line2, 1);
-          drawCollieMarkCanvas(ctx, x0 + 3, oy + 3, 18, pal.fg, 3.0);
+          // 26px frosted glass Collie avatar tile with top specular arc
+          const sz = 26;
+          fillRoundRect(ctx, x0, oy, sz, sz, 8.5, g.avatarBg);
+          strokeRoundRect(ctx, x0, oy, sz, sz, 8.5, g.avatarBorder, 1);
+          ctx.save();
+          ctx.beginPath();
+          rectSubpath(ctx, x0, oy, sz, 10);
+          ctx.clip();
+          roundRectPath(ctx, x0 + 1.1, oy + 1.1, sz - 2.2, sz - 2.2, 7.4);
+          ctx.strokeStyle = makeLinearGrad(ctx, 0, oy + 1, 0, oy + 9, [[0, g.avatarTopSpec], [1, "rgba(255,255,255,0)"]], g.avatarTopSpec);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+          drawCollieMarkCanvas(ctx, x0 + 3.5, oy + 3.5, 19, pal.fg, 3.0);
 
-          const textBaseY = oy + 17;
+          const midY = oy + sz / 2 + 0.5;
           ctx.textAlign = "left";
-          ctx.textBaseline = "alphabetic";
-          ctx.font = `700 13.5px ${pal.bodyFont}`;
+          ctx.textBaseline = "middle";
+          ctx.font = `700 14px ${pal.bodyFont}`;
           ctx.fillStyle = pal.fg;
-          ctx.fillText(model.assistantName, x0 + sz + 9, textBaseY);
+          ctx.fillText(model.assistantName, x0 + sz + 10, midY);
 
           const bylineTag = op.bylineTag !== undefined ? op.bylineTag : (op.showAnswerTag ? tr("share.aTag", "答") : "");
           if (bylineTag) {
             const nameW = measureTextWidth(ctx, model.assistantName);
-            ctx.font = `400 11px ${pal.monoFont}`;
+            ctx.font = `400 12px ${pal.monoFont}`;
             ctx.fillStyle = pal.fg3;
-            ctx.fillText("·", Math.round(x0 + sz + 9 + nameW + 7), textBaseY);
-            ctx.font = `500 11.5px ${pal.bodyFont}`;
-            ctx.fillText(bylineTag, Math.round(x0 + sz + 9 + nameW + 17), textBaseY);
+            ctx.fillText("·", Math.round(x0 + sz + 10 + nameW + 6), midY);
+            ctx.font = `400 12px ${pal.bodyFont}`;
+            ctx.fillText(bylineTag, Math.round(x0 + sz + 10 + nameW + 17), midY);
           }
+          ctx.textBaseline = "alphabetic";
         } else if (op.kind === "hr") {
-          hRule(ctx, x0, oy, blockW, 1, pal.line);
+          drawGlassDivider(ctx, x0, oy, blockW, pal);
         } else if (op.kind === "heading") {
           if (redacted.has(op.rid)) {
             drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 6);
@@ -5589,48 +6843,51 @@
           if (redacted.has(op.rid)) {
             drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 6);
           } else {
-            paintInlineLines(ctx, op.lines, x0, oy + 15, op.lh, op.fs || 14, pal.fg, pal, false, 400);
+            paintInlineLines(ctx, op.lines, x0, oy + 17.5, op.lh, op.fs || 14.5, pal.fg, pal, false, 400);
           }
         } else if (op.kind === "quote") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 11);
           } else {
             ctx.save();
-            roundRectPath(ctx, x0, oy, blockW, op.h, 8);
-            ctx.fillStyle = pal.bg2;
+            roundRectPath(ctx, x0, oy, blockW, op.h, 11);
+            ctx.fillStyle = g.quoteBg;
             ctx.fill();
             ctx.clip();
             vRule(ctx, x0, oy, op.h, 3, ruleMid);
             ctx.restore();
-            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
-            paintInlineLines(ctx, op.lines, x0 + 14, oy + 22, op.lh, op.fs || 13.5, pal.fg2, pal, false, 400, {
-              codeBg: pal.isDark ? pal.codePillBg : pal.cardBg,
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 11, g.quoteBorder, 1);
+            paintInlineLines(ctx, op.lines, x0 + 16, oy + 24, op.lh, op.fs || 13.5, pal.fg2, pal, false, 400, {
+              codeBg: pal.isDark ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.82)",
             });
           }
         } else if (op.kind === "callout") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 11);
           } else {
             const ck = String(op.calloutKind || "NOTE").toUpperCase();
+            const cs = g.calloutStyles[ck] || g.calloutStyles.NOTE;
             const barColor = ck === "CAUTION" ? pal.danger
               : (ck === "TIP" ? pal.ok
                 : (ck === "WARNING" ? pal.attn : pal.fg2));
             ctx.save();
-            roundRectPath(ctx, x0, oy, blockW, op.h, 8);
-            ctx.fillStyle = pal.bg2;
+            roundRectPath(ctx, x0, oy, blockW, op.h, 11);
+            ctx.fillStyle = cs.bg;
             ctx.fill();
             ctx.clip();
             vRule(ctx, x0, oy, op.h, 3, barColor);
             ctx.restore();
-            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 11, cs.border, 1);
 
-            const calloutCodeBg = pal.isDark ? pal.codePillBg : pal.cardBg;
-            paintInlineLines(ctx, op.headLines, x0 + 14, oy + 20, op.headLh, 12, barColor, pal, false, 650, {
-              codeBg: calloutCodeBg,
+            paintInlineLines(ctx, op.headLines, x0 + 16, oy + 24, op.headLh, 12, barColor, pal, false, 700, {
+              codeBg: cs.codeBg,
+              codeBorder: cs.codeBorder,
             });
             if (op.lines.length) {
-              paintInlineLines(ctx, op.lines, x0 + 14, oy + 10 + op.headH + 15, op.lh, 13, pal.fg2, pal, false, 400, {
-                codeBg: calloutCodeBg,
+              paintInlineLines(ctx, op.lines, x0 + 16, oy + 12 + op.headH + 19.5, op.lh, 13.5, pal.fg2, pal, false, 400, {
+                codeBg: cs.codeBg,
+                codeBorder: cs.codeBorder,
+                codeFg: pal.fg,
               });
             }
           }
@@ -5653,19 +6910,19 @@
             paintInlineLines(ctx, op.headLines, x0 + 18, oy + 14, op.headLh, 13.5, pal.fg, pal, false, 650);
 
             if (op.children && op.children.length) {
-              vRule(ctx, x0 + 6, op.bodyY, Math.max(10, op.bodyH), 1, pal.line2);
+              vRule(ctx, x0 + 6, cardY + op.bodyY, Math.max(10, op.bodyH), 1, pal.line2);
               paintOps(op.children);
             }
           }
         } else if (op.kind === "svg") {
           if (redacted.has(op.rid)) {
-            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 8);
+            drawRedactedBlockCanvas(ctx, x0, oy, blockW, op.h, pal, 11);
           } else if (!op.prepared) {
             drawSvgFallbackCanvas(ctx, x0, oy, blockW, op.h, op.title, pal);
           } else {
-            const bgColor = op.prepared.lightCanvas ? "#f4f4f2" : pal.cardBg;
-            fillRoundRect(ctx, x0, oy, blockW, op.h, 8, bgColor);
-            strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
+            const bgColor = op.prepared.lightCanvas ? "#f4f4f2" : g.tableBg;
+            fillRoundRect(ctx, x0, oy, blockW, op.h, 11, bgColor);
+            strokeRoundRect(ctx, x0, oy, blockW, op.h, 11, g.tableBorder, 1);
 
             const dx = x0 + Math.round((blockW - op.drawW) / 2);
             const dy = oy + op.pad;
@@ -5701,16 +6958,15 @@
           } else {
             ctx.font = `400 12px ${pal.bodyFont}`;
             const cw = Math.round(Math.min(blockW, measureTextWidth(ctx, op.label) + 22));
-            fillRoundRect(ctx, x0, oy, cw, op.h, 6, pal.bg2);
-            strokeRoundRect(ctx, x0, oy, cw, op.h, 6, pal.line, 1);
+            fillRoundRect(ctx, x0, oy, cw, op.h, 7, g.quoteBg);
+            strokeRoundRect(ctx, x0, oy, cw, op.h, 7, g.quoteBorder, 1);
             ctx.fillStyle = pal.fg2;
             ctx.textAlign = "left";
             ctx.textBaseline = "alphabetic";
             ctx.fillText(op.label, x0 + 11, oy + 18);
           }
         } else if (op.kind === "metrics") {
-          // Collie minimal 1px data strip (4 items lay out on 1 single row >= 688px)
-          hRule(ctx, x0, oy, blockW, 1, pal.line);
+          drawGlassDivider(ctx, x0, oy, blockW, pal);
           if (redacted.has(op.rid)) {
             drawRedactedBlockCanvas(ctx, x0, oy + 10, blockW, Math.max(24, op.h - 18), pal, 6);
           } else {
@@ -5722,7 +6978,7 @@
               for (const cell of row.cells) {
                 const cx = x0 + cell.xOff;
                 if (cell.col > 0) {
-                  vRule(ctx, x0 + cell.col * colW, ry + row.dividerTop, Math.max(12, row.dividerBottom - row.dividerTop), 1, pal.line);
+                  vRule(ctx, x0 + cell.col * colW, ry + row.dividerTop, Math.max(12, row.dividerBottom - row.dividerTop), 1, g.dividerColor);
                 }
                 ctx.font = `500 ${METRIC_LABEL_FS}px ${pal.bodyFont}`;
                 ctx.fillStyle = pal.fg3;
@@ -5745,11 +7001,11 @@
                 }
               }
               if (row.sepY !== null) {
-                hRule(ctx, x0, oy + row.sepY, blockW, 1, pal.line);
+                drawGlassDivider(ctx, x0, oy + row.sepY, blockW, pal);
               }
             }
           }
-          hRule(ctx, x0, oy + op.h, blockW, 1, pal.line);
+          drawGlassDivider(ctx, x0, oy + op.h, blockW, pal);
         } else if (op.kind === "steps") {
           let sy = oy;
           op.steps.forEach((sl, idx) => {
@@ -5797,10 +7053,16 @@
           let ly = oy;
           for (const it of op.items) {
             if (it.marker === "•") {
-              fillRoundRect(ctx, x0 + 3, ly + 9, 4, 4, 2, pal.fg3);
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(x0 + 6, ly + 12.5, 2.3, 0, Math.PI * 2);
+              ctx.fillStyle = pal.paw || pal.fg3;
+              ctx.globalAlpha = pal.isDark ? 0.88 : 0.82;
+              ctx.fill();
+              ctx.restore();
             } else if (it.marker === "☑" || it.marker === "☐") {
               const bx = x0 + 1;
-              const by = ly + 5;
+              const by = ly + 6;
               if (it.marker === "☑") {
                 fillRoundRect(ctx, bx, by, 10, 10, 3, ruleStrong);
                 ctx.strokeStyle = pal.cardBg;
@@ -5819,52 +7081,80 @@
               ctx.fillStyle = pal.fg3;
               ctx.textAlign = "right";
               ctx.textBaseline = "alphabetic";
-              ctx.fillText(it.marker, x0 + 16, ly + 15);
+              ctx.fillText(it.marker, x0 + 16, ly + 17.5);
               ctx.textAlign = "left";
             }
             if (redacted.has(it.rid)) {
               drawRedactedBlockCanvas(ctx, x0 + op.textIndent, ly, blockW - op.textIndent, it.h, pal, 6);
             } else {
-              paintInlineLines(ctx, it.lines, x0 + op.textIndent, ly + 15, op.lh || 24, op.fs || 14, pal.fg, pal, false, 400);
+              paintInlineLines(ctx, it.lines, x0 + op.textIndent, ly + 17.5, op.lh || 25.5, op.fs || 14.5, pal.fg, pal, false, 400);
             }
-            ly += it.h + 6;
+            ly += it.h + 8;
           }
         } else if (op.kind === "code") {
-          // Micro-rounded Collie code card (radius 8px) with syntax highlighting & word-boundary wrap
+          // High-contrast frosted code card (radius 12px, 34px header, top specular rim, rounded language tag)
           ctx.save();
-          roundRectPath(ctx, x0, oy, blockW, op.h, 8);
-          ctx.fillStyle = pal.codeBg;
+          roundRectPath(ctx, x0, oy, blockW, op.h, 12);
+          ctx.fillStyle = g.codeBg;
           ctx.fill();
           ctx.clip();
-          ctx.fillStyle = pal.codeHead;
-          ctx.fillRect(x0, oy, blockW, 28);
-          hRule(ctx, x0, oy + 28, blockW, 1, pal.line);
+          ctx.fillStyle = g.codeHead;
+          ctx.fillRect(x0, oy, blockW, 34);
+          hRule(ctx, x0, oy + 34, blockW, 1, g.codeHeadLine);
           ctx.restore();
-          strokeRoundRect(ctx, x0, oy, blockW, op.h, 8, pal.line, 1);
 
-          ctx.textAlign = "left";
+          strokeRoundRect(ctx, x0, oy, blockW, op.h, 12, g.codeBorder, 1);
+          ctx.save();
+          ctx.beginPath();
+          rectSubpath(ctx, x0, oy, blockW, 14);
+          ctx.clip();
+          roundRectPath(ctx, x0 + 1.1, oy + 1.1, blockW - 2.2, op.h - 2.2, 10.9);
+          ctx.strokeStyle = makeLinearGrad(ctx, 0, oy + 1, 0, oy + 13, [[0, g.codeHeadSpec], [1, g.cardGlass.ringEnd || "rgba(255,255,255,0)"]], g.codeHeadSpec);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.restore();
+
+          // Rounded language tag pill (clamped strictly inside code header with ellipsis truncation)
+          ctx.save();
+          ctx.font = `700 10.5px ${pal.monoFont}`;
+          const rawLang = String(op.lang || "code");
+          const maxLangPillW = Math.max(0, blockW - 24);
+          const maxLangTextW = Math.max(0, maxLangPillW - 14);
+          const langLabel = maxLangTextW > 0 ? clipToWidth(rawLang, maxLangTextW) : "";
+          const langW = langLabel ? measureTextWidth(ctx, langLabel) : 0;
+          const langPillW = Math.min(maxLangPillW, Math.ceil(langW + 14));
+          if (langPillW > 0 && langLabel) {
+            const langPillH = 20;
+            const langPillX = x0 + 12;
+            const langPillY = oy + (34 - langPillH) / 2;
+            fillRoundRect(ctx, langPillX, langPillY, langPillW, langPillH, 6, g.codeLangBg);
+            strokeRoundRect(ctx, langPillX, langPillY, langPillW, langPillH, 6, g.codeLangBorder, 1);
+            ctx.fillStyle = pal.fg2;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(langLabel, langPillX + langPillW / 2, langPillY + langPillH / 2 + 0.5);
+          }
+          ctx.restore();
+
+          const codeFont = `400 12px ${pal.monoFont}`;
           ctx.textBaseline = "alphabetic";
-          ctx.font = `500 10.5px ${pal.monoFont}`;
-          ctx.fillStyle = pal.fg3;
-          ctx.fillText(op.lang, x0 + 12, oy + 18);
-
-          const codeFont = `400 11.5px ${pal.monoFont}`;
-          let cy = oy + 46;
+          let cy = oy + 34 + 13 + 14;
           for (const wl of op.lines) {
             if (redacted.has(wl.rid)) {
-              drawRedactedBlockCanvas(ctx, x0 + 10, cy - 12, blockW - 20, wl.h, pal, 5);
+              drawRedactedBlockCanvas(ctx, x0 + 12, cy - 13, blockW - 24, wl.h, pal, 5);
             } else {
-              ctx.font = codeFont;
+              ctx.font = `400 11px ${pal.monoFont}`;
               ctx.fillStyle = pal.codeLn;
               ctx.textAlign = "right";
-              ctx.fillText(String(wl.lnNum), x0 + 30, cy);
+              ctx.fillText(String(wl.lnNum), x0 + 34, cy);
               ctx.textAlign = "left";
+              ctx.font = codeFont;
               wl.subLines.forEach((sub, si) => {
-                const subY = cy + si * 18;
-                let tx = x0 + 40 + (sub.indentW || 0);
+                const subY = cy + si * 20.5;
+                let tx = x0 + 46 + (sub.indentW || 0);
                 for (const seg of sub.segs) {
                   if (seg.cls === "masked") {
-                    fillRoundRect(ctx, tx, subY - 11, Math.max(26, seg.w + 4), 15, 3, pal.redactBg);
+                    fillRoundRect(ctx, tx, subY - 12, Math.max(26, seg.w + 4), 16, 3.5, pal.redactBg);
                     ctx.fillStyle = pal.redactFg;
                     ctx.fillText(seg.text, tx + 2, subY);
                     tx += Math.max(26, seg.w + 4);
@@ -5876,22 +7166,22 @@
                 }
               });
             }
-            cy += wl.h + 2;
+            cy += wl.h;
           }
           if (op.omittedLines > 0) {
             ctx.font = `400 11px ${pal.monoFont}`;
             ctx.fillStyle = pal.fg3;
-            ctx.fillText(tr("share.moreLines", "… 其余 {n} 行已省略", { n: op.omittedLines }), x0 + 12, cy + 2);
+            ctx.textAlign = "left";
+            ctx.fillText(tr("share.moreLines", "… 其余 {n} 行已省略", { n: op.omittedLines }), x0 + 14, cy + 2);
           }
         } else if (op.kind === "table") {
-          // Clean rounded 1px table with balanced inter-column spacing
           const top = oy;
           ctx.save();
-          roundRectPath(ctx, x0, top, blockW, op.h, 8);
-          ctx.fillStyle = pal.cardBg;
+          roundRectPath(ctx, x0, top, blockW, op.h, 11);
+          ctx.fillStyle = g.tableBg;
           ctx.fill();
           ctx.clip();
-          ctx.fillStyle = tableHeadBg;
+          ctx.fillStyle = g.tableHeadBg;
           ctx.fillRect(x0, top, blockW, op.headH);
 
           let colX = x0;
@@ -5899,18 +7189,18 @@
             const cw = op.colWidths[ci];
             const pad = op.colPads ? op.colPads[ci] : { left: 12, right: 12, total: 24 };
             paintInlineLines(ctx, hLines, colX + pad.left, top + 22, op.headLineH, op.fs || 12, pal.fg2, pal, false, 600, {
-              codeBg: pal.cardBg,
+              codeBg: pal.isDark ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.82)",
               align: op.aligns[ci],
               maxW: Math.max(24, cw - pad.total),
             });
             colX += cw;
           });
 
-          hRule(ctx, x0, top + op.headH, blockW, 1, pal.line2);
+          hRule(ctx, x0, top + op.headH, blockW, 1, g.tableBorder);
 
           let ry = top + op.headH;
           op.rows.forEach((row, ri) => {
-            if (ri > 0) hRule(ctx, x0, ry, blockW, 1, pal.line);
+            if (ri > 0) hRule(ctx, x0, ry, blockW, 1, g.dividerColor);
             if (redacted.has(row.rid)) {
               drawRedactedBlockCanvas(ctx, x0 + 6, ry + 4, blockW - 12, row.h - 8, pal, 5);
             } else {
@@ -5928,63 +7218,98 @@
             ry += row.h;
           });
           ctx.restore();
-          strokeRoundRect(ctx, x0, top, blockW, op.h, 8, pal.line, 1);
+          strokeRoundRect(ctx, x0, top, blockW, op.h, 11, g.tableBorder, 1);
         } else if (op.kind === "colophon") {
-          // Single 1px hairline + micro-rounded Collie emblem + forest-green paw + rounded QR
-          hRule(ctx, x0, oy, innerW, 1, pal.line);
+          // Layer 5: De-shelled unified footer (40px notched circular Collie emblem + bare 2-line copy | repo link + light-glass QR)
+          drawGlassDivider(ctx, x0, oy, innerW, pal);
 
-          const qrSize = COLOPHON_QR_SIZE;
+          const fy = oy + 17;
+          const qrOuterSz = COLOPHON_QR_SIZE;
           const qrGap = 14;
-          const qrX = x0 + innerW - qrSize;
-          const qrY = oy + 14;
+          const qrX = x0 + innerW - qrOuterSz;
+          const qrY = fy;
+          const midY = fy + qrOuterSz / 2;
           const textRight = qrX - qrGap;
-          const emblemSize = 32;
-          const cy = qrY + Math.round((qrSize - emblemSize) / 2);
 
-          // Micro-rounded Collie emblem (radius 8px)
-          fillRoundRect(ctx, x0, cy, emblemSize, emblemSize, 8, pal.bg2);
-          strokeRoundRect(ctx, x0, cy, emblemSize, emblemSize, 8, pal.line2, 1);
-          drawCollieMarkCanvas(ctx, x0 + 5, cy + 5, 22, pal.fg, 2.7);
-
-          // Signature Collie forest-green paw beside left emblem (on clean cardBg halo)
-          ctx.save();
-          ctx.fillStyle = pal.cardBg;
-          ctx.beginPath();
-          ctx.arc(x0 + 30, cy + 28, 8.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-          drawColliePawCanvas(ctx, x0 + 23, cy + 21, 14, pal.paw || pal.ok);
-
-          // Micro-rounded scannable QR code (soft white pad #f7f7f6 in dark mode)
-          drawQrCanvas(ctx, qrX, qrY, qrSize, REPO_URL, pal, layout.scale);
+          // Right: Repo URL + scan hint + translucent light-glass-bezel QR
+          drawGlassBezelQr(ctx, totalW, totalH, qrX, qrY, qrOuterSz, REPO_URL, pal, layout.scale);
 
           ctx.textBaseline = "alphabetic";
           ctx.textAlign = "right";
-          ctx.font = `500 10.5px ${pal.monoFont}`;
+          ctx.font = `500 11.5px ${pal.monoFont}`;
           ctx.fillStyle = pal.fg2;
           const urlW = measureTextWidth(ctx, REPO_DISPLAY);
-          ctx.fillText(REPO_DISPLAY, textRight, cy + 13);
-          ctx.font = `400 10px ${pal.bodyFont}`;
+          ctx.fillText(REPO_DISPLAY, textRight, midY - 3.5);
+          ctx.font = `400 11px ${pal.bodyFont}`;
           ctx.fillStyle = pal.fg3;
           const hintStr = tr("share.brandUrlHint", "扫码查看开源项目");
           const hintW = measureTextWidth(ctx, hintStr);
-          ctx.fillText(hintStr, textRight, cy + 28);
+          ctx.fillText(hintStr, textRight, midY + 13.5);
 
-          const leftX = x0 + emblemSize + 14;
-          const maxLeftW = Math.max(120, textRight - Math.max(urlW, hintW) - 16 - leftX);
+          // Left: De-shelled 40px circular Collie emblem (even-odd notched around coat-harmonious paw) + 2-line brand copy
+          const embSz = COLOPHON_EMBLEM_SIZE;
+          const embX = x0;
+          const embY = fy + (qrOuterSz - embSz) / 2;
+          const embCx = embX + embSz / 2;
+          const embCy = embY + embSz / 2;
+          const pawCx = embX + 35.5;
+          const pawCy = embY + 34.5;
+          const pawNotchR = 8.4;
+
+          const embClipPad = Math.max(24, Math.ceil(20 / Math.min(1, layout.scale || 1)));
+          ctx.save();
+          ctx.beginPath();
+          rectSubpath(ctx, embX - embClipPad, embY - embClipPad, embSz + embClipPad * 2, embSz + embClipPad * 2);
+          ctx.moveTo(pawCx + pawNotchR, pawCy);
+          ctx.arc(pawCx, pawCy, pawNotchR, 0, Math.PI * 2);
+          ctx.clip("evenodd");
+
+          // Subtle grounding shadow rendered in physical pixel coordinates (scales 1:1 with layout.scale, zero double-fill inside translucent disc)
+          drawExteriorShadows(
+            ctx, totalW, totalH, embX, embY, embSz, embSz, embSz / 2,
+            [{ oy: 2, blur: 7, color: g.emblem.shadow }],
+            layout.scale
+          );
+
+          // Single-pass circular frosted emblem disc + outer hairline + directional inner specular rim
+          ctx.beginPath();
+          ctx.arc(embCx, embCy, embSz / 2, 0, Math.PI * 2);
+          ctx.fillStyle = makeLinearGrad(ctx, embX, embY, embX + embSz, embY + embSz, [[0, g.emblem.bgTop], [1, g.emblem.bgBot]], g.emblem.bgTop);
+          ctx.fill();
+          ctx.strokeStyle = g.emblem.border;
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(embCx, embCy, embSz / 2 - 1.1, 0, Math.PI * 2);
+          ctx.strokeStyle = makeLinearGrad(ctx, embX, embY, embX + embSz, embY + embSz, g.emblem.innerSpec, g.emblem.innerSpec[0][1]);
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+
+          drawCollieMarkCanvas(ctx, embX + 6.5, embY + 6.5, 27, pal.fg, 2.75);
+          ctx.restore(); // end paw notch clip
+
+          // Coat-harmonious small paw seated cleanly in the notched lower-right corner (forest-green only on border-collie)
+          drawColliePawCanvas(ctx, pawCx - 6.6, pawCy - 6.6, 13.2, pal.paw || pal.ok);
+
+          // Bare two-line brand copy sitting directly on the frosted footer surface (zero capsule shell)
+          const ftTextX = embX + embSz + 14;
+          const maxCopyW = Math.max(96, textRight - Math.max(urlW, hintW) - 18 - ftTextX);
           const brandTitle = tr("share.brandTitle", "Collie · 你的个人 Super Agent");
-          let titleFs = 12.5;
+          const brandSub = tr("share.brandSub", "开源 · 本地优先");
+          let titleFs = 13.5;
           ctx.font = `700 ${titleFs}px ${pal.bodyFont}`;
-          while (titleFs > 10 && measureTextWidth(ctx, brandTitle) > maxLeftW) {
+          while (titleFs > 10.5 && measureTextWidth(ctx, brandTitle) > maxCopyW) {
             titleFs -= 0.5;
             ctx.font = `700 ${titleFs}px ${pal.bodyFont}`;
           }
           ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
           ctx.fillStyle = pal.fg;
-          ctx.fillText(brandTitle, leftX, cy + 13);
-          ctx.font = `400 10.5px ${pal.bodyFont}`;
+          ctx.fillText(clipToWidth(brandTitle, maxCopyW), ftTextX, midY - 3.5);
+          ctx.font = `400 11.5px ${pal.bodyFont}`;
           ctx.fillStyle = pal.fg3;
-          ctx.fillText(tr("share.brandSub", "开源 · 本地优先"), leftX, cy + 28);
+          ctx.fillText(clipToWidth(brandSub, maxCopyW), ftTextX, midY + 13.5);
         }
       }
     };
@@ -6852,11 +8177,24 @@
       SHARE_I18N,
       SHARE_CARD_MODAL_HTML,
       CARD_WIDTH_PRESETS,
+      OUTER_PAD_X,
+      OUTER_PAD_Y,
+      BEZEL_LIGHT,
+      BEZEL_DARK,
+      CARD_R_LIGHT,
+      CARD_R_DARK,
+      INNER_R,
+      CARD_R,
+      getBezelMetrics,
       HL_PALETTES,
+      COAT_ATMOSPHERE,
+      buildGlassTheme,
       ensureModalMounted,
       registerShareI18n,
       buildQrMatrix,
       qrToSvg,
+      COAT_CSS_TOKENS,
+      HL_PALETTES,
       PALETTE_PRESETS,
       resolvePalette,
       getActiveAppearance,
@@ -6883,6 +8221,14 @@
       computeTableColPads,
       computeTableColWidths,
       roundRectPath,
+      appendRoundRectSubpath,
+      drawExteriorShadows,
+      drawV3GlassCard,
+      drawMetaPill,
+      drawLiquidGlassSurface,
+      drawGlassBackdrop,
+      drawGlassDivider,
+      drawGlassBezelQr,
       drawColliePawCanvas,
       renderShareCanvas,
       layoutCardCanvas,
