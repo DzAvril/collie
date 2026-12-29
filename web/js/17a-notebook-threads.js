@@ -10,6 +10,10 @@
     if (!rootId) return;
     const fallbackTopic = opts?.fallbackTopic ? cleanTopicText(opts.fallbackTopic) : "";
     if (view === "collie") {
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        if (typeof dismissMobileDrawerForce === "function") dismissMobileDrawerForce();
+        else if (typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
+      }
       openThreadDrawer(rootId, focusId, focusId, fallbackTopic ? { fallbackTopic } : undefined);
       return;
     }
@@ -2064,13 +2068,17 @@
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
     const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const oldScH = sc ? sc.clientHeight : 0;
+    const wantPairedPush = wasToday && !opts.immediate && narrow()
+      && typeof playMobNavPairAnim === "function"
+      && (typeof gmLive !== "function" || gmLive());
     _topicFilterOrigin = wasToday ? "today" : "";
     if (wasToday) {
       if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
         _topicFilterSavedMainPos = _todaySavedMainPos;
       }
       if (typeof exitTodayView === "function") {
-        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate });
+        exitTodayView({ enteringTopic: true, skipHash: true, immediate: !!opts.immediate, keepPaneForPush: wantPairedPush });
       }
     } else if (prev !== canonRoot && typeof _todaySavedScrollPos !== "undefined") {
       _todaySavedScrollPos = null;
@@ -2096,6 +2104,8 @@
     if (resolved && typeof markTopicRead === "function") markTopicRead(resolved, null, { entries: allKnownEntries(), threadInfo: info, skipSuperRender: true });
     syncTopicStageUI(info, null, opts.immediate ? { immediate: true } : null); syncActiveThreadMarks(info, { skipMenu: true }); syncNbActiveCls(canonRoot);
     const deferMenu = !opts.immediate;
+    if (typeof wireMobTopicEdgeSwipe === "function") wireMobTopicEdgeSwipe();
+    let pairedPushStarted = false;
     if (view === "collie") {
       flushParkedSuperRows(true);
       if (restoreTarget) renderSuper({ force: true, noEnterAnim: true, deferMenu, restore: restoreTarget });
@@ -2105,7 +2115,26 @@
       if (!opts.immediate && cls) {
         if (narrow() && typeof playMobNavAnim === "function") {
           cancelTfAnim(box);
-          playMobNavAnim(box, "push");
+          const tp = $("#today-pane");
+          if (wantPairedPush && tp && box && typeof playMobNavPairAnim === "function") {
+            pairedPushStarted = playMobNavPairAnim({
+              inEl: box,
+              inKind: "push",
+              outEl: tp,
+              outKind: "push-out",
+              sc,
+              outScrollTop: 0,
+              scH: oldScH,
+              onOutCleanup: (el) => {
+                try { el.scrollTop = 0; } catch {}
+                if (typeof todayViewActive === "undefined" || !todayViewActive) el.hidden = true;
+                el.removeAttribute?.("aria-hidden");
+                if ("inert" in el) el.inert = false;
+              },
+            });
+          } else {
+            playMobNavAnim(box, "push");
+          }
         } else {
           playTfAnim(box, cls, dur);
         }
@@ -2116,6 +2145,17 @@
     } else {
       if (deferMenu) scheduleDeferredThreadsMenuRender();
       else renderCollieThreadsMenu(info);
+    }
+    if (wantPairedPush && !pairedPushStarted) {
+      const tp = $("#today-pane");
+      if (tp) {
+        tp.classList?.remove?.("is-mn-out", "is-mn-push-out");
+        if (tp.style) { tp.style.removeProperty?.("--mn-top"); tp.style.removeProperty?.("--mn-h"); }
+        try { tp.scrollTop = 0; } catch {}
+        tp.removeAttribute?.("aria-hidden");
+        if ("inert" in tp) tp.inert = false;
+        if (typeof todayViewActive === "undefined" || !todayViewActive) tp.hidden = true;
+      }
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
   }
@@ -2245,7 +2285,7 @@
     if (typeof _topicFilterOrigin !== "undefined") _topicFilterOrigin = "";
     if (returnToToday && typeof enterTodayView === "function") {
       const backDate = typeof _todaySavedScrollPos !== "undefined" && _todaySavedScrollPos ? _todaySavedScrollPos.date : "";
-      enterTodayView(backDate, { fromTopicReturn: true });
+      enterTodayView(backDate, { fromTopicReturn: true, ...(opts.swipeFrom ? { swipeFrom: opts.swipeFrom } : null) });
       return;
     }
     const sc = view === "collie" ? viewScroller("collie") : null;
@@ -2862,21 +2902,29 @@
   let _tcCtxRightDown = false, _tcCtxPending = null;
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
+  function canMobileTopicEdgeSwipe() {
+    if (!activeThreadRoot) return false;
+    if (sideOverlayOpen || superSearchOpen || isTopicRenameOrMergeActive() || activeWorkerKey) return false;
+    const appEl = $("#app");
+    if (appEl?.classList?.contains?.("has-worker") || appEl?.classList?.contains?.("has-file")) return false;
+    const fv = $("#file-view");
+    if (fv && !fv.hidden) return false;
+    if (notesOpen && typeof isWideNotesViewport === "function" && !isWideNotesViewport()) return false;
+    const openDlg = document.querySelector?.("dialog[open]");
+    if (openDlg && (openDlg.open || openDlg.hasAttribute?.("open"))) return false;
+    return true;
+  }
+  function exitMobileTopicStage(opts = null) {
+    if (narrow() && typeof _collieSubEntryOrigin !== "undefined" && _collieSubEntryOrigin === "mobile-home") { goBack(); return true; }
+    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") { exitTodayView(opts || undefined); return true; }
+    if (!activeThreadRoot) return false;
+    if (narrow() && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today") { exitTopicFilter({ ...(opts || null), fromEsc: true }); return true; }
+    exitTopicFilter(opts || undefined);
+    return true;
+  }
   tsbMobBackBtn?.addEventListener("click", (e) => {
     e.preventDefault();
-    if (narrow() && typeof _collieSubEntryOrigin !== "undefined" && _collieSubEntryOrigin === "mobile-home") {
-      goBack();
-      return;
-    }
-    if (typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-      exitTodayView();
-      return;
-    }
-    if (narrow() && typeof _topicFilterOrigin !== "undefined" && _topicFilterOrigin === "today") {
-      exitTopicFilter({ fromEsc: true });
-      return;
-    }
-    exitTopicFilter();
+    exitMobileTopicStage();
   });
   tsbEl?.addEventListener("click", (e) => {
     if (e.target?.closest?.(".tsb-rename-form")) return;
@@ -2902,7 +2950,10 @@
     const pinBtn = e.target?.closest?.(".tc-pin-item");
     if (!pinBtn) return;
     stopEv(e); closeTcCtxMenu();
-    if (pinBtn.classList?.contains?.("is-selected")) return;
+    if (pinBtn.classList?.contains?.("is-selected")) {
+      if (narrow() && activeThreadRoot && !isTopicRenameOrMergeActive()) exitMobileTopicStage();
+      return;
+    }
     const rootId = String(pinBtn.dataset?.tcRoot || "").trim(), topic = topicDisp(pinBtn.dataset?.tcTopic || ""), latestId = String(pinBtn.dataset?.tcLatest || "").trim();
     if (rootId) enterTopicFilter(rootId, "", latestId || rootId, { defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) });
     else if (topic) openTopicByTitle(topic, { fromSearch: false });

@@ -3066,7 +3066,7 @@ window.__collieRegisterWorker = function(__H) {
     }
     applyWorkerWidth(preSideW >= 0 ? preSideW : undefined);
     const nextW = __S._lastWorkerW || __S._lastDrawerW || 480;
-    const mobileSwap = !desktopMode && (!!opts.returnTo || !!opts.restoring || closingNotesOverlay || wasAnyDrawer);
+    const mobileSwap = !desktopMode && ((!!opts.returnTo && opts.returnTo.kind !== "mob-drawer") || !!opts.restoring || closingNotesOverlay || wasAnyDrawer);
     const handoffScrim = (wasAnyDrawer || closingNotesOverlay) && !desktopMode;
     if (wdScrim && !handoffScrim) {
       clearMobileSheetOpen(wdScrim);

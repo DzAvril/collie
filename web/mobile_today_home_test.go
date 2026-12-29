@@ -22,13 +22,13 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 	for _, pair := range [][2]string{{"web/index.html", string(rawHTML)}, {"docs/demo/index.html", string(demoHTMLBytes)}} {
 		label, html := pair[0], pair[1]
 		for _, want := range []string{
+			`<symbol id="collie-mark"`,
 			`id="mob-drawer-btn"`,
 			`id="mob-dog-ring-wrap"`,
 			`id="mob-dog-ring-fill"`,
 			`id="mob-collie-ico"`,
 			`id="mob-drawer-dot"`,
 			`id="mob-drawer-cnt"`,
-			`id="mob-sheet-handle"`,
 			`id="mob-sheet-head-btn"`,
 			`id="mob-sheet-back"`,
 			`id="mob-sheet-subtitle"`,
@@ -47,22 +47,32 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			`id="mob-sheet-state"`,
 			`id="mob-sheet-model"`,
 			`id="mob-sheet-ctx"`,
-			`id="mob-drawer-close"`,
 			`id="mob-home-seg"`,
 			`id="mob-seg-today"`,
 			`id="mob-seg-chat"`,
 			`id="td-sec-needs"`,
 			`id="td-cnt-needs"`,
 			`id="td-list-needs"`,
+			`id="td-unread-bar"`,
 			`focusgroup="tablist nomemory"`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Fatalf("%s missing required Mobile Today Home markup %q", label, want)
 			}
 		}
-		for _, unwanted := range []string{`id="mob-head-left"`, `id="mob-collie-btn"`, `M4.5 7.5h15M4.5 12h11M4.5 16.5h15`, `id="mob-sheet-head-btn" popovertarget="collie-head-pop"`} {
+		for _, unwanted := range []string{
+			`id="mob-head-left"`,
+			`id="mob-collie-btn"`,
+			`M4.5 7.5h15M4.5 12h11M4.5 16.5h15`,
+			`id="mob-sheet-head-btn" popovertarget="collie-head-pop"`,
+			`id="mob-sheet-handle"`,
+			`id="mob-drawer-close"`,
+			`id="mob-drawer-scrim"`,
+			`id="mob-drawer-brand"`,
+			`id="today-mob-bar"`,
+		} {
 			if strings.Contains(html, unwanted) {
-				t.Fatalf("%s must not keep redundant hamburger/duplicate mobile trigger %q", label, unwanted)
+				t.Fatalf("%s must not keep removed/redundant mobile markup %q", label, unwanted)
 			}
 		}
 		if strings.Index(html, `id="td-sec-needs"`) > strings.Index(html, `id="td-sec-recent"`) {
@@ -84,18 +94,11 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			".mob-dog-ring-fill",
 			".mob-drawer-btn.is-ctx-warn .mob-dog-ring { opacity: 1; }",
 			".mob-drawer-cnt",
-			"#v-collie.is-mob-home-bar.is-today-view #open-notes-btn { display: none; }",
-			"#v-collie.is-mob-home-bar.is-today-view #super-search-btn { display: inline-grid; }",
+			"#v-collie.is-mob-home-bar.is-today-view #super-search-btn",
 			".mob-seg-tabs",
 			".td-zone-needs",
-			".today-pane { padding: 16px 16px 10px; }",
 			"body.show-main .app.mob-drawer-open > .side",
-			"border-radius: 20px 20px 0 0;",
-			"--mob-sheet-h: min(84dvh, calc(var(--vh, 100dvh) - max(56px, env(safe-area-inset-top, 0px) + 16px)));",
-			"height: var(--mob-sheet-h);",
-			"transform: translate3d(0, 100%, 0);",
-			".mob-sheet-handle-pill",
-			"pointer-events: none;",
+			"height: var(--vh, 100dvh);",
 			".mob-sheet-master",
 			".mob-sheet-back",
 			".mob-sheet-subtitle",
@@ -109,10 +112,9 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 			".chp-pop.is-sheet-inline",
 			".chp-eng-sheet-row",
 			".chp-maint-sheet-row",
-			".toasts.is-mob-sheet-top",
+			".nav-auto-chev",
 			"overscroll-behavior-y: none;",
-			"@supports (interpolate-size: allow-keywords)",
-			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet, #nav-quota)",
+			"body.show-main .app:is(.mob-drawer-open, .mob-drawer-closing) > .side :is(#nav-collie, #mob-today-entry, #mob-pending, #mob-topics, #mob-home-quiet)",
 			"@supports (-webkit-touch-callout: none)",
 		} {
 			if !strings.Contains(css, want) {
@@ -315,18 +317,38 @@ function bootEnv(label, srcPath, { width = 390, storageInit = null } = {}) {
       set hash(v) { this._hash = String(v || ""); },
       search: "", pathname: "/", origin: "http://127.0.0.1:18080", href: "http://127.0.0.1:18080/",
     },
-    history: {
-      state: { collieIdx: 0 },
-      replaceState(st, _t, url) {
-        if (st) this.state = st;
-        if (typeof url === "string") ctx.location._hash = url.startsWith("#") ? url : "";
-      },
-      pushState(st, _t, url) {
-        if (st) this.state = st;
-        if (typeof url === "string" && url.startsWith("#")) ctx.location._hash = url;
-      },
-      back() {}, forward() {},
-    },
+    history: (() => {
+      const stack = [{ state: { collieIdx: 0 }, hash: "" }];
+      let idx = 0;
+      return {
+        get length() { return stack.length; },
+        get state() { return stack[idx]?.state || null; },
+        replaceState(st, _t, url) {
+          const h = typeof url === "string" ? (url.includes("#") ? url.slice(url.indexOf("#")) : (url.startsWith("#") ? url : stack[idx].hash)) : stack[idx].hash;
+          stack[idx] = { state: st || null, hash: h };
+          if (typeof url === "string") ctx.location._hash = h;
+        },
+        pushState(st, _t, url) {
+          const h = typeof url === "string" ? (url.includes("#") ? url.slice(url.indexOf("#")) : (url.startsWith("#") ? url : ctx.location._hash)) : ctx.location._hash;
+          stack.splice(idx + 1);
+          stack.push({ state: st || null, hash: h });
+          idx = stack.length - 1;
+          if (typeof url === "string") ctx.location._hash = h;
+        },
+        back() {
+          if (idx <= 0) return;
+          idx--;
+          ctx.location._hash = stack[idx].hash || "";
+          for (const fn of (winListeners.get("popstate") || []).slice()) fn({ type: "popstate", state: stack[idx].state });
+        },
+        forward() {
+          if (idx >= stack.length - 1) return;
+          idx++;
+          ctx.location._hash = stack[idx].hash || "";
+          for (const fn of (winListeners.get("popstate") || []).slice()) fn({ type: "popstate", state: stack[idx].state });
+        },
+      };
+    })(),
     navigator: { userAgent: "NodeTest", platform: "Linux", language: "zh-CN", languages: ["zh-CN", "zh"] },
     localStorage: {
       getItem(k) { return storage.has(k) ? storage.get(k) : null; },
@@ -518,16 +540,16 @@ async function runAll() {
       assert.equal(E.getEl("#mob-home-seg").hidden, false, label + ": segmented Today/Chat capsule visible");
       assert.equal(E.getEl("#mob-seg-today").getAttribute("aria-selected"), "true", label + ": Today tab selected");
       assert.equal(E.getEl("#mob-seg-chat").getAttribute("aria-selected"), "false", label + ": Chat tab unselected");
-      assert.equal(E.getEl("#open-notes-btn").hidden, true, label + ": Today state hides notebook (#open-notes-btn)");
+      assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": 3-island mobile Today keeps notebook (#open-notes-btn) visible");
       assert.equal(E.getEl("#super-search-btn").hidden, false, label + ": Today state keeps search (#super-search-btn)");
 
-      // Switching to Main Chat via segmented control reveals #open-notes-btn.
+      // Switching to Main Chat via segmented control keeps #open-notes-btn in place.
       const chatTab = E.getEl("#mob-seg-chat");
       chatTab.dataset.mobSeg = "chat";
       E.getEl("#mob-home-seg").dispatch("click", { target: { closest: (s) => (s === "[data-mob-seg]" ? chatTab : null) } });
       assert.equal(E.T.getTodayActive(), false, label + ": clicking 主对话 exits Today");
       assert.equal(E.getEl("#mob-seg-chat").getAttribute("aria-selected"), "true", label + ": Chat tab selected");
-      assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": Main Chat restores notebook button");
+      assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": Main Chat keeps notebook button visible");
     }
 
     // ─── Case 2: Cold start pure relay fallback (stray pane / ext / shell, no Today content) -> directory list ───
@@ -698,13 +720,12 @@ async function runAll() {
       assert.equal(E.getEl("#mob-drawer-cnt").textContent, "3", label + ": topbar dog-head count equals unified live busy count (3)");
       assert.equal(E.getEl("#mob-sheet-state").textContent, "3 个任务在跑", label + ": sheet master head agrees with topbar count (3 个任务在跑, not 1)");
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping dog-head button opens mobile bottom sheet");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": tapping dog-head button opens 100dvh full-screen secondary page");
       assert.equal(E.getEl("#app").classList.contains("mob-drawer-open"), true, label + ": #app gets .mob-drawer-open");
-      assert.equal(E.getEl(".main").inert, true, label + ": .main becomes inert while sheet is open");
-      assert.equal(E.getEl("#mob-sheet-handle").hidden, false, label + ": bottom sheet drag handle revealed");
-      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, false, label + ": bottom sheet master head trigger revealed");
-      assert.equal(E.getEl("#mob-drawer-close").hidden, false, label + ": sheet close button revealed");
-      assert.equal(E.getEl("#side-full").getAttribute("role"), "dialog", label + ": sheet exposes dialog role");
+      assert.equal(E.getEl(".main").inert, true, label + ": .main becomes inert while secondary page is open");
+      assert.equal(E.getEl("#mob-sheet-back").hidden, false, label + ": top-left back button revealed at root of secondary page");
+      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, false, label + ": secondary page master head trigger revealed");
+      assert.equal(E.getEl("#side-full").getAttribute("role"), "dialog", label + ": secondary page exposes dialog role");
 
       // Tapping sheet master head pushes Page 1 Collie subpage (zero floating popover, zero bottom sandwich, zero duplicate .pop-head).
       E.T.setChpEngines([{ kind: "claude", label: "Claude Code" }, { kind: "codex", label: "Codex" }]);
@@ -733,37 +754,37 @@ async function runAll() {
       assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-under"), true, label + ": Page 1 shifts to .is-under under Page 2");
       assert.ok(E.getEl("#mob-sheet-sub2-scroll").innerHTML.includes('data-sheet-engine-opt="codex"'), label + ": Page 2 lists engines cleanly");
 
-      // Layered Escape: 1st pops Page 2 -> Page 1; 2nd pops Page 1 -> Page 0; 3rd closes sheet.
-      let dragCanceled = 0;
-      const origCancel = E.getEl(".side")._cancelSheetDrag;
-      E.getEl(".side")._cancelSheetDrag = () => { dragCanceled++; if (origCancel) origCancel(); };
+      // Layered Escape routed through single history.back() -> popstate: 1st pops Page 2 -> Page 1; 2nd pops Page 1 -> Page 0; 3rd closes secondary page.
       E.doc.dispatch("keydown", { key: "Escape" });
       assert.equal(E.T.getMobSheetStack().join(">"), "root>collie", label + ": 1st Escape pops Page 2 back to Page 1");
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": 1st Escape keeps bottom sheet open");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": 1st Escape keeps secondary page open");
       E.doc.dispatch("keydown", { key: "Escape" });
       assert.equal(E.T.isMobSheetCtrlOpen(), false, label + ": 2nd Escape pops Page 1 back to Page 0");
       assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": stack returns to [root]");
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": 2nd Escape keeps bottom sheet open");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": 2nd Escape keeps secondary page open");
       assert.equal(E.getEl("#mob-sheet-head-btn").getAttribute("aria-expanded"), "false", label + ": master head aria-expanded resets to false");
       E.doc.dispatch("keydown", { key: "Escape" });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": 3rd Escape closes mobile bottom sheet");
-      assert.equal(dragCanceled, 1, label + ": non-drag Escape close cancels active sheet drag to prevent stale inline transform");
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": 3rd Escape closes mobile secondary page");
       assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on close");
-      assert.equal(E.T.getTodayActive(), true, label + ": Escape on open sheet does not exit Today");
+      assert.equal(E.T.getTodayActive(), true, label + ": Escape on open secondary page does not exit Today");
 
-      // Re-open sheet + Page 1 + Page 2 maint, then tapping drag handle closes and resets stack to Page 0.
+      // Re-open secondary page + Page 1 + Page 2 maint, then pop back via #mob-sheet-back all the way to closed.
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       E.getEl("#mob-sheet-head-btn").dispatch("click", { detail: 1 });
       E.T.pushMobSheetPage("maint");
       assert.equal(E.T.getMobSheetStack().join(">"), "root>collie>maint");
       assert.ok(E.getEl("#mob-sheet-sub2-scroll").innerHTML.includes('data-chp-maint="router-restart"'), label + ": Page 2 maint renders maintenance actions");
-      E.getEl("#mob-sheet-handle").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": tapping drag handle closes bottom sheet");
-      assert.equal(E.T.isMobSheetCtrlOpen(), false, label + ": closing bottom sheet resets Collie inline state");
-      assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": closing bottom sheet resets stack back to Page 0");
-      assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on handle close");
+      E.getEl("#mob-sheet-back").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobSheetStack().join(">"), "root>collie", label + ": 1st < pops maint back to collie");
+      E.getEl("#mob-sheet-back").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": 2nd < pops collie back to root");
+      E.getEl("#mob-sheet-back").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": 3rd < closes secondary page cleanly");
+      assert.equal(E.T.isMobSheetCtrlOpen(), false, label + ": closing secondary page resets Collie inline state");
+      assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": closing secondary page resets stack back to Page 0");
+      assert.equal(E.getEl(".main").inert, false, label + ": .main inert cleared on back close");
 
-      // Re-open sheet, push Plugin pages subpage -> pop via #mob-sheet-back -> closes cleanly on scrim tap.
+      // Re-open secondary page, push Plugin pages subpage -> pop via #mob-sheet-back -> close via #mob-sheet-back.
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       E.T.setPluginsPayload({
         plugins: [
@@ -777,16 +798,16 @@ async function runAll() {
       assert.ok(E.getEl("#mob-sheet-sub2-scroll").innerHTML.includes("mob-spp-manage-link"), label + ": Plugin pages subpage renders manage link");
       E.getEl("#mob-sheet-back").dispatch("click", { detail: 1 });
       assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": clicking #mob-sheet-back pops back to Page 0");
-      E.getEl("#mob-drawer-scrim").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": scrim tap closes mobile bottom sheet");
+      E.getEl("#mob-sheet-back").dispatch("click", { detail: 1 });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": clicking #mob-sheet-back at Page 0 closes secondary page");
 
-      // Re-open sheet then resize to desktop (>760px) -> auto-cleans sheet and restores desktop Today topbar.
+      // Re-open secondary page then resize to desktop (>760px) -> auto-cleans secondary page and restores desktop Today topbar.
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
       assert.equal(E.T.getMobDrawerOpen(), true);
       E.setWidth(1280);
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": desktop resize closes mobile sheet");
-      assert.equal(E.getEl("#mob-sheet-handle").hidden, true, label + ": desktop hides sheet handle");
-      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, true, label + ": desktop hides sheet master head");
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": desktop resize closes mobile secondary page");
+      assert.equal(E.getEl("#mob-sheet-back").hidden, true, label + ": desktop hides secondary page back button");
+      assert.equal(E.getEl("#mob-sheet-head-btn").hidden, true, label + ": desktop hides secondary page master head");
       assert.equal(E.T.chpAnchorBtnEl(), E.getEl("#collie-head-btn"), label + ": desktop anchors popover to #collie-head-btn");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), false, label + ": desktop removes .is-mob-home-bar");
       assert.equal(E.getEl("#open-notes-btn").hidden, false, label + ": desktop keeps #open-notes-btn visible");
@@ -1007,90 +1028,14 @@ async function runAll() {
       E.T.setBooted(true);
       E.T.renderCollieHead();
 
-      // Open mobile bottom sheet.
+      // Open 100dvh full-screen mobile secondary page.
       E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": sheet opened for touch-dropdown regression");
-      assert.equal(E.getEl("#toasts").classList.contains("is-mob-sheet-top"), true, label + ": open sheet shifts #toasts into top safe scrim gap");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": secondary page opened for push/pop & edge-swipe regression");
 
-      // 1) Touch tap jitter (8px downward roll, <9px tapControl slop) on interactive <summary> inside #mob-sheet-root-scroll must NOT call preventDefault or start drag;
-      //    at 9px (below iOS UIKit's ~10pt scroll recognition line), deliberate drag claims cleanly before UIScrollView takes over.
-      const rootScroll = E.getEl("#mob-sheet-root-scroll");
-      rootScroll.scrollTop = 0;
-      const summaryNode = makeEl("live-summary", "SUMMARY");
-      summaryNode.nodeType = 1;
-      summaryNode.parentElement = rootScroll;
-      summaryNode.closest = (sel) => (sel.includes("summary") ? summaryNode : null);
-      const summaryText = { nodeType: 3, parentElement: summaryNode };
-      rootScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvTap8 = rootScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 268 }] });
-      assert.equal(mvTap8.defaultPrevented, false, label + ": 8px downward thumb jitter on #live-group > summary must NOT preventDefault");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": 8px thumb jitter on summary must NOT enter sheet drag");
-      rootScroll.dispatch("touchend", { target: summaryText, touches: [] });
-
-      // 1b) Uncancelable touchmove (native UIScrollView already took over) must yield immediately without double-moving.
-      rootScroll.scrollTop = 0;
-      rootScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvUncancelable = rootScroll.dispatch("touchmove", { target: summaryText, cancelable: false, touches: [{ clientX: 160, clientY: 290 }] });
-      assert.equal(mvUncancelable.defaultPrevented, false, label + ": uncancelable touchmove must yield to native scroll");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": uncancelable touchmove must not enter .is-dragging");
-      rootScroll.dispatch("touchend", { target: summaryText, touches: [] });
-
-      // 1c) iOS negative rubber-band overscroll (scrollTop < -0.5) must not arm or enter sheet drag.
-      const negScroller = makeEl("neg-scroller", "DIV");
-      negScroller.nodeType = 1;
-      negScroller.parentElement = rootScroll;
-      Object.defineProperty(negScroller, "scrollTop", { value: -6, writable: true, configurable: true });
-      rootScroll.dispatch("touchstart", { target: negScroller, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvNeg = rootScroll.dispatch("touchmove", { target: negScroller, cancelable: true, touches: [{ clientX: 160, clientY: 320 }] });
-      assert.equal(mvNeg.defaultPrevented, false, label + ": negative iOS overscroll (scrollTop < -0.5) must not hijack touchmove");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": negative iOS overscroll must not enter .is-dragging");
-      rootScroll.dispatch("touchend", { target: negScroller, touches: [] });
-
-      // 1d) Deliberate 9px pull on interactive control in Page 0 enters drag cleanly before UIKit ~10pt scroll line.
-      rootScroll.scrollTop = 0;
-      rootScroll.dispatch("touchstart", { target: summaryText, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvPull9 = rootScroll.dispatch("touchmove", { target: summaryText, cancelable: true, touches: [{ clientX: 160, clientY: 269 }] });
-      assert.equal(mvPull9.defaultPrevented, true, label + ": 9px pull on summary claims drag before iOS ~10pt scroll threshold");
-      rootScroll.dispatch("touchend", { target: summaryText, touches: [] });
-
-      // 2) Small 5px downward drift on plain scroll content must NOT preventDefault before 8px drag activation.
-      const plainRow = makeEl("plain-row", "DIV");
-      plainRow.nodeType = 1;
-      plainRow.parentElement = rootScroll;
-      rootScroll.dispatch("touchstart", { target: plainRow, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvPlain5 = rootScroll.dispatch("touchmove", { target: plainRow, cancelable: true, touches: [{ clientX: 160, clientY: 265 }] });
-      assert.equal(mvPlain5.defaultPrevented, false, label + ": 5px drift before 8px threshold must NOT preventDefault");
-      rootScroll.dispatch("touchend", { target: plainRow, touches: [] });
-
-      // 3) #mob-sheet-head-btn: light tap (<9px) does NOT preventDefault or start drag; deliberate pull (>=9px) drags and dismisses cleanly; child lostpointercapture never aborts drag.
-      const sideHead = E.getEl(".side .side-head");
       const headBtn = E.getEl("#mob-sheet-head-btn");
       headBtn.id = "mob-sheet-head-btn";
       headBtn.nodeType = 1;
       headBtn.closest = (sel) => (sel.includes("button") ? headBtn : null);
-      const headBtnText = { nodeType: 3, parentElement: headBtn };
-      sideHead.dispatch("touchstart", { target: headBtnText, touches: [{ clientX: 120, clientY: 140 }] });
-      const mvHeadTap6 = sideHead.dispatch("touchmove", { target: headBtnText, cancelable: true, touches: [{ clientX: 120, clientY: 146 }] });
-      assert.equal(mvHeadTap6.defaultPrevented, false, label + ": 6px light tap jitter on #mob-sheet-head-btn does NOT preventDefault");
-      const mvHeadPull12 = sideHead.dispatch("touchmove", { target: headBtnText, cancelable: true, touches: [{ clientX: 120, clientY: 152 }] });
-      assert.equal(mvHeadPull12.defaultPrevented, true, label + ": >=9px downward pull on #mob-sheet-head-btn engages sheet drag");
-      sideHead.dispatch("touchend", { target: headBtnText, touches: [] });
-
-      // Child lostpointercapture bubbling to #mob-sheet-handle must NOT abort drag.
-      const handleEl = E.getEl("#mob-sheet-handle");
-      const fakePill = makeEl("pill", "SPAN");
-      handleEl.dispatch("pointerdown", { target: handleEl, pointerId: 7, pointerType: "touch", clientX: 195, clientY: 140 });
-      handleEl.dispatch("pointermove", { target: handleEl, pointerId: 7, pointerType: "touch", clientX: 195, clientY: 165 });
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), true, label + ": dragging grabber enters .is-dragging");
-      handleEl.dispatch("lostpointercapture", { target: fakePill, pointerId: 7 });
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), true, label + ": bubbled child lostpointercapture never aborts grabber drag");
-      handleEl.dispatch("pointermove", { target: handleEl, pointerId: 7, pointerType: "touch", clientX: 195, clientY: 320 });
-      handleEl.dispatch("pointerup", { target: handleEl, pointerId: 7, pointerType: "touch", clientX: 195, clientY: 320 });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": grabber pull dismisses sheet even after child lostpointercapture");
-
-      // Re-open sheet for push/pop, SSE preservation, Page 1 pull non-dismiss, and click-through checks.
-      E.getEl("#mob-drawer-btn").dispatch("click", { detail: 1 });
-      assert.equal(E.T.getMobDrawerOpen(), true);
 
       // 4) Push -> Back -> rapid re-push must toggle synchronously with zero hidden/open mismatch.
       headBtn.dispatch("click", { detail: 1 });
@@ -1108,19 +1053,6 @@ async function runAll() {
       assert.equal(E.T.isMobSheetCtrlOpen(), true, label + ": rapid re-push keeps Page 1 cleanly active");
       assert.equal(E.getEl("#mob-sheet-ctrl").hidden, false);
 
-      // 5) Page 1 content pull-from-top must NEVER dismiss the bottom sheet.
-      const ctrlClip = E.getEl("#mob-sheet-ctrl-clip");
-      ctrlClip.scrollTop = 0;
-      const modelRow = makeEl("model-row", "BUTTON");
-      modelRow.nodeType = 1;
-      modelRow.parentElement = ctrlClip;
-      ctrlClip.dispatch("touchstart", { target: modelRow, touches: [{ clientX: 180, clientY: 260 }] });
-      const mvSub = ctrlClip.dispatch("touchmove", { target: modelRow, cancelable: true, touches: [{ clientX: 180, clientY: 460 }] });
-      assert.equal(mvSub.defaultPrevented, false, label + ": Page 1 content pull must not hijack sheet pull");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), false, label + ": Page 1 content pull never enters .is-dragging");
-      ctrlClip.dispatch("touchend", { target: modelRow, touches: [] });
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": Page 1 content pull keeps sheet open");
-
       // 6) Live SSE router/worker updates while Page 1 is open must preserve open state and update live pct without clearing.
       for (const pct of [22, 24, 27]) {
         regSup.router = { ...regSup.router, context: pct, context_used: pct * 10000 };
@@ -1132,66 +1064,65 @@ async function runAll() {
         assert.ok(E.getEl("#mob-sheet-ctrl-inner").innerHTML.includes(pct + "%"), label + ": SSE tick updates Page 1 pct to " + pct + "%");
       }
 
-      // 7) Left-edge swipe right on Page 1:
+      // 7) Left-edge swipe right on Page 1 & Page 0 (bound on .side):
       //    7a) iOS Safari 0-20px system bezel MUST NOT arm or hijack edge swipe.
-      const stageEl = E.getEl("#mob-sheet-stage");
+      const sideEl = E.getEl(".side");
       E.setNow(2000);
-      stageEl.dispatch("touchstart", { target: stageEl, touches: [{ clientX: 12, clientY: 320 }] });
-      const mvBezel = stageEl.dispatch("touchmove", { target: stageEl, cancelable: true, touches: [{ clientX: 180, clientY: 322 }] });
+      sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 12, clientY: 320 }] });
+      const mvBezel = sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 180, clientY: 322 }] });
       assert.equal(mvBezel.defaultPrevented, false, label + ": P1-1 0-20px iOS system bezel yields without hijacking");
-      stageEl.dispatch("touchend", { target: stageEl, touches: [] });
+      sideEl.dispatch("touchend", { target: sideEl, touches: [] });
       assert.equal(E.T.getMobSheetStack().join(">"), "root>collie", label + ": P1-1 0-20px swipe leaves stack untouched");
 
       //    7b) P2 stale velocity: fast 60px swipe (< 28% width) followed by 200ms hold pause (>110ms) clears stale velocity and MUST NOT pop.
       E.setNow(2200);
-      stageEl.dispatch("touchstart", { target: stageEl, touches: [{ clientX: 28, clientY: 320 }] });
+      sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 28, clientY: 320 }] });
       E.setNow(2220);
-      stageEl.dispatch("touchmove", { target: stageEl, cancelable: true, touches: [{ clientX: 88, clientY: 322 }] });
-      assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), true, label + ": safe 22-64px left strip enters edge drag");
+      sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 88, clientY: 322 }] });
+      assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), true, label + ": safe >=22px right-swipe enters edge drag");
       E.setNow(2450); // finger paused 230ms before release
-      stageEl.dispatch("touchend", { target: stageEl, touches: [] });
+      sideEl.dispatch("touchend", { target: sideEl, touches: [] });
       assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), false, label + ": pause release clears .is-edge-dragging");
       assert.equal(E.T.getMobSheetStack().join(">"), "root>collie", label + ": P2 stale velocity after pause does NOT falsely pop");
 
       //    7c) P1-1 cancelable===false yields & clears inline styles cleanly.
       E.setNow(2600);
-      stageEl.dispatch("touchstart", { target: stageEl, touches: [{ clientX: 28, clientY: 320 }] });
+      sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 28, clientY: 320 }] });
       E.setNow(2616);
-      stageEl.dispatch("touchmove", { target: stageEl, cancelable: true, touches: [{ clientX: 70, clientY: 322 }] });
+      sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 70, clientY: 322 }] });
       assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), true);
-      stageEl.dispatch("touchmove", { target: stageEl, cancelable: false, touches: [{ clientX: 110, clientY: 322 }] });
+      sideEl.dispatch("touchmove", { target: sideEl, cancelable: false, touches: [{ clientX: 110, clientY: 322 }] });
       assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), false, label + ": P1-1 cancelable=false clears .is-edge-dragging");
       assert.equal(E.getEl("#mob-sheet-ctrl").style.transform, "", label + ": P1-1 cancelable=false clears inline transform");
-      stageEl.dispatch("touchend", { target: stageEl, touches: [] });
+      sideEl.dispatch("touchend", { target: sideEl, touches: [] });
 
-      //    7d) P1-1 blur / visibilitychange / _cancelSheetDrag abort mid-drag edge swipe cleanly.
+      //    7d) P1-1 blur / visibilitychange abort mid-drag edge swipe cleanly.
       for (const [abortName, triggerAbort] of [
         ["window blur", () => E.dispatchWin("blur")],
         ["visibilitychange hidden", () => { E.doc.hidden = true; E.doc.dispatch("visibilitychange"); E.doc.hidden = false; }],
-        ["_cancelSheetDrag", () => E.getEl(".side")._cancelSheetDrag()],
       ]) {
         E.setNow(2800);
-        stageEl.dispatch("touchstart", { target: stageEl, touches: [{ clientX: 30, clientY: 320 }] });
+        sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 30, clientY: 320 }] });
         E.setNow(2816);
-        stageEl.dispatch("touchmove", { target: stageEl, cancelable: true, touches: [{ clientX: 86, clientY: 321 }] });
+        sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 86, clientY: 321 }] });
         assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), true, label + ": " + abortName + " pre-abort active");
         triggerAbort();
         assert.equal(E.getEl("#mob-sheet-ctrl").classList.contains("is-edge-dragging"), false, label + ": P1-1 " + abortName + " clears .is-edge-dragging");
         assert.equal(E.getEl("#mob-sheet-ctrl").style.transform, "", label + ": P1-1 " + abortName + " clears inline transform");
         assert.equal(E.getEl("#mob-sheet-pane-root").style.opacity, "", label + ": P1-1 " + abortName + " clears under-pane opacity");
-        stageEl.dispatch("touchend", { target: stageEl, touches: [] });
+        sideEl.dispatch("touchend", { target: sideEl, touches: [] });
       }
 
-      //    7e) Valid swipe right from safe strip (28px -> 190px) pops Page 1 back to Page 0 cleanly.
+      //    7e) Valid swipe right from safe zone (28px -> 190px) pops Page 1 back to Page 0 cleanly.
       E.setNow(3000);
-      stageEl.dispatch("touchstart", { target: stageEl, touches: [{ clientX: 28, clientY: 320 }] });
+      sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 28, clientY: 320 }] });
       E.setNow(3024);
-      const mvEdge = stageEl.dispatch("touchmove", { target: stageEl, cancelable: true, touches: [{ clientX: 190, clientY: 324 }] });
+      const mvEdge = sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 190, clientY: 324 }] });
       assert.equal(mvEdge.defaultPrevented, true, label + ": left-edge swipe right (28px) claims horizontal pop gesture");
       E.setNow(3040);
-      stageEl.dispatch("touchend", { target: stageEl, touches: [] });
+      sideEl.dispatch("touchend", { target: sideEl, touches: [] });
       assert.equal(E.T.getMobSheetStack().join(">"), "root", label + ": left-edge swipe right pops Page 1 back to Page 0");
-      assert.equal(E.T.getMobDrawerOpen(), true, label + ": left-edge swipe back keeps bottom sheet open");
+      assert.equal(E.T.getMobDrawerOpen(), true, label + ": left-edge swipe back keeps secondary page open");
 
       //    7f) P1-2: setMobSheetPaneInert blurs active descendant BEFORE setting aria-hidden="true".
       const rootPane = E.getEl("#mob-sheet-pane-root");
@@ -1236,23 +1167,25 @@ async function runAll() {
       assert.equal(staleFocused, false, label + ": P2 canceled/stale async rAF focus never focuses popped Page 2 control");
       E.T.popMobSheetPage(); // back to root
 
-      // 8) Back on Page 0, intentional downward pull on #mob-sheet-root-scroll dismisses sheet cleanly.
-      rootScroll.scrollTop = 0;
-      rootScroll.dispatch("touchstart", { target: plainRow, touches: [{ clientX: 160, clientY: 260 }] });
-      const mvPull = rootScroll.dispatch("touchmove", { target: plainRow, cancelable: true, touches: [{ clientX: 160, clientY: 420 }] });
-      assert.equal(mvPull.defaultPrevented, true, label + ": deliberate 160px downward pull on Page 0 claims sheet drag");
-      assert.equal(E.getEl(".side").classList.contains("is-dragging"), true, label + ": deliberate downward pull activates .is-dragging");
-      rootScroll.dispatch("touchend", { target: plainRow, touches: [] });
-      assert.equal(E.T.getMobDrawerOpen(), false, label + ": deliberate downward pull dismisses mobile bottom sheet");
+      // 8) Back on Page 0, intentional right-swipe dismisses 100dvh secondary page cleanly back to Home.
+      E.setNow(3400);
+      sideEl.dispatch("touchstart", { target: sideEl, touches: [{ clientX: 28, clientY: 320 }] });
+      E.setNow(3424);
+      const mvRoot = sideEl.dispatch("touchmove", { target: sideEl, cancelable: true, touches: [{ clientX: 190, clientY: 324 }] });
+      assert.equal(mvRoot.defaultPrevented, true, label + ": deliberate right-swipe on Page 0 claims back gesture");
+      assert.equal(sideEl.classList.contains("is-dragging"), true, label + ": deliberate right-swipe on Page 0 activates .is-dragging");
+      E.setNow(3440);
+      sideEl.dispatch("touchend", { target: sideEl, touches: [] });
+      assert.equal(E.T.getMobDrawerOpen(), false, label + ": deliberate right-swipe dismisses 100dvh secondary page");
 
       // 8b) P2: Mobile -> Desktop resize while .mob-drawer-closing is mid-animation (mobDrawerOpen===false) cleans up closing state & chrome.
       E.getEl("#app").classList.add("mob-drawer-closing");
-      E.getEl(".side").style.transform = "translate3d(0, 120px, 0)";
-      E.getEl("#mob-sheet-handle").hidden = false;
+      E.getEl(".side").style.transform = "translate3d(120px, 0, 0)";
+      E.getEl("#mob-sheet-back").hidden = false;
       E.setWidth(1280);
       assert.equal(E.getEl("#app").classList.contains("mob-drawer-closing"), false, label + ": P2 desktop resize clears stranded .mob-drawer-closing");
       assert.equal(E.getEl(".side").style.transform, "", label + ": P2 desktop resize clears stranded inline transform");
-      assert.equal(E.getEl("#mob-sheet-handle").hidden, true, label + ": P2 desktop resize hides stranded mobile sheet handle");
+      assert.equal(E.getEl("#mob-sheet-back").hidden, true, label + ": P2 desktop resize hides stranded mobile back button");
       E.setWidth(390);
 
       // 9) Desktop+Mobile click-through fix: closing chpEngineMenuOpen on click outside [data-engine-dd] MUST NOT fall through to chpPickModel.

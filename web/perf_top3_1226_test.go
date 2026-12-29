@@ -573,16 +573,18 @@ function runSuite(label, appSrc) {
     const calls = [];
     const unhook = E.T.hookRenderSuper((o) => calls.push(o));
 
-    // Unchanged Main -> Today -> Main skips synchronous renderSuper() & restores saved scrollTop
+    // Unchanged Main -> Today -> Main keeps independent scroll layers untouched & skips synchronous renderSuper()
+    E.todayPane.scrollTop = 180;
     E.T.enterTodayView("");
     assert.equal(E.vCollie.classList.contains("is-today-view"), true);
-    assert.equal(E.viewerEl.scrollTop, 0, label + ": enterTodayView resets scrollTop to 0 for Today");
+    assert.equal(E.viewerEl.scrollTop, 920, label + ": enterTodayView NEVER resets main chat scrollTop to 0");
+    assert.equal(E.todayPane.scrollTop, 0, label + ": enterTodayView resets independent #today-pane scrollTop to 0");
     assert.equal(E.T.captureViewScroll("collie"), null, label + ": captureViewScroll skips hidden #super-thread while todayViewActive is true");
     E.T.exitTodayView();
     assert.equal(calls.length, 0, label + ": unchanged exitTodayView must skip synchronous renderSuper()");
     assert.equal(E.vCollie.classList.contains("is-today-view"), false);
     assert.equal(E.todayPane.hidden, true);
-    assert.equal(E.viewerEl.scrollTop, 920, label + ": unchanged exitTodayView restores exact saved scrollTop");
+    assert.equal(E.viewerEl.scrollTop, 920, label + ": unchanged exitTodayView preserves exact main chat scrollTop");
 
     // Dirty Main (new entry arrived while in Today) falls back to non-force deferMenu renderSuper()
     E.T.enterTodayView("");
@@ -609,50 +611,41 @@ function runSuite(label, appSrc) {
     assert.equal(calls.length, 1, label + ": clientHeight change during Today must trigger renderSuper() fallback");
     E.setViewportHeight(900);
 
-    // P1-1b: atBottom near-bottom (dist <= AT_BOTTOM_PX) computes true bottom rather than stale scrollTop,
-    //        and next-rAF check snaps to true bottom if scrollHeight grew asynchronously
+    // P1-1b: atBottom near-bottom keeps main scroller untouched & restores stickBottom without forced writeTop jump
     calls.length = 0;
     E.T.setReadyMain(baseEntries);
     E.viewerEl.scrollHeight = 2400;
     E.viewerEl.clientHeight = 900;
-    E.viewerEl.scrollTop = 1480; // dist = 20 <= AT_BOTTOM_PX -> saved.atBottom = true, true bottom = 1500
+    E.viewerEl.scrollTop = 1480;
     E.T.enterTodayView("");
+    assert.equal(E.viewerEl.scrollTop, 1480, label + ": enterTodayView leaves atBottom main scrollTop untouched");
     E.T.exitTodayView();
     assert.equal(calls.length, 0, label + ": unchanged atBottom exit uses fast-path");
-    assert.equal(E.viewerEl.scrollTop, 1500, label + ": atBottom fast-path snaps to exact bottom (1500), not stale 1480");
-    // Simulate async height growth before next rAF
-    E.viewerEl.scrollHeight = 2520;
-    E.flushRAF();
-    assert.equal(E.viewerEl.scrollTop, 1620, label + ": next-rAF verification snaps to new bottom (1620) without clipping latest msg");
+    assert.equal(E.viewerEl.scrollTop, 1480, label + ": atBottom fast-path preserves exact main scrollTop without recalibration jump");
+    assert.equal(E.T.ScrollController.stickBottom, true, label + ": atBottom fast-path restores stickBottom");
     E.viewerEl.scrollHeight = 2400;
 
-    // P1-2: readingPosition MUST be restored BEFORE ScrollController.writeTop runs, and writeTop MUST pass skipUnpark: true
-    //       so synchronous unparkNearViewportRows never runs on the switch frame or overwrites scrollTop.
+    // P1-2: Independent scroll layer triggers ZERO writeTop and ZERO synchronous unpark on Today <-> Main switch
     calls.length = 0;
     E.T.setReadyMain(baseEntries);
     E.viewerEl.scrollTop = 920;
-    let writeTopObservations = [];
+    let writeTopCalls = 0;
     let syncUnparkCalls = 0;
     const origWriteTop = E.T.ScrollController.writeTop.bind(E.T.ScrollController);
     E.T.ScrollController.writeTop = (sc, top, opts) => {
-      writeTopObservations.push({
-        top,
-        skipUnpark: !!opts?.skipUnpark,
-        readingPosAtCall: E.T.ScrollController.readingPosition ? { ...E.T.ScrollController.readingPosition } : null,
-      });
+      writeTopCalls++;
       return origWriteTop(sc, top, opts);
     };
     const unhookUnpark = E.T.hookUnparkNear(() => { syncUnparkCalls++; });
     E.T.enterTodayView("");
-    E.T.ScrollController.readingPosition = { atBottom: true, scrollTop: 0 }; // stale readingPosition while in Today
+    E.T.ScrollController.readingPosition = { atBottom: true, scrollTop: 0 };
     E.T.exitTodayView();
     E.T.ScrollController.writeTop = origWriteTop;
     unhookUnpark();
     assert.equal(calls.length, 0, label + ": P1-2 fast-path skips renderSuper");
-    assert.equal(writeTopObservations.length, 1, label + ": P1-2 calls writeTop once");
-    assert.equal(writeTopObservations[0].skipUnpark, true, label + ": P1-2 writeTop passes skipUnpark: true");
-    assert.equal(writeTopObservations[0].readingPosAtCall?.scrollTop, 920, label + ": P1-2 restores readingPosition BEFORE calling writeTop");
-    assert.equal(writeTopObservations[0].readingPosAtCall?.atBottom, false, label + ": P1-2 restores readingPosition.atBottom BEFORE calling writeTop");
+    assert.equal(writeTopCalls, 0, label + ": P1-2 independent scroll layer calls writeTop 0 times");
+    assert.equal(E.T.ScrollController.readingPosition?.scrollTop, 920, label + ": P1-2 restores readingPosition.scrollTop");
+    assert.equal(E.T.ScrollController.readingPosition?.atBottom, false, label + ": P1-2 restores readingPosition.atBottom");
     assert.equal(syncUnparkCalls, 0, label + ": P1-2 triggers 0 synchronous unparkNearViewportRows calls on exit frame");
 
     // P2-1a: Midnight dayBounds() rollover invalidates fast-path
@@ -700,7 +693,7 @@ function runSuite(label, appSrc) {
     unhook();
   }
 
-  // ── Part B2 (P1-1c): Mobile visible #pending-wrap hidden by .is-today-view forces renderSuper fallback ──
+  // ── Part B2: Independent #today-pane keeps mobile fast-path untouched even when #pending-wrap is visible ──
   {
     const E = bootEnv(label, appSrc, { width: 390, height: 844 });
     E.T.setReadyMain([{ id: "e1", role: "collie", text: "Mobile msg", at: "2026-12-26T10:00:00Z" }]);
@@ -712,7 +705,8 @@ function runSuite(label, appSrc) {
     E.T.enterTodayView("");
     E.T.exitTodayView();
     unhook();
-    assert.equal(calls.length, 1, label + ": P1-1 mobile visible #pending-wrap forces renderSuper() fallback so preScH never underestimates dist");
+    assert.equal(calls.length, 0, label + ": independent #today-pane preserves mobile fast-path without renderSuper fallback");
+    assert.equal(E.viewerEl.scrollTop, 600, label + ": independent #today-pane preserves exact main chat scrollTop");
   }
 
   // ── Part C: Mobile bottom-sheet deferred restoreFocus & rapid reopen race guard ──

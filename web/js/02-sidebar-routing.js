@@ -739,6 +739,11 @@
       if (ev.target?.closest?.("#hsp-manage-link")) {
         closeHubSwitchPop();
         try { drawerShell().closeSidebarOverlay(); } catch {}
+        if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof navigateFromMobileDrawer === "function") {
+          ev.preventDefault?.();
+          navigateFromMobileDrawer("#/devices");
+          return;
+        }
         if (location.hash === "#/devices") { ev.preventDefault?.(); if (view === "devices") openDevices(); else route(); if (narrow()) document.body?.classList?.add("show-main"); }
         return;
       }
@@ -2233,6 +2238,10 @@
   }
 
   function syncHistoryIndex() {
+    if (history.state?.collieMobPage) {
+      if (typeof history.state.collieMobPage.baseIdx === "number") navCur = history.state.collieMobPage.baseIdx;
+      return;
+    }
     if (typeof history.state?.collieIdx === "number") {
       navCur = history.state.collieIdx;
     } else {
@@ -2241,7 +2250,8 @@
     }
   }
   function replaceHash(hash) {
-    history.replaceState({ ...(history.state || {}), collieIdx: navCur }, "", hash);
+    const base = typeof stripMobPageFromState === "function" ? stripMobPageFromState(history.state) : { ...(history.state || {}) };
+    history.replaceState({ ...base, collieIdx: navCur }, "", hash);
   }
   function fallbackHash() {
     if (!narrow()) return "#/collie";
@@ -2256,6 +2266,9 @@
   }
   function goBack(replaceAtRoot = false) {
     if (navCur > 0) {
+      if (narrow() && view && view !== "collie" && typeof queueMobileRouteAnim === "function") {
+        queueMobileRouteAnim("pop", { toMobDrawer: !!history.state?.collieFromMobPage });
+      }
       history.back();
       return;
     }
@@ -2436,6 +2449,9 @@
     if (needTopH && topH > 0 && typeof syncCollieTopHeight === "function") {
       syncCollieTopHeight(topH);
     }
+    if (needTopH && typeof syncSuperCompHeight === "function") {
+      syncSuperCompHeight();
+    }
     if (npEdgeMore !== null && typeof writeNotebookScrollEdge === "function") {
       writeNotebookScrollEdge(npEdgeMore);
     }
@@ -2483,13 +2499,15 @@
   }
 
   function route() {
+    const routeOpts = arguments[0] && typeof arguments[0] === "object" ? arguments[0] : null;
     closePick();
     closeDirPick(false);
     if (chpOpen) closeCollieHeadPop();
-    if (typeof setMobileDrawerOpen === "function"
+    const keepMob = !!(routeOpts?.keepMobDrawer || (typeof isCurrentHistoryMobPage === "function" && isCurrentHistoryMobPage()));
+    if (!keepMob && typeof setMobileDrawerOpen === "function"
       && ((typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) || $("#app")?.classList?.contains?.("mob-drawer-closing"))) {
       setMobileDrawerOpen(false, { immediate: true });
-    } else if (typeof cancelMobileDrawerFocusRestore === "function") {
+    } else if (!keepMob && typeof cancelMobileDrawerFocusRestore === "function") {
       cancelMobileDrawerFocusRestore();
     }
     const prevView = view, prevId = view === "ext" ? extCur : current, prevIdx = navCur;
@@ -2604,7 +2622,7 @@
           if (!alreadySameToday) enterTodayView(collieHashDate, { skipHash: true });
         }
       } else if (next === "collie" && !collieHashToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-        exitTodayView({ skipHash: true });
+        exitTodayView({ skipHash: true, navKind: "tab-fwd" });
       } else if (next === "collie" && collieHashTopic && collieHashTopic !== activeThreadRoot && !(typeof isSameActiveTopicTarget === "function" && isSameActiveTopicTarget(collieHashTopic, collieHashTopic)) && !cachePreAuth) {
         if (/^e\d+$/.test(collieHashTopic)) openThreadDrawer(collieHashTopic, "", collieHashTopic, { defaultBottom: true, skipHash: true });
         else openTopicByTitle(collieHashTopic, { skipHash: true });
@@ -2761,7 +2779,8 @@
       if (!willOpenToday && typeof armNotebookColdLoad === "function") armNotebookColdLoad();
       if (!directMobHomeNotes) syncNotebookVisibility({ immediate: true, suppressForToday: willOpenToday });
       if (!willOpenToday && typeof todayViewActive !== "undefined" && todayViewActive && typeof exitTodayView === "function") {
-        exitTodayView({ rerender: false, skipHash: true, immediate: true });
+        const animateMobTab = narrow() && prevView === "collie" && !willOpenTopic && !wantWorker && !wantEntry && !directMobHomeNotes;
+        exitTodayView({ rerender: false, skipHash: true, immediate: !animateMobTab });
       }
       if (!willOpenTopic && activeThreadRoot && typeof exitTopicFilter === "function") {
         exitTopicFilter({ rerender: false, skipHash: true, immediate: true });
@@ -2825,8 +2844,8 @@
       if (_lastCollieTopH <= 0) scheduleCollieLayoutBatch({ topHeight: true });
       if (directSubCollie || directMobHomeNotes) {
         if (directToday) {
-          const sc = viewScroller("collie");
-          if (sc) sc.scrollTop = 0;
+          const tdSc = typeof todayScroller === "function" ? todayScroller() : $("#today-pane");
+          if (tdSc) tdSc.scrollTop = 0;
         } else if (directTopic) {
           const sc = viewScroller("collie");
           const activeRestore = ScrollController.activeRestore();
@@ -2959,13 +2978,17 @@
     if (prevView !== undefined && (prevView !== next || ((next === "pane" || next === "ext") && id !== prevId))) {
       const vEl = (v) => v ? $(v === "pane" ? "#detail" : "#v-" + v) : (narrow() ? $(".side") : 0);
       if (prevView !== next) gmIn(vEl(prevView), "");
-      gmIn(vEl(next), "is-gm-in", 1);
+      if (!(typeof consumeMobileRouteAnim === "function" && consumeMobileRouteAnim(prevView, next))) {
+        gmIn(vEl(next), "is-gm-in", 1);
+      }
     }
   }
   addEventListener("popstate", () => {
+    if (typeof shouldHandleDrawerPopFirst === "function" && shouldHandleDrawerPopFirst() && handleDrawerPopState()) return;
+    if (typeof handleMobileNavPopState === "function" && handleMobileNavPopState()) return;
     if (handleDrawerPopState()) return;
     route();
   });
-  addEventListener("hashchange", route);
+  addEventListener("hashchange", () => { route(); });
   addEventListener("resize", () => { if (booted && !view && !narrow()) route(); });
 

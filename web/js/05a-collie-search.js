@@ -380,6 +380,10 @@
     };
     const revealSearchOverlay = (wasHidden) => {
       cancelPendingSearchClose();
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        if (typeof dismissMobileDrawerForce === "function") dismissMobileDrawerForce();
+        else if (typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
+      }
       closeCollieMenus();
       clearDrawerReturnStack({ syncHistory: false });
       superSearchOpen = true;

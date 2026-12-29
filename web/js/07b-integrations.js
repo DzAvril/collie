@@ -547,6 +547,7 @@
       intModal.removeAttribute("data-closing");
     }
     if (intModal.open) intModal.close(reason);
+    if (__S.mobDrawerOpen && typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth();
   }
   if (intModal) {
     $("#int-modal-close")?.addEventListener("click", () => closeIntModal("cancel"));

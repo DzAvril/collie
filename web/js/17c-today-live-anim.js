@@ -130,7 +130,7 @@
   }
 
   function getTodayLiveViewport() {
-    const sc = typeof viewScroller === "function" ? viewScroller("collie") : null;
+    const sc = typeof todayScroller === "function" ? todayScroller() : (typeof viewScroller === "function" ? viewScroller("collie") : null);
     ensureTodayScrollTracker(sc);
     const sr = sc?.getBoundingClientRect?.();
     const top = sr && sr.height > 0 ? sr.top : 0;

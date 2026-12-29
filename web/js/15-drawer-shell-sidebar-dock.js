@@ -1370,8 +1370,9 @@
   const DRAWER_RETURN_LABELS = {
     notes: "小本本",
     worker: "任务",
+    "mob-drawer": "导航",
   };
-  const DRAWER_KIND_RANK = { notes: 0, worker: 1 };
+  const DRAWER_KIND_RANK = { notes: 0, "mob-drawer": 0, worker: 1 };
   let drawerReturnStack = [];
   let drawerHistoryGen = 0;
   let drawerHistorySyncActive = isDrawerHistorySyncEnabled();
@@ -1614,6 +1615,13 @@
       syncDrawerBackButtons();
       return true;
     }
+    if (entry.kind === "mob-drawer") {
+      if (typeof setMobileDrawerOpen === "function" && narrow()) {
+        setMobileDrawerOpen(true, { keepScroll: true, immediate: true, skipHistory: true });
+      }
+      syncDrawerBackButtons();
+      return true;
+    }
     if (entry.kind === "worker") {
       openWorkerDrawer({
         worker: entry.worker || "",
@@ -1676,6 +1684,9 @@
     syncDrawerBackButtons();
     return false;
   }
+  function shouldHandleDrawerPopFirst() {
+    return isDrawerHistorySyncEnabled() && totalDrawerReturnDepth() > 0;
+  }
   function handleDrawerPopState() {
     if (_pendingDrawerUnwind > 0) {
       _pendingDrawerUnwind--;
@@ -1683,13 +1694,13 @@
         clearTimeout(_pendingDrawerUnwindTimer);
         _pendingDrawerUnwindTimer = 0;
       }
-      return view === "collie" && location.hash === "#/collie";
+      return view === "collie" && (location.hash === "#/collie" || location.hash.startsWith("#/collie?"));
     }
     const totalDepth = totalDrawerReturnDepth();
     // Wide viewports never created synthetic drawer history entries, so let
     // the popstate fall through to the normal hash router (desktop Back).
     if (!isDrawerHistorySyncEnabled() || totalDepth <= 0) return false;
-    if (view === "collie" && location.hash !== "#/collie") {
+    if (view === "collie" && location.hash !== "#/collie" && !location.hash.startsWith("#/collie?")) {
       fileNavStack = [];
       clearDrawerReturnStack({ syncHistory: false });
       return false;
@@ -3125,6 +3136,7 @@
         unbindRWin();
         cancelRFrame();
         rState = "idle";
+        drawerEl._sheetDragActive = false;
         rTrackedHScrollers = [];
         const hadApplied = rApplied;
         rApplied = false;
@@ -3214,6 +3226,7 @@
           if (e.cancelable) e.preventDefault();
           if (dx < 8) return;
           rState = "dragging";
+          drawerEl._sheetDragActive = true;
           rTrackedHScrollers = [];
           rOriginX = rStartX + 8;
           rLastX = cx;
@@ -3247,6 +3260,7 @@
           unbindRWin();
           cancelRFrame();
           rState = "idle";
+          drawerEl._sheetDragActive = false;
           rTrackedHScrollers = [];
           rApplied = false;
           rPendingDx = 0;
@@ -3465,6 +3479,7 @@
     if (view === "collie") syncNotebookVisibility({ immediate: true });
     if (modeChanged && view === "collie") {
       syncCollieTopHeight();
+      if (typeof scheduleSuperCompHeightSync === "function") scheduleSuperCompHeightSync();
       reanchorCollieOnViewportChange(true);
     }
   }
@@ -3554,6 +3569,7 @@
           if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
         } else {
           syncCollieTopHeight();
+          if (typeof scheduleSuperCompHeightSync === "function") scheduleSuperCompHeightSync();
           if (lockSnap) {
             applyColliePos(sc, lockSnap);
             syncCollieResizeBaseline();
@@ -3737,6 +3753,7 @@
         if (_sideGlideGen !== glideGen || _sideGlideCleanup) return;
         if (view === "collie") {
           syncCollieTopHeight();
+          if (typeof syncSuperCompHeight === "function") syncSuperCompHeight();
           flushPostGlideRichSync();
           if (sc) {
             scheduleUnparkSuperRows(sc);
@@ -3930,19 +3947,39 @@
     DrawerShell.closeSidebarOverlay();
   });
   ($("#side-full") || $(".side .side-full"))?.addEventListener("click", (e) => {
-    if (e.target?.closest?.("a[href], #nav-peers")) {
+    const link = e.target?.closest?.("a[href]");
+    if (link) {
       if (sideOverlayOpen && isOverlaySidebarViewport()) DrawerShell.setSidebarOverlay(false);
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
-        setMobileDrawerOpen(false);
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        const rawHref = String(link.getAttribute?.("href") || "").trim();
+        const isHashRoute = rawHref.startsWith("#/")
+          && !link.matches?.("a.item[data-side-worker], a.item[data-archive-only]");
+        if (isHashRoute && typeof navigateFromMobileDrawer === "function") {
+          e.preventDefault();
+          navigateFromMobileDrawer(rawHref);
+        } else if (!link.matches?.("a.item[data-side-worker], a.item[data-archive-only]") && typeof setMobileDrawerOpen === "function") {
+          setMobileDrawerOpen(false, { immediate: true });
+        }
       }
+      return;
+    }
+    if (e.target?.closest?.("#nav-peers, #nav-quota")) {
+      if (sideOverlayOpen && isOverlaySidebarViewport()) DrawerShell.setSidebarOverlay(false);
+      // Keep mobile Dog Page mounted underneath Peers / Quota overlays (6-B).
     }
   });
   document.addEventListener("click", (e) => {
     if (!e.target?.closest?.("[data-toggle-side]")) return;
     e.preventDefault();
     if (innerWidth <= 760) {
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
-        setMobileDrawerOpen(false);
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
+        if (location.hash !== "#/collie" && typeof navigateFromMobileDrawer === "function") {
+          navigateFromMobileDrawer("#/collie");
+          return;
+        }
+        if (typeof popTopMobileOverlay === "function") popTopMobileOverlay({ restoreFocus: true });
+        else if (typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { restoreFocus: true });
+        return;
       }
       if (location.hash !== "#/collie") location.hash = "#/collie";
       else if (view !== "collie") route();
@@ -3953,16 +3990,9 @@
       const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof mobSheetDepth === "function" && mobSheetDepth() > 0 && typeof popMobSheetPage === "function") {
-        popMobSheetPage({ restoreFocus: true });
+      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof popTopMobileOverlay === "function") {
+        popTopMobileOverlay({ restoreFocus: true });
         return;
-      }
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof isMobSheetCtrlOpen === "function" && isMobSheetCtrlOpen() && typeof closeMobSheetCtrl === "function") {
-        closeMobSheetCtrl({ restoreFocus: true });
-        return;
-      }
-      if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
-        setMobileDrawerOpen(false, { restoreFocus: true });
       }
       if (sideOverlayOpen) DrawerShell.setSidebarOverlay(false, { restoreFocus: true });
       return;

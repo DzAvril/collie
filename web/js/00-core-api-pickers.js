@@ -121,13 +121,29 @@
   const vpWidth = () => getViewportSnap().vw;
   const vpHeight = () => getViewportSnap().vh;
   const vpReducedMotion = () => getViewportSnap().reducedMotion;
+  function rafThrottle(fn) {
+    let id = 0;
+    return () => {
+      if (id) return;
+      if (typeof requestAnimationFrame === "function") id = requestAnimationFrame(() => { id = 0; fn(); });
+      else fn();
+    };
+  }
+  function bindVPEvents(fn, withScroll = true) {
+    const o = { passive: true };
+    addEventListener?.("resize", fn, o);
+    try {
+      window.visualViewport?.addEventListener?.("resize", fn, o);
+      if (withScroll) window.visualViewport?.addEventListener?.("scroll", fn, o);
+    } catch {}
+  }
+  const scheduleRefreshViewportSnap = rafThrottle(refreshViewportSnap);
   if (_vpBrowser) {
     refreshViewportSnap();
-    if (typeof addEventListener === "function") {
-      addEventListener("resize", refreshViewportSnap, { passive: true });
-      addEventListener("orientationchange", refreshViewportSnap, { passive: true });
-    }
-    try { window.visualViewport?.addEventListener?.("resize", refreshViewportSnap, { passive: true }); } catch {}
+    const o = { passive: true };
+    addEventListener?.("resize", refreshViewportSnap, o);
+    addEventListener?.("orientationchange", refreshViewportSnap, o);
+    try { window.visualViewport?.addEventListener?.("resize", scheduleRefreshViewportSnap, o); } catch {}
   }
   const narrow = () => getViewportSnap().narrow;
   const isCoarsePrimary = () => getViewportSnap().coarsePrimary;
@@ -523,7 +539,11 @@
     } catch {}
     try {
       const mobIco = $("#mob-collie-ico");
-      if (mobIco) mobIco.innerHTML = collieAvatarImgHTML();
+      if (mobIco) {
+        mobIco.innerHTML = collieAvatarSrc() === COLLIE_ICON_SRC
+          ? '<svg class="collie-mark" aria-hidden="true"><use href="#collie-mark"/></svg>'
+          : collieAvatarImgHTML();
+      }
       const sheetAv = $("#mob-sheet-av");
       if (sheetAv) sheetAv.innerHTML = collieAvatarImgHTML();
       const sheetName = $("#mob-sheet-name");

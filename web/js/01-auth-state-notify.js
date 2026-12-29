@@ -749,6 +749,20 @@
     }
   }
   let _lastAnimBg = null, _lastAnimIdle = null, _lastComposerFocus = null;
+  var sideDirtyWhileClosed = false;
+  function isMobileDrawerClosed() {
+    if (!narrow() || !document.body?.classList?.contains?.("show-main")) return false;
+    if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) return false;
+    const appEl = $("#app");
+    return !(appEl?.classList?.contains?.("mob-drawer-open") || appEl?.classList?.contains?.("mob-drawer-closing"));
+  }
+  function isSidePanelHidden() {
+    if (isMobileDrawerClosed()) return true;
+    const appEl = $(".app");
+    return !!appEl?.classList?.contains?.("side-collapsed")
+      && !appEl?.classList?.contains?.("side-open")
+      && !appEl?.classList?.contains?.("side-overlay-open");
+  }
   function syncComposerFocusClass(focused) {
     const root = document.documentElement;
     if (!root?.classList) return;
@@ -891,7 +905,14 @@
     // renderSuper() measures a clean layout tree instead of triggering a forced
     // full-document style recalc after renderSide().
     if ((mask & LIVE_SUPER) && view === "collie") renderSuper();
-    if (mask & LIVE_SIDE) renderSide();
+    if (mask & LIVE_SIDE) {
+      if (isMobileDrawerClosed()) {
+        sideDirtyWhileClosed = true;
+        if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+      } else {
+        renderSide();
+      }
+    }
     if (mask & LIVE_PENDING_BARS) renderRouterPendingBars();
     if (mask & LIVE_UPDATE_ENTRY) renderUpdateEntry();
     if ((mask & LIVE_HEAD) && view === "pane") renderHead();
@@ -4256,7 +4277,13 @@
   }
   function gmSnap(els) {
     const m = new Map();
-    if (gmLive()) for (const e of els || []) { const r = e && !e.hidden && e.getBoundingClientRect?.(); if (r?.top != null) m.set(e, r.top); }
+    if (!gmLive()) return m;
+    const hideSide = isSidePanelHidden();
+    for (const e of els || []) {
+      if (!e || e.hidden || (hideSide && e.closest?.(".side"))) continue;
+      const r = e.getBoundingClientRect?.();
+      if (r?.top != null) m.set(e, r.top);
+    }
     return m;
   }
   function gmFlip(list, sc, dur = 200) {

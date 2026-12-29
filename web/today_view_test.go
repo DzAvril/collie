@@ -56,7 +56,9 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			`data-tc-today="1"`,
 			`id="open-today-btn"`,
 			`id="open-today-dot"`,
-			`id="today-mob-bar"`,
+			`id="td-unread-bar"`,
+			`id="td-unread-filter"`,
+			`id="td-mark-all-read"`,
 			`id="today-pane"`,
 			`id="td-eyebrow"`,
 			`class="td-date-row"`,
@@ -181,7 +183,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".th-head-dot.today-head-dot {",
 			".th-head-dot, .th-head-dot.today-head-dot, .np-tab-dot {",
 			"--td-surface: var(--bg-2);",
-			".today-mob-bar {",
+			".td-unread-bar {",
 			".td-date-row {",
 			".td-date {\n  margin: 0;\n  font: 680 32px/1.12 var(--sans);",
 			".td-nav-today {",
@@ -227,16 +229,16 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 			".td-paw-foot {",
 			".td-paw-foot .td-paw-ico { color: var(--ok-fg); opacity: .82; }",
 			"-webkit-line-clamp: 2;",
-			".today-pane { padding: 16px 16px 10px; }",
+			"padding-bottom: calc(var(--super-comp-h, 102px) + 30px);",
 			"#v-collie.has-notes:not(.is-collie-gliding) .today-pane {",
 			".app:not(.has-drawer) #v-collie #super-composer {",
 			"#v-collie.is-today-trans:not(.no-notes-anim) .notepane {",
 			".td-skel {",
 			".td-skel-row {",
 			".td-skel-bar {",
-			"#app #v-collie.is-today-view > .viewer.chatbg > :is(#super-thread, #super-working)",
-			"content-visibility: hidden;",
-			"@supports not (content-visibility: hidden)",
+			"#app #v-collie.is-today-view:not(.is-today-switching) > .viewer.chatbg {",
+			"visibility: hidden;",
+			"overflow-y: auto;",
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing Today CSS rule %q", label, want)
@@ -504,6 +506,8 @@ superWorking.hidden = true;
 
 const todayPane = getEl("today-pane", "SECTION");
 todayPane.className = "today-pane";
+todayPane.clientHeight = 700;
+todayPane.clientWidth = 760;
 todayPane.hidden = true;
 const tdEyebrow = getEl("td-eyebrow", "P");
 const tdDateTitle = getEl("td-date-title", "H2");
@@ -944,13 +948,10 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(tcMainBtn.classList.contains("is-selected"), true);
   assert.equal(tcTodayBtn.classList.contains("is-selected"), false);
   assert.equal(todayPane.hidden, true);
-  assert.equal(todayMobBar.hidden, false, "mobile bar is unhidden in main view");
-  assert.equal(todayMobTxt.textContent, "今日已收尾 · 1 项");
-  assert.equal(openTodayBtnEl.hidden, false, "mobile header Today button is unhidden in main view");
+  assert.equal(openTodayBtnEl.hidden, false, "header Today button is unhidden in main view");
   assert.equal(openTodayBtnEl.getAttribute("aria-label"), "今日已收尾 · 1 项");
   assert.equal(openTodayBtnEl.getAttribute("title"), "今日已收尾 · 1 项");
-  assert.equal(openTodayDotEl.hidden, false, "mobile header Today green dot shows when items exist");
-  assert.equal(openTodayDotEl.classList.contains("is-done"), true);
+  assert.equal(openTodayDotEl.hidden, true, "calm wrapped-up Today hides header dot (abnormal-only)");
 
   // 2. Click 今日 -> enters Today view with pure opacity class, zero jump, hides mobile bar, no next button
   tcTodayBtn.dispatchEvent({ type: "click" });
@@ -964,8 +965,7 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(todayPane.classList.contains("is-today-in"), true);
   assert.equal(tcTodayBtn.classList.contains("is-selected"), true);
   assert.equal(tcMainBtn.classList.contains("is-selected"), false);
-  assert.equal(todayMobBar.hidden, true);
-  assert.equal(openTodayBtnEl.hidden, true, "mobile header Today button hides inside Today view");
+  assert.equal(openTodayBtnEl.hidden, true, "header Today button hides inside Today view");
   assert.equal(tdTodayBtn.hidden, true, "today view hides header Today return link");
   assert.equal(tdNextBtn.hidden, false, "today view keeps paired next button visible in disabled state");
   assert.equal(tdNextBtn.getAttribute("aria-disabled"), "true", "today view marks next button aria-disabled=true");
@@ -1094,32 +1094,21 @@ vm.runInNewContext(instrumented, sandbox, { filename: "app.js" });
   assert.equal(superThread.getAttribute("aria-hidden"), null, "exiting Today clears #super-thread aria-hidden");
   assert.equal(superThread.inert, false, "exiting Today clears #super-thread inert");
   assert.equal(tcMainBtn.classList.contains("is-selected"), true);
-  assert.equal(todayMobBar.hidden, false);
 
-  // 7. Mobile bar opens Today view too; onboarding & pre-auth gates hide BOTH #topic-crumb and #today-mob-bar (P0-3)
+  // 7. Onboarding & pre-auth gates hide #topic-crumb and #open-today-btn (P0-3)
   T.setGates(true, false);
   assert.equal(topicCrumb.hidden, true, "onbGated=1 must hide #topic-crumb");
-  assert.equal(todayMobBar.hidden, true, "onbGated=1 must hide #today-mob-bar");
   assert.equal(openTodayBtnEl.hidden, true, "onbGated=1 must hide #open-today-btn");
   T.setGates(false, true);
   assert.equal(topicCrumb.hidden, true, "cachePreAuth=true must hide #topic-crumb");
-  assert.equal(todayMobBar.hidden, true, "cachePreAuth=true must hide #today-mob-bar");
   assert.equal(openTodayBtnEl.hidden, true, "cachePreAuth=true must hide #open-today-btn");
   T.setGates(false, false);
   assert.equal(topicCrumb.hidden, false);
-  assert.equal(todayMobBar.hidden, false);
   assert.equal(openTodayBtnEl.hidden, false);
 
   openTodayBtnEl.dispatchEvent({ type: "click" });
   await new Promise((r) => setImmediate(r));
-  assert.equal(T.getState().todayViewActive, true, "clicking mobile header #open-today-btn opens Today view");
-  assert.equal(tsbMobBack.hidden, false, "mobile back button shown in Today view");
-  tsbMobBack.dispatchEvent({ type: "click" });
-  assert.equal(T.getState().todayViewActive, false);
-
-  todayMobBar.dispatchEvent({ type: "click" });
-  await new Promise((r) => setImmediate(r));
-  assert.equal(T.getState().todayViewActive, true);
+  assert.equal(T.getState().todayViewActive, true, "clicking header #open-today-btn opens Today view");
   assert.equal(tsbMobBack.hidden, false, "mobile back button shown in Today view");
   tsbMobBack.dispatchEvent({ type: "click" });
   assert.equal(T.getState().todayViewActive, false);
@@ -2161,7 +2150,7 @@ function makeEl(id = "", tag = "DIV") {
     getBoundingClientRect() {
       const inlineH = this.style.getPropertyValue("height");
       if (this._forcedRectH !== null && inlineH) {
-        return { top: this._rectTopOffset - viewerEl.scrollTop, left: 0, right: this.clientWidth, bottom: this._rectTopOffset - viewerEl.scrollTop + this._forcedRectH, width: this.clientWidth, height: this._forcedRectH };
+        return { top: this._rectTopOffset - todayPane.scrollTop, left: 0, right: this.clientWidth, bottom: this._rectTopOffset - todayPane.scrollTop + this._forcedRectH, width: this.clientWidth, height: this._forcedRectH };
       }
       let h = this.clientHeight;
       if (inlineH && inlineH.endsWith("px")) {
@@ -2170,13 +2159,13 @@ function makeEl(id = "", tag = "DIV") {
         const visKids = this.children.filter((c) => !c.classList.contains("td-anim-measure-hide"));
         h = this.hidden ? 0 : visKids.length * ROW_H;
         // Simulate real browser scrollTop clamping when temporary measure-hide shrinks layout height
-        if (visKids.length < this.children.length && viewerEl.scrollTop > 224) {
-          viewerEl.scrollTop = 224;
+        if (visKids.length < this.children.length && todayPane.scrollTop > 224) {
+          todayPane.scrollTop = 224;
         }
       } else if (this.id === "td-quiet-more-row") {
         h = this.hidden ? 0 : 32;
       }
-      const top = this === viewerEl ? 0 : (this._rectTopOffset - viewerEl.scrollTop);
+      const top = (this === viewerEl || this === todayPane) ? 0 : (this._rectTopOffset - todayPane.scrollTop);
       return { top, left: 0, right: this.clientWidth, bottom: top + h, width: this.clientWidth, height: h };
     },
     get parentElement() { return this.parentNode || null; },
@@ -2211,6 +2200,8 @@ viewerEl.className = "viewer chatbg";
 const superThread = getEl("super-thread", "DIV");
 const todayPane = getEl("today-pane", "SECTION");
 todayPane.className = "today-pane";
+todayPane.clientHeight = 700;
+todayPane.clientWidth = 760;
 const tdSecRecent = getEl("td-sec-recent", "SECTION");
 tdSecRecent._rectTopOffset = 140;
 const tdCntRecent = getEl("td-cnt-recent", "SPAN");
@@ -2263,8 +2254,8 @@ todayPane.append(
   getEl("td-recent-attn-filter", "BUTTON"),
   tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, getEl("td-paw-foot", "FOOTER")
 );
-viewerEl.append(superThread, getEl("super-working", "DIV"), todayPane);
-vCollie.append(viewerEl, getEl("super-composer", "FORM"));
+viewerEl.append(superThread, getEl("super-working", "DIV"));
+vCollie.append(viewerEl, todayPane, getEl("super-composer", "FORM"));
 appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
 
 const docSubBySel = new Map();
@@ -2400,11 +2391,13 @@ vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.le
   assert.ok(tdListRecent.children.every((c) => !c.classList.contains("td-anim-in") && !c.classList.contains("td-anim-in-start")), "zero residual child anim classes");
 
   // 3. One-click side Collapse while user scrolled down -> smooth height shrink + scroll stabilization + delayed removal
-  viewerEl.scrollHeight = 2600;
-  viewerEl.clientHeight = 700;
-  viewerEl.scrollTop = 980; // tdSecRecent top is 140 - 980 = -840 (< 16) -> must stabilize!
+  viewerEl.scrollTop = 440;
+  todayPane.scrollHeight = 2600;
+  todayPane.clientHeight = 700;
+  todayPane.scrollTop = 980; // tdSecRecent top is 140 - 980 = -840 (< 16) -> must stabilize!
   tdCollapseRecent.dispatchEvent({ type: "click" });
-  assert.equal(viewerEl.scrollTop, 980, "temporary collapse measurement must NOT snap scrollTop before animation starts");
+  assert.equal(todayPane.scrollTop, 980, "temporary collapse measurement must NOT snap scrollTop before animation starts");
+  assert.equal(viewerEl.scrollTop, 440, "Today collapse must NEVER touch main viewer scrollTop");
   assert.equal(tdListRecent.children.length, 25, "leaving nodes remain in DOM while collapsing (no instant vanish)");
   for (let i = 5; i < 25; i++) {
     assert.equal(tdListRecent.children[i].classList.contains("td-anim-out"), true, "leaving node #" + i + " fades out");
@@ -2419,10 +2412,11 @@ vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.le
   };
   fakeNowMs += 100;
   flushRaf();
-  assert.ok(viewerEl.scrollTop < 980 && viewerEl.scrollTop > 124, "mid-collapse scroll glides smoothly toward anchor: " + viewerEl.scrollTop);
+  assert.ok(todayPane.scrollTop < 980 && todayPane.scrollTop > 124, "mid-collapse scroll glides smoothly toward anchor: " + todayPane.scrollTop);
   fakeNowMs += 140;
   flushRaf();
-  assert.equal(viewerEl.scrollTop, 124, "collapse lands calmly at section anchor (140 - 16 = 124)");
+  assert.equal(todayPane.scrollTop, 124, "collapse lands calmly at section anchor (140 - 16 = 124)");
+  assert.equal(viewerEl.scrollTop, 440, "main viewer scrollTop remains 440 after Today collapse");
 
   // 4. Mid-collapse interrupt: click +10 BEFORE collapse transitionend fires -> revives 5..14, trims 15..24, zero ghost
   tdListRecent._forcedRectH = 520;
@@ -2437,7 +2431,7 @@ vm.runInNewContext(appSrc.slice(0, idx) + hookSrc + appSrc.slice(idx + marker.le
   assert.deepEqual(tdListRecent.style._keys(), [], "zero residual inline styles after interrupt recovery");
 
   // Complete a full collapse to 5 and confirm DOM removal on transitionend
-  viewerEl.scrollTop = 0;
+  todayPane.scrollTop = 0;
   tdCollapseRecent.dispatchEvent({ type: "click" });
   assert.equal(tdListRecent.children.length, 15, "still 15 during collapse");
   tdListRecent.dispatchEvent({ type: "transitionend", propertyName: "height", bubbles: false });
@@ -2852,6 +2846,8 @@ viewerEl.clientWidth = 760;
 
 const todayPane = getEl("today-pane", "SECTION");
 todayPane.className = "today-pane";
+todayPane.clientHeight = 700;
+todayPane.clientWidth = 760;
 const tdSecNeeds = getEl("td-sec-needs", "SECTION");
 tdSecNeeds.hidden = true;
 const tdCntNeeds = getEl("td-cnt-needs", "SPAN");
@@ -2914,8 +2910,8 @@ todayPane.append(
   tdRecentAttnFilter,
   tdSecNeeds, tdSecRecent, tdSecDone, tdSecTimers, getEl("td-empty", "DIV"), tdQuiet, tdPawFoot
 );
-viewerEl.append(getEl("super-thread", "DIV"), getEl("super-working", "DIV"), todayPane);
-vCollie.append(viewerEl, getEl("super-composer", "FORM"));
+viewerEl.append(getEl("super-thread", "DIV"), getEl("super-working", "DIV"));
+vCollie.append(viewerEl, todayPane, getEl("super-composer", "FORM"));
 appEl.append(vCollie, getEl("notes-pane", "ASIDE"), getEl("file-view", "ASIDE"));
 
 function sectionMetrics() {
@@ -2942,14 +2938,14 @@ function sectionMetrics() {
 }
 
 function computeLayoutRect(el) {
-  if (el === viewerEl) {
-    return { top: 0, left: 0, right: viewerEl.clientWidth, bottom: viewerEl.clientHeight, width: viewerEl.clientWidth, height: viewerEl.clientHeight };
+  if (el === viewerEl || el === todayPane) {
+    return { top: 0, left: 0, right: el.clientWidth, bottom: el.clientHeight, width: el.clientWidth, height: el.clientHeight };
   }
   const sm = sectionMetrics();
   const tSelf = parseTranslate3d(el.style.getPropertyValue("transform"));
   if (sm.has(el)) {
     const m = sm.get(el);
-    const top = m.docTop - viewerEl.scrollTop + tSelf.dy;
+    const top = m.docTop - todayPane.scrollTop + tSelf.dy;
     return { top, left: tSelf.dx, right: 760 + tSelf.dx, bottom: top + m.height, width: 760, height: m.height };
   }
   if (el === tdListRecent || el === tdListDone || el === tdListTimers || el === tdListNeeds || el === tdQuietList) {
@@ -2957,7 +2953,7 @@ function computeLayoutRect(el) {
     const m = sm.get(secEl) || { listTop: 100, height: 0 };
     const inlineH = el.style.getPropertyValue("height");
     const h = (inlineH && inlineH.endsWith("px")) ? parseFloat(inlineH) : Math.max(0, m.height - 28);
-    const top = m.listTop - viewerEl.scrollTop;
+    const top = m.listTop - todayPane.scrollTop;
     return { top, left: 0, right: 760, bottom: top + h, width: 760, height: h };
   }
   // Row / card inside a list (or inner .td-row / .td-timer-row)
@@ -2972,7 +2968,7 @@ function computeLayoutRect(el) {
     const rowT = parseTranslate3d(rowEl.style.getPropertyValue("transform"));
     const idx = listEl.children.indexOf(rowEl);
     const rowH = listEl === tdListNeeds ? NEED_H : (listEl === tdQuietList ? 28 : ROW_H);
-    const top = m.listTop + idx * rowH - viewerEl.scrollTop + secT.dy + rowT.dy;
+    const top = m.listTop + idx * rowH - todayPane.scrollTop + secT.dy + rowT.dy;
     const left = secT.dx + rowT.dx;
     return { top, left, right: left + 760, bottom: top + rowH, width: 760, height: rowH };
   }
@@ -2987,7 +2983,7 @@ function computeLayoutRect(el) {
     const cellH = listEl === tdListDone ? CARD_H : ROW_H;
     const w = listEl.children.length === 1 ? 760 : CARD_W;
     const left = (listEl.children.length === 1 ? 0 : col * (CARD_W + 12)) + secT.dx + rowT.dx;
-    const top = m.listTop + row * cellH - viewerEl.scrollTop + secT.dy + rowT.dy;
+    const top = m.listTop + row * cellH - todayPane.scrollTop + secT.dy + rowT.dy;
     return { top, left, right: left + w, bottom: top + cellH, width: w, height: cellH };
   }
   return { top: 0, left: 0, right: 760, bottom: 40, width: 760, height: 40 };
@@ -3308,7 +3304,7 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
     mkItem("s5", "S5", "msg", "active", "14:05"),
   ], p4.done);
   L.renderTodayView(pScrollBase); // #td-sec-recent docTop=100, height=278; #td-sec-done docTop=400
-  viewerEl.scrollTop = 260; // #td-sec-recent top=-160 (< 0!), #td-sec-done top=+140
+  todayPane.scrollTop = 260; // #td-sec-recent top=-160 (< 0!), #td-sec-done top=+140
   const doneTopBefore = tdSecDone.getBoundingClientRect().top;
   assert.equal(doneTopBefore, 140);
 
@@ -3319,11 +3315,11 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   // Expand recent to show 6 items so adding s0 grows #td-sec-recent by +50px
   sandbox.innerHeight = 1400; // cap recent=8
   L.renderTodayView(pScrollBase);
-  viewerEl.scrollTop = 260;
+  todayPane.scrollTop = 260;
   const doneTopBefore2 = tdSecDone.getBoundingClientRect().top;
   nextServerPayload = pScrollInsert;
   await L.loadTodayView("", { silent: true });
-  assert.equal(viewerEl.scrollTop, 310, "insertion above scrolled viewport compensates scrollTop by +50px");
+  assert.equal(todayPane.scrollTop, 310, "insertion above scrolled viewport compensates #today-pane scrollTop by +50px");
   assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done stays locked at exact same viewport pixel");
   assert.equal(tdSecRecent.classList.contains("td-live-flip"), false, "P0-3: off-top #td-sec-recent must NOT get bogus downward FLIP");
   assert.equal(tdSecDone.classList.contains("td-live-flip"), false, "anchor-compensated #td-sec-done must NOT falsely FLIP");
@@ -3343,20 +3339,20 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   ], p4.done);
   nextServerPayload = pScrollJump;
   await L.loadTodayView("", { silent: true });
-  assert.equal(viewerEl.scrollTop, 310, "row reorder above/inside scrolled view must NOT hijack scrollTop");
+  assert.equal(todayPane.scrollTop, 310, "row reorder above/inside scrolled view must NOT hijack #today-pane scrollTop");
   assert.equal(tdSecDone.getBoundingClientRect().top, doneTopBefore2, "#td-sec-done remains rock-solid");
   advanceTimers(1000);
 
   // 5c. P0-4: Touch & momentum scroll guard MUST block programmatic scrollTop writes while touching or coasting!
-  viewerEl.dispatchEvent({ type: "touchstart", bubbles: false });
+  todayPane.dispatchEvent({ type: "touchstart", bubbles: false });
   const pTouchInsert = mkPayload("2026-12-26", [
     mkItem("s-touch", "S Touch", "arrived during touch", "unread", "14:27"),
     ...pScrollJump.recent,
   ], p4.done);
   nextServerPayload = pTouchInsert;
   await L.loadTodayView("", { silent: true });
-  assert.equal(viewerEl.scrollTop, 310, "P0-4: active touch MUST prevent writing sc.scrollTop");
-  viewerEl.dispatchEvent({ type: "touchend", bubbles: false });
+  assert.equal(todayPane.scrollTop, 310, "P0-4: active touch MUST prevent writing sc.scrollTop");
+  todayPane.dispatchEvent({ type: "touchend", bubbles: false });
   // Still inside 320ms post-touch momentum window -> MUST still block scrollTop write!
   advanceTimers(120);
   const pMomentumInsert = mkPayload("2026-12-26", [
@@ -3365,11 +3361,11 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   ], p4.done);
   nextServerPayload = pMomentumInsert;
   await L.loadTodayView("", { silent: true });
-  assert.equal(viewerEl.scrollTop, 310, "P0-4: post-touch momentum window MUST prevent writing sc.scrollTop");
-  viewerEl.dispatchEvent({ type: "scrollend", bubbles: false });
+  assert.equal(todayPane.scrollTop, 310, "P0-4: post-touch momentum window MUST prevent writing sc.scrollTop");
+  todayPane.dispatchEvent({ type: "scrollend", bubbles: false });
   advanceTimers(400);
   sandbox.innerHeight = 900;
-  viewerEl.scrollTop = 0;
+  todayPane.scrollTop = 0;
 
   // 5d. P1 checks: mobile cap=3 bulkSkip ratio & todayItemFp completeness (o.text, topic, ext)
   assert.equal(L.isBulkChurn(3, 3, 2, 1, 1), false, "P1: mobile cap=3 with 1 added + 1 updated (2/3) must NOT falsely skip");
@@ -3538,11 +3534,11 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   L.renderTodayView(pReduced);
   const keptRecentNode0 = tdListRecent.children[0];
   // P0-4: when near top (scrollTop = 48 <= 140), newly appearing #td-sec-needs stays visible (no downward scrollTop hide!)
-  viewerEl.scrollTop = 48;
+  todayPane.scrollTop = 48;
   L.setStateAgents([{ name: "stray-1", pane_id: "p-stray-1", status: "blocked", cwd: "/tmp/work", updated: new Date().toISOString() }]);
   L.renderTodayNeeds();
   assert.equal(tdSecNeeds.hidden, false, "mobile live needs card reveals #td-sec-needs");
-  assert.equal(viewerEl.scrollTop, 48, "P0-4: near-top scrollTop=48 must NOT push newly appearing #td-sec-needs out of view");
+  assert.equal(todayPane.scrollTop, 48, "P0-4: near-top scrollTop=48 must NOT push newly appearing #td-sec-needs out of view");
   assert.equal(tdSecNeeds.classList.contains("td-live-in"), true, "newly revealed needs section enters smoothly");
   assert.equal(tdSecRecent.classList.contains("td-live-flip"), true, "#td-sec-recent FLIPs down below #td-sec-needs");
   assert.strictEqual(tdListRecent.children[0], keptRecentNode0, "needs live update preserves #td-list-recent DOM nodes untouched");
@@ -3565,7 +3561,7 @@ const mkPayload = (date, recent, done = [], timers = []) => ({
   assert.equal(reflowCount, 1, "P1: simultaneous needs + sections live refresh must execute only 1 forced reflow");
   Object.defineProperty(todayPane, "offsetHeight", { configurable: true, value: 28, writable: true });
   advanceTimers(1000);
-  viewerEl.scrollTop = 0;
+  todayPane.scrollTop = 0;
 
   // 13b. In-place content change on existing need card -> reuses card DOM node & triggers subtle glow
   const origNeedCard = tdListNeeds.children[0];

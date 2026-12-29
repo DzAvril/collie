@@ -24,7 +24,7 @@ window.__collieRegisterPanels = function(__H) {
     isWorkerAborted, jumpToEntry, kb, KIND_LABEL, loadAgentPlugins, loadAuto, loadExternal, loadHistory,
     loadHubs, loadLarkStatus, loadNotebook, loadRecommendedRoutines, loadUIPrefs, localDayKey, locInt,
     machineDisplay, markProgrammaticScroll, md, memDoneState, memFileCache, memImportFile,
-    modelInfoResolved, modelsFor, narrow, newCode, normalizeAutoTab, normalizePeerInviteFrag,
+    modelInfoResolved, modelsFor, narrow, navigateFromMobileDrawer, newCode, normalizeAutoTab, normalizePeerInviteFrag,
     normalizePrefsTab, normalizeProactiveIntervalJS, normalizeThinkingPhrasePack,
     normalizeThinkingPhraseRaw, normModelKind, normSup, notifyEnvState, openAuto, openFile,
     openWorkerFromAnywhere, openWorkerFromLink, pad2, pairing, paneOf, parkOffscreenSuperRows,
@@ -40,10 +40,10 @@ window.__collieRegisterPanels = function(__H) {
     renderUpdateEntry, repaintPeerAvatarSurfaces, replaceHash, requestHubUpdate, resetSuperWorkingPhraseDeck,
     resetUpdateFlow, resolveThinkingPhrasePool, restoreSimpleScroll, route, ROUTER, runeCount,
     saveIdentityPatch, schedulePhraseCustomHubSync, scheduleUnparkSuperRows, seedPeerAvatarData,
-    selectCoatPref, setLocalState, setMode, setText, shouldShowPeerSubject, showLogin,
+    selectCoatPref, setLocalState, setMobileDrawerOpen, setMode, setText, shouldShowPeerSubject, showLogin,
     SOURCE_LABEL, SOURCE_ZH, standalonePluginsFor, STATUS_LABEL, store, stripThreadMarkdownLine,
     superWorkingPoolSig, supportsNativeAnchorPositioning, supportsTopLayerExit, syncCoatPickerUI,
-    syncDevModeUI, syncDispatchBarSwitchUI, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
+    syncDevModeUI, syncDispatchBarSwitchUI, syncMobileNavHistoryDepth, syncPendingUpdateFromServer, syncPick, syncPrefsTabsUI,
     syncUIPrefsPatch, THINKING_PHRASE_MAX_LINES, THINKING_PHRASE_MAX_RUNES,
     THINKING_PHRASE_PACKS, tilde, tildeForMachine, timeoutSignal, timerForm, timerModal, timerRunsOpen,
     title, toast, trackIME, triggerBlobDownload, tx, UPDATE_REQ_OPTS, updateFlow,
@@ -1389,6 +1389,7 @@ window.__collieRegisterPanels = function(__H) {
       intModal.removeAttribute("data-closing");
     }
     if (intModal.open) intModal.close(reason);
+    if (__S.mobDrawerOpen && typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth();
   }
   if (intModal) {
     $("#int-modal-close")?.addEventListener("click", () => closeIntModal("cancel"));
@@ -5143,6 +5144,9 @@ window.__collieRegisterPanels = function(__H) {
     if (intModal?.open) {
       try { await closeIntModal("cancel"); } catch {}
     }
+    if (__S.mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     if (__S.view !== "collie") {
       if (location.hash !== "#/collie") location.hash = "#/collie";
       try { route(); } catch {}
@@ -5862,7 +5866,10 @@ window.__collieRegisterPanels = function(__H) {
       parkOffscreenSuperRows(viewScroller("collie"), { keepDuringScroll: true });
     }
     renderPeerModal();
-    if (!wasOpen) intModal.showModal();
+    if (!wasOpen) {
+      intModal.showModal();
+      if (__S.mobDrawerOpen && typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth();
+    }
     if (opts.historyPeerId) {
       enterPeerHistory(opts.historyPeerId, opts);
     } else {
@@ -8382,6 +8389,10 @@ window.__collieRegisterPanels = function(__H) {
     // #t17085 quick entry: card avatar/name personalization lives in Settings.
     $("#int-modal-body [data-peer-goto-prefs]")?.addEventListener("click", async () => {
       try { await closeIntModal("cancel"); } catch {}
+      if (__S.mobDrawerOpen && typeof navigateFromMobileDrawer === "function") {
+        navigateFromMobileDrawer("#/prefs");
+        return;
+      }
       if (location.hash !== "#/prefs") location.hash = "#/prefs";
       else route();
     });

@@ -340,6 +340,9 @@
     if (intModal?.open) {
       try { await closeIntModal("cancel"); } catch {}
     }
+    if (__S.mobDrawerOpen && typeof setMobileDrawerOpen === "function") {
+      setMobileDrawerOpen(false, { immediate: true });
+    }
     if (__S.view !== "collie") {
       if (location.hash !== "#/collie") location.hash = "#/collie";
       try { route(); } catch {}
@@ -1059,7 +1062,10 @@
       parkOffscreenSuperRows(viewScroller("collie"), { keepDuringScroll: true });
     }
     renderPeerModal();
-    if (!wasOpen) intModal.showModal();
+    if (!wasOpen) {
+      intModal.showModal();
+      if (__S.mobDrawerOpen && typeof syncMobileNavHistoryDepth === "function") syncMobileNavHistoryDepth();
+    }
     if (opts.historyPeerId) {
       enterPeerHistory(opts.historyPeerId, opts);
     } else {
@@ -3579,6 +3585,10 @@
     // #t17085 quick entry: card avatar/name personalization lives in Settings.
     $("#int-modal-body [data-peer-goto-prefs]")?.addEventListener("click", async () => {
       try { await closeIntModal("cancel"); } catch {}
+      if (__S.mobDrawerOpen && typeof navigateFromMobileDrawer === "function") {
+        navigateFromMobileDrawer("#/prefs");
+        return;
+      }
       if (location.hash !== "#/prefs") location.hash = "#/prefs";
       else route();
     });

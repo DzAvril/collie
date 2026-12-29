@@ -37,14 +37,18 @@ func TestMobileNavViewTransitions(t *testing.T) {
 			".mob-seg-thumb {",
 			"#v-collie.is-mob-home-bar .mob-seg-tabs.is-gliding .mob-seg-tab[aria-selected=\"true\"] {",
 			"@keyframes mn-tab-fwd {",
+			"@keyframes mn-tab-fwd-out {",
 			"@keyframes mn-tab-back {",
+			"@keyframes mn-tab-back-out {",
 			"@keyframes mn-push {",
 			"@keyframes mn-pop {",
 			"@keyframes mn-day-prev {",
 			"@keyframes mn-day-next {",
-			"@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {",
-			":is(#super-thread, #today-pane).is-mn-tab-fwd { animation: mn-tab-fwd 190ms var(--ease-out-expo) backwards; }",
-			":is(#super-thread, #today-pane).is-mn-tab-back { animation: mn-tab-back 190ms var(--ease-out-expo) backwards; }",
+			"@media (prefers-reduced-motion: no-preference) {",
+			":is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-fwd { animation: mn-tab-fwd 210ms cubic-bezier(.22, 1, .36, 1) both; }",
+			":is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-fwd-out { animation: mn-tab-fwd-out 210ms cubic-bezier(.22, 1, .36, 1) both; }",
+			":is(#v-collie > .viewer.chatbg, #super-thread, #today-pane).is-mn-tab-back { animation: mn-tab-back 210ms cubic-bezier(.22, 1, .36, 1) both; }",
+			":is(#v-collie > .viewer.chatbg, #today-pane).is-mn-tab-back-out { animation: mn-tab-back-out 210ms cubic-bezier(.22, 1, .36, 1) both; }",
 			"#super-thread.is-mn-push { animation: mn-push 210ms var(--ease-out-expo) backwards; }",
 			":is(#super-thread, #today-pane).is-mn-pop { animation: mn-pop 200ms var(--ease-out-expo) backwards; }",
 			"#td-body.is-mn-day-prev { animation: mn-day-prev 160ms var(--ease-out-expo) backwards; }",
@@ -57,8 +61,8 @@ func TestMobileNavViewTransitions(t *testing.T) {
 		}
 		// Blocker 1: gliding active-tab transparency must beat dark-theme rules in both specificity and source order,
 		// and .mob-seg-tab must not transition background-color/box-shadow (which caused flash-back on glide end).
-		darkTabIdx := strings.Index(css, `:root:not([data-theme="light"]) .mob-seg-tab[aria-selected="true"]`)
-		glidingIdx := strings.Index(css, `#v-collie.is-mob-home-bar .mob-seg-tabs.is-gliding .mob-seg-tab[aria-selected="true"]`)
+		darkTabIdx := strings.Index(css, `:root:not([data-theme="light"]) #v-collie.is-mob-home-bar :is(.mob-seg-thumb, .mob-seg-tab[aria-selected="true"])`)
+		glidingIdx := strings.LastIndex(css, `#v-collie.is-mob-home-bar .mob-seg-tabs.is-gliding .mob-seg-tab[aria-selected="true"]`)
 		if darkTabIdx < 0 || glidingIdx < 0 || glidingIdx <= darkTabIdx {
 			t.Fatalf("%s: gliding override must appear AFTER dark-theme .mob-seg-tab[aria-selected=\"true\"] rules (dark=%d gliding=%d)", label, darkTabIdx, glidingIdx)
 		}
@@ -103,7 +107,7 @@ const vm = require("node:vm");
 
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const marker = "  boot();\n})();";
-const MN_ALL = ["is-mn-tab-fwd", "is-mn-tab-back", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
+const MN_ALL = ["is-mn-tab-fwd", "is-mn-tab-fwd-out", "is-mn-tab-back", "is-mn-tab-back-out", "is-mn-push", "is-mn-pop", "is-mn-day-prev", "is-mn-day-next"];
 
 function makeClassList() {
   const set = new Set();
@@ -233,8 +237,10 @@ function bootEnv(label, srcPath, { width = 390, reducedMotion = false } = {}) {
   const scroller = makeEl("collie-viewer");
   scroller.clientHeight = 400; scroller.scrollHeight = 1600; scroller.scrollTop = 0;
   getEl("#super-thread").parentElement = scroller;
-  getEl("#today-pane").parentElement = scroller;
+  getEl("#today-pane").parentElement = getEl("#v-collie");
   getEl("#today-pane").hidden = true;
+  getEl("#today-pane").clientHeight = 400;
+  getEl("#today-pane").scrollHeight = 1600;
 
   const todayPayload = {
     date: "2026-12-26", is_today: true, prev_date: "2026-12-25", next_date: "",
@@ -511,10 +517,16 @@ async function runAll() {
       E.T.setBooted(true);
       E.T.renderTodayView(E.todayPayload);
 
-      // Today -> Main Chat (left -> right tab switch)
+      // Today -> Main Chat (left -> right dual-layer cross-transition)
+      E.scroller.scrollTop = 510;
       E.tapSeg("chat");
       assert.equal(E.T.getTodayActive(), false, label + ": tapping 主对话 exits Today");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-tab-fwd"], label + ": Today -> Main plays is-mn-tab-fwd");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": Today -> Main marks #v-collie.is-today-switching");
+      assert.equal(E.getEl("#today-pane").hidden, false, label + ": Today -> Main keeps #today-pane mounted during exit");
+      assert.equal(E.getEl("#today-pane").classList.contains("is-today-exiting"), true, label + ": Today -> Main marks #today-pane.is-today-exiting");
+      assert.equal(E.getEl("#today-pane").inert, true, label + ": exiting #today-pane is immediately inert");
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": Today -> Main plays is-mn-tab-fwd on main viewer layer");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-fwd-out"], label + ": Today -> Main plays is-mn-tab-fwd-out on #today-pane");
       assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), false, label + ": mobile tab switch skips desktop is-tf-exit");
       assert.equal(E.thumbAnims.length, 1, label + ": Today -> Main glides #mob-seg-thumb once");
       assert.equal(E.segEl.classList.contains("is-gliding"), true, label + ": #mob-home-seg marks is-gliding during thumb glide");
@@ -527,27 +539,36 @@ async function runAll() {
       E.tapSeg("chat");
       assert.equal(E.thumbAnims.length, 1, label + ": tapping active tab again does not re-glide thumb");
 
-      // Bubbled child animationend must NOT clear #super-thread prematurely
-      E.getEl("#super-thread").dispatch("animationend", { target: makeEl("child-row"), animationName: "cm-receipt-in" });
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-tab-fwd"], label + ": child animationend must be ignored");
+      // Bubbled child animationend must NOT clear scroller prematurely
+      E.scroller.dispatch("animationend", { target: makeEl("child-row"), animationName: "cm-receipt-in" });
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": child animationend must be ignored");
 
       // Matching self animationend + thumb finish clean up all classes & inline styles
-      E.getEl("#super-thread").dispatch("animationend", { animationName: "mn-tab-fwd" });
+      E.scroller.dispatch("animationend", { animationName: "mn-tab-fwd" });
       E.thumbAnims[0].finish();
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": self animationend removes is-mn-tab-fwd");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": self animationend removes is-mn-tab-fwd");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": self animationend clears is-today-switching");
+      assert.equal(E.getEl("#today-pane").hidden, true, label + ": self animationend hides #today-pane");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": thumb finish clears is-gliding");
       assert.equal(E.thumbEl.hidden, true, label + ": thumb finish hides #mob-seg-thumb");
       assert.equal(E.thumbEl.style.left, "", label + ": thumb finish clears inline left");
       assert.equal(E.thumbEl.style.width, "", label + ": thumb finish clears inline width");
       assert.equal(E.thumbEl.style.transform, "", label + ": thumb finish clears inline transform");
 
-      // Main Chat -> Today (right -> left tab switch)
+      // Main Chat -> Today (right -> left dual-layer cross-transition; main scrollTop preserved untouched!)
+      E.scroller.scrollTop = 510;
       E.tapSeg("today");
       assert.equal(E.T.getTodayActive(), true, label + ": tapping 今日 enters Today");
+      assert.equal(E.scroller.scrollTop, 510, label + ": Main -> Today NEVER resets main chat scrollTop to 0");
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), true, label + ": Main -> Today marks #v-collie.is-today-switching");
       assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-back"], label + ": Main -> Today plays is-mn-tab-back");
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-back-out"], label + ": Main -> Today plays is-mn-tab-back-out on main viewer layer");
       assert.equal(E.getEl("#today-pane").classList.contains("is-today-in"), false, label + ": mobile tab switch skips desktop is-today-in");
       assert.equal(E.thumbAnims.length, 2, label + ": Main -> Today glides #mob-seg-thumb");
       assert.ok(E.thumbAnims[1].keyframes[0].transform.startsWith("translate3d(56.0px"), label + ": Main -> Today thumb starts at right tab (+56px)");
+      E.getEl("#today-pane").dispatch("animationend", { animationName: "mn-tab-back" });
+      E.thumbAnims[1].finish();
+      assert.equal(E.getEl("#v-collie").classList.contains("is-today-switching"), false, label + ": Main -> Today animationend clears is-today-switching");
     }
 
     // ─── Case 3: Today -> Topic push, Topic -> Today pop + exact scroll & date restoration ───
@@ -559,12 +580,14 @@ async function runAll() {
       E.T.route();
       E.T.setBooted(true);
       await E.T.loadTodayView("");
-      E.scroller.scrollTop = 420;
+      const tdPane = E.getEl("#today-pane");
+      E.scroller.scrollTop = 640;
+      tdPane.scrollTop = 420;
 
-      // Tap a Today topic row -> push animation, NO spurious capsule thumb glide
+      // Tap a Today topic row -> paired push animation, NO spurious capsule thumb glide
       const thumbBefore = E.thumbAnims.length;
       const fakeRow = { dataset: { tdOpen: "1", tdRoot: "e10", tdLatest: "e11", tdTopic: "Query Planner" } };
-      E.getEl("#today-pane").dispatch("click", {
+      tdPane.dispatch("click", {
         target: { closest: (s) => (s === ".td-row[data-td-open]" ? fakeRow : null) },
       });
       assert.equal(E.T.getTodayActive(), false, label + ": tapping topic row exits Today");
@@ -573,16 +596,16 @@ async function runAll() {
       assert.equal(E.thumbAnims.length, thumbBefore, label + ": entering topic from Today must NOT falsely glide capsule thumb");
       assert.equal(E.getEl("#v-collie").classList.contains("is-mob-home-bar"), false, label + ": topic view hides mobile home bar");
 
-      // Tap < (#tsb-mob-back) -> pop back to Today AND restore scrollTop=420 without jumping to 0
+      // Tap < (#tsb-mob-back) -> paired pop back to Today AND restore todayPane.scrollTop=420 without jumping to 0
       E.scroller.scrollTop = 90;
       E.getEl("#tsb-mob-back").dispatch("click");
       assert.equal(E.T.getTodayActive(), true, label + ": < returns to Today");
       assert.equal(E.T.getActiveThreadRoot(), null, label + ": < clears activeThreadRoot");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-pop"], label + ": returning to Today plays is-mn-pop");
-      assert.equal(E.scroller.scrollTop, 420, label + ": returning to Today synchronously restores scrollTop=420");
+      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"], label + ": returning to Today plays is-mn-pop");
+      assert.equal(tdPane.scrollTop, 420, label + ": returning to Today synchronously restores todayPane.scrollTop=420");
       assert.equal(E.thumbAnims.length, thumbBefore, label + ": returning from topic to Today must NOT spuriously glide thumb");
       await new Promise((r) => setImmediate(r));
-      assert.equal(E.scroller.scrollTop, 420, label + ": scrollTop remains 420 after async today refresh settles");
+      assert.equal(tdPane.scrollTop, 420, label + ": scrollTop remains 420 after async today refresh settles");
 
       // Yesterday -> Topic -> < back preserves Yesterday date AND Yesterday scrollTop=310
       E.getEl("#td-prev-btn").dataset.tdDate = "2026-12-25";
@@ -590,9 +613,9 @@ async function runAll() {
       await new Promise((r) => setImmediate(r));
       assert.equal(E.T.getTodayDate(), "2026-12-25");
       assert.deepEqual(activeMnClasses(E.getEl("#td-body")), ["is-mn-day-prev"], label + ": prev-day button plays is-mn-day-prev");
-      E.scroller.scrollTop = 310;
+      tdPane.scrollTop = 310;
       const ydayRow = { dataset: { tdOpen: "1", tdRoot: "e20", tdLatest: "e20", tdTopic: "Yesterday Topic" } };
-      E.getEl("#today-pane").dispatch("click", {
+      tdPane.dispatch("click", {
         target: { closest: (s) => (s === ".td-row[data-td-open]" ? ydayRow : null) },
       });
       assert.equal(E.T.getActiveThreadRoot(), "e20");
@@ -600,27 +623,27 @@ async function runAll() {
       E.getEl("#tsb-mob-back").dispatch("click");
       assert.equal(E.T.getTodayActive(), true);
       assert.equal(E.T.getTodayDate(), "2026-12-25", label + ": returning from Yesterday topic restores 2026-12-25");
-      assert.equal(E.scroller.scrollTop, 310, label + ": returning from Yesterday topic restores scrollTop=310");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-pop"]);
+      assert.equal(tdPane.scrollTop, 310, label + ": returning from Yesterday topic restores todayPane.scrollTop=310");
+      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"]);
 
       // Next-day button -> plays is-mn-day-next and resets scrollTop to 0
       E.getEl("#td-next-btn").dataset.tdDate = "2026-12-26";
       E.getEl("#td-next-btn").dispatch("click");
       assert.deepEqual(activeMnClasses(E.getEl("#td-body")), ["is-mn-day-next"], label + ": next-day button plays is-mn-day-next");
-      assert.equal(E.scroller.scrollTop, 0, label + ": switching date resets scrollTop to 0");
+      assert.equal(tdPane.scrollTop, 0, label + ": switching date resets todayPane.scrollTop to 0");
 
       // Browser Back (route() from topic back to #/collie?view=today) also pops and restores scrollTop
       await new Promise((r) => setImmediate(r));
-      E.scroller.scrollTop = 360;
-      E.getEl("#today-pane").dispatch("click", {
+      tdPane.scrollTop = 360;
+      tdPane.dispatch("click", {
         target: { closest: (s) => (s === ".td-row[data-td-open]" ? fakeRow : null) },
       });
       assert.equal(E.T.getActiveThreadRoot(), "e10");
       E.ctx.location.hash = "#/collie?view=today";
       E.T.route();
       assert.equal(E.T.getTodayActive(), true, label + ": hash/popstate back returns to Today");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-pop"], label + ": hash/popstate back plays is-mn-pop");
-      assert.equal(E.scroller.scrollTop, 360, label + ": hash/popstate back restores scrollTop=360");
+      assert.deepEqual(activeMnClasses(tdPane), ["is-mn-pop"], label + ": hash/popstate back plays is-mn-pop");
+      assert.equal(tdPane.scrollTop, 360, label + ": hash/popstate back restores todayPane.scrollTop=360");
 
       // Main Chat -> Topic -> < back to Main Chat plays push then pop on #super-thread
       E.tapSeg("chat");
@@ -643,29 +666,29 @@ async function runAll() {
 
       // Rapidly toggle 主对话 -> 今日 -> 主对话 mid-animation
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-tab-fwd"]);
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"]);
       const firstThumb = E.thumbAnims[0];
       assert.equal(firstThumb.canceled, false);
 
       E.tapSeg("today");
       assert.equal(firstThumb.canceled, true, label + ": rapid tap cancels previous thumb WAAPI animation");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": rapid tap immediately clears old #super-thread anim class");
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-back-out"], label + ": rapid tap flips main scroller to back-out");
       assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-back"], label + ": rapid tap starts new #today-pane anim");
 
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": second rapid tap clears #today-pane anim");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-tab-fwd"], label + ": second rapid tap restarts #super-thread anim");
+      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), ["is-mn-tab-fwd-out"], label + ": second rapid tap flips #today-pane to fwd-out");
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"], label + ": second rapid tap restarts main viewer anim");
 
       // Fallback timer cleans up even without animationend
-      E.flushTimersByMs(300);
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": fallback timer cleans up is-mn-tab-fwd");
+      E.flushTimersByMs(320);
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": fallback timer cleans up is-mn-tab-fwd");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": fallback timer cleans up is-gliding");
       assert.equal(E.thumbEl.hidden, true, label + ": fallback timer hides #mob-seg-thumb");
-      assert.equal(E.getEl("#super-thread").listenerCount("animationend"), 0, label + ": animationend listener detached on cleanup");
+      assert.equal(E.scroller.listenerCount("animationend"), 0, label + ": animationend listener detached on cleanup");
 
       // Same-class rapid double-tap on ‹ 昨天 stages double-rAF replay without sticking
       E.tapSeg("today");
-      E.flushTimersByMs(300);
+      E.flushTimersByMs(320);
       E.getEl("#td-prev-btn").dataset.tdDate = "2026-12-25";
       E.getEl("#td-prev-btn").dispatch("click");
       assert.deepEqual(activeMnClasses(E.getEl("#td-body")), ["is-mn-day-prev"], label + ": first prev-day tap applies is-mn-day-prev immediately");
@@ -685,10 +708,10 @@ async function runAll() {
       // Resizing across >760px mid-animation cancels both content anim and thumb glide cleanly
       E.T.setCollieParked(false);
       E.tapSeg("chat");
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), ["is-mn-tab-fwd"]);
+      assert.deepEqual(activeMnClasses(E.scroller), ["is-mn-tab-fwd"]);
       assert.equal(E.segEl.classList.contains("is-gliding"), true);
       E.setViewport(1280);
-      assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop resize cancels active mobile nav anim");
+      assert.deepEqual(activeMnClasses(E.scroller), [], label + ": desktop resize cancels active mobile nav anim");
       assert.equal(E.segEl.classList.contains("is-gliding"), false, label + ": desktop resize stops thumb glide");
       assert.equal(E.thumbEl.hidden, true, label + ": desktop resize hides #mob-seg-thumb");
 
@@ -738,16 +761,17 @@ async function runAll() {
       E.tapSeg("today");
       assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": reduced-motion skips tab-back");
 
-      E.scroller.scrollTop = 275;
+      const tdPane5 = E.getEl("#today-pane");
+      tdPane5.scrollTop = 275;
       const fakeRow = { dataset: { tdOpen: "1", tdRoot: "e10", tdLatest: "e11", tdTopic: "Query Planner" } };
-      E.getEl("#today-pane").dispatch("click", {
+      tdPane5.dispatch("click", {
         target: { closest: (s) => (s === ".td-row[data-td-open]" ? fakeRow : null) },
       });
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": reduced-motion skips push");
 
       E.getEl("#tsb-mob-back").dispatch("click");
-      assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": reduced-motion skips pop");
-      assert.equal(E.scroller.scrollTop, 275, label + ": reduced-motion still restores Today scrollTop=275");
+      assert.deepEqual(activeMnClasses(tdPane5), [], label + ": reduced-motion skips pop");
+      assert.equal(tdPane5.scrollTop, 275, label + ": reduced-motion still restores Today scrollTop=275");
 
       E.getEl("#td-prev-btn").dataset.tdDate = "2026-12-25";
       E.getEl("#td-prev-btn").dispatch("click");

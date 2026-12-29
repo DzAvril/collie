@@ -2011,6 +2011,7 @@ html.is-idle .working-row .wk-t {
   padding-top: env(safe-area-inset-top);
   contain: layout style;
 }
+.collie-sprite { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 #v-collie {
   position: absolute;
   top: var(--kb-top, 0px);
@@ -2020,7 +2021,17 @@ html.is-idle .working-row .wk-t {
   z-index: 1;
   padding-top: 0;
   contain: layout style;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  overflow: clip;
 }
+#v-collie > .collie-top { grid-row: 1 / 2; grid-column: 1 / 2; min-width: 0; }
+#v-collie > .viewer.chatbg { grid-row: 2 / 3; grid-column: 1 / 2; min-width: 0; z-index: 1; }
+#v-collie > #today-pane { grid-row: 2 / 3; grid-column: 1 / 2; min-width: 0; }
+#v-collie > #super-composer { grid-row: 3 / 4; grid-column: 1 / 2; min-width: 0; }
+#app.is-vv-moving :is(.composer, .composer .cbox, #pending-wrap, #super-jump) { transition: none !important; }
 @media (max-width: 760px) {
   #v-collie { top: 0; bottom: 0; }
 }

@@ -152,7 +152,7 @@
   const chpCtrlEl = () => $("#mob-sheet-ctrl");
   const chpCtrlInnerEl = () => $("#mob-sheet-ctrl-inner");
   const MOB_DOG_CTX_WARN_PCT = 70;
-  const MOB_DOG_RING_C = 2 * Math.PI * 15;
+  const MOB_DOG_RING_C = 2 * Math.PI * 19;
   let chpInlineOpen = false;
   function chpNudgePct() { return CHP_NUDGE_PCT; }
   function mobDogCtxWarnPct() { return MOB_DOG_CTX_WARN_PCT; }
@@ -2552,21 +2552,37 @@
           return;
         }
         const fromInline = chpInlineOpen;
-        if (fromInline) closeMobSheetCtrl({ immediate: true });
-        else closeCollieHeadPop();
-        if (mAct === "update") {
-          if (typeof runUpdateAll === "function") runUpdateAll();
-          return;
-        }
         if (mAct === "quota") {
-          if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
+          if (!fromInline) closeCollieHeadPop();
           if (typeof openQuotaPopover === "function") openQuotaPopover();
           else window.__collieQuota?.open?.();
           return;
         }
         if (mAct === "router-open") {
+          if (fromInline && typeof navigateFromMobileDrawer === "function") {
+            const pid = typeof resolveRouterPaneId === "function" ? resolveRouterPaneId(sup?.router) : "";
+            if (pid) { navigateFromMobileDrawer("#/p/" + encodeURIComponent(pid)); return; }
+          }
+          if (fromInline) closeMobSheetCtrl({ immediate: true });
+          else closeCollieHeadPop();
           if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
           openRouterSession();
+          return;
+        }
+        if (mAct === "open-prefs") {
+          if (fromInline && typeof navigateFromMobileDrawer === "function") {
+            navigateFromMobileDrawer("#/prefs");
+            return;
+          }
+          if (fromInline) closeMobSheetCtrl({ immediate: true });
+          else closeCollieHeadPop();
+          location.hash = "#/prefs";
+          return;
+        }
+        if (fromInline) closeMobSheetCtrl({ immediate: true });
+        else closeCollieHeadPop();
+        if (mAct === "update") {
+          if (typeof runUpdateAll === "function") runUpdateAll();
           return;
         }
         if (mAct === "router-restart") {
@@ -2584,11 +2600,6 @@
               toast(cur.paused ? tx("collie.resumedToast", "已恢复投递") : tx("collie.pausedToast", "已暂停投递"));
             });
           }).catch((err) => toast(err.message, "attn"));
-          return;
-        }
-        if (mAct === "open-prefs") {
-          if (fromInline && typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { immediate: true });
-          location.hash = "#/prefs";
           return;
         }
       }

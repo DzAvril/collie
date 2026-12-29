@@ -92,6 +92,7 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<svg class="collie-sprite" width="0" height="0" aria-hidden="true"><symbol id="collie-mark" viewBox="0 0 32 32"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"><path fill="currentColor" fill-opacity=".06" d="M16.5 26c-.5-.5-1-1-1-2-1-.5-1-1.5-.5-2.5-1-.5-1.5-1.5-1.5-3-1-1-2.5-1.5-4.5-1.5-2.5 0-4-.5-5-2 3.5-.5 6-1.5 8.5-3 1.5-1.5 2.5-2.5 4-3l2-4.5 3 5c2 2 3.5 4.5 3.5 7.5 0 1.5 .5 2.5 1 3.5-.5 1-1 2-1 3 0 1-.5 1.5-1 2"/><path d="M18.5 4.5l-2 2" stroke-width="1.4" opacity=".88"/><path d="M17.5 18c1 1 1.5 2.5 1 4M21 17c1 1.5 1.5 3 1 4.5" stroke-width="1.15" opacity=".58"/></g><g fill="currentColor"><circle cx="14.5" cy="12.5" r="1.05"/><circle cx="4.2" cy="15" r="1.25"/></g></symbol></svg>
 
 <!-- ───────────── sign in ───────────── -->
 <section id="login" class="login" hidden>
@@ -111,12 +112,8 @@
 <div id="app" class="app" hidden>
 
   <div class="side-scrim" id="side-scrim" aria-hidden="true"></div>
-  <div class="mob-drawer-scrim" id="mob-drawer-scrim" aria-hidden="true"></div>
   <aside class="side is-plan-a">
     <div class="side-full" id="side-full">
-      <button type="button" class="mob-sheet-handle" id="mob-sheet-handle" data-i18n-aria="side.mobDrawerHandleAria" data-i18n-title="side.mobDrawerCloseAria" aria-label="下滑或轻点收起抽屉" title="关闭抽屉" hidden>
-        <span class="mob-sheet-handle-pill" aria-hidden="true"></span>
-      </button>
       <header class="side-head">
         <div class="brand-wrap">
           <button type="button" class="brand-toggle" id="side-toggle-btn" data-toggle-side data-i18n-title="side.collapseKey" data-i18n-aria="side.collapse" title="收起侧栏 (⌘\)" aria-label="收起侧栏" aria-pressed="false">
@@ -125,6 +122,10 @@
           </button>
           <a class="brand-name" href="#/collie" data-i18n-title="side.brandHome" title="回到 Collie 主会话">Collie</a>
         </div>
+        <button type="button" class="mob-sheet-back" id="mob-sheet-back" data-i18n-aria="common.back" aria-label="返回" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg>
+          <span class="mob-sheet-back-lbl" id="mob-sheet-back-lbl" data-i18n="common.back">返回</span>
+        </button>
         <button type="button" class="mob-sheet-master" id="mob-sheet-head-btn" aria-expanded="false" aria-controls="mob-sheet-ctrl" data-i18n-aria="collie.head.popAria" data-i18n-title="collie.head.popTitle" title="切换模型、引擎与查看上下文" aria-label="Collie 模型与上下文" hidden>
           <span class="msm-av" id="mob-sheet-av" aria-hidden="true"><img src="/icon.svg" alt=""></span>
           <span class="msm-body">
@@ -141,10 +142,6 @@
           </span>
           <svg class="msm-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>
         </button>
-        <button type="button" class="mob-sheet-back" id="mob-sheet-back" data-i18n-aria="common.back" aria-label="返回" hidden>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.75 3.75L5.5 8l4.25 4.25"/></svg>
-          <span class="mob-sheet-back-lbl" id="mob-sheet-back-lbl" data-i18n="common.back">返回</span>
-        </button>
         <span class="mob-sheet-subtitle" id="mob-sheet-subtitle" hidden></span>
         <div class="side-head-acts">
           <button type="button" class="hub-trig" id="hub-switch-btn" aria-haspopup="dialog" aria-controls="hub-switch-pop" aria-expanded="false" data-i18n-title="hub.switchAria" data-i18n-aria="hub.switchAria" title="切换 Hub" aria-label="切换 Hub" hidden>
@@ -157,9 +154,6 @@
             <span class="mob-today-lbl" data-i18n="side.mobToday">今日</span>
             <span class="mob-today-dot" id="mob-today-dot" aria-hidden="true" hidden></span>
           </a>
-          <button type="button" class="icon-btn mob-drawer-close" id="mob-drawer-close" data-i18n-aria="side.mobDrawerCloseAria" data-i18n-title="side.mobDrawerCloseAria" aria-label="关闭抽屉" title="关闭抽屉" hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
-          </button>
         </div>
       </header>
 
@@ -186,6 +180,7 @@
             <span class="auto-meta" id="nav-auto-sub" hidden></span>
             <span class="nav-right nav-auto-pills" hidden><span class="count-pill attn" id="nav-int-err" hidden></span><span class="count-pill" id="nav-queue" hidden></span></span>
           </span>
+          <svg class="nav-auto-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.25 3.75L10.5 8l-4.25 4.25"/></svg>
         </a>
       </nav>
 
@@ -345,13 +340,13 @@
         <button type="button" class="icon-btn tsb-mob-back" id="tsb-mob-back" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <button type="button" class="icon-btn mob-drawer-btn" id="mob-drawer-btn" data-i18n-aria="side.mobDrawerOpenAria" data-i18n-title="side.mobDrawerOpenAria" aria-label="打开工作区抽屉" title="打开工作区抽屉" aria-expanded="false" aria-controls="side-full" hidden>
           <span class="mob-dog-ring-wrap" id="mob-dog-ring-wrap" aria-hidden="true">
-            <svg class="mob-dog-ring" viewBox="0 0 32 32" aria-hidden="true">
-              <circle class="mob-dog-ring-track" cx="16" cy="16" r="15"></circle>
-              <circle class="mob-dog-ring-fill" id="mob-dog-ring-fill" cx="16" cy="16" r="15" stroke-dasharray="94.25" stroke-dashoffset="94.25"></circle>
+            <svg class="mob-dog-ring" viewBox="0 0 40 40" aria-hidden="true">
+              <circle class="mob-dog-ring-track" cx="20" cy="20" r="19"></circle>
+              <circle class="mob-dog-ring-fill" id="mob-dog-ring-fill" cx="20" cy="20" r="19" stroke-dasharray="119.38" stroke-dashoffset="119.38"></circle>
             </svg>
-            <span class="mob-dog-av" id="mob-collie-ico"><img src="/icon.svg" alt=""></span>
-            <span class="mob-drawer-dot" id="mob-drawer-dot" aria-hidden="true" hidden></span>
+            <span class="mob-dog-av" id="mob-collie-ico"><svg class="collie-mark" aria-hidden="true"><use href="#collie-mark"/></svg></span>
           </span>
+          <span class="mob-drawer-dot" id="mob-drawer-dot" aria-hidden="true" hidden></span>
           <span class="mob-drawer-cnt" id="mob-drawer-cnt" aria-hidden="true" hidden></span>
         </button>
         <div class="d-title chp-title">
@@ -384,7 +379,7 @@
           </button>
           <button type="button" class="mob-seg-tab" id="mob-seg-chat" role="tab" aria-selected="true" focusgroupstart data-mob-seg="chat">
             <span class="mob-seg-lbl" data-lbl="主对话"><span class="mob-seg-txt" data-i18n="topic.mainAnchor">主对话</span></span>
-            <span class="mob-seg-dot is-info" id="mob-seg-chat-dot" aria-hidden="true" hidden></span>
+            <span class="mob-seg-dot is-warn" id="mob-seg-chat-dot" aria-hidden="true" hidden></span>
           </button>
         </div>
         <div class="topic-crumb" id="topic-crumb" role="region" data-i18n-aria="topic.stageBarAria" aria-label="当前话题" hidden>
@@ -439,19 +434,13 @@
       <div class="tc-ctx-pop msg-more-pop" id="msg-more-menu" popover="auto" role="menu" data-i18n-aria="common.more" aria-label="更多"></div>
       <div class="tsb-rename-err" id="tsb-rename-err" role="alert" aria-live="polite" hidden></div>
       <div class="router-pending-bar peer-req-bar" id="peer-req-bar" hidden></div>
-      <button type="button" class="today-mob-bar" id="today-mob-bar" hidden>
-        <span class="today-mob-lead">
-          <span class="today-mob-dot" id="today-mob-dot" aria-hidden="true"></span>
-          <span class="today-mob-txt" id="today-mob-txt" data-i18n="today.mobEntryEmpty">今日</span>
-        </span>
-        <svg class="today-mob-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg>
-      </button>
       </div>
 
       <div class="viewer chatbg" tabindex="-1">
         <div class="thread" id="super-thread"></div>
         <div class="working-row" id="super-working" hidden></div>
-        <section class="today-pane" id="today-pane" aria-labelledby="td-date-title" hidden>
+      </div>
+      <section class="today-pane" id="today-pane" aria-labelledby="td-date-title" hidden>
           <header class="td-head">
             <p class="td-eyebrow" id="td-eyebrow"></p>
             <div class="td-date-row">
@@ -537,8 +526,7 @@
             </div>
             <footer class="td-paw-foot" id="td-paw-foot" hidden></footer>
           </div>
-        </section>
-      </div>
+      </section>
 
       <div class="notes-scrim" id="notes-scrim" aria-hidden="true"></div>
       <aside class="notepane is-hidden" id="notes-pane" data-side-mode="notes" data-i18n-aria="notes.title" aria-label="小本本" aria-hidden="true" inert>

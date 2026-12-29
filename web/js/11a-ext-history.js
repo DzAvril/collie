@@ -1397,8 +1397,9 @@
       liveGroup._progOpen = true;
       liveGroup.open = true;
     }
-    const sidePanelHidden = !!$(".app")?.classList?.contains?.("side-collapsed")
-      && !$(".app")?.classList?.contains?.("side-open");
+    const sidePanelHidden = typeof isSidePanelHidden === "function"
+      ? isSidePanelHidden()
+      : (!!$(".app")?.classList?.contains?.("side-collapsed") && !$(".app")?.classList?.contains?.("side-open"));
     const grpB = (!sideScrollHydrating && !sidePanelHidden && (liveWillFlip || wasHid))
       ? gmSnap([recGrp, $("#shell-group")])
       : (!sidePanelHidden && recentStructWillFlip)
@@ -1687,11 +1688,13 @@
     const item = ev.target.closest("a.item[data-side-worker]") || ev.target.closest("a.item[data-archive-only]");
     if (!item) return;
     ev.preventDefault();
+    const fromMobDrawer = typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && narrow();
     openWorkerFromAnywhere({
       worker: item.dataset.sideWorker || "",
       paneId: item.dataset.paneId || "",
       histId: item.dataset.histId || "",
       archiveOnly: item.dataset.archiveOnly === "1",
+      ...(fromMobDrawer ? { returnTo: { kind: "mob-drawer" } } : null),
     });
     // Opening the worker drawer counts as viewing the pane: settle its herd cue while keeping it highlighted until closed.
     if (item.dataset.paneId) {

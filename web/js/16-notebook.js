@@ -29,7 +29,7 @@
   var notesWbExpanded = new Set();
   var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
   var _npWbTimersOpen = store.get("notesWbTimersOpen", false) === true;
-  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
+  let _npPlansMoreDoneOnly = false, _lastCollieTopH = 0, _lastSuperCompH = 0, _lastNotebookRenderKey = "", _lastNbTasksKey = "";
   let _lastNbDateSig = "", _lastNbPlansSig = "", _lastNbFilesSig = "", _lastNbTimersSig = "", _lastNbColdLoading = false;
   var _npDomGen = 0;
   let _lastNpExpandedSig = "", _lastNpRefSig = "";
@@ -333,11 +333,72 @@
     store.set("notesClosed", sidePanePref === "none");
   }
   function syncCollieTopHeight(measuredH) {
-    if (!notesPane) return;
+    const col = $("#v-collie");
     let h = typeof measuredH === "number" && measuredH > 0 ? Math.round(measuredH) : Math.round($("#v-collie .collie-top")?.offsetHeight || 0);
-    if (!h) return;
-    if (h !== _lastCollieTopH) { _lastCollieTopH = h; notesPane.style.setProperty("--collie-top-h", h + "px"); }
-    if (toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
+    if (h && h !== _lastCollieTopH) {
+      _lastCollieTopH = h;
+      const px = h + "px";
+      col?.style?.setProperty?.("--collie-top-h", px);
+      const sc = $("#super-thread")?.parentElement || col?.querySelector?.(".viewer.chatbg");
+      sc?.style?.setProperty?.("--collie-top-h", px);
+      $("#today-pane")?.style?.setProperty?.("--collie-top-h", px);
+      $("#notes-pane")?.style?.setProperty?.("--collie-top-h", px);
+      $("#notes-scrim")?.style?.setProperty?.("--collie-top-h", px);
+    }
+    if (h && toastHost?.children?.length > 0) syncToastTopOffset(toastHost);
+  }
+  var _scheduleChromeRO = null;
+  function measureSuperCompBottomOccupancy(col, comp) {
+    let h = Math.ceil(comp?.offsetHeight || 0);
+    if (comp && col && typeof comp.getBoundingClientRect === "function" && typeof col.getBoundingClientRect === "function") {
+      const cr = comp.getBoundingClientRect(), vr = col.getBoundingClientRect();
+      if (cr && vr && cr.height > 0 && vr.height > 0) {
+        let top = cr.top;
+        const br = comp.querySelector?.(".cbox")?.getBoundingClientRect?.();
+        if (br && br.height > 0 && br.top < top) top = br.top;
+        const occ = vr.bottom - top;
+        if (occ > 0 && occ <= vr.height) h = Math.max(h, Math.ceil(occ));
+      }
+    }
+    return h;
+  }
+  function isSheetTouchDragging() {
+    for (const el of [$("#file-view"), $("#worker-drawer"), $("#notes-pane"), $(".side"), $("#side-full")]) {
+      if (el?.classList?.contains?.("is-dragging") || el?._sheetDragActive) return true;
+    }
+    return false;
+  }
+  function scheduleSuperCompHeightSync() {
+    if (isSheetTouchDragging() || (typeof isAnyMobileSheetAnimating === "function" && isAnyMobileSheetAnimating())) return;
+    if (_scheduleChromeRO) { _scheduleChromeRO(); return; }
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => syncSuperCompHeight());
+    else syncSuperCompHeight();
+  }
+  function syncSuperCompHeight(measuredH, opts) {
+    const col = $("#v-collie");
+    if (!col?.style?.setProperty) return;
+    if (typeof measuredH !== "number" && (isLayoutGliding() || isSheetTouchDragging() || (typeof isAnyMobileSheetAnimating === "function" && isAnyMobileSheetAnimating()))) return;
+    const h = typeof measuredH === "number" && measuredH > 0 ? Math.ceil(measuredH) : measureSuperCompBottomOccupancy(col, $("#super-composer"));
+    if (!h || h === _lastSuperCompH) return;
+    const prevH = _lastSuperCompH;
+    const sc = $("#super-thread")?.parentElement || col.querySelector?.(".viewer.chatbg");
+    const pinBottom = !!(sc && !opts?.noPin && h > prevH && view === "collie"
+      && !(typeof todayViewActive !== "undefined" && todayViewActive)
+      && !isLayoutGliding() && !isKbFlipActive()
+      && !collieScrolling && !collieTouchActive && !activeJump && !collieInitialAnchor
+      && typeof ScrollController !== "undefined" && ScrollController.canFollowContentBottom()
+      && sc.clientHeight > 0);
+    _lastSuperCompH = h;
+    const px = h + "px";
+    col.style.setProperty("--super-comp-h", px);
+    sc?.style?.setProperty?.("--super-comp-h", px);
+    $("#today-pane")?.style?.setProperty?.("--super-comp-h", px);
+    $("#notes-pane")?.style?.setProperty?.("--super-comp-h", px);
+    $("#notes-scrim")?.style?.setProperty?.("--super-comp-h", px);
+    if (pinBottom && typeof ScrollController?.restoreGeometry === "function") {
+      ScrollController.restoreGeometry(sc, { atBottom: true });
+      if (typeof updateSuperJump === "function") updateSuperJump({ dist: 0 });
+    }
   }
   function syncSection1MorePills() {
     const m = sidePaneActiveMode, exp = isNotebookExpanded();
@@ -1077,9 +1138,8 @@
     const wasNotesLeft = col.classList.contains("notes-left");
     let wantOpen = false, keepSlot = false;
     const suppressedByToday = isTodaySuppressingNotebook(opts);
-    const hideNotesBtnOnMobToday = narrow() && typeof todayViewActive !== "undefined" && !!todayViewActive;
-    const hideNotesBtn = suppressedByToday || hideNotesBtnOnMobToday;
-    if (view === "collie" && !blockedByDrawer && !suppressedByToday && !hideNotesBtnOnMobToday) {
+    const hideNotesBtn = suppressedByToday && !narrow();
+    if (view === "collie" && !blockedByDrawer && (!suppressedByToday || !wideNotes)) {
       if (wideNotes) {
         sidePaneOverlay = "";
         const allowDrawerNotes = !hasRightDrawer || sideCollapsed || drawerLeftSlot !== "sidebar";
@@ -1660,11 +1720,28 @@
   });
   npBodyEl?.addEventListener("scroll", scheduleNotebookScrollEdge, { passive: true });
   if (typeof ResizeObserver === "function") {
-    const collieTopEl = $("#v-collie .collie-top");
+    const collieTopEl = $("#v-collie .collie-top"), superCompEl = $("#super-composer");
+    let _topRO = null, _compRO = false;
+    const _flushChromeRO = (typeof rafThrottle === "function" ? rafThrottle : (fn) => fn)(() => {
+      const t = _topRO, c = _compRO; _topRO = null; _compRO = false;
+      if (isLayoutGliding() || isKbFlipActive() || isSheetTouchDragging() || (typeof isAnyMobileSheetAnimating === "function" && isAnyMobileSheetAnimating())) {
+        if (t !== null) _topRO = t;
+        if (c) _compRO = true;
+        return;
+      }
+      if (t !== null) syncCollieTopHeight(t.h);
+      if (c) syncSuperCompHeight();
+    });
+    _scheduleChromeRO = () => { _compRO = true; _flushChromeRO(); };
     if (collieTopEl) new ResizeObserver((entries) => {
-      if (isLayoutGliding()) return;
-      syncCollieTopHeight(entries?.[0]?.borderBoxSize?.[0]?.blockSize || entries?.[0]?.contentRect?.height || 0);
-    }).observe(collieTopEl);
+      const e0 = entries?.[0], bbs = e0?.borderBoxSize?.[0];
+      _topRO = { h: bbs?.blockSize || e0?.contentRect?.height || 0 };
+      _flushChromeRO();
+    }).observe(collieTopEl, { box: "border-box" });
+    if (superCompEl) new ResizeObserver(() => {
+      _compRO = true;
+      _flushChromeRO();
+    }).observe(superCompEl, { box: "border-box" });
     if (npBodyEl) {
       const npScrollRO = new ResizeObserver(() => {
         if (!isLayoutGliding() && !_npTrans && !_inNotebookTransition && !thPopList?._nbAnims) scheduleNotebookScrollEdge();

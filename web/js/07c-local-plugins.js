@@ -429,6 +429,11 @@
     $("#mob-sheet-sub2")?.addEventListener("click", (ev) => {
       const manage = ev.target?.closest?.("#mob-spp-manage-link");
       if (manage) {
+        if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof navigateFromMobileDrawer === "function") {
+          ev.preventDefault();
+          navigateFromMobileDrawer("#/auto?tab=integrations");
+          return;
+        }
         if (typeof setMobileDrawerOpen === "function" && typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
           setMobileDrawerOpen(false);
         }

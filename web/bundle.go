@@ -36,6 +36,9 @@ var AppJSFiles = []string{
 	"js/01b-notify-triage.js",
 	"js/02-sidebar-routing.js",
 	"js/02b-mobile-home.js",
+	"js/02c-mobile-topbar-anim.js",
+	"js/02d-mobile-nav-router.js",
+	"js/02e-mobile-edge-swipe.js",
 	"js/03-collie-header.js",
 	"js/04-collie-chat.js",
 	"js/04b-collie-chat-receipts.js",
@@ -112,6 +115,8 @@ var AppViewerJSFiles = []string{
 var AppCSSFiles = []string{
 	"css/00-tokens-layout.css",
 	"css/01-conversation-composer.css",
+	"css/01d-mobile-nav.css",
+	"css/01e-mobile-drawer.css",
 	"css/02-drawers-files-lightbox.css",
 	"css/03-responsive-views-pickers.css",
 	"css/04-integrations-peers.css",

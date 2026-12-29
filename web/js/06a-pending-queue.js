@@ -505,6 +505,7 @@
       closePendingMoreMenu();
       wrap.hidden = true;
       wrap.classList.remove("open");
+      $("#v-collie")?.classList?.remove?.("has-mob-pending");
       listEl.hidden = true;
       if (pendingListSig !== "") listEl.innerHTML = "";
       pendingBarSig = pendingListSig = "";
@@ -516,6 +517,7 @@
     if (!canExpand) pendingOpen = false;
     wrap.hidden = false;
     wrap.classList.toggle("open", pendingOpen);
+    $("#v-collie")?.classList?.add?.("has-mob-pending");
 
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
     const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.blockedKind || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
