@@ -634,13 +634,6 @@
       backdrop-filter: var(--glass-blur-thick);
       isolation: isolate;
     }
-    #v-collie:not(.notes-left):not(.has-peer-req-bar) > .notepane {
-      top: calc(env(safe-area-inset-top, 0px) + (var(--head-h, 60px) - 36px) / 2);
-      max-height: min(calc(100% - env(safe-area-inset-top, 0px) - 28px), 560px);
-    }
-    #v-collie:not(.notes-left):not(.has-peer-req-bar) > .notepane.is-expanded {
-      max-height: min(calc(100% - env(safe-area-inset-top, 0px) - 28px), 760px);
-    }
     .notepane.is-expanded { box-shadow: var(--glass-shadow-thick); }
     .notepane .np-ref { border-top-color: var(--glass-rim); }
     .notepane > .np-inner::after { border-radius: 0 0 17px 17px; }
