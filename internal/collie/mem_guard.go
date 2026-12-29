@@ -1145,6 +1145,47 @@ func (sp *Super) snapshotMachineMetrics() map[string]machineMetricsSnapshot {
 	return out
 }
 
+func isMachineMemStatePressured(st *machineMemState, now time.Time, staleTTL time.Duration) bool {
+	return st != nil && st.valid && st.level >= memLevelWarning &&
+		(st.fetchedAt.IsZero() || now.Sub(st.fetchedAt) <= staleTTL)
+}
+
+// isMachineMemPressured reports whether machineID is currently in non-stale
+// Warning or Critical memory pressure. Locks memGuard.mu alone; callers must
+// NOT hold Super.mu.
+func (sp *Super) isMachineMemPressured(machineID string, now time.Time) bool {
+	if sp == nil {
+		return false
+	}
+	staleTTL := gcDur(sp.memGuard.staleTTL, memStaleTTL)
+	sp.memGuard.mu.Lock()
+	defer sp.memGuard.mu.Unlock()
+	return isMachineMemStatePressured(sp.memGuard.machines[machineID], now, staleTTL)
+}
+
+// snapshotPressuredMachines returns machine IDs currently in non-stale Warning
+// or Critical memory pressure (nil when none). Locks memGuard.mu alone;
+// callers must NOT hold Super.mu.
+func (sp *Super) snapshotPressuredMachines(now time.Time) map[string]bool {
+	if sp == nil {
+		return nil
+	}
+	staleTTL := gcDur(sp.memGuard.staleTTL, memStaleTTL)
+	sp.memGuard.mu.Lock()
+	defer sp.memGuard.mu.Unlock()
+	var out map[string]bool
+	for id, st := range sp.memGuard.machines {
+		if !isMachineMemStatePressured(st, now, staleTTL) {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[id] = true
+	}
+	return out
+}
+
 func memAvailPct(s HostMemorySample) float64 {
 	if s.TotalBytes == 0 {
 		return 100

@@ -16,7 +16,6 @@ const (
 	defaultWorkerGCInterval         = 2 * time.Minute
 	defaultWorkerGCGracePeriod      = 2 * time.Minute
 	defaultWorkerGCActivityCooldown = 2 * time.Minute
-	defaultWorkerGCOneShotIdle      = 2 * time.Minute
 	defaultWorkerGCFaultIdle        = 30 * time.Minute
 	defaultWorkerGCIdle             = 120 * time.Minute
 	// Relaxed anti-thrash backstop; mem_guard.go physical RAM watermarks
@@ -117,12 +116,22 @@ func isManagedWorker(w *Worker) bool {
 	return w != nil && !isHubSystemName(w.Name) && !w.Keep && isRouterCreatedBy(w.CreatedBy)
 }
 
-// isReportedOneShotWorker reports whether w is a oneshot worker that has
-// already submitted a normal (non-BLOCKED) report and is therefore eligible
-// for the shorter 2m backstop hibernation threshold during routine GC sweeps.
-func isReportedOneShotWorker(w *Worker) bool {
-	return w != nil && (w.OneShot || (!w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt))) &&
-		!w.ReportAt.IsZero() && !isBlockedWorkerReport(w.LastReport)
+// isOneShotGCIdleEligibleLocked reports whether w is eligible for the shorter
+// unified defaultWorkerOneShotGrace (120s) idle window — or immediate lossless
+// reclamation under mem_guard emergency pressure. It shares the exact same
+// oneShotReportEligibleLocked predicate as worker_oneshot.go (excluding workers
+// resumed via `collie send` into a newer turn) and vetoes un-settled post-report
+// work tracked in workerReportState.
+func (sp *Super) isOneShotGCIdleEligibleLocked(w *Worker) bool {
+	if !sp.oneShotReportEligibleLocked(w) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
+		if rt.lifecycleWorked || rt.screenWorked {
+			return false
+		}
+	}
+	return true
 }
 
 func workerMachineID(w *Worker) string {
@@ -462,9 +471,17 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 			continue
 		}
 		effectiveIdleLimit := idleLimit
-		oneShotFallback := !opts.emergency && isReportedOneShotWorker(w) && defaultWorkerGCOneShotIdle < effectiveIdleLimit
-		if oneShotFallback {
-			effectiveIdleLimit = defaultWorkerGCOneShotIdle
+		oneShotRule := false
+		if sp.isOneShotGCIdleEligibleLocked(w) {
+			if opts.emergency {
+				// Under mem_guard memory pressure, reported oneshot workers skip
+				// their warm keep-alive grace window and hibernate immediately.
+				effectiveIdleLimit = 0
+				oneShotRule = true
+			} else if grace := sp.workerOneShotGraceLocked(); grace < effectiveIdleLimit {
+				effectiveIdleLimit = grace
+				oneShotRule = true
+			}
 		}
 		cand := workerGCCandidate{
 			workerRef:   sp.workerRefLocked(w),
@@ -472,7 +489,7 @@ func (sp *Super) selectWorkerGCCandidatesWithOptsLocked(live map[string]liveAgen
 			liveSession: sess, emergency: opts.emergency, idleLimit: effectiveIdleLimit, lastAct: lastAct,
 		}
 		if idleDur >= effectiveIdleLimit {
-			if oneShotFallback {
+			if oneShotRule {
 				cand.rule = "oneshot_idle"
 				cand.reason = "一次性任务已完成"
 			} else {
@@ -649,15 +666,14 @@ func (sp *Super) reverifyCandidateLocked(cand workerGCCandidate, now time.Time) 
 	}
 	switch cand.rule {
 	case "oneshot_idle":
-		if !isReportedOneShotWorker(w) {
+		if !sp.isOneShotGCIdleEligibleLocked(w) {
 			return nil, false
 		}
-		effectiveLimit := idleLimit
-		if defaultWorkerGCOneShotIdle < effectiveLimit {
-			effectiveLimit = defaultWorkerGCOneShotIdle
-		}
-		if idleDur < effectiveLimit {
-			return nil, false
+		if !cand.emergency {
+			effectiveLimit := min(idleLimit, sp.workerOneShotGraceLocked())
+			if idleDur < effectiveLimit {
+				return nil, false
+			}
 		}
 	case "idle":
 		if idleDur < idleLimit {

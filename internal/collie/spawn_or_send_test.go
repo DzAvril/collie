@@ -259,19 +259,19 @@ func TestSuperSpawnResumeOrSend(t *testing.T) {
 		}
 	})
 
-	t.Run("online worker without or_send returns clear error", func(t *testing.T) {
+	t.Run("active online worker without or_send returns clear error", func(t *testing.T) {
 		t.Parallel()
 		srv, sp, mock, _ := newQuotaFallbackTestEnv(t, "")
 		now := time.Now()
 		sp.mu.Lock()
 		sp.st.Workers["wk-live"] = &Worker{
 			Name: "wk-live", Kind: "codex", Cwd: sp.dir, Thread: mainThread,
-			PaneID: "w1:p1", Session: "sess-live", Status: workerStatusIdle, CreatedAt: now,
+			PaneID: "w1:p1", Session: "sess-live", Status: workerStatusWorking, CreatedAt: now,
 		}
 		sp.mu.Unlock()
 		mock.mu.Lock()
 		mock.panes[0].kind = "codex"
-		mock.panes[0].status = "idle"
+		mock.panes[0].status = "working"
 		mock.panes[0].session = "sess-live"
 		mock.mu.Unlock()
 

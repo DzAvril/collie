@@ -1641,10 +1641,18 @@ func (sp *Super) topicWindowEntries(ctx context.Context, st *State, h historySna
 	closedTopics := normalizeClosedTopics(st.ClosedTopics)
 	activeWorkerTopics := map[string]bool{}
 	for _, w := range st.Workers {
-		if w != nil && !w.Ended && !w.Stopped && !w.Hibernating {
-			if tk := normalizeTopicKey(w.Topic); tk != "" {
-				activeWorkerTopics[tk] = true
+		if w == nil || w.Ended || w.Stopped || w.Hibernating {
+			continue
+		}
+		if st.warmGraceSnapshotted {
+			if w.topicWarmGraceExempt {
+				continue
 			}
+		} else if isSnapshotTopicWarmGraceExempt(w, st.Triggers) {
+			continue
+		}
+		if tk := normalizeTopicKey(w.Topic); tk != "" {
+			activeWorkerTopics[tk] = true
 		}
 	}
 

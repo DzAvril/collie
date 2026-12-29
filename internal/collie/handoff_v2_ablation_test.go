@@ -215,7 +215,7 @@ type ablationArmMetrics struct {
 //   - F01-F06: Multi-topic concurrent sessions (6-8 open topics + ClosedTopics + apv_* redaction)
 //   - F07-F12: Long error stacks (36-46 lines) & long replies (1800-2350 runes) in last 3 turns
 //   - F13-F18: Last-minute pivots + deep 4-5 turn tails + cross-segment 1-hop context recall
-//   - F19-F24: Oversized >4 KiB handoff.md (4.2-6.0 KiB) with paths, multi-line bullets, secrets
+//   - F19-F24: Oversized >8 KiB handoff.md (>8.5 KiB) with paths, multi-line bullets, secrets
 //   - F25-F30: ACP handover transcripts (4 new bridge with turn_end + 2 legacy bridge without)
 func TestHandoffV2ControlledAblation30Fixtures(t *testing.T) {
 	t.Parallel()
@@ -260,13 +260,13 @@ func TestHandoffV2ControlledAblation30Fixtures(t *testing.T) {
 
 	g0, gB, gC, gBC := results[0], results[1], results[2], results[3]
 
-	// Gate 1: Zero budget bloat across all arms (Layer 3 <= 12 KiB, Layer 5 <= 3 KiB).
+	// Gate 1: Zero budget bloat across all arms (Layer 3 <= 12 KiB, Layer 5 <= 8 KiB safety cap).
 	for _, r := range results {
 		if r.maxLayer3Bytes > sessionStartSlidingMaxBytes {
 			t.Fatalf("%s Layer 3 exceeded 12 KiB cap: %d", r.name, r.maxLayer3Bytes)
 		}
 		if r.maxLayer5Bytes > handoffMaxBytes {
-			t.Fatalf("%s Layer 5 exceeded 3 KiB cap: %d", r.name, r.maxLayer5Bytes)
+			t.Fatalf("%s Layer 5 exceeded 8 KiB cap: %d", r.name, r.maxLayer5Bytes)
 		}
 		if r.closedTopicLeaks != 0 {
 			t.Fatalf("%s leaked ClosedTopics: %d", r.name, r.closedTopicLeaks)
@@ -295,7 +295,7 @@ func TestHandoffV2ControlledAblation30Fixtures(t *testing.T) {
 
 	// Gate 3: Minimal C eliminates all mid-line/path cuts (0) and cuts new-bridge ACP settle wait cleanly.
 	if g0.handoffMidLineCuts == 0 {
-		t.Fatalf("expected G0 byte slicing to exhibit mid-line cuts on >4 KiB fixtures")
+		t.Fatalf("expected G0 byte slicing to exhibit mid-line cuts on >8 KiB fixtures")
 	}
 	if gC.handoffMidLineCuts != 0 || gBC.handoffMidLineCuts != 0 {
 		t.Fatalf("expected Minimal C zero mid-line cuts: G_C=%d G_BC=%d", gC.handoffMidLineCuts, gBC.handoffMidLineCuts)
@@ -461,7 +461,7 @@ func runHandoffV2AblationArm(t *testing.T, armName string, useB, useC bool) abla
 			last3Entities = []string{ent1, ent2}
 
 		default:
-			// F19-F24: Normal conversation paired with >4 KiB oversized handoff.md.
+			// F19-F24: Normal conversation paired with >8 KiB oversized handoff.md.
 			ent1 := fmt.Sprintf("RELEASE_TAG_F%02d", f)
 			u := sp.addEntryLocked("user", mainThread, "prepare release "+ent1+" ("+secretTok+")", "", "")
 			u.At = now.Add(-2 * time.Minute)
@@ -473,7 +473,7 @@ func runHandoffV2AblationArm(t *testing.T, armName string, useB, useC bool) abla
 		}
 		sp.mu.Unlock()
 
-		// Build >4 KiB handoff.md on F19-F24 (and small valid handoff on others).
+		// Build >8 KiB handoff.md on F19-F24 (and small valid handoff on others).
 		handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
 		var origHandoffLines map[string]bool
 		isOversizedHandoff := f >= 19 && f <= 24
@@ -487,7 +487,7 @@ func runHandoffV2AblationArm(t *testing.T, armName string, useB, useC bool) abla
 			fmt.Fprintf(&hb, "- Tentative F%02d: evaluate async pre-write only after ablation gate passes.\n", f)
 			fmt.Fprintf(&hb, "- Waiting on benchmark review for `/workspace/collie/reports/ablation_%02d.json`.\n\n", f)
 			hb.WriteString("## Active\n")
-			for i := 1; i <= 40+f%5; i++ {
+			for i := 1; i <= 70+f%5; i++ {
 				fmt.Fprintf(&hb, "- Active item %02d checking `/workspace/collie/internal/collie/worker_suite_%02d/case_%02d.go` cleanly\n  continuation line %02d verifying intact multi-line bullet boundary.\n", i, i, f, i)
 			}
 			rawH := hb.String()
@@ -817,7 +817,7 @@ func TestHandoffPriorityTrimGuardrailRetentionAblation(t *testing.T) {
 	const bodyBudget = handoffMaxBytes - 150 // realistic budget after metadata header
 	var fixtures []trimFixture
 
-	// 1..8: Active-heavy & mixed multi-worker overflow (mirroring real 4.5-5.5 KiB sessions).
+	// 1..8: Active-heavy & mixed multi-worker overflow (>8 KiB safety ceiling).
 	for f := 1; f <= 8; f++ {
 		var b strings.Builder
 		g1 := fmt.Sprintf("GUARDRAIL_NO_RESET_%02d", f)
@@ -838,7 +838,7 @@ func TestHandoffPriorityTrimGuardrailRetentionAblation(t *testing.T) {
 		fmt.Fprintf(&b, "- Version conflict %02d: bump package patch version because prior tag already exists on origin.\n", f)
 		b.WriteString("\n## Active\n")
 		fmt.Fprintf(&b, "- `review-gate-%02d` (%s): on APPROVE push PR and hold production tag for human confirmation.\n", f, topAct)
-		for w := 2; w <= 26+f; w++ {
+		for w := 2; w <= 56+f; w++ {
 			fmt.Fprintf(&b, "- `worker-routine-%02d-%02d`: running standard read-only audit across module shard %02d (`internal/pkg/mod_%02d/check.go`) and reporting metrics summary.\n", f, w, w, w)
 		}
 		fixtures = append(fixtures, trimFixture{
@@ -858,7 +858,7 @@ func TestHandoffPriorityTrimGuardrailRetentionAblation(t *testing.T) {
 
 		b.WriteString("## Decided\n")
 		fmt.Fprintf(&b, "- Primary guardrail %02d (%s): preserve immutable audit ledger and block schema drops before Q2 close.\n", f, g1)
-		for i := 2; i <= 38+f; i++ {
+		for i := 2; i <= 76+f; i++ {
 			fmt.Fprintf(&b, "- Historical decision %02d.%02d: keep single-node execution boundary and log detailed benchmark variance notes.\n", f, i)
 		}
 		b.WriteString("\n## Open\n")

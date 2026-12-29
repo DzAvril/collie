@@ -253,6 +253,7 @@ type workerRuntime struct {
 	workerOneShotGen           map[string]uint64             // worker → monotonic generation for pending oneshot auto-hibernate
 	workerOneShotTimers        map[string]*time.Timer        // worker → grace timer before oneshot auto-hibernate
 	workerOneShotCancels       map[string]context.CancelFunc // worker → cancels in-flight oneshot drain/hibernation
+	workerOneShotDone          map[string]chan struct{}      // worker → closed when active in-flight retire releases gc.closing
 	workerOneShotReportAt      map[string]time.Time          // worker → reportAt bound to pending/in-flight oneshot retire
 	workerOneShotRef           map[string]workerRef          // worker → workerRef bound to pending/in-flight oneshot retire
 	workerOneShotGrace         time.Duration                 // optional test override for oneshot post-report grace window

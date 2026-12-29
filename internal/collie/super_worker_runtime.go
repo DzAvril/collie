@@ -918,7 +918,7 @@ func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 
 // markWorkerWaitingBgLocked records that a worker transiently settled into
 // `waiting` because background work was detected. Unlike lifecycleWorked, this
-// clears closing-report dedup suppression when the background work finishes
+// clears dedup for non-done reports or genuine post-background work/output
 // without permanently vetoing oneshot auto-retirement once background clears.
 func (sp *Super) markWorkerWaitingBgLocked(name string) {
 	if sp == nil || name == "" {
@@ -1003,25 +1003,20 @@ func (sp *Super) observeWorkerPostReportScreenLocked(name, paneID string, res Re
 }
 
 // workerReportDoneActiveLocked reports whether w's latest report carried an
-// explicit `--done` completion signal that has not been invalidated by later
-// lifecycle work or a newer non-done report. Works across Hub restarts even
-// when the in-memory workerReportState tracker is empty.
+// explicit `--done` completion signal that has not been invalidated by a newer
+// turn or a newer non-done report. Works across Hub restarts even when the
+// in-memory workerReportState tracker is empty.
 func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
 	if sp == nil || w == nil || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
 		return false
 	}
-	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
-		if rt.lifecycleWorked {
-			return false
-		}
-		if rt.oneShotDone {
-			return true
-		}
+	if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.oneShotDone {
+		return true
 	}
 	if !w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt) {
-		if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportDoneAt.Before(turnAt) {
-			return false
-		}
 		return true
 	}
 	if sp.st != nil {
@@ -1037,9 +1032,6 @@ func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
 				continue
 			}
 			if strings.TrimSpace(tr.Meta[triggerMetaReportDone]) == "1" && !isBlockedWorkerReportTrigger(tr) {
-				if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && tr.At.Before(turnAt) {
-					return false
-				}
 				if tr.At.IsZero() || w.ReportAt.Sub(tr.At).Abs() <= 5*time.Second {
 					return true
 				}
@@ -1059,10 +1051,26 @@ func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
 func (sp *Super) shouldSuppressSettledByReportLocked(
 	w *Worker,
 	turnAt, checkedReportAt, now time.Time,
-	hasTranscript, txPostReportWorked, screenToolAfter bool,
+	hasTranscript, txPostReportWorked, screenToolAfter, foundNew bool,
+	turnAct workerTurnActivity,
 ) bool {
 	if w == nil {
 		return false
+	}
+	localCleanDone := func(reportRefreshed bool) bool {
+		if !isHubLocalPane(w.PaneID) || !sp.workerReportDoneActiveLocked(w) {
+			return false
+		}
+		if !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
+			return false
+		}
+		if !hasTranscript || txPostReportWorked || foundNew {
+			return false
+		}
+		if !reportRefreshed && (turnAct.hasActivity || turnAct.tools > 0) {
+			return false
+		}
+		return true
 	}
 	rt, hasTrack := sp.workerReportState[w.Name]
 	if hasTrack {
@@ -1072,11 +1080,24 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 		// If a fresh `collie report` arrived while workerSettled was inspecting
 		// the transcript/screen outside sp.mu, those earlier checks belong to
 		// the previous report and do not invalidate the brand-new closing report.
-		if !checkedReportAt.IsZero() && rt.reportAt.After(checkedReportAt) {
+		reportRefreshed := !checkedReportAt.IsZero() && rt.reportAt.After(checkedReportAt)
+		if reportRefreshed {
 			txPostReportWorked = false
 			screenToolAfter = false
+			foundNew = false
 		}
-		if rt.lifecycleWorked || rt.waitingBg {
+		if rt.lifecycleWorked {
+			return false
+		}
+		// Narrow waitingBg veto: an explicit `--done` report on a Hub-local
+		// pane whose structured transcript proves zero post-report tool calls,
+		// zero post-baseline activity, and zero new assistant text after
+		// background work clears settles quietly to `done` for normal warm
+		// grace retirement instead of emitting a hollow wake. Remote panes
+		// (whose `/last` endpoint does not compute txPostReportWorked),
+		// progress reports, BLOCKED reports, missing transcripts, and genuine
+		// new work/output still wake the router.
+		if rt.waitingBg && !localCleanDone(reportRefreshed) {
 			return false
 		}
 		if hasTranscript {
@@ -1086,8 +1107,17 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 	}
 	// Fallback when no in-memory tracker exists (e.g. across Hub restart or
 	// tests stamping w.ReportAt directly).
-	if !sp.workerReportedSinceLocked(w, turnAt, now) {
+	if !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
 		return false
+	}
+	if !sp.workerReportedSinceLocked(w, turnAt, now) {
+		// Only relax the 90s TTL fallback across a Hub restart when the worker
+		// is actively settling out of `waiting` with a verified clean local
+		// `--done` transcript; never swallow a subsequent turn or empty-turn
+		// alert after Turn 1 already settled and dropped its tracker.
+		if !(w.Status == workerStatusWaiting && localCleanDone(false)) {
+			return false
+		}
 	}
 	if hasTranscript {
 		return !txPostReportWorked
@@ -1444,6 +1474,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		_, screenToolAfter, _ = inspectScreenPostReportTools(detectScreen)
 	}
 	now := sp.now()
+	memPressured := sp.isMachineMemPressured(workerMachineID(&snapshot), now)
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	w = sp.observedWorkerLocked(obs)
@@ -1477,27 +1508,14 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		}
 		return
 	}
-	reportOneShotDone := sp.workerReportDoneActiveLocked(w)
 	probeForCurrentReport := checkedReportAt.IsZero() || !w.ReportAt.After(checkedReportAt)
 	probeWorked := probeForCurrentReport && ((hasTranscript && txPostReportWorked) || (!hasTranscript && screenToolAfter))
-	canRetireCurrentReport := func() bool {
-		if (!w.OneShot && !reportOneShotDone) || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
-			return false
-		}
-		if probeWorked {
-			return false
-		}
-		if sp.workerTurnAt[w.Name].After(w.ReportAt) ||
-			sp.workerPromptAt[w.Name].After(w.ReportAt) ||
-			sp.gc.activity[w.Name].After(w.ReportAt) ||
-			hasTriggerForWorkerAfterLocked(sp.st.Triggers, w.Name, w.ReportAt) {
+	canRetireWhileWaiting := func() bool {
+		if probeWorked || !sp.oneShotReportEligibleLocked(w) {
 			return false
 		}
 		if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) {
-			if rt.lifecycleWorked {
-				return false
-			}
-			if rt.screenWorked && !hasTranscript {
+			if rt.lifecycleWorked || (rt.screenWorked && !hasTranscript) {
 				return false
 			}
 		}
@@ -1543,7 +1561,12 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			// keeps observing. Re-arming here produced an arm -> grace failure
 			// -> re-arm loop (~10s). The timer is re-armed once hasBg clears
 			// through the no-background settle path below.
-			if probeWorked {
+			// If new transcript assistant text arrived while still waiting and
+			// was just absorbed into workerBaseline above, record post-report
+			// work so the eventual background-clear settle never swallows that
+			// reply. When !hasTranscript, foundNew is only the raw screen tail
+			// fallback rather than newly written assistant output.
+			if probeWorked || (hasTranscript && foundNew) {
 				sp.markWorkerPostReportWorkLocked(w.Name)
 				sp.cancelWorkerOneShotRetireLocked(w.Name)
 			}
@@ -1553,11 +1576,11 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			if probeWorked {
 				sp.markWorkerPostReportWorkLocked(w.Name)
 				sp.cancelWorkerOneShotRetireLocked(w.Name)
-			} else if canRetireCurrentReport() {
+			} else if canRetireWhileWaiting() {
 				// Keep the one-off arm for a failed waiting transition from a
 				// non-waiting status; steady-state waiting rechecks are handled
 				// by the fromWaiting branch above.
-				sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+				sp.scheduleWorkerOneShotRetireWithOptsLocked(w, w.ReportAt, false, memPressured)
 			}
 			return
 		}
@@ -1569,8 +1592,8 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		if probeWorked {
 			sp.markWorkerPostReportWorkLocked(w.Name)
 			sp.cancelWorkerOneShotRetireLocked(w.Name)
-		} else if canRetireCurrentReport() {
-			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
+		} else if canRetireWhileWaiting() {
+			sp.scheduleWorkerOneShotRetireWithOptsLocked(w, w.ReportAt, false, memPressured)
 		}
 		return
 	}
@@ -1585,7 +1608,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				// and prevents a spurious "finished a turn" wake.
 				sp.initWorkerRetryMapsLocked()
 				sp.workerWaitingClearAt[w.Name] = now
-				if probeWorked {
+				if probeWorked || (hasTranscript && foundNew) {
 					sp.markWorkerPostReportWorkLocked(w.Name)
 					sp.cancelWorkerOneShotRetireLocked(w.Name)
 				}
@@ -1601,9 +1624,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	}
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
-	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter)
-	waitingOneShotRetire := fromWaiting && canRetireCurrentReport()
-	retireEligible := canRetireCurrentReport()
+	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter, foundNew, turnAct)
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
@@ -1619,19 +1640,18 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		advanceBaseline(alertEmpty)
 	}
 	sp.changedLocked()
+	// Unified oneshot warm-window rule: once settled to steady-state idle/done,
+	// retain the warm keep-alive window (resetting the timer when post-report
+	// commands ran so grace starts from steady-state idle, and skipping grace
+	// immediately under mem_guard pressure). Never permanently leak a pane.
+	if sp.oneShotReportEligibleLocked(w) {
+		sp.scheduleWorkerOneShotRetireWithOptsLocked(w, w.ReportAt, !suppressSettled, memPressured)
+	} else {
+		sp.cancelWorkerOneShotRetireLocked(w.Name)
+	}
 	if suppressSettled {
 		log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
-		if retireEligible {
-			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
-		}
 	} else {
-		if waitingOneShotRetire {
-			// Background work cleared after a successful non-BLOCKED report:
-			// keep/arm oneshot retirement rather than canceling it.
-			sp.scheduleWorkerOneShotRetireLocked(w, w.ReportAt)
-		} else {
-			sp.cancelWorkerOneShotRetireLocked(w.Name)
-		}
 		if foundNew {
 			if w.NoTurnEndWake {
 				log.Printf("worker %s: turn settled without closing report; suppressing router wake (no_turn_end_wake)", w.Name)

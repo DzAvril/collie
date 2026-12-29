@@ -62,7 +62,8 @@ func cloneHistoryEntry(e *Entry) *Entry {
 // Only copy the working-set fields used to build the message and topic views.
 func (sp *Super) snapshotMessagesLocked() (*State, map[string]*Entry) {
 	st := &State{
-		Entries: make([]*Entry, len(sp.st.Entries)), Triggers: make([]*Trigger, len(sp.st.Triggers)),
+		warmGraceSnapshotted: true,
+		Entries:              make([]*Entry, len(sp.st.Entries)), Triggers: make([]*Trigger, len(sp.st.Triggers)),
 		Workers: make(map[string]*Worker, len(sp.st.Workers)), Timers: make([]*Timer, len(sp.st.Timers)),
 		Pinned: slices.Clone(sp.st.Pinned), PinnedTopics: slices.Clone(sp.st.PinnedTopics), ClosedTopics: maps.Clone(sp.st.ClosedTopics),
 		LastReadEntryID: sp.st.LastReadEntryID, TopicReadFloor: sp.st.TopicReadFloor, TopicReadCursors: maps.Clone(sp.st.TopicReadCursors),
@@ -84,7 +85,8 @@ func (sp *Super) snapshotMessagesLocked() (*State, map[string]*Entry) {
 	for name, w := range sp.st.Workers {
 		if w != nil {
 			st.Workers[name] = &Worker{ID: w.ID, Name: w.Name, Label: w.Label, Topic: w.Topic, OriginEntry: w.OriginEntry,
-				Thread: w.Thread, Ended: w.Ended, Stopped: w.Stopped, Hibernating: w.Hibernating, CreatedAt: w.CreatedAt, ReportAt: w.ReportAt, Status: w.Status}
+				Thread: w.Thread, Ended: w.Ended, Stopped: w.Stopped, Hibernating: w.Hibernating, CreatedAt: w.CreatedAt, ReportAt: w.ReportAt, Status: w.Status,
+				topicWarmGraceExempt: sp.isTopicWarmGraceExemptWorkerLocked(w)}
 		}
 	}
 	for i, t := range sp.st.Timers {

@@ -176,7 +176,16 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   const dockedMarker = "@media (min-width: 1001px) {\n  .app:is(.is-side-opening, .is-side-closing) #v-collie .viewer.chatbg,";
   const dockedIdx = src.indexOf(dockedMarker);
   assert.ok(dockedIdx > 0, name + ": must keep @media (min-width: 1001px) transient glide will-change block");
-  const dockedBlock = src.slice(dockedIdx, dockedIdx + 700);
+  const dockedOpen = src.indexOf("{", dockedIdx);
+  let dockedDepth = 1;
+  let dockedEnd = dockedOpen + 1;
+  while (dockedEnd < src.length && dockedDepth > 0) {
+    if (src[dockedEnd] === "{") dockedDepth++;
+    else if (src[dockedEnd] === "}") dockedDepth--;
+    dockedEnd++;
+  }
+  assert.equal(dockedDepth, 0, name + ": @media (min-width: 1001px) transient glide block must be brace-balanced");
+  const dockedBlock = src.slice(dockedIdx, dockedEnd);
   assert.ok(
     !dockedBlock.includes("will-change: scroll-position")
       && !dockedBlock.includes("transform: translate3d(0, 0, 0);"),

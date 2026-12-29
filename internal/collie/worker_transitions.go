@@ -38,7 +38,6 @@ func (sp *Super) installWorkerGenerationLocked(w *Worker) workerRef {
 		sp.clearStoppedWorkerQueueLocked(name, sp.now())
 	}
 	sp.clearWorkerEndedRuntimeLocked(name)
-	sp.cancelWorkerOneShotRetireLocked(name)
 	sp.clearQuarantinedWorkerLocked(name)
 	delete(sp.workerTurnAt, name)
 	delete(sp.workerLastPrompts, name)

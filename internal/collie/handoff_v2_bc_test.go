@@ -418,7 +418,7 @@ func TestShowContextCLIApiDBRamMergeRedactionAndGrounding(t *testing.T) {
 //   - handoverPrompt positively guides ## Decided -> ## Open -> ## Active and stays <= 512 B.
 //   - Layer 5 marker includes the ## Open tentative caveat; cold-switch & Dream strippers
 //     strip both legacy and updated markers cleanly.
-//   - finalizeHandoffFile truncates strictly on whole-line / bullet boundaries (<= 3 KiB),
+//   - finalizeHandoffFile truncates strictly on whole-line / bullet boundaries (<= 8 KiB),
 //     never cutting mid-sentence or mid-path and never leaving orphan headings.
 //   - acpBridge.executePrompt emits turn_end (done/error), and adaptive sawExplicitTurnEnd
 //     settles new ACP bridges immediately (<5s) while protecting tool/streaming gaps and
@@ -460,7 +460,7 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 			t.Fatalf("cleanDreamSessionUserText failed to strip legacy handoff marker: %q", got)
 		}
 
-		// Oversized >4 KiB handoff.md with file paths and multi-line bullets.
+		// Oversized >8 KiB handoff.md with file paths and multi-line bullets.
 		var hb strings.Builder
 		hb.WriteString("## Decided\n")
 		hb.WriteString("- Ship incremental handoff v2 with `internal/collie/memory.go:1145` sliding window floor.\n")
@@ -469,7 +469,7 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 		hb.WriteString("- Tentative: consider follow-up pre-write experiment after ablation metrics confirm baseline.\n")
 		hb.WriteString("- Waiting on review feedback for `internal/collie/super_outbox.go:showEntryWithContext`.\n\n")
 		hb.WriteString("## Active\n")
-		for i := 1; i <= 45; i++ {
+		for i := 1; i <= 75; i++ {
 			fmt.Fprintf(&hb, "- Task %02d verifying path `/workspace/repo/internal/collie/module_%02d/handler_%02d.go` end-to-end\n  continuation detail line %02d confirming complete bullet retention.\n", i, i, i, i)
 		}
 
@@ -514,7 +514,7 @@ func TestMinimalCThreeSectionPromptWholeLineTruncAndACPTurnEnd(t *testing.T) {
 		if !strings.Contains(body, "reject external vector store additions") || !strings.Contains(body, "showEntryWithContext") {
 			t.Fatalf("Decided/Open items must survive Active overflow:\n%s", body)
 		}
-		if strings.Contains(body, "Task 45 verifying path") {
+		if strings.Contains(body, "Task 75 verifying path") {
 			t.Fatalf("expected trailing Active bullets to be trimmed first when Active overflows:\n%s", body)
 		}
 	})
@@ -1011,7 +1011,7 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 		hb.WriteString("- 路径坑位：实时进度改读新工作目录，勿读停滞的旧目录。\n")
 		hb.WriteString("- 版本约束：上游已占用旧版本号，本轮补丁须递增修订号。\n")
 		hb.WriteString("\n## Active\n")
-		for i := 1; i <= 45; i++ {
+		for i := 1; i <= 85; i++ {
 			fmt.Fprintf(&hb, "- 常规任务 %02d：worker-%02d 正在执行模块扫描与回归检查，完成后按常规格式回报。\n", i, i)
 		}
 		raw := hb.String()
@@ -1052,7 +1052,7 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 				t.Fatalf("priority trim dropped high-priority content %q:\n%s", want, body)
 			}
 		}
-		if strings.Contains(body, "常规任务 45") {
+		if strings.Contains(body, "常规任务 85") {
 			t.Fatalf("expected trailing Active bullets to be trimmed first:\n%s", body)
 		}
 	})
@@ -1065,7 +1065,7 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 
 		var hb strings.Builder
 		hb.WriteString("## Decided\n")
-		for i := 1; i <= 40; i++ {
+		for i := 1; i <= 80; i++ {
 			fmt.Fprintf(&hb, "- 已确认历史决策 %02d：记录此前的边界约束与被否决的替代实现细节以备审计追溯。\n", i)
 		}
 		hb.WriteString("\n## Open\n")
@@ -1110,7 +1110,7 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 				t.Fatalf("starvation guard failed to retain %q:\n%s", want, body)
 			}
 		}
-		if strings.Contains(body, "已确认历史决策 40") {
+		if strings.Contains(body, "已确认历史决策 80") {
 			t.Fatalf("expected trailing Decided bullets to be trimmed once Active/Open hit floor:\n%s", body)
 		}
 	})
@@ -1119,7 +1119,7 @@ func TestHandoffInjectBudgetAndPriorityTrim(t *testing.T) {
 // TestHandoverPlainTextDirectCaptureAndDiskFallback verifies single-pass
 // plain-text handover capture from local structured transcripts (Claude, Codex,
 // ACP) alongside backward-compatible fresh disk handoff.md fallback, empty/ack
-// filtering, error/stale guards, and 4 KiB section-priority trimming.
+// filtering, error/stale guards, and 8 KiB section-priority trimming.
 func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 	t.Parallel()
 
@@ -1392,10 +1392,10 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 		now := time.Date(2026, 12, 26, 18, 40, 0, 0, time.UTC)
 		sp.nowFn = func() time.Time { return now.Add(5 * time.Second) }
 
-		// Oversized >5 KiB plain-text reply on ACP bridge -> keeps Decided & Open intact, trims Active first.
+		// Oversized >9 KiB plain-text reply on ACP bridge -> keeps Decided & Open intact, trims Active first.
 		var big strings.Builder
 		big.WriteString("## Decided\n- 关键红线：禁止重置消费位点，保留无外部依赖约束。\n\n## Open\n- 关键风险：02:00 UTC 密钥轮换窗口内 401 需延后重试。\n\n## Active\n")
-		for i := 1; i <= 40; i++ {
+		for i := 1; i <= 85; i++ {
 			fmt.Fprintf(&big, "- 常规队列任务 %02d：校验 `--max-batch=64` 与 `internal/search/merger_%02d.go:142` 的输出完整性。\n", i, i)
 		}
 
@@ -1418,7 +1418,7 @@ func TestHandoverPlainTextDirectCaptureAndDiskFallback(t *testing.T) {
 				t.Fatalf("oversized plain-text priority trim dropped %q:\n%s", want, bodyACP)
 			}
 		}
-		if strings.Contains(bodyACP, "常规队列任务 40") {
+		if strings.Contains(bodyACP, "常规队列任务 85") {
 			t.Fatalf("expected trailing Active bullets trimmed first:\n%s", bodyACP)
 		}
 

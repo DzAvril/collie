@@ -280,7 +280,93 @@ func workerTriggerMeta(w *Worker, kind, summary string) map[string]string {
 // default worker settings when kind is the default kind, else the agent's own.
 // resumeFrom is what `spawn --resume` carries over from a stopped worker:
 // where it ran and the conversation to open again.
-var errWorkerStillRunning = errors.New("worker is still running")
+var (
+	errWorkerStillRunning = errors.New("worker is still running")
+	errWorkerOnlineIdle   = errors.New("worker is still online and idle")
+)
+
+func (sp *Super) isWorkerWarmIdleForResumeLocked(w *Worker) bool {
+	if w == nil || !isWorkerOnlineForFollowUp(w) {
+		return false
+	}
+	if sp.workerStopLocked(w) != nil || sp.isWorkerSpawningLocked(w) || sp.workerSendResuming[w.Name] {
+		return false
+	}
+	if w.Status != workerStatusDone && w.Status != workerStatusIdle {
+		return false
+	}
+	if !sp.workerPromptAt[w.Name].IsZero() || sp.hasQueuedTriggerForWorkerLocked(w.Name) {
+		return false
+	}
+	return true
+}
+
+type implicitWarmSendParams struct {
+	Name          string
+	Label         string
+	Topic         string
+	Origin        string
+	Model         string
+	Effort        string
+	Thread        string
+	OneShot       bool
+	NoTurnEndWake *bool
+	Subscribe     *bool
+}
+
+// checkImplicitWarmSendOverrides compares caller-supplied cold-resume flags
+// against a warm idle/done worker's live configuration. Any conflicting flag
+// forbids silently converting `spawn --resume` into warm `send`.
+func (sp *Super) checkImplicitWarmSendOverrides(name string, p implicitWarmSendParams) (conflicts []string, status string, stillWarm bool) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	w := sp.st.Workers[name]
+	if !sp.isWorkerWarmIdleForResumeLocked(w) {
+		return nil, "", false
+	}
+	curModel, curEffort := w.Model, w.Effort
+	if curModel == "" && curEffort == "" && w.Run != nil {
+		curModel, curEffort = w.Run[0], w.Run[1]
+	}
+	if p.Model != "" && p.Model != curModel {
+		conflicts = append(conflicts, "model")
+	}
+	if p.Effort != "" && p.Effort != curEffort {
+		conflicts = append(conflicts, "effort")
+	}
+	if n := strings.TrimSpace(p.Name); n != "" && n != w.Name {
+		conflicts = append(conflicts, "name")
+	}
+	if p.Topic != "" && !strings.EqualFold(p.Topic, cleanTopic(w.Topic)) {
+		conflicts = append(conflicts, "topic")
+	}
+	if p.OneShot && !w.OneShot {
+		conflicts = append(conflicts, "oneshot")
+	}
+	if p.NoTurnEndWake != nil && *p.NoTurnEndWake != w.NoTurnEndWake {
+		conflicts = append(conflicts, "no_turn_end_wake")
+	}
+	if p.Label != "" && p.Label != cleanWorkerLabel(w.Label) {
+		conflicts = append(conflicts, "label")
+	}
+	if orig := strings.TrimSpace(p.Origin); orig != "" && !strings.EqualFold(orig, strings.TrimSpace(w.OriginEntry)) {
+		conflicts = append(conflicts, "origin")
+	}
+	if p.Subscribe != nil {
+		thrID := orStr(strings.TrimSpace(p.Thread), w.Thread)
+		if thrID == "" {
+			thrID = mainThread
+		}
+		curSub := false
+		if th := sp.st.Threads[thrID]; th != nil {
+			curSub = slices.Contains(th.Subscribers, w.Name)
+		}
+		if *p.Subscribe != curSub {
+			conflicts = append(conflicts, "subscribe")
+		}
+	}
+	return conflicts, w.Status, true
+}
 
 func (sp *Super) resumeFrom(name string) (*Worker, error) {
 	sp.mu.Lock()
@@ -293,7 +379,12 @@ func (sp *Super) resumeFrom(name string) (*Worker, error) {
 		sp.mu.Unlock()
 		return nil, fmt.Errorf("%s is hibernating; retry in a moment", name)
 	case w != nil && isWorkerOnlineForFollowUp(w):
+		warmIdle := sp.isWorkerWarmIdleForResumeLocked(w)
+		status := w.Status
 		sp.mu.Unlock()
+		if warmIdle {
+			return nil, fmt.Errorf("%w: %w: %s is still warm (%s); use `collie send %s` or `collie spawn --resume %s --or-send`", errWorkerStillRunning, errWorkerOnlineIdle, name, status, name, name)
+		}
 		return nil, fmt.Errorf("%w: %s is still running; use `collie send %s` or `collie spawn --resume %s --or-send`", errWorkerStillRunning, name, name, name)
 	case w != nil && w.Session != "":
 		c := *w
@@ -1446,11 +1537,19 @@ func workerBrief(bin string, w *Worker) string {
 		// The backend shell is native Windows, not the Herdr/WSL shell.
 		// The bridge exports the originating distro and Collie data directory.
 		psQuote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "''") + "'" }
-		cmd := fmt.Sprintf(`wsl.exe --distribution $env:COLLIE_WSL_DISTRO --exec env "COLLIE_HOME=$env:COLLIE_WSL_HOME" %s report --worker %s`, psQuote(bin), psQuote(w.Name))
+		reportSub := "report"
+		if w.OneShot {
+			reportSub = "report --done"
+		}
+		cmd := fmt.Sprintf(`wsl.exe --distribution $env:COLLIE_WSL_DISTRO --exec env "COLLIE_HOME=$env:COLLIE_WSL_HOME" %s %s --worker %s`, psQuote(bin), reportSub, psQuote(w.Name))
 		fmt.Fprintf(&b, "- Required when done or awaiting confirmation: from Windows PowerShell, if permitted, run `%s` followed by your quoted summary. Prefix blocked updates with BLOCKED:. If the environment or permission is unavailable, just reply in this chat; do not bypass approvals.\n", cmd)
 		return b.String()
 	}
-	fmt.Fprintf(&b, "- Required when done or awaiting confirmation (including read-only findings/proposals): run `%s report` with a brief summary of your result.\n", bin)
+	reportCmd := bin + " report"
+	if w.OneShot {
+		reportCmd = bin + " report --done"
+	}
+	fmt.Fprintf(&b, "- Required when done or awaiting confirmation (including read-only findings/proposals): run `%s` with a brief summary of your result.\n", reportCmd)
 	fmt.Fprintf(&b, "- If you are blocked on a user decision or missing access, note it via `%s report` prefixed with BLOCKED: and your suggested option.\n", bin)
 	return b.String()
 }
@@ -1464,6 +1563,10 @@ func (sp *Super) reportWorker(name, pane, text string) error {
 }
 
 func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error {
+	var pressured map[string]bool
+	if done {
+		pressured = sp.snapshotPressuredMachines(sp.now())
+	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
 	w := sp.st.Workers[name]
@@ -1503,9 +1606,9 @@ func (sp *Super) reportWorkerWithOpts(name, pane, text string, done bool) error 
 		sp.markWorkerReportDoneLocked(w, now)
 		// Arm immediately only when the worker is already idle/done at explicit
 		// `--done` report time; while still working, defer until workerSettled
-		// confirms suppressSettled==true so closing replies >6s are not raced.
+		// confirms the turn settled so closing replies are never raced.
 		if w.Status == workerStatusIdle || w.Status == workerStatusDone {
-			sp.scheduleWorkerOneShotRetireLocked(w, now)
+			sp.scheduleWorkerOneShotRetireWithOptsLocked(w, now, false, pressured[workerMachineID(w)])
 		}
 	} else {
 		sp.cancelWorkerOneShotRetireLocked(w.Name)

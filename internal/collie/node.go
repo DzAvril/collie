@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,6 +42,93 @@ type nodeConfig struct {
 }
 
 func nodeConfigPath() string { return filepath.Join(collieDir(), "node.json") }
+
+const nodeLockFilename = "node.lock"
+
+var errNodeDirLocked = errors.New("node directory locked")
+
+// nodeDirLock holds an exclusive non-blocking process lock on <dataDir>/node.lock
+// so two `collie node` processes never share the same data directory and fight
+// over the same hub connection. Reuses hub_lock_*.go platform primitives
+// (FD_CLOEXEC on Unix, offset lock on Windows, never unlinked on Close).
+type nodeDirLock struct {
+	mu      sync.Mutex
+	path    string
+	file    *os.File
+	started time.Time
+}
+
+func acquireNodeDirLock(dir, name string) (*nodeDirLock, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return nil, errors.New("node data directory is empty")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create node dir %s: %w", dir, err)
+	}
+	lockPath := filepath.Join(dir, nodeLockFilename)
+	// Never pass O_TRUNC here: a contending process must not truncate the active
+	// holder's PID metadata before acquiring the lock.
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open node lock %s: %w", lockPath, err)
+	}
+	acquired, err := tryLockHubFile(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock node dir %s: %w", dir, err)
+	}
+	if !acquired {
+		_ = f.Close()
+		if holder := readHubLockHolder(lockPath); holder != "" {
+			return nil, fmt.Errorf("%w: another collie node is already running for %s (%s)", errNodeDirLocked, dir, holder)
+		}
+		return nil, fmt.Errorf("%w: another collie node is already running for %s (lock file %s)", errNodeDirLocked, dir, lockPath)
+	}
+	l := &nodeDirLock{
+		path:    lockPath,
+		file:    f,
+		started: time.Now().UTC(),
+	}
+	l.writeMetaLocked(name)
+	return l, nil
+}
+
+func (l *nodeDirLock) writeMetaLocked(name string) {
+	if l.file == nil {
+		return
+	}
+	meta := formatNodeLockMeta(os.Getpid(), name, l.started)
+	_, _ = l.file.Seek(0, io.SeekStart)
+	_, _ = l.file.WriteString(meta)
+	_ = l.file.Truncate(int64(len(meta)))
+	_ = l.file.Sync()
+}
+
+// Close releases the process lock and closes the descriptor without deleting
+// node.lock so concurrent contenders never lock different inodes.
+func (l *nodeDirLock) Close() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
+		return nil
+	}
+	f := l.file
+	l.file = nil
+	_ = unlockHubFile(f)
+	return f.Close()
+}
+
+func formatNodeLockMeta(pid int, name string, started time.Time) string {
+	ts := started.UTC().Format(time.RFC3339)
+	if name = strings.TrimSpace(name); name != "" {
+		return fmt.Sprintf("pid=%d name=%s started=%s\n", pid, name, ts)
+	}
+	return fmt.Sprintf("pid=%d started=%s\n", pid, ts)
+}
 
 func loadNodeConfig() (nodeConfig, bool) {
 	var c nodeConfig
@@ -117,6 +205,13 @@ func runNode(args []string) {
 		*name = cfg.Name
 	}
 
+	nodeLock, err := acquireNodeDirLock(dir, *name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer nodeLock.Close()
+
 	bin, _ := os.Executable()
 	if r, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = r
@@ -146,6 +241,7 @@ func runNode(args []string) {
 		start := time.Now()
 		err := nodeSession(ctx, cfg, *name, home, bin, srv.herdr, api)
 		if errors.Is(err, errRevoked) {
+			_ = nodeLock.Close()
 			fmt.Fprintln(os.Stderr, "hub 拒绝了这台电脑（可能已在设备列表里移除）。重新配对：collie node --hub", cfg.Hub, "--code <新配对码>")
 			os.Exit(1)
 		}

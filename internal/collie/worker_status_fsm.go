@@ -273,6 +273,7 @@ func (sp *Super) clearWorkerEndedRuntimeLocked(name string) {
 	}
 	sp.cancelWorkerRetryLocked(name)
 	sp.cancelWorkerSpawnLocked(name)
+	sp.cancelWorkerOneShotRetireLocked(name)
 	sp.clearWorkerBlockedLocked(name)
 	delete(sp.noAgent, name)
 	delete(sp.workerReadyAt, name)

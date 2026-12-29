@@ -147,7 +147,7 @@ const (
 	// supplement long-term memory with implicit tradeoffs & cues; short TTL +
 	// deleted/invalidated immediately after Turn-1 pickup.
 	handoffRelPath        = "handoff.md"
-	handoffMaxBytes       = 4 << 10       // <= 4 KiB deterministic code-side hard cap (section-priority trimmed)
+	handoffMaxBytes       = 8 << 10       // <= 8 KiB deterministic code-side safety ceiling (section-priority trimmed)
 	handoffMaxAge         = 2 * time.Hour // short TTL before silent discard
 	handoffMetaLinePrefix = "<!-- collie-handoff:"
 	handoffMetaLineSuffix = "-->"
@@ -205,7 +205,7 @@ func (sp *Super) buildClosedTopicFilterLocked() closedTopicFilter {
 	}
 	f.activeWorkers = map[string]bool{}
 	for _, w := range sp.st.Workers {
-		if w != nil && !w.Ended && !w.Stopped && !w.Hibernating {
+		if w != nil && !w.Ended && !w.Stopped && !w.Hibernating && !sp.isTopicWarmGraceExemptWorkerLocked(w) {
 			if tk := cleanClosedTopicKey(w.Topic); tk != "" {
 				f.activeWorkers[tk] = true
 			}
@@ -904,6 +904,8 @@ func (sp *Super) buildSessionStartAnchorsLocked(now time.Time) string {
 			if w.Topic != "" && closedFilter.isClosed(w.Topic) {
 				continue
 			}
+		} else if sp.isTopicWarmGraceExemptWorkerLocked(w) && w.Topic != "" && closedFilter.isClosed(w.Topic) {
+			continue
 		}
 		wkList = append(wkList, workerAnchor{w: w, prio: workerAnchorPriority(w), ts: refAt})
 	}
@@ -2117,7 +2119,7 @@ func extractHandoffBodyFromReply(raw string) string {
 	return s
 }
 
-// finalizeHandoffFile validates, redacts, bounds (<= 4 KiB), and stamps
+// finalizeHandoffFile validates, redacts, bounds (<= 8 KiB), and stamps
 // metadata onto memory/handoff.md after a handover completes.
 //
 // Resolution order:
@@ -3155,7 +3157,7 @@ func (p *routerUnflushedPrev) startNoteWithExcerpt(memPrefix string, hasExcerpt 
 //  2. Live Hub authoritative anchors (<= 3.5 KiB: workers, open cards/approvals/todos, open topics)
 //  3. Deterministic topic-aware sliding window (<= 12 KiB, closed topics filtered, deduped)
 //  4. Optional one-shot cold-switch / unflushed pickup block (deduped against layer 3)
-//  5. Advisory temporary memory/handoff.md (<= 4 KiB, TTL + session validated)
+//  5. Advisory temporary memory/handoff.md (<= 8 KiB, TTL + session validated)
 func (sp *Super) sessionStart() string {
 	sp.refreshTasksIndex()
 	rep := sp.auditMemoryBudget()

@@ -1636,6 +1636,53 @@ func (sp *Super) publishTopicChangesLocked(to string, p topicChanges, revision i
 	sp.broadcastSSELocked()
 }
 
+// isTopicWarmGraceExemptWorkerLocked reports whether an online worker is a
+// completed oneshot / `--done` worker resting in its 120s warm keep-alive
+// grace window with no queued messages or post-report lifecycle work.
+// Such workers do not block topic closure and must not pull a closed topic
+// back into Active topics, handoff, or cold-topic recall.
+// Caller holds sp.mu.
+func (sp *Super) isTopicWarmGraceExemptWorkerLocked(w *Worker) bool {
+	if sp == nil || sp.st == nil || w == nil || w.Ended || w.Stopped || w.Hibernating {
+		return false
+	}
+	if w.Status != workerStatusDone || !sp.oneShotReportEligibleLocked(w) {
+		return false
+	}
+	if sp.isWorkerSpawningLocked(w) || sp.hasQueuedTriggerForWorkerLocked(w.Name) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.lifecycleWorked {
+		return false
+	}
+	return true
+}
+
+// isSnapshotTopicWarmGraceExempt evaluates warm-grace exemption purely from a
+// caller-supplied State snapshot (never touching Super.mu) for callers that
+// invoke topicWindowEntries without going through snapshotMessagesLocked.
+func isSnapshotTopicWarmGraceExempt(w *Worker, triggers []*Trigger) bool {
+	if w == nil || w.Ended || w.Stopped || w.Hibernating || w.Keep {
+		return false
+	}
+	if w.Status != workerStatusDone || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+		return false
+	}
+	reportDone := !w.ReportDoneAt.IsZero() && w.ReportDoneAt.Equal(w.ReportAt)
+	if !w.OneShot && !reportDone {
+		return false
+	}
+	if hasTriggerForWorkerAfterLocked(triggers, w.Name, w.ReportAt) {
+		return false
+	}
+	for _, t := range triggers {
+		if t != nil && t.Status == "queued" && contains(t.Targets, w.Name) {
+			return false
+		}
+	}
+	return true
+}
+
 func (sp *Super) activeTopicBlockerLocked(key string) string {
 	if sp == nil || sp.st == nil || key == "" {
 		return ""
@@ -1648,6 +1695,9 @@ func (sp *Super) activeTopicBlockerLocked(key string) string {
 	for _, name := range names {
 		w := sp.st.Workers[name]
 		if w == nil || w.Ended || w.Stopped || w.Hibernating {
+			continue
+		}
+		if sp.isTopicWarmGraceExemptWorkerLocked(w) {
 			continue
 		}
 		wtk := cleanClosedTopicKey(w.Topic)

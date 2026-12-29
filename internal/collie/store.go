@@ -157,6 +157,9 @@ type Worker struct {
 	generation uint64
 	stopEpoch  uint64
 	bindingAt  time.Time // when this generation last changed pane, workspace or session
+	// Snapshot-only marker populated by snapshotMessagesLocked while holding
+	// Super.mu so topicWindowEntries can skip warm-grace workers lock-free.
+	topicWarmGraceExempt bool
 }
 
 const (
@@ -1114,10 +1117,11 @@ func (s Settings) delegateDecisionLabel() string {
 }
 
 type State struct {
-	hubRestart    *hubRestartCheckpoint // set only on the final SQLite snapshot before self-exec
-	routerKV      map[string]string     // Router lifecycle records written with their Trigger and Entry rows
-	offWindowAcks map[string]bool       // pending SilentAck changes on entries outside the working set
-	flushDelta    *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
+	hubRestart           *hubRestartCheckpoint // set only on the final SQLite snapshot before self-exec
+	routerKV             map[string]string     // Router lifecycle records written with their Trigger and Entry rows
+	offWindowAcks        map[string]bool       // pending SilentAck changes on entries outside the working set
+	flushDelta           *flushStateDelta      // non-nil only on incremental flush snapshots skipping unchanged workers/timers
+	warmGraceSnapshotted bool                  // set by snapshotMessagesLocked so topicWindowEntries reads Worker.topicWarmGraceExempt lock-free
 
 	ChatRevision     int                  `json:"chat_revision,omitempty"`
 	Seq              int                  `json:"seq"`

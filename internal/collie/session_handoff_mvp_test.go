@@ -437,8 +437,8 @@ func TestSoftIdlePreRotation5mWarmCacheGuardAndCooldown(t *testing.T) {
 
 // TestLightweightHandoffSheetLifecycleSecurityAndLongTermPrompt verifies Guardrail #2:
 //   - handoverPrompt still explicitly asks to persist long-term rules/notes/tasks
-//     AND overwrite <=3 KiB handoff.md, staying <=512 B.
-//   - finalizeHandoffFile caps <=3 KiB, stamps session_id + as_of_entry_id + written_at,
+//     AND overwrite <=8 KiB handoff.md, staying <=512 B.
+//   - finalizeHandoffFile caps <=8 KiB, stamps session_id + as_of_entry_id + written_at,
 //     redacts secrets & apv_* tokens, and removes untouched stale files.
 //   - readValidatedHandoff enforces 2h short TTL, session_id binding, consumed flag,
 //     and Advisory fence; consumeHandoffFile deletes handoff.md after Turn-1 delivery.
@@ -483,7 +483,7 @@ func TestLightweightHandoffSheetLifecycleSecurityAndLongTermPrompt(t *testing.T)
 		t.Fatalf("handoverPrompt exceeded 512 B: len=%d\n%s", len(hp), hp)
 	}
 
-	// 2) Oversized 5 KiB handoff.md with secrets + apv_* token gets bounded <=3 KiB, redacted, and stamped.
+	// 2) Oversized >9 KiB handoff.md with secrets + apv_* token gets bounded <=8 KiB, redacted, and stamped.
 	now := time.Date(2026, 12, 26, 14, 0, 0, 0, time.UTC)
 	sp.nowFn = func() time.Time { return now }
 	sp.mu.Lock()
@@ -492,7 +492,7 @@ func TestLightweightHandoffSheetLifecycleSecurityAndLongTermPrompt(t *testing.T)
 	sp.mu.Unlock()
 
 	handoffPath := filepath.Join(sp.memDir(), handoffRelPath)
-	rawHandoff := "# Handoff\n- Ruled out option A because of lock contention.\n- Secret: sk-super-secret-handoff-999\n- Approval: apv_liveSecretToken_9988\n- Next: wait for wk-1.\n" + strings.Repeat("extra detail line\n", 300)
+	rawHandoff := "# Handoff\n- Ruled out option A because of lock contention.\n- Secret: sk-super-secret-handoff-999\n- Approval: apv_liveSecretToken_9988\n- Next: wait for wk-1.\n" + strings.Repeat("extra detail line\n", 550)
 	if err := os.WriteFile(handoffPath, []byte(rawHandoff), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -2337,7 +2337,7 @@ func TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel(t *testing.T) 
 		t.Setenv("DISABLE_PROMPT_CACHING_1H", "")
 		t.Setenv("ENABLE_PROMPT_CACHING_5M", "")
 
-		now := time.Date(2026, 12, 26, 15, 0, 0, 0, time.UTC)
+		now := time.Now().UTC().Truncate(time.Hour)
 		_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
 			{name: routerName, paneID: "w0:p0", wsID: "w0", kind: "claude", status: "idle", cwd: "/tmp", screen: "❯ "},
 		})
@@ -2355,7 +2355,11 @@ func TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel(t *testing.T) 
 		sp.mu.Unlock()
 
 		// 1) 84% (126K < 127.5K) at 2m30s idle -> Tier 1 still waits for 1h cache!
-		writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 124000, 1000)
+		trPath := writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 124000, 1000)
+		t1 := now.Add(-2 * time.Minute)
+		if err := os.Chtimes(trPath, t1, t1); err != nil {
+			t.Fatalf("chtimes trPath t1: %v", err)
+		}
 		sp.mu.Lock()
 		sp.routerIdleSince = now.Add(-2*time.Minute - 30*time.Second)
 		sp.mu.Unlock()
@@ -2365,7 +2369,12 @@ func TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel(t *testing.T) 
 		}
 
 		// 2) Cross into Tier 2 (85.3% = 128K >= 127.5K), idle only 1m59s -> BLOCKED!
-		writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 126000, 1000)
+		// Advance mtime explicitly so same-size overwrite never hits a stale usageCache entry.
+		trPath = writeTestClaudeTranscriptUsage(t, sp.s.home, sp.routerDir(), sid, 1000, 126000, 1000)
+		t2 := now.Add(-1 * time.Minute)
+		if err := os.Chtimes(trPath, t2, t2); err != nil {
+			t.Fatalf("chtimes trPath t2: %v", err)
+		}
 		sp.mu.Lock()
 		sp.routerIdleSince = now.Add(-1*time.Minute - 59*time.Second)
 		sp.mu.Unlock()
@@ -2426,7 +2435,7 @@ func TestSoftIdlePreRotationTieredWindowGuardsAndConcurrentCancel(t *testing.T) 
 	t.Run("concurrent human message or typing cancels soft pre-rotation before Prompt", func(t *testing.T) {
 		for _, mode := range []string{"queued_human", "typing"} {
 			t.Run(mode, func(t *testing.T) {
-				now := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+				now := time.Now().UTC().Truncate(time.Hour).Add(time.Hour)
 				var sp *Super
 				var promptCalls atomic.Int32
 				var injected atomic.Bool

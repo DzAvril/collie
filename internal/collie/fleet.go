@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -863,16 +864,44 @@ func (h *Herdr) Machines() []Machine {
 	return append(out, rs...)
 }
 
+const rapidNodeReplaceWarnWindow = 60 * time.Second
+
 func (h *Herdr) attach(m *Machine) {
+	var (
+		warnRapid   bool
+		nodeID      string
+		oldName     string
+		oldIP       string
+		newName     string
+		newIP       string
+		replacedAge time.Duration
+	)
 	h.mu.Lock()
-	if old := h.remote[m.ID]; old != nil && old.close != nil {
-		old.close()
+	nodeID = m.ID
+	if old := h.remote[m.ID]; old != nil {
+		if old.Online && !old.Since.IsZero() {
+			if age := time.Since(old.Since); age < rapidNodeReplaceWarnWindow {
+				warnRapid = true
+				oldName = old.Name
+				oldIP = old.ip
+				newName = m.Name
+				newIP = m.ip
+				replacedAge = max(time.Duration(0), age).Round(time.Millisecond)
+			}
+		}
+		if old.close != nil {
+			old.close()
+		}
 	}
 	h.remote[m.ID] = m
 	delete(h.remoteSlowUntil, m.ID)
 	delete(h.remoteProbing, m.ID)
 	cb := h.onChange
 	h.mu.Unlock()
+	if warnRapid {
+		log.Printf("warning: replaced active node %s (%s -> %s) after %s (old_ip=%s new_ip=%s); check for duplicate collie node processes",
+			nodeID, oldName, newName, replacedAge, firstNonEmpty(oldIP, "-"), firstNonEmpty(newIP, "-"))
+	}
 	h.rev.Add(1)
 	if cb != nil {
 		cb()

@@ -1278,6 +1278,28 @@ func parseShowTargets(args []string, helpOut io.Writer) ([]showCLIRequest, error
 	return parseShowTargetsWithOutputs(args, helpOut, helpOut)
 }
 
+// isShowNonWorkerObjectID reports whether id is a canonical non-worker show
+// target (entry e<N>, trigger t<N>, timer m<N> or builtin:<kind>, approval
+// token apv_*, or thread id containing ':'). Worker names only use [a-z0-9_-].
+func isShowNonWorkerObjectID(id string) bool {
+	clean := strings.TrimPrefix(strings.TrimSpace(id), "#")
+	if clean == "" {
+		return false
+	}
+	if isValidEntryID(clean) || isValidTriggerID(clean) || strings.HasPrefix(clean, approvalTokenPrefix) || strings.Contains(clean, ":") {
+		return true
+	}
+	if len(clean) >= 2 && len(clean) <= 32 && clean[0] == 'm' {
+		for i := 1; i < len(clean); i++ {
+			if clean[i] < '0' || clean[i] > '9' {
+				return false
+			}
+		}
+		return idNum(clean) > 0
+	}
+	return false
+}
+
 func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]showCLIRequest, error) {
 	fs := newCLIFlagSet("show", helpOut, errOut, showUsageLine)
 	full := fs.Bool("full", false, "show full unfolded worker task text")
@@ -1316,47 +1338,59 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	if !ok {
 		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | full | recent | detection | transcript)", *source)
 	}
+	bareSourceFull := !*screen && !*withScreen && *lines == 0 && strings.EqualFold(strings.TrimSpace(*source), "full")
 	wantScreenOnly := !*withScreen && (*screen || *lines > 0 || normSource != "")
-	if contextTurns > 0 && (wantScreenOnly || *withScreen) {
-		return nil, errors.New("--context cannot be combined with --screen or --with-screen")
-	}
-	var queryStr string
-	q := url.Values{}
-	if contextTurns > 0 {
-		q.Set("context", strconv.Itoa(contextTurns))
-		if *sameTopic {
-			q.Set("same_topic", "1")
-		}
-	} else if wantScreenOnly || *withScreen {
-		if *withScreen {
-			q.Set("with_screen", "1")
-			if !*full {
-				q.Set("fold", "1")
-			}
-		} else {
-			q.Set("screen", "1")
-		}
-		if *lines > 0 {
-			q.Set("lines", strconv.Itoa(*lines))
-		}
-		if normSource != "" {
-			q.Set("source", normSource)
-		}
-	} else if !*full {
-		q.Set("fold", "1")
-	}
-	if encoded := q.Encode(); encoded != "" {
-		queryStr = "?" + encoded
-	}
-	reqs := make([]showCLIRequest, 0, fs.NArg())
+	ids := make([]string, 0, fs.NArg())
+	allNonWorkerTargets := true
 	for _, raw := range fs.Args() {
 		id := strings.TrimSpace(raw)
 		if id == "" {
 			return nil, errors.New(showUsageLine)
 		}
+		ids = append(ids, id)
+		if !isShowNonWorkerObjectID(id) {
+			allNonWorkerTargets = false
+		}
+	}
+	if contextTurns > 0 && (*withScreen || (wantScreenOnly && !(bareSourceFull && allNonWorkerTargets))) {
+		return nil, errors.New("--context cannot be combined with --screen or --with-screen")
+	}
+	buildQuery := func(screenOnlyForTarget, fullForTarget bool) string {
+		q := url.Values{}
+		if contextTurns > 0 {
+			q.Set("context", strconv.Itoa(contextTurns))
+			if *sameTopic {
+				q.Set("same_topic", "1")
+			}
+		} else if screenOnlyForTarget || *withScreen {
+			if *withScreen {
+				q.Set("with_screen", "1")
+				if !fullForTarget {
+					q.Set("fold", "1")
+				}
+			} else {
+				q.Set("screen", "1")
+			}
+			if *lines > 0 {
+				q.Set("lines", strconv.Itoa(*lines))
+			}
+			if normSource != "" {
+				q.Set("source", normSource)
+			}
+		} else if !fullForTarget {
+			q.Set("fold", "1")
+		}
+		if encoded := q.Encode(); encoded != "" {
+			return "?" + encoded
+		}
+		return ""
+	}
+	reqs := make([]showCLIRequest, 0, len(ids))
+	for _, id := range ids {
+		treatSourceFullAsFull := bareSourceFull && isShowNonWorkerObjectID(id)
 		reqs = append(reqs, showCLIRequest{
 			ID:   id,
-			Path: "/api/super/show/" + url.PathEscape(id) + queryStr,
+			Path: "/api/super/show/" + url.PathEscape(id) + buildQuery(wantScreenOnly && !treatSourceFullAsFull, *full || treatSourceFullAsFull),
 		})
 	}
 	return reqs, nil

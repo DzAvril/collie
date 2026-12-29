@@ -52,6 +52,10 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Topic = topic
+	if !modelNameRe.MatchString(body.Model) || !modelNameRe.MatchString(body.Effort) {
+		writeJSON(w, 400, map[string]any{"error": "invalid model or effort"})
+		return
+	}
 	session := ""
 	inheritedNoTurnEndWake := false
 	if body.Resume != "" {
@@ -59,7 +63,40 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 		for attempt := 0; attempt < maxOrSendAttempts; attempt++ {
 			old, err := s.sup.resumeFrom(body.Resume)
 			if err != nil {
-				if body.OrSend && errors.Is(err, errWorkerStillRunning) {
+				// Implicitly route steady-state done/idle warm workers to `send`
+				// even when `--or-send` was omitted (e.g. during the 120s grace
+				// window), while rejecting conflicting cold-resume overrides and
+				// using strict IfBusy:"fail" so concurrent double-sends or stale
+				// cached status never queue onto an active/errored pane.
+				implicitSend := !body.OrSend && errors.Is(err, errWorkerOnlineIdle)
+				if (body.OrSend && errors.Is(err, errWorkerStillRunning)) || implicitSend {
+					if implicitSend {
+						conflicts, warmStatus, stillWarm := s.sup.checkImplicitWarmSendOverrides(body.Resume, implicitWarmSendParams{
+							Name:          body.Name,
+							Label:         body.Label,
+							Topic:         body.Topic,
+							Origin:        body.Origin,
+							Model:         body.Model,
+							Effort:        body.Effort,
+							Thread:        body.Thread,
+							OneShot:       body.OneShot,
+							NoTurnEndWake: body.NoTurnEndWake,
+							Subscribe:     body.Subscribe,
+						})
+						if !stillWarm {
+							// Worker left steady idle/done between resumeFrom and override check; retry.
+							continue
+						}
+						if len(conflicts) > 0 {
+							writeJSON(w, 400, map[string]any{
+								"error": fmt.Sprintf(
+									"%s is still online (%s) and requested overrides (%s) cannot be applied to a warm send; run `collie stop %s` before `collie spawn --resume %s`, or pass `--or-send` to send without overrides",
+									body.Resume, warmStatus, strings.Join(conflicts, ", "), body.Resume, body.Resume,
+								),
+							})
+							return
+						}
+					}
 					if strings.TrimSpace(body.Task) == "" {
 						writeJSON(w, 400, map[string]any{"error": "task is required"})
 						return
@@ -68,11 +105,15 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 						writeJSON(w, 400, map[string]any{"error": err.Error()})
 						return
 					}
+					ifBusy := "warn"
+					if implicitSend {
+						ifBusy = "fail"
+					}
 					if s.superSendRequest(w, r, superSendBody{
 						To:     body.Resume,
 						Text:   body.Task,
 						Thread: body.Thread,
-						IfBusy: "warn",
+						IfBusy: ifBusy,
 					}, map[string]any{
 						"worker": body.Resume,
 						"action": "send",
@@ -433,6 +474,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 				} else {
 					sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
 				}
+				sp.reviveWorkerSendTopicLocked(wk, body.Thread)
 				t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 				queuedAfter := sp.countQueuedWorkerTriggersLocked(wk.Name)
 				sp.mu.Unlock()
@@ -462,6 +504,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 		spawning := sp.isWorkerSpawningLocked(wk)
 		sp.cancelWorkerOneShotRetireLocked(wk.Name)
 		sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
+		sp.reviveWorkerSendTopicLocked(wk, body.Thread)
 		t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 		ref := sp.workerRefLocked(wk)
 		sp.mu.Unlock()
@@ -507,6 +550,7 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	} else {
 		sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
 	}
+	sp.reviveWorkerSendTopicLocked(wk, body.Thread)
 	t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 	sp.mu.Unlock()
 	result["trigger"], result["status"], result["queued"] = t.ID, "queued", queued+1
@@ -515,6 +559,19 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	}
 	writeJSON(w, 202, result)
 	return true
+}
+
+func (sp *Super) reviveWorkerSendTopicLocked(wk *Worker, reqThread string) {
+	if sp == nil || wk == nil || normalizeThreadID(orStr(reqThread, wk.Thread)) != mainThread {
+		return
+	}
+	reviveRoot := wk.OriginEntry
+	if wk.Topic != "" && reviveRoot != "" {
+		if orig := sp.findEntryLocked(reviveRoot); orig != nil && topicsConflict(sp.entryExplicitTopicLocked(orig), wk.Topic) {
+			reviveRoot = ""
+		}
+	}
+	sp.reviveClosedTopicLocked(wk.Topic, reviveRoot, "", true)
 }
 
 func (sp *Super) countQueuedWorkerTriggersLocked(name string) int {
@@ -576,6 +633,7 @@ func (s *Server) superSendHandleOfflineLocked(w http.ResponseWriter, body superS
 			}
 			result["busy_warning"] = hint + ", message queued"
 		}
+		sp.reviveWorkerSendTopicLocked(wk, body.Thread)
 		t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
 		sp.mu.Unlock()
 		result["trigger"], result["status"], result["queued"] = t.ID, "queued", queued+1
@@ -840,6 +898,8 @@ func (sp *Super) workerSendBusySnapshotLocked(w *Worker, live liveAgent, probeFa
 		}
 	case status == workerStatusBlocked:
 		since = sp.workerBlockedAt[name]
+	case idle && live.Status != "" && live.Status != workerStatusIdle && live.Status != workerStatusDone:
+		status = live.Status
 	case idle && probeFailed:
 		status = workerStatusUnknown
 	}
@@ -1416,7 +1476,7 @@ func (s *Server) superShow(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	foldTask := queryBoolTrue(q.Get("fold")) && !queryBoolTrue(q.Get("full"))
+	foldTask := queryBoolTrue(q.Get("fold")) && !queryBoolTrue(q.Get("full")) && (withScreen || !strings.EqualFold(strings.TrimSpace(q.Get("source")), "full"))
 	if out, ok := s.sup.showWithOptions(id, owner, foldTask); ok {
 		if strings.HasPrefix(out, "thread ") {
 			if older := threadHistory(s.sup.readDB(), id, 1<<62, 40); len(older) > 15 {
