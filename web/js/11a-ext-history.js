@@ -1502,12 +1502,17 @@
     const st = e && e.live ? e.status : "";
     const text = { working: tx("ext.stillRunningThere", "", { app: (e && e.app) || tx("ext.otherTerm") }), blocked: tx("ext.st.blocked") }[st] || "";
     const prev = box.hidden ? "" : box.textContent;
-    if (!text) { box.hidden = true; return; }
+    if (!text) {
+      box.hidden = true;
+      $("#x-thread")?.classList?.remove?.("has-working-sib");
+      return;
+    }
     if (text === prev) return;
     const was = nearBottom($("#x-thread"));
     box.className = "working-row " + st;
     box.innerHTML = `<span class="dot ${st}"></span>${esc(text)}`;
     box.hidden = false;
+    $("#x-thread")?.classList?.add?.("has-working-sib");
     stick($("#x-thread"), was);
   }
   function buildHandoffPrompt(spec) {

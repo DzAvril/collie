@@ -26139,6 +26139,7 @@
     if (!superSilentAckCollapsing) return;
     superSilentAckCollapsing = false;
     wk?.classList?.remove("is-ack-collapsing", "is-ack-collapsed");
+    $("#super-thread")?.classList?.remove?.("has-working-ack-collapse");
     wk?.style?.removeProperty?.("--ack-collapse-h");
   }
   function isSilentAckEntering(entryId) {
@@ -26175,6 +26176,7 @@
         cancelSuperSilentAckCollapse(wk);
         wk.classList?.remove("is-ack-leaving", "is-ack-flash", "is-jump-clear");
         wk.hidden = true;
+        $("#super-thread")?.classList?.remove?.("has-working-sib");
       }
       const st = $("#router-status");
       if (st) st.hidden = false;
@@ -28716,6 +28718,7 @@
           superSilentAckCollapsing = true;
           wk.style?.setProperty?.("--ack-collapse-h", Math.max(0, Number(wk.offsetHeight) || 0) + "px");
           wk.classList?.add("is-ack-collapsing");
+          $("#super-thread")?.classList?.add?.("has-working-ack-collapse");
           void wk.offsetHeight; // flush the starting height so the transition has a from-value
           wk.classList?.add("is-ack-collapsed");
           if (superSilentAckCollapseTimer) clearTimeout(superSilentAckCollapseTimer);
@@ -28726,6 +28729,7 @@
             wk.style?.removeProperty?.("--ack-collapse-h");
             wk.querySelector?.(".ack-paw, .react-svg")?.remove?.();
             wk.hidden = true;
+            $("#super-thread")?.classList?.remove?.("has-working-sib", "has-working-ack-collapse");
           }, SUPER_SILENT_ACK_COLLAPSE_MS + 20);
         }, SUPER_SILENT_ACK_LEAVE_MS);
       } else {
@@ -28745,6 +28749,7 @@
       ctx.onBeforeWorkingHide();
     }
     wk.hidden = !willShowWk;
+    $("#super-thread")?.classList?.toggle?.("has-working-sib", !wk.hidden);
     if (typeof syncSuperJumpWorkingClearance === "function") syncSuperJumpWorkingClearance();
     if (wasWkHidden !== wk.hidden && !busyChanged) {
       busyChanged = true;
@@ -31255,6 +31260,7 @@
     const isEmptyChat = !rawEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
     const onbHistoryFreeNow = onbHistoryFree(rawEntries);
     const onbActiveNow = !topicFiltered && view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
+    scroller?.classList?.toggle?.("has-onb-shell", !!onbActiveNow);
     if (onbActiveNow && onb.loadState === "") loadOnboarding();
     applyOnbComposer(onbActiveNow ? onbPhase() : "inactive");
     const pendList = activePending();
@@ -34723,8 +34729,34 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
-  const sg = { a: null, items: [], sup: new Set(), pend: "", autoRe: "", last: null, list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
+  const sg = { a: null, items: [], sup: new Set(), pend: "", autoRe: "", last: null, list: [], known: null, th: null, onb: false, dom: 0, desc: "", visDirty: true, io: null, ioTarget: null, ioActive: false };
   const SG_POPS = ["#quota-popover", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu", "#hub-switch-pop", "#side-plugins-pop"];
+
+  function syncSuggestVisObserver(target) {
+    if (sg.ioTarget === target) return;
+    if (sg.io && sg.ioTarget) { try { sg.io.unobserve(sg.ioTarget); } catch {} }
+    sg.ioTarget = target || null;
+    if (!target || typeof IntersectionObserver !== "function") return;
+    const sc = $("#super-thread")?.parentElement;
+    if (!sc) return;
+    if (!sg.io) {
+      try {
+        sg.io = new IntersectionObserver((entries) => {
+          sg.ioActive = true;
+          let flipped = false;
+          for (const e of entries) {
+            const next = !!e.isIntersecting;
+            if (e.target._sgVis !== next) { e.target._sgVis = next; flipped = true; }
+          }
+          if (flipped && sg.dom) bumpSgVis(true);
+        }, { root: sc, rootMargin: "-4px 0px -4px 0px", threshold: 0 });
+      } catch {
+        sg.io = null;
+        return;
+      }
+    }
+    try { sg.io.observe(target); } catch {}
+  }
 
   // Structured backend metadata (Entry.Channel / Via / SourceLabel / SourceURL / SourceHandoff / structured external Quote)
   // is the single source of truth for distinguishing external/relayed user entries from direct Web UI messages.
@@ -34776,10 +34808,16 @@
   function isSuggestVisible(it) {
     if (isTodayViewShowing()) return false;
     const el = it?.el || it?.msg, sc = $("#super-thread")?.parentElement;
-    if (!el || !sc || typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
+    if (!el || !sc) return true;
     if (el.isConnected === false || el.closest?.(".is-layout-parked")) return false;
+    if (sg.ioActive && typeof el._sgVis === "boolean") return el._sgVis;
+    if (!sg.visDirty && typeof it._vis === "boolean") return it._vis;
+    if (typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
     const sr = sc.getBoundingClientRect(), br = el.getBoundingClientRect();
-    return !sr || !br || sr.bottom <= sr.top || br.bottom <= br.top || (br.bottom > sr.top + 4 && br.top < sr.bottom - 4);
+    const vis = !sr || !br || sr.bottom <= sr.top || br.bottom <= br.top || (br.bottom > sr.top + 4 && br.top < sr.bottom - 4);
+    it._vis = vis;
+    sg.visDirty = false;
+    return vis;
   }
 
   function resolveTabSuggest() {
@@ -34818,8 +34856,9 @@
       }
       if (ctx?.clear) {
         if (sg.dom && box) for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) r.remove();
+        syncSuggestVisObserver(null);
         const autoRe = sg.autoRe;
-        sg.a = null; sg.items = []; sg.autoRe = ""; sg.last = null; sg.dom = 0; sg.desc = ""; inp?.removeAttribute?.("aria-description");
+        sg.a = null; sg.items = []; sg.autoRe = ""; sg.last = null; sg.dom = 0; sg.desc = ""; sg.visDirty = true; inp?.removeAttribute?.("aria-description");
         if (autoRe && replyTo?.entry === autoRe) setReply(null);
         return false;
       }
@@ -34906,6 +34945,9 @@
         }
       }
       sg.dom = dom;
+      sg.visDirty = true;
+      const tailSg = sg.items[sg.items.length - 1] || null;
+      syncSuggestVisObserver(tailSg ? (tailSg.el || tailSg.msg || null) : null);
       sg.a = resolveTabSuggest();
       const tabId = sg.a?.entryId || "";
       if (dom) {
@@ -34971,14 +35013,18 @@
   });
 
   let sgVisRAF = 0;
-  function bumpSgVis() {
+  function bumpSgVis(fromIO = false) {
+    if (!fromIO) {
+      if (sg.ioActive) return;
+      sg.visDirty = true;
+    }
     if (!sg.dom || sgVisRAF) return;
     let ran = 0;
     const id = requestAnimationFrame(() => { ran = 1; sgVisRAF = 0; if (sg.dom) syncComposerSuggest({ ui: 1 }); });
     if (!ran) sgVisRAF = id;
   }
-  $("#super-thread")?.parentElement?.addEventListener?.("scroll", bumpSgVis, { passive: true });
-  window.addEventListener?.("resize", bumpSgVis, { passive: true });
+  $("#super-thread")?.parentElement?.addEventListener?.("scroll", () => bumpSgVis(false), { passive: true });
+  window.addEventListener?.("resize", () => bumpSgVis(false), { passive: true });
 
   $("#super-input")?.addEventListener("compositionstart", () => syncComposerSuggest({ ui: 1 }));
   $("#super-input")?.addEventListener("compositionend", () => syncComposerSuggest({ ui: 1 }));
@@ -39022,12 +39068,17 @@
     const st = e && e.live ? e.status : "";
     const text = { working: tx("ext.stillRunningThere", "", { app: (e && e.app) || tx("ext.otherTerm") }), blocked: tx("ext.st.blocked") }[st] || "";
     const prev = box.hidden ? "" : box.textContent;
-    if (!text) { box.hidden = true; return; }
+    if (!text) {
+      box.hidden = true;
+      $("#x-thread")?.classList?.remove?.("has-working-sib");
+      return;
+    }
     if (text === prev) return;
     const was = nearBottom($("#x-thread"));
     box.className = "working-row " + st;
     box.innerHTML = `<span class="dot ${st}"></span>${esc(text)}`;
     box.hidden = false;
+    $("#x-thread")?.classList?.add?.("has-working-sib");
     stick($("#x-thread"), was);
   }
   function buildHandoffPrompt(spec) {
@@ -55293,6 +55344,7 @@
       drawerEl.removeEventListener?.("transitioncancel", drawerEl._sdCloseOnEnd);
       drawerEl._sdCloseOnEnd = null;
     }
+    const isNarrowVP = innerWidth <= 760;
     clearSheetDismissMotion(drawerEl, scrimEl);
     drawerEl.classList?.add("is-sheet-closing");
     if (scrimEl) scrimEl.classList?.add("is-scrim-closing");
@@ -55316,7 +55368,7 @@
     };
     drawerEl._sdCloseOnEnd = done;
     drawerEl.addEventListener?.("transitionend", done);
-    const fallbackMs = hasMotion ? motion.durationMs + 70 : (innerWidth <= 760 ? 270 : 265);
+    const fallbackMs = hasMotion ? motion.durationMs + 70 : (isNarrowVP ? 270 : 265);
     drawerEl._sdHideTimer = setTimeout(done, fallbackMs);
     return drawerEl._sdHideTimer;
   }
@@ -74792,7 +74844,8 @@
       return;
     }
     rootVHStale = false;
-    setRootVH((!hasWideRootVHOverlayOpen() && lastBaseH > 0) ? (lastBaseH + "px") : lastVH);
+    const ov = hasWideRootVHOverlayOpen();
+    setRootVH((!ov && lastBaseH > 0) ? (lastBaseH + "px") : lastVH, { consumersOnly: !force && ov });
   }
   let commentKbSettleTimer1 = 0, commentKbSettleTimer2 = 0;
   function cancelCommentKeyboardSettle() {
@@ -75110,7 +75163,8 @@
       if (isInitial || baseChg || modeChg || ov) {
         if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
         rootVHSyncPending = false;
-        setRootVH(ov ? nextVH : (nextBaseH + "px"));
+        const consumersOnly = !isInitial && !baseChg && !modeChg && ov;
+        setRootVH(ov ? nextVH : (nextBaseH + "px"), { consumersOnly });
       }
       if (vhChanged) {
         if (activeWorkerKey) syncStartupBriefVH($("#wd-thread"), nextVH);

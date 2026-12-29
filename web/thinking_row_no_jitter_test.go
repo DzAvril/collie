@@ -53,9 +53,9 @@ func TestThinkingRowNoJitter(t *testing.T) {
 			".working-row.say:is(.working, .starting, .is-ack-flash) .wk-t",
 			"text-overflow: ellipsis",
 			"white-space: nowrap",
-			"#v-collie > .viewer.chatbg > #super-thread:has(+ .working-row:not([hidden]):not(.is-ack-collapsing))",
+			"#v-collie > .viewer.chatbg > #super-thread.has-working-sib:not(.has-working-ack-collapse)",
 			"padding-bottom: 22px",
-			"#v-collie > .viewer.chatbg > #super-thread:has(+ .working-row.is-ack-collapsing)",
+			"#v-collie > .viewer.chatbg > #super-thread.has-working-ack-collapse",
 			"padding-bottom: 52px",
 		} {
 			if !strings.Contains(cssPair.src, want) {

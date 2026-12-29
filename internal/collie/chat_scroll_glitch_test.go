@@ -375,13 +375,13 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   );
   assert.ok(
     staticRules.some(
-      (r) => r.sel === "#v-collie > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden])))" && /\bpadding-bottom:\s*26px\b/.test(r.body),
+      (r) => r.sel === "#v-collie > .viewer.chatbg > #super-thread:not(.has-working-sib)" && /\bpadding-bottom:\s*26px\b/.test(r.body),
     ),
     name + ": idle #super-thread must keep 26px bottom padding (pairing with 10px --super-tail-clearance + 4px composer padding-top for 14-17px breathing room below floating .msg-acts)",
   );
   assert.ok(
     staticRules.some(
-      (r) => r.sel === "#v-collie .thread:has(+ .working-row.is-ack-collapsing)" && /\bpadding-bottom:\s*26px\b/.test(r.body),
+      (r) => r.sel === "#v-collie .thread.has-working-ack-collapse" && /\bpadding-bottom:\s*26px\b/.test(r.body),
     ),
     name + ": silent-ack collapse padding-bottom target must match idle 26px so hiding #super-working never steps",
   );
@@ -456,7 +456,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
       && touchLayoutBlock.includes("#v-collie .say.has-copy-open:not(.has-co-check) .msg-acts {\n    position: relative;")
       && touchLayoutBlock.includes("#v-collie .say.has-claps .msg-acts,\n  #v-collie .say.has-downvote .msg-acts,\n  #v-collie .say.has-copy-open:not(.has-co-check) .msg-acts")
       && touchLayoutBlock.includes("#v-collie .thread { --thread-gap: 26px; }")
-      && touchLayoutBlock.includes("#v-collie .thread:has(+ .working-row:not([hidden])) { padding-bottom: 22px; }"),
+      && touchLayoutBlock.includes("#v-collie .thread.has-working-sib { padding-bottom: 22px; }"),
     name + ": touch @media (hover: none) must keep floating .say/.mine .msg-acts out-of-flow with breathing clearance and reserve flow only for in-bar .has-copy-open",
   );
   assert.ok(

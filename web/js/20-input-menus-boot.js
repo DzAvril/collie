@@ -3420,7 +3420,8 @@
       return;
     }
     rootVHStale = false;
-    setRootVH((!hasWideRootVHOverlayOpen() && lastBaseH > 0) ? (lastBaseH + "px") : lastVH);
+    const ov = hasWideRootVHOverlayOpen();
+    setRootVH((!ov && lastBaseH > 0) ? (lastBaseH + "px") : lastVH, { consumersOnly: !force && ov });
   }
   let commentKbSettleTimer1 = 0, commentKbSettleTimer2 = 0;
   function cancelCommentKeyboardSettle() {
@@ -3738,7 +3739,8 @@
       if (isInitial || baseChg || modeChg || ov) {
         if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
         rootVHSyncPending = false;
-        setRootVH(ov ? nextVH : (nextBaseH + "px"));
+        const consumersOnly = !isInitial && !baseChg && !modeChg && ov;
+        setRootVH(ov ? nextVH : (nextBaseH + "px"), { consumersOnly });
       }
       if (vhChanged) {
         if (activeWorkerKey) syncStartupBriefVH($("#wd-thread"), nextVH);

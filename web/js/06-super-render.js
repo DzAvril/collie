@@ -220,6 +220,7 @@
           superSilentAckCollapsing = true;
           wk.style?.setProperty?.("--ack-collapse-h", Math.max(0, Number(wk.offsetHeight) || 0) + "px");
           wk.classList?.add("is-ack-collapsing");
+          $("#super-thread")?.classList?.add?.("has-working-ack-collapse");
           void wk.offsetHeight; // flush the starting height so the transition has a from-value
           wk.classList?.add("is-ack-collapsed");
           if (superSilentAckCollapseTimer) clearTimeout(superSilentAckCollapseTimer);
@@ -230,6 +231,7 @@
             wk.style?.removeProperty?.("--ack-collapse-h");
             wk.querySelector?.(".ack-paw, .react-svg")?.remove?.();
             wk.hidden = true;
+            $("#super-thread")?.classList?.remove?.("has-working-sib", "has-working-ack-collapse");
           }, SUPER_SILENT_ACK_COLLAPSE_MS + 20);
         }, SUPER_SILENT_ACK_LEAVE_MS);
       } else {
@@ -249,6 +251,7 @@
       ctx.onBeforeWorkingHide();
     }
     wk.hidden = !willShowWk;
+    $("#super-thread")?.classList?.toggle?.("has-working-sib", !wk.hidden);
     if (typeof syncSuperJumpWorkingClearance === "function") syncSuperJumpWorkingClearance();
     if (wasWkHidden !== wk.hidden && !busyChanged) {
       busyChanged = true;
@@ -2759,6 +2762,7 @@
     const isEmptyChat = !rawEntries.length && !pendingSays.length && !sup.entries.some((e) => e && !isPendingChatDelete(e.id));
     const onbHistoryFreeNow = onbHistoryFree(rawEntries);
     const onbActiveNow = !topicFiltered && view === "collie" && !cachePreAuth && onbActive(onbHistoryFreeNow);
+    scroller?.classList?.toggle?.("has-onb-shell", !!onbActiveNow);
     if (onbActiveNow && onb.loadState === "") loadOnboarding();
     applyOnbComposer(onbActiveNow ? onbPhase() : "inactive");
     const pendList = activePending();

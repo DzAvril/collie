@@ -2582,8 +2582,34 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
-  const sg = { a: null, items: [], sup: new Set(), pend: "", autoRe: "", last: null, list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
+  const sg = { a: null, items: [], sup: new Set(), pend: "", autoRe: "", last: null, list: [], known: null, th: null, onb: false, dom: 0, desc: "", visDirty: true, io: null, ioTarget: null, ioActive: false };
   const SG_POPS = ["#quota-popover", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu", "#hub-switch-pop", "#side-plugins-pop"];
+
+  function syncSuggestVisObserver(target) {
+    if (sg.ioTarget === target) return;
+    if (sg.io && sg.ioTarget) { try { sg.io.unobserve(sg.ioTarget); } catch {} }
+    sg.ioTarget = target || null;
+    if (!target || typeof IntersectionObserver !== "function") return;
+    const sc = $("#super-thread")?.parentElement;
+    if (!sc) return;
+    if (!sg.io) {
+      try {
+        sg.io = new IntersectionObserver((entries) => {
+          sg.ioActive = true;
+          let flipped = false;
+          for (const e of entries) {
+            const next = !!e.isIntersecting;
+            if (e.target._sgVis !== next) { e.target._sgVis = next; flipped = true; }
+          }
+          if (flipped && sg.dom) bumpSgVis(true);
+        }, { root: sc, rootMargin: "-4px 0px -4px 0px", threshold: 0 });
+      } catch {
+        sg.io = null;
+        return;
+      }
+    }
+    try { sg.io.observe(target); } catch {}
+  }
 
   // Structured backend metadata (Entry.Channel / Via / SourceLabel / SourceURL / SourceHandoff / structured external Quote)
   // is the single source of truth for distinguishing external/relayed user entries from direct Web UI messages.
@@ -2635,10 +2661,16 @@
   function isSuggestVisible(it) {
     if (isTodayViewShowing()) return false;
     const el = it?.el || it?.msg, sc = $("#super-thread")?.parentElement;
-    if (!el || !sc || typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
+    if (!el || !sc) return true;
     if (el.isConnected === false || el.closest?.(".is-layout-parked")) return false;
+    if (sg.ioActive && typeof el._sgVis === "boolean") return el._sgVis;
+    if (!sg.visDirty && typeof it._vis === "boolean") return it._vis;
+    if (typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
     const sr = sc.getBoundingClientRect(), br = el.getBoundingClientRect();
-    return !sr || !br || sr.bottom <= sr.top || br.bottom <= br.top || (br.bottom > sr.top + 4 && br.top < sr.bottom - 4);
+    const vis = !sr || !br || sr.bottom <= sr.top || br.bottom <= br.top || (br.bottom > sr.top + 4 && br.top < sr.bottom - 4);
+    it._vis = vis;
+    sg.visDirty = false;
+    return vis;
   }
 
   function resolveTabSuggest() {
@@ -2677,8 +2709,9 @@
       }
       if (ctx?.clear) {
         if (sg.dom && box) for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) r.remove();
+        syncSuggestVisObserver(null);
         const autoRe = sg.autoRe;
-        sg.a = null; sg.items = []; sg.autoRe = ""; sg.last = null; sg.dom = 0; sg.desc = ""; inp?.removeAttribute?.("aria-description");
+        sg.a = null; sg.items = []; sg.autoRe = ""; sg.last = null; sg.dom = 0; sg.desc = ""; sg.visDirty = true; inp?.removeAttribute?.("aria-description");
         if (autoRe && replyTo?.entry === autoRe) setReply(null);
         return false;
       }
@@ -2765,6 +2798,9 @@
         }
       }
       sg.dom = dom;
+      sg.visDirty = true;
+      const tailSg = sg.items[sg.items.length - 1] || null;
+      syncSuggestVisObserver(tailSg ? (tailSg.el || tailSg.msg || null) : null);
       sg.a = resolveTabSuggest();
       const tabId = sg.a?.entryId || "";
       if (dom) {
@@ -2830,14 +2866,18 @@
   });
 
   let sgVisRAF = 0;
-  function bumpSgVis() {
+  function bumpSgVis(fromIO = false) {
+    if (!fromIO) {
+      if (sg.ioActive) return;
+      sg.visDirty = true;
+    }
     if (!sg.dom || sgVisRAF) return;
     let ran = 0;
     const id = requestAnimationFrame(() => { ran = 1; sgVisRAF = 0; if (sg.dom) syncComposerSuggest({ ui: 1 }); });
     if (!ran) sgVisRAF = id;
   }
-  $("#super-thread")?.parentElement?.addEventListener?.("scroll", bumpSgVis, { passive: true });
-  window.addEventListener?.("resize", bumpSgVis, { passive: true });
+  $("#super-thread")?.parentElement?.addEventListener?.("scroll", () => bumpSgVis(false), { passive: true });
+  window.addEventListener?.("resize", () => bumpSgVis(false), { passive: true });
 
   $("#super-input")?.addEventListener("compositionstart", () => syncComposerSuggest({ ui: 1 }));
   $("#super-input")?.addEventListener("compositionend", () => syncComposerSuggest({ ui: 1 }));

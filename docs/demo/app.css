@@ -2207,7 +2207,7 @@ html.is-idle .working-row .wk-t {
   }
 }
 .chatbg .thread { overflow: visible; min-height: 100%; }
-.chatbg .thread:has(+ .working-row:not([hidden])) { min-height: 0; }
+.chatbg .thread.has-working-sib { min-height: 0; }
 #v-collie > .viewer.chatbg {
   display: flex;
   flex-direction: column;
@@ -2216,12 +2216,12 @@ html.is-idle .working-row .wk-t {
 #super-thread { flex: 1 0 auto; }
 #super-working { flex: none; }
 /* Compact tail clearance kept permanent (except empty onboarding shell) so working-row or empty transitions never shift scroll geometry. */
-#v-collie > .viewer.chatbg:not(:has(> #super-thread > .onb-shell)) {
+#v-collie > .viewer.chatbg:not(.has-onb-shell) {
   --super-tail-clearance: 10px;
   padding-block-end: var(--super-tail-clearance);
 }
 /* Reserve breathing room below the last message's floating .msg-acts while preserving full inter-row rhythm above #super-working. */
-#v-collie > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {
+#v-collie > .viewer.chatbg > #super-thread:not(.has-working-sib) {
   padding-bottom: 26px;
 }
 .thread-empty { margin: auto; text-align: center; color: var(--fg-3); font-size: 13px; }
@@ -4135,7 +4135,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
 }
 @media (hover: none) and (max-width: 760px) {
   #v-collie .thread { --thread-gap: 26px; }
-  #v-collie .thread:has(+ .working-row:not([hidden])) { padding-bottom: 22px; }
+  #v-collie .thread.has-working-sib { padding-bottom: 22px; }
   #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg-acts {
     height: 24px;
     padding-top: 2px;
@@ -6410,10 +6410,10 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   .super-jump.stage-return {
     bottom: calc(100% + 12px);
   }
-  #v-collie > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {
+  #v-collie > .viewer.chatbg > #super-thread:not(.has-working-sib) {
     padding-bottom: 52px;
   }
-  #v-collie > .viewer.chatbg > #super-thread:has(+ .working-row:not([hidden]):not(.is-ack-collapsing)) {
+  #v-collie > .viewer.chatbg > #super-thread.has-working-sib:not(.has-working-ack-collapse) {
     padding-bottom: 22px;
   }
   @starting-style {
@@ -16213,13 +16213,13 @@ dialog.tm-sheet[open][data-closing] { display: flex; flex-direction: column; }
   }
   /* the thread's bottom clearance flips when the row is finally hidden: move that
      change inside the same 200ms window so it never steps in one frame */
-  #v-collie .thread:has(+ .working-row.is-ack-collapsing) {
+  #v-collie .thread.has-working-ack-collapse {
     padding-bottom: 26px;
     transition: padding-bottom 200ms ease;
   }
 }
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
-  #v-collie > .viewer.chatbg > #super-thread:has(+ .working-row.is-ack-collapsing) {
+  #v-collie > .viewer.chatbg > #super-thread.has-working-ack-collapse {
     padding-bottom: 52px;
     transition: padding-bottom 200ms ease;
   }

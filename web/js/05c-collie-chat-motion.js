@@ -1043,6 +1043,7 @@
     if (!superSilentAckCollapsing) return;
     superSilentAckCollapsing = false;
     wk?.classList?.remove("is-ack-collapsing", "is-ack-collapsed");
+    $("#super-thread")?.classList?.remove?.("has-working-ack-collapse");
     wk?.style?.removeProperty?.("--ack-collapse-h");
   }
   function isSilentAckEntering(entryId) {
@@ -1079,6 +1080,7 @@
         cancelSuperSilentAckCollapse(wk);
         wk.classList?.remove("is-ack-leaving", "is-ack-flash", "is-jump-clear");
         wk.hidden = true;
+        $("#super-thread")?.classList?.remove?.("has-working-sib");
       }
       const st = $("#router-status");
       if (st) st.hidden = false;

@@ -77,7 +77,7 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   // Cut 7: Centered .super-jump + working-row & 3-col / mobile tail clearance
   assert.ok(css.includes("#v-collie .working-row.say.is-jump-clear {\n  padding-bottom: 54px;\n}"), label + ": #super-working.is-jump-clear reserves 54px below thinking row");
   assert.ok(!css.includes(".app #v-collie.has-notes.notes-left > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {\n    padding-bottom: 56px;\n  }"), label + ": 3-column mode drops unconditional 56px tail gap");
-  assert.ok(css.includes(".super-jump.stage-return {\n    bottom: calc(100% + 12px);\n  }\n  #v-collie > .viewer.chatbg > #super-thread:not(:has(+ .working-row:not([hidden]))) {\n    padding-bottom: 52px;\n  }"), label + ": mobile reserves 52px below last bubble");
+  assert.ok(css.includes(".super-jump.stage-return {\n    bottom: calc(100% + 12px);\n  }\n  #v-collie > .viewer.chatbg > #super-thread:not(.has-working-sib) {\n    padding-bottom: 52px;\n  }"), label + ": mobile reserves 52px below last bubble");
 }
 
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {

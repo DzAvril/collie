@@ -1809,6 +1809,7 @@
       drawerEl.removeEventListener?.("transitioncancel", drawerEl._sdCloseOnEnd);
       drawerEl._sdCloseOnEnd = null;
     }
+    const isNarrowVP = innerWidth <= 760;
     clearSheetDismissMotion(drawerEl, scrimEl);
     drawerEl.classList?.add("is-sheet-closing");
     if (scrimEl) scrimEl.classList?.add("is-scrim-closing");
@@ -1832,7 +1833,7 @@
     };
     drawerEl._sdCloseOnEnd = done;
     drawerEl.addEventListener?.("transitionend", done);
-    const fallbackMs = hasMotion ? motion.durationMs + 70 : (innerWidth <= 760 ? 270 : 265);
+    const fallbackMs = hasMotion ? motion.durationMs + 70 : (isNarrowVP ? 270 : 265);
     drawerEl._sdHideTimer = setTimeout(done, fallbackMs);
     return drawerEl._sdHideTimer;
   }
