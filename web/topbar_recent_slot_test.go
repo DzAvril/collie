@@ -203,6 +203,25 @@ const safeCompacted = win.__collieCache.compactPayload(
   { storage: badStorage }
 );
 assert.equal((safeCompacted?.sup?.topics || []).length, 30, "throwing storage falls back cleanly to 30-topic cap");
+
+// Topic-key preservation via collie.lastUnpinnedTopicMeta survives even when stored root_id differs from sup.topics root_id.
+const metaMap = new Map([
+  ["collie.lastUnpinnedTopicRoot", "e10"],
+  ["collie.lastUnpinnedTopicMeta", JSON.stringify({ rootId: "e10", topic: "incident-tail", title: "Incident Tail" })],
+]);
+const metaStorage = {
+  getItem: (k) => (metaMap.has(k) ? metaMap.get(k) : null),
+  setItem: (k, v) => metaMap.set(k, String(v)),
+  removeItem: (k) => metaMap.delete(k),
+  get length() { return metaMap.size; },
+  key: (i) => [...metaMap.keys()][i] ?? null,
+};
+const metaCompacted = win.__collieCache.compactPayload(
+  { router: { alive: true, status: "idle" }, entries: [], pending: [], pinned: [], workers: [], topics, pinned_topics: ["open-1"] },
+  {},
+  { storage: metaStorage }
+);
+assert.ok((metaCompacted?.sup?.topics || []).some((item) => item.root_id === "e99" && item.topic === "incident-tail"), "lastUnpinnedTopicMeta topic key preserves tail topic across root_id mismatch");
 `
 	if out, err := runNodeScript(t, "", cacheScript, cachePath); err != nil {
 		t.Fatalf("cache.js recent-slot SWR preservation test failed: %v\n%s", err, string(out))
@@ -486,12 +505,16 @@ function makeHarness(initialLS = {}) {
   let sayFailNext = false;
   let saySeq = 500;
   let nextOrganizeBody = null;
+  let topicViewHandler = null;
   let nowPerf = 1000;
 
   const win = {
     document: doc,
     location: { hash: "#/collie", origin: "http://127.0.0.1:7788", pathname: "/", search: "" },
-    history: { replaceState() {}, pushState() {} },
+    history: {
+      replaceState(_st, _t, url) { const i = String(url || "").indexOf("#"); if (i >= 0) win.location.hash = String(url).slice(i); },
+      pushState(_st, _t, url) { const i = String(url || "").indexOf("#"); if (i >= 0) win.location.hash = String(url).slice(i); },
+    },
     navigator: { userAgent: "Mozilla/5.0", clipboard: { writeText: async () => {} } },
     localStorage,
     sessionStorage: localStorage,
@@ -542,6 +565,20 @@ function makeHarness(initialLS = {}) {
         }
         return { ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify({ entry: "e" + (++saySeq) }) };
       }
+      if (String(url).includes("/api/super/topics/view")) {
+        if (typeof topicViewHandler === "function") {
+          const r = topicViewHandler(String(url));
+          if (r) {
+            return {
+              ok: r.status ? (r.status >= 200 && r.status < 300) : true,
+              status: r.status || 200,
+              headers: { get: () => "" },
+              text: async () => JSON.stringify(r.body ?? r),
+            };
+          }
+        }
+        return { ok: false, status: 404, headers: { get: () => "" }, text: async () => JSON.stringify({ error: "not found" }) };
+      }
       if (String(url).includes("/api/super/today")) {
         return { ok: true, status: 200, headers: { get: () => "" }, text: async () => JSON.stringify({ date: "2026-12-29", needs_you: [], in_progress: [], done: [] }) };
       }
@@ -588,13 +625,17 @@ function makeHarness(initialLS = {}) {
     "    },\n" +
     "    reconcileDel: (nextSnap) => { reconcileChatDeletion(nextSnap); _tsbUiSig = ''; syncTopicStageUI(); },\n" +
     "    enter: (root, topic) => enterTopicFilter(root, '', root, { immediate: true, _loaded: true, defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) }),\n" +
+    "    enterRaw: (root, focus = '', anchor = '', opts = {}) => enterTopicFilter(root, focus, anchor, opts),\n" +
+    "    clearLRU: () => clearTopicSliceLRU(),\n" +
+    "    migrateRoot: (from, to, topic = '') => migrateLastUnpinnedTopicRoot(from, to, topic),\n" +
+    "    probeTarget: (targetId, curTh, curKey) => probeTargetInActiveTopicServer(targetId, curTh, curKey),\n" +
     "    exit: () => exitTopicFilter({ immediate: true }),\n" +
     "    enterToday: () => enterTodayView('', { immediate: true, skipHash: true }),\n" +
     "    exitToday: () => exitTodayView({ immediate: true, skipHash: true }),\n" +
     "    send: (text, re, opts) => sendSuper(text, re || null, false, 'cid-' + Math.random(), opts || {}),\n" +
     "    submitRename: (ctx, to) => submitTopicRename('stage', ctx, to),\n" +
     "    sync: () => syncTopicStageUI(),\n" +
-    "    state: () => ({ activeRoot: activeThreadRoot, todayActive: !!todayViewActive, recentRoot: getLastUnpinnedTopicRoot() }),\n" +
+    "    state: () => ({ activeRoot: activeThreadRoot, todayActive: !!todayViewActive, recentRoot: getLastUnpinnedTopicRoot(), recentMeta: getLastUnpinnedTopicMeta() }),\n" +
     "  };\n})();\n"
   );
   vm.runInContext(injected, ctx);
@@ -613,6 +654,7 @@ function makeHarness(initialLS = {}) {
     setServerPins: (p) => { serverPins = p.slice(); },
     setSayFailNext: (v) => { sayFailNext = !!v; },
     setNextOrganize: (b) => { nextOrganizeBody = b; },
+    setTopicViewHandler: (fn) => { topicViewHandler = fn; },
     advancePerf: (ms) => { nowPerf += ms; },
   };
 }
@@ -894,8 +936,304 @@ function makeHarness(initialLS = {}) {
     );
     assert.equal(H.T.state().recentRoot, "");
     assert.equal(H.lsMap.has("collie.lastUnpinnedTopicRoot"), false);
+    assert.equal(H.lsMap.has("collie.lastUnpinnedTopicMeta"), false);
     assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审"]);
     assert.equal(H.tcRecentSep.hidden, true);
+  }
+
+  // ── 8. Bug 1 + Round-trip click regression: cross-window historical root_id != sup.topics root_id ──
+  {
+    const H = makeHarness();
+    await H.flush();
+    const pins4 = ["发版规划", "设计评审", "文档整理", "性能压测"];
+    H.setServerPins(pins4);
+    const crossTopics = [
+      ...baseTopics.slice(0, 4),
+      {
+        root_id: "e500",
+        latest_id: "e505",
+        focus_id: "e505",
+        total_count: 6,
+        topic: "跨天同步",
+        title: "跨天同步",
+        latest_at: "2026-12-29T11:00:00Z",
+        entry_ids: ["e500", "e505"],
+        pending_kind: "opt",
+        pending_ids: ["e505"],
+        closed: false,
+      },
+    ];
+    const crossEntries = [
+      ...baseEntries.slice(0, 4),
+      { id: "e505", role: "collie", thread: "chat:main", text: "请拍板跨天同步方案", topic: "跨天同步", options: ["继续", "暂停"], at: "2026-12-29T11:00:00Z" },
+    ];
+    H.setTopicViewHandler((u) => {
+      if (u.includes("entry=e505") || u.includes("entry=e500") || u.includes("entry=e120") || u.includes("topic=" + encodeURIComponent("跨天同步"))) {
+        return {
+          status: 200,
+          body: {
+            topic: {
+              root_id: "e120",
+              latest_id: "e505",
+              focus_id: "e505",
+              total_count: 18,
+              topic: "跨天同步",
+              title: "跨天同步",
+              entry_ids: ["e120", "e500", "e505"],
+              has_older: false,
+              has_newer: false,
+              closed: false,
+            },
+            entries: [
+              { id: "e120", role: "user", thread: "chat:main", text: "历史首条", topic: "跨天同步", at: "2026-12-28T10:00:00Z" },
+              { id: "e500", role: "user", thread: "chat:main", text: "热窗首条", topic: "跨天同步", at: "2026-12-29T10:00:00Z" },
+              { id: "e505", role: "collie", thread: "chat:main", text: "请拍板跨天同步方案", topic: "跨天同步", options: ["继续", "暂停"], at: "2026-12-29T11:00:00Z" },
+            ],
+            has_older: false,
+            has_newer: false,
+          },
+        };
+      }
+      return null;
+    });
+    H.T.setData({
+      chat_revision: 5,
+      entries: crossEntries,
+      topics: crossTopics,
+      pending: [{ id: "e505", topic: "跨天同步", kind: "opt", summary: "请拍板跨天同步方案" }],
+      pinned_topics: pins4,
+    });
+
+    // 8a) Enter via cold-fetch (simulating message card badge / notebook click) when topics/view returns older root_id e120 vs sup.topics root_id e500.
+    H.T.enterRaw("e500", "e505", "e505", { defaultBottom: true });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e120", "active view adopts full-history root e120");
+    assert.equal(H.T.state().recentRoot, "e500", "recent slot aligns to live sup.topics root e500 instead of self-pruning");
+    assert.equal(H.lsMap.get("collie.lastUnpinnedTopicRoot"), "e500");
+    assert.equal(H.tcRecentSep.hidden, false, "recent divider MUST be visible on frame 1 of entering cross-day topic");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*跨天同步"]);
+    const activeRecentNode = H.pinBtns()[4];
+    assert.equal(activeRecentNode.classList.contains("is-recent"), true, "cross-day unpinned topic carries .is-recent");
+    assert.ok(activeRecentNode.querySelector(".tc-recent-ico"), "cross-day unpinned topic renders clock icon");
+    assert.equal(activeRecentNode.querySelector(".tc-pin-dot")?.className, "tc-pin-dot is-attn", "active pending dot stays visible");
+
+    // 8b) Switch back to Main -> recent pill stays mounted (same DOM node, separator + clock intact).
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().activeRoot, null);
+    assert.equal(H.T.state().recentRoot, "e500");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "跨天同步"]);
+    assert.equal(H.pinBtns()[4], activeRecentNode, "exiting to Main reuses the exact same recent pill DOM node");
+    assert.ok(H.pinBtns()[4].querySelector(".tc-recent-ico"));
+
+    // 8c) Click the ALREADY-RECENT topbar pill itself (LRU-hit path) -> re-enters & stays recent -> switch back to Main -> STILL retained!
+    H.pinBtns()[4].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e120", "clicking recent pill re-enters topic via LRU");
+    assert.equal(H.T.state().recentRoot, "e500");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.equal(H.pinBtns()[4].classList.contains("is-recent"), true);
+    assert.ok(H.pinBtns()[4].querySelector(".tc-recent-ico"));
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().activeRoot, null);
+    assert.equal(H.T.state().recentRoot, "e500", "switching from clicked recent pill back to Main must keep recent slot");
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "跨天同步"]);
+
+    // 8d) Clear LRU and click the ALREADY-RECENT topbar pill again (forced cold-fetch path) -> then switch to a Pinned topic -> STILL retained!
+    H.T.clearLRU();
+    H.pinBtns()[4].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e120", "forced cold-fetch from topbar recent pill re-enters cleanly");
+    assert.equal(H.T.state().recentRoot, "e500");
+    assert.equal(H.tcRecentSep.hidden, false);
+    H.pinBtns()[0].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e10", "switched to pinned topic 发版规划");
+    assert.equal(H.T.state().recentRoot, "e500", "switching from recent pill to pinned pill must keep recent slot");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "*发版规划", "设计评审", "文档整理", "性能压测", "跨天同步"]);
+
+    // 8e) Pre-existing stale historical root_id in localStorage heals to live sup.topics root_id via meta topicKey instead of pruning.
+    const H2 = makeHarness({
+      "collie.lastUnpinnedTopicRoot": "e120",
+      "collie.lastUnpinnedTopicMeta": JSON.stringify({ rootId: "e120", topic: "跨天同步", title: "跨天同步", latestId: "e505", offWindow: false }),
+    });
+    H2.setServerPins(pins4);
+    H2.T.setData({ chat_revision: 5, entries: crossEntries, topics: crossTopics, pinned_topics: pins4 });
+    assert.equal(H2.T.state().recentRoot, "e500", "stale historical root_id auto-heals to live sup.topics root_id");
+    assert.equal(H2.lsMap.get("collie.lastUnpinnedTopicRoot"), "e500");
+    assert.deepEqual(H2.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "跨天同步"]);
+  }
+
+  // ── 9. Bug 2 regression: off-window (>24h / >200-entry) historical unpinned topic persists across exit & reload ──
+  {
+    const H = makeHarness();
+    await H.flush();
+    const pins2 = ["发版规划", "设计评审"];
+    H.setServerPins(pins2);
+    let return404 = false;
+    H.setTopicViewHandler((u) => {
+      if (u.includes("e12") || u.includes(encodeURIComponent("历史归档专项"))) {
+        if (return404) return { status: 404, body: { error: "topic not found" } };
+        return {
+          status: 200,
+          body: {
+            topic: {
+              root_id: "e12",
+              latest_id: "e15",
+              focus_id: "e15",
+              total_count: 4,
+              topic: "历史归档专项",
+              title: "历史归档专项",
+              entry_ids: ["e12", "e15"],
+              has_older: false,
+              has_newer: false,
+              closed: false,
+            },
+            entries: [
+              { id: "e12", role: "user", thread: "chat:main", text: "三天前的专项", topic: "历史归档专项", at: "2026-12-26T08:00:00Z" },
+              { id: "e15", role: "collie", thread: "chat:main", text: "专项记录完成", topic: "历史归档专项", at: "2026-12-26T09:00:00Z" },
+            ],
+            has_older: false,
+            has_newer: false,
+          },
+        };
+      }
+      return null;
+    });
+    // sup.topics does NOT contain e12 ("历史归档专项")
+    H.T.setData({ chat_revision: 8, entries: baseEntries.slice(0, 2), topics: baseTopics.slice(0, 2), pinned_topics: pins2 });
+
+    H.T.enterRaw("e12", "e15", "e15", { defaultBottom: true, fallbackTopic: "历史归档专项" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e12");
+    assert.equal(H.T.state().recentRoot, "e12");
+    assert.equal(H.T.state().recentMeta?.offWindow, true, "off-window topic keeps offWindow=true even while active det is injected");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.ok(H.pinBtns()[2].querySelector(".tc-recent-ico"));
+
+    // Exit to Main: det is cleared and sup.topics still lacks e12, yet recent pill MUST persist via lightweight metadata!
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().activeRoot, null);
+    assert.equal(H.T.state().recentRoot, "e12", "off-window historical topic survives exit to Main under canPruneRecent=true");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "历史归档专项"]);
+
+    // Click the off-window recent pill -> re-enters -> switch to pinned topic -> STILL persists!
+    H.T.clearLRU();
+    H.pinBtns()[2].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e12", "clicking off-window recent pill reopens via /api/super/topics/view");
+    H.pinBtns()[0].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e10");
+    assert.equal(H.T.state().recentRoot, "e12", "switching from off-window recent topic to pinned topic retains recent pill");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "*发版规划", "设计评审", "历史归档专项"]);
+
+    // Closing the off-window topic clears BOTH root and metadata cleanly.
+    H.pinBtns()[2].dispatchEvent({ type: "contextmenu", clientX: 760, clientY: 28 });
+    H.tcCtxClose.dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().recentRoot, "", "closing off-window recent topic clears recent slot via metadata topic match");
+    assert.equal(H.lsMap.has("collie.lastUnpinnedTopicRoot"), false);
+    assert.equal(H.lsMap.has("collie.lastUnpinnedTopicMeta"), false);
+
+    // Reopen and verify 404 on a remotely deleted off-window recent topic auto-clears the stale pill.
+    H.T.enterRaw("e12", "e15", "e15", { defaultBottom: true, fallbackTopic: "历史归档专项" });
+    await H.flush();
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().recentRoot, "e12");
+    H.T.clearLRU();
+    return404 = true;
+    H.pinBtns()[2].dispatchEvent({ type: "click" });
+    await H.flush();
+    assert.equal(H.T.state().recentRoot, "", "404 on reopening deleted off-window recent topic clears stale pill");
+    assert.equal(H.lsMap.has("collie.lastUnpinnedTopicMeta"), false);
+  }
+
+  // ── 10. Bug 3 regression: ensureTopicSliceLoaded cold backfill (immediate without fallbackTopic) & root migration ──
+  {
+    const H = makeHarness();
+    await H.flush();
+    const pins2 = ["发版规划", "设计评审"];
+    H.setServerPins(pins2);
+    H.setTopicViewHandler((u) => {
+      if (u.includes("entry=e88")) {
+        return {
+          status: 200,
+          body: {
+            topic: {
+              root_id: "e80",
+              latest_id: "e88",
+              focus_id: "e88",
+              total_count: 3,
+              topic: "冷拉回填专项",
+              title: "冷拉回填专项",
+              entry_ids: ["e80", "e88"],
+              has_older: false,
+              has_newer: false,
+              closed: false,
+            },
+            entries: [
+              { id: "e80", role: "user", thread: "chat:main", text: "冷拉起点", topic: "冷拉回填专项", at: "2026-12-28T08:00:00Z" },
+              { id: "e88", role: "collie", thread: "chat:main", text: "冷拉回复", topic: "冷拉回填专项", at: "2026-12-28T08:05:00Z" },
+            ],
+            has_older: false,
+            has_newer: false,
+          },
+        };
+      }
+      if (u.includes("entry=e75")) {
+        return {
+          status: 200,
+          body: {
+            topic: {
+              root_id: "e75",
+              latest_id: "e88",
+              focus_id: "e75",
+              total_count: 4,
+              topic: "冷拉回填专项",
+              title: "冷拉回填专项",
+              entry_ids: ["e75", "e80", "e88"],
+              has_older: false,
+              has_newer: false,
+              closed: false,
+            },
+            entries: [
+              { id: "e75", role: "user", thread: "chat:main", text: "更早祖先", topic: "冷拉回填专项", at: "2026-12-28T07:00:00Z" },
+              { id: "e80", role: "user", thread: "chat:main", text: "冷拉起点", topic: "冷拉回填专项", at: "2026-12-28T08:00:00Z" },
+              { id: "e88", role: "collie", thread: "chat:main", text: "冷拉回复", topic: "冷拉回填专项", at: "2026-12-28T08:05:00Z" },
+            ],
+            has_older: false,
+            has_newer: false,
+          },
+        };
+      }
+      return null;
+    });
+    H.T.setData({ chat_revision: 12, entries: baseEntries.slice(0, 2), topics: baseTopics.slice(0, 2), pinned_topics: pins2 });
+
+    // Immediate entry without fallbackTopic (e.g. sidebar / URL hash) -> commitTopicFilter has empty topic -> ensureTopicSliceLoaded backfills recent slot!
+    H.T.enterRaw("e88", "", "e88", { immediate: true, defaultBottom: true });
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e80", "ensureTopicSliceLoaded migrates activeThreadRoot to fetched root e80");
+    assert.equal(H.T.state().recentRoot, "e80", "ensureTopicSliceLoaded backfills lastUnpinnedTopicRoot once fetched topic arrives");
+    assert.equal(H.tcRecentSep.hidden, false);
+    assert.equal(H.pinBtns()[2].classList.contains("is-recent"), true);
+    assert.ok(H.pinBtns()[2].querySelector(".tc-recent-ico"));
+
+    // Probing an older ancestor inside the active topic migrates activeThreadRoot AND lastUnpinnedTopicRoot cleanly.
+    const probeRes = await H.T.probeTarget("e75", { rootId: "e80", topic: "冷拉回填专项", entryIDs: ["e80", "e88"] }, "冷拉回填专项");
+    assert.equal(probeRes.status, "switched");
+    assert.equal(H.T.state().activeRoot, "e75");
+    assert.equal(H.T.state().recentRoot, "e75", "probeTargetInActiveTopicServer migrates lastUnpinnedTopicRoot to e75");
+    assert.equal(H.T.state().recentMeta?.rootId, "e75");
+
+    // Exit back to Main -> migrated off-window recent topic stays visible in topbar!
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().activeRoot, null);
+    assert.equal(H.T.state().recentRoot, "e75");
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "冷拉回填专项"]);
   }
 })().catch((err) => {
   console.error(err);

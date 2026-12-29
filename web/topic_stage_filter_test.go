@@ -773,6 +773,7 @@ const hookCode = [
   "    seedParkedRow: (el) => { _parkedSuperRows = [el]; _parkedThemeDirty = true; },",
   "    themeSwitchUnpark: (sc) => _themeSwitchUnparkFn && _themeSwitchUnparkFn(sc),",
   "    ScrollController, maybeAutoLoadTopicPage, clearTopicSliceLRU,",
+  "    clearRecentSlot: () => { if (typeof restoreLastUnpinnedTopicRoot === 'function') restoreLastUnpinnedTopicRoot('', null); _tsbUiSig = ''; syncTopicStageUI(); },",
   "    setMainData: (data) => {",
   "      booted = true;",
   "      cachePreAuth = false;",
@@ -1048,6 +1049,9 @@ assert.ok(T, "test hooks must be exposed");
     assert.equal(T.getState().activeThreadRoot, "e5", "fast cold arrival must commit activeThreadRoot");
     assert.equal(superThread.classList.contains("is-tf-enter"), false, "fast cold arrival must commit instantaneously without .is-tf-enter");
     T.exitTopicFilter({ immediate: true });
+    assert.equal(topicCrumb.hidden, false, "exiting off-window historical topic retains it in persistent recent slot");
+    assert.ok(tcTrack.children.some((c) => c?.classList?.contains?.("is-recent") && c.dataset?.tcRoot === "e5"), "off-window historical topic stays in recent slot after exit");
+    T.clearRecentSlot();
     T.clearTopicSliceLRU();
   }
 

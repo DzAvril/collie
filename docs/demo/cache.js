@@ -6,6 +6,7 @@
   const SCHEMA_VERSION = 1;
   const KEY_PREFIX = "collie.snap.";
   const LAST_UNPINNED_TOPIC_KEY = "collie.lastUnpinnedTopicRoot";
+  const LAST_UNPINNED_TOPIC_META_KEY = "collie.lastUnpinnedTopicMeta";
   const MAX_ENTRIES = 45;
   const MAX_PENDING = 40;
   const MAX_PINNED = 40;
@@ -543,9 +544,12 @@
     if (Array.isArray(rawSup.topics) && rawSup.topics.length) {
       const seen = new Set();
       const recentRoot = readLastUnpinnedTopicRoot(opts);
+      const recentTopicKey = readLastUnpinnedTopicKey(opts);
       compactSup.topics = rawSup.topics.filter((t) => t?.root_id).filter((t, i) => {
         const id = String(t.root_id);
-        if (seen.has(id) || (i >= 30 && !t.pinned && (!recentRoot || id !== recentRoot))) return false;
+        const tk = recentTopicKey ? String(t.topic || "").trim().toLowerCase() : "";
+        const isRecent = (!!recentRoot && id === recentRoot) || (!!recentTopicKey && tk === recentTopicKey);
+        if (seen.has(id) || (i >= 30 && !t.pinned && !isRecent)) return false;
         return seen.add(id);
       }).map(compactTopic);
     }
@@ -867,6 +871,20 @@
     }
   }
 
+  function readLastUnpinnedTopicKey(opts) {
+    const explicit = typeof opts?.lastUnpinnedTopicKey === "string" ? opts.lastUnpinnedTopicKey.trim().toLowerCase() : "";
+    if (explicit) return explicit;
+    try {
+      const storage = resolveStorage(opts?.storage);
+      const raw = storage && typeof storage.getItem === "function" ? storage.getItem(LAST_UNPINNED_TOPIC_META_KEY) : "";
+      if (!raw) return "";
+      const parsed = JSON.parse(raw);
+      return String(parsed?.topic || "").trim().toLowerCase();
+    } catch {
+      return "";
+    }
+  }
+
   function writeNow(payload, opts = {}) {
     if (!opts.allowDemo && typeof window !== "undefined" && window.__collieDemo) {
       return { ok: false, skipped: "demo" };
@@ -882,8 +900,9 @@
     const maxBytes = Math.max(2048, Number(opts.maxBytes) || MAX_BYTES);
     const maxEntries = Math.max(1, Number(opts.maxEntries) || MAX_ENTRIES);
     const recentRoot = readLastUnpinnedTopicRoot({ ...opts, storage });
+    const recentTopicKey = readLastUnpinnedTopicKey({ ...opts, storage });
 
-    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries, lastUnpinnedTopicRoot: recentRoot });
+    const compacted = compactPayload(payload?.sup, payload?.state, { maxEntries, lastUnpinnedTopicRoot: recentRoot, lastUnpinnedTopicKey: recentTopicKey });
     const envelope = {
       v: SCHEMA_VERSION,
       origin,
@@ -916,6 +935,7 @@
       const retryCompacted = compactPayload(payload?.sup, payload?.state, {
         maxEntries: Math.min(maxEntries, QUOTA_RETRY_ENTRIES),
         lastUnpinnedTopicRoot: recentRoot,
+        lastUnpinnedTopicKey: recentTopicKey,
       });
       const retryEnv = {
         v: SCHEMA_VERSION,

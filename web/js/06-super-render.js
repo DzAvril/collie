@@ -374,7 +374,12 @@
       if (activeThreadRoot && !knownThreadInfo.allThreads.has(activeThreadRoot) && activeThreadAnchor) {
         const migrated = knownThreadInfo.allMsgToRoot.get(activeThreadAnchor);
         if (migrated && knownThreadInfo.allThreads.has(migrated)) {
+          const prevActiveRoot = activeThreadRoot;
+          const migratedTh = knownThreadInfo.allThreads.get(migrated);
           activeThreadRoot = migrated;
+          if (typeof migrateLastUnpinnedTopicRoot === "function") {
+            migrateLastUnpinnedTopicRoot(prevActiveRoot, migrated, migratedTh?.topic || "");
+          }
           if (typeof syncTopicFilterHash === "function") syncTopicFilterHash(migrated);
         }
       }
