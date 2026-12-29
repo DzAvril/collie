@@ -30,20 +30,21 @@
     const maxTop = Math.max(0, sh - ch);
     const sr = preRead?.scRect || scroller.getBoundingClientRect();
     const sepRect = preRead?.sepRect || sepEl.getBoundingClientRect();
+    const topPad = collieUnreadTopPad(scroller);
     const sepTop = curST + (sepRect.top - sr.top);
-    const wantTop = Math.max(0, Math.min(maxTop, sepTop - UNREAD_TOP_PAD));
+    const wantTop = Math.max(0, Math.min(maxTop, sepTop - topPad));
     // Whenever scrolling all the way to bottom already keeps #unread-sep
     // completely inside the viewport, all unread messages fit in one screen.
-    const fitsAtBottom = maxTop <= 0 || sepTop - UNREAD_TOP_PAD >= maxTop;
+    const fitsAtBottom = maxTop <= 0 || sepTop - topPad >= maxTop;
     if (fitsAtBottom) {
       ScrollController.clearRestore();
       ScrollController.setBottomStick(true);
       ScrollController.snapToBottom(scroller, 120, preRead ? sh : -1, preRead ? ch : -1);
-      return { fitsAtBottom: true, wantTop: maxTop };
+      return { fitsAtBottom: true, wantTop: maxTop, topPad };
     }
     ScrollController.setBottomStick(false);
     ScrollController.writeTop(scroller, wantTop, { markMs: 240, knownTop: preRead ? wantTop : null });
-    return { fitsAtBottom: false, wantTop };
+    return { fitsAtBottom: false, wantTop, topPad };
   }
   function applyInitialAnchor(fromResize = false) {
     if (!collieInitialAnchor) return;
@@ -92,7 +93,7 @@
       ScrollController.setRestore({
         unreadSep: true,
         anchorId: sessionUnreadMarkerId,
-        anchorOffset: UNREAD_TOP_PAD,
+        anchorOffset: placed.topPad,
         atBottom: false,
         scrollTop: placed.wantTop,
         until: collieInitialAnchor.until,

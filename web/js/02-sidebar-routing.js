@@ -2747,6 +2747,7 @@
             ScrollController.clearRestore();
           }
           syncCollieResizeBaseline();
+          if (typeof syncTopicStageUI === "function") syncTopicStageUI();
           updateSuperJump();
         } else if (!preferUnreadAnchor) {
           unreadAnchorApplied = true;

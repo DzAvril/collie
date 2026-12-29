@@ -2366,7 +2366,7 @@
         ScrollController.setRestore({
           unreadSep: true,
           anchorId: sessionUnreadMarkerId,
-          anchorOffset: UNREAD_TOP_PAD,
+          anchorOffset: placed.topPad,
           atBottom: false,
           scrollTop: placed.wantTop,
           until: performance.now() + INITIAL_ANCHOR_MS,

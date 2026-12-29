@@ -7154,6 +7154,11 @@
   const UNREAD_SCROLL_BOTTOM_PAD = 2;
   const CHAT_READ_KEY = "chatReadEntryId";
   const UNREAD_TOP_PAD = 14;
+  function collieUnreadTopPad(sc) {
+    if (!sc || typeof getComputedStyle !== "function") return UNREAD_TOP_PAD;
+    const sp = parseFloat(getComputedStyle(sc)?.scrollPaddingTop || "");
+    return Number.isFinite(sp) && sp > UNREAD_TOP_PAD ? Math.round(sp) : UNREAD_TOP_PAD;
+  }
   const UNREAD_DOCK_MIN = 2;
   const CHAT_READ_DEBOUNCE_MS = 450;
   const USER_ACTIVE_WINDOW_MS = 45000;
@@ -11328,6 +11333,7 @@
             ScrollController.clearRestore();
           }
           syncCollieResizeBaseline();
+          if (typeof syncTopicStageUI === "function") syncTopicStageUI();
           updateSuperJump();
         } else if (!preferUnreadAnchor) {
           unreadAnchorApplied = true;
@@ -20883,10 +20889,11 @@
     }
     const sr = sc.getBoundingClientRect();
     const er = anchorEl.getBoundingClientRect();
+    const topPad = collieUnreadTopPad(sc);
     const rawTop = sc.scrollTop + (er.top - sr.top);
     const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
-    const wantTop = Math.max(0, Math.min(maxTop, rawTop - UNREAD_TOP_PAD));
-    const fitsAtBottom = maxTop <= 0 || (rawTop - UNREAD_TOP_PAD >= maxTop - 24);
+    const wantTop = Math.max(0, Math.min(maxTop, rawTop - topPad));
+    const fitsAtBottom = maxTop <= 0 || (rawTop - topPad >= maxTop - 24);
     const isStage1 = !fitsAtBottom && (wantTop > sc.scrollTop + UNREAD_STAGE1_TOLERANCE_PX);
     return { anchorEl, isSep, firstUnreadId, count, rawTop, wantTop, fitsAtBottom, isStage1 };
   }
@@ -20896,10 +20903,11 @@
     let id = ret.anchorId || info.firstUnreadId, cl = false;
     const fId = info.firstUnreadId, rN = entryIdNum(readCursorId), tN = entryIdNum(id), fN = entryIdNum(fId), lN = entryIdNum(liveChatEntries()[0]?.id);
     if (fId && fN > 0 && (tN <= 0 || (rN > 0 && tN <= rN) || (tN < fN && !ret.fromAnchorWin && (lN <= 0 || tN >= lN)))) { id = fId; cl = true; }
-    const off = cl ? UNREAD_TOP_PAD : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : UNREAD_TOP_PAD);
+    const topPad = collieUnreadTopPad(sc);
+    const off = cl ? topPad : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : topPad);
     const sepEl = $("#unread-sep", box);
     const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId && !!sepEl && sepEl.dataset?.firstUnread === id;
-    const el = (sep && (cl || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
+    const el = (sep && (cl || off === topPad || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
     if (!el?.getBoundingClientRect || !sc.getBoundingClientRect) return { el: null, wantTop: null, targetId: id };
     return { el, wantTop: Math.max(0, Math.min(Math.max(0, sc.scrollHeight - sc.clientHeight), sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - off)), targetId: id };
   };
@@ -22607,7 +22615,7 @@
         }
         skippedUnreadReturn = {
           anchorId: unreadAnchorRefId,
-          anchorOffset: UNREAD_TOP_PAD,
+          anchorOffset: collieUnreadTopPad(sc),
           unreadFirstId: unreadBeforeJump.firstUnreadId || unreadAnchorRefId,
           fromAnchorWin: false,
           returning: false,
@@ -23852,20 +23860,21 @@
     const maxTop = Math.max(0, sh - ch);
     const sr = preRead?.scRect || scroller.getBoundingClientRect();
     const sepRect = preRead?.sepRect || sepEl.getBoundingClientRect();
+    const topPad = collieUnreadTopPad(scroller);
     const sepTop = curST + (sepRect.top - sr.top);
-    const wantTop = Math.max(0, Math.min(maxTop, sepTop - UNREAD_TOP_PAD));
+    const wantTop = Math.max(0, Math.min(maxTop, sepTop - topPad));
     // Whenever scrolling all the way to bottom already keeps #unread-sep
     // completely inside the viewport, all unread messages fit in one screen.
-    const fitsAtBottom = maxTop <= 0 || sepTop - UNREAD_TOP_PAD >= maxTop;
+    const fitsAtBottom = maxTop <= 0 || sepTop - topPad >= maxTop;
     if (fitsAtBottom) {
       ScrollController.clearRestore();
       ScrollController.setBottomStick(true);
       ScrollController.snapToBottom(scroller, 120, preRead ? sh : -1, preRead ? ch : -1);
-      return { fitsAtBottom: true, wantTop: maxTop };
+      return { fitsAtBottom: true, wantTop: maxTop, topPad };
     }
     ScrollController.setBottomStick(false);
     ScrollController.writeTop(scroller, wantTop, { markMs: 240, knownTop: preRead ? wantTop : null });
-    return { fitsAtBottom: false, wantTop };
+    return { fitsAtBottom: false, wantTop, topPad };
   }
   function applyInitialAnchor(fromResize = false) {
     if (!collieInitialAnchor) return;
@@ -23914,7 +23923,7 @@
       ScrollController.setRestore({
         unreadSep: true,
         anchorId: sessionUnreadMarkerId,
-        anchorOffset: UNREAD_TOP_PAD,
+        anchorOffset: placed.topPad,
         atBottom: false,
         scrollTop: placed.wantTop,
         until: collieInitialAnchor.until,
@@ -30845,7 +30854,7 @@
         ScrollController.setRestore({
           unreadSep: true,
           anchorId: sessionUnreadMarkerId,
-          anchorOffset: UNREAD_TOP_PAD,
+          anchorOffset: placed.topPad,
           atBottom: false,
           scrollTop: placed.wantTop,
           until: performance.now() + INITIAL_ANCHOR_MS,
@@ -33517,7 +33526,7 @@
       const anchorId = capInUnread ? cap.anchorId : unreadBefore.firstUnreadId;
       const anchorOffset = capInUnread && typeof cap.anchorOffset === "number" && Number.isFinite(cap.anchorOffset)
         ? cap.anchorOffset
-        : UNREAD_TOP_PAD;
+        : collieUnreadTopPad(scBefore);
       const unreadFirstId = (capInUnread && firstN > 0 && capN < firstN)
         ? cap.anchorId
         : unreadBefore.firstUnreadId;
@@ -75052,6 +75061,9 @@
     if (paintedFromCache) {
       try { if (typeof observeThumbs === "function") observeThumbs($("#super-thread")); } catch {}
       try { if (typeof observeVideos === "function") observeVideos($("#super-thread")); } catch {}
+      if (view === "collie") {
+        try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+      }
     }
     offlineBootPending = false;
     loginPairFailed = false;
@@ -75286,6 +75298,9 @@
       setConnDotState(false);
       if (!$("#app")?.hidden && (paintedFromCache || booted)) {
         if (err?.gatewayAuth === true) showGatewayAuthToast(err);
+        else if (view === "collie" && err?.status !== 401 && err?.status !== 403) {
+          try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+        }
       } else {
         if (!booted && $("#app")) $("#app").hidden = true;
         showBootOfflineOverlay(err?.message, { gatewayAuth: err?.gatewayAuth === true, reload: err?.gatewayAuth === true || !isNetOrHttp });

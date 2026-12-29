@@ -3144,6 +3144,11 @@
   const UNREAD_SCROLL_BOTTOM_PAD = 2;
   const CHAT_READ_KEY = "chatReadEntryId";
   const UNREAD_TOP_PAD = 14;
+  function collieUnreadTopPad(sc) {
+    if (!sc || typeof getComputedStyle !== "function") return UNREAD_TOP_PAD;
+    const sp = parseFloat(getComputedStyle(sc)?.scrollPaddingTop || "");
+    return Number.isFinite(sp) && sp > UNREAD_TOP_PAD ? Math.round(sp) : UNREAD_TOP_PAD;
+  }
   const UNREAD_DOCK_MIN = 2;
   const CHAT_READ_DEBOUNCE_MS = 450;
   const USER_ACTIVE_WINDOW_MS = 45000;

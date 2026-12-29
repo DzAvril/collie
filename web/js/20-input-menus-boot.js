@@ -4132,6 +4132,9 @@
     if (paintedFromCache) {
       try { if (typeof observeThumbs === "function") observeThumbs($("#super-thread")); } catch {}
       try { if (typeof observeVideos === "function") observeVideos($("#super-thread")); } catch {}
+      if (view === "collie") {
+        try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+      }
     }
     offlineBootPending = false;
     loginPairFailed = false;
@@ -4366,6 +4369,9 @@
       setConnDotState(false);
       if (!$("#app")?.hidden && (paintedFromCache || booted)) {
         if (err?.gatewayAuth === true) showGatewayAuthToast(err);
+        else if (view === "collie" && err?.status !== 401 && err?.status !== 403) {
+          try { if (typeof syncTopicStageUI === "function") syncTopicStageUI(); } catch {}
+        }
       } else {
         if (!booted && $("#app")) $("#app").hidden = true;
         showBootOfflineOverlay(err?.message, { gatewayAuth: err?.gatewayAuth === true, reload: err?.gatewayAuth === true || !isNetOrHttp });

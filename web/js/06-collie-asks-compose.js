@@ -1393,7 +1393,7 @@
       const anchorId = capInUnread ? cap.anchorId : unreadBefore.firstUnreadId;
       const anchorOffset = capInUnread && typeof cap.anchorOffset === "number" && Number.isFinite(cap.anchorOffset)
         ? cap.anchorOffset
-        : UNREAD_TOP_PAD;
+        : collieUnreadTopPad(scBefore);
       const unreadFirstId = (capInUnread && firstN > 0 && capN < firstN)
         ? cap.anchorId
         : unreadBefore.firstUnreadId;

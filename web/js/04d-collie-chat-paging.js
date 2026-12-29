@@ -115,10 +115,11 @@
     }
     const sr = sc.getBoundingClientRect();
     const er = anchorEl.getBoundingClientRect();
+    const topPad = collieUnreadTopPad(sc);
     const rawTop = sc.scrollTop + (er.top - sr.top);
     const maxTop = Math.max(0, sc.scrollHeight - sc.clientHeight);
-    const wantTop = Math.max(0, Math.min(maxTop, rawTop - UNREAD_TOP_PAD));
-    const fitsAtBottom = maxTop <= 0 || (rawTop - UNREAD_TOP_PAD >= maxTop - 24);
+    const wantTop = Math.max(0, Math.min(maxTop, rawTop - topPad));
+    const fitsAtBottom = maxTop <= 0 || (rawTop - topPad >= maxTop - 24);
     const isStage1 = !fitsAtBottom && (wantTop > sc.scrollTop + UNREAD_STAGE1_TOLERANCE_PX);
     return { anchorEl, isSep, firstUnreadId, count, rawTop, wantTop, fitsAtBottom, isStage1 };
   }
@@ -128,10 +129,11 @@
     let id = ret.anchorId || info.firstUnreadId, cl = false;
     const fId = info.firstUnreadId, rN = entryIdNum(readCursorId), tN = entryIdNum(id), fN = entryIdNum(fId), lN = entryIdNum(liveChatEntries()[0]?.id);
     if (fId && fN > 0 && (tN <= 0 || (rN > 0 && tN <= rN) || (tN < fN && !ret.fromAnchorWin && (lN <= 0 || tN >= lN)))) { id = fId; cl = true; }
-    const off = cl ? UNREAD_TOP_PAD : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : UNREAD_TOP_PAD);
+    const topPad = collieUnreadTopPad(sc);
+    const off = cl ? topPad : (Number.isFinite(ret.anchorOffset) ? ret.anchorOffset : topPad);
     const sepEl = $("#unread-sep", box);
     const sep = sessionUnreadMarkerId && id === sessionUnreadMarkerId && !!sepEl && sepEl.dataset?.firstUnread === id;
-    const el = (sep && (cl || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
+    const el = (sep && (cl || off === topPad || off === UNREAD_TOP_PAD) && sepEl) || (id && findUnreadRowEl(box, id)) || (sep && sepEl) || null;
     if (!el?.getBoundingClientRect || !sc.getBoundingClientRect) return { el: null, wantTop: null, targetId: id };
     return { el, wantTop: Math.max(0, Math.min(Math.max(0, sc.scrollHeight - sc.clientHeight), sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - off)), targetId: id };
   };
@@ -1839,7 +1841,7 @@
         }
         skippedUnreadReturn = {
           anchorId: unreadAnchorRefId,
-          anchorOffset: UNREAD_TOP_PAD,
+          anchorOffset: collieUnreadTopPad(sc),
           unreadFirstId: unreadBeforeJump.firstUnreadId || unreadAnchorRefId,
           fromAnchorWin: false,
           returning: false,

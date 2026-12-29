@@ -133,7 +133,7 @@ function bootEnv(label, appSrc, opts = {}) {
   let vpW = opts.width || 1440;
   let vpH = opts.height || 900;
   let fakeNow = 10000;
-  let fakeEpoch = Date.UTC(2026, 11, 26, 23, 55, 0);
+  let fakeEpoch = new Date(2026, 11, 26, 23, 55, 0).getTime();
   const RealDate = Date;
   class MockDate extends RealDate {
     constructor(...args) { super(...(args.length ? args : [fakeEpoch])); }
