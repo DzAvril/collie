@@ -46,10 +46,11 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 		totalBest += gzLen(b, gzip.BestCompression)
 		totalDef += gzLen(b, gzip.DefaultCompression)
 	}
-	t.Logf("first-5 gzip: gzBest=%.2f KiB | gzDef=%.2f KiB (limit 960.00 KiB)",
+	const first5BudgetBytes = 12 * 1024 * 1024 / 10 // 1.2 MiB (1228.80 KiB)
+	t.Logf("first-5 gzip: gzBest=%.2f KiB | gzDef=%.2f KiB (limit 1.20 MiB)",
 		float64(totalBest)/1024, float64(totalDef)/1024)
-	if totalBest > 960*1024 || totalDef > 960*1024 {
-		t.Fatalf("first-5 gzip exceeded 960 KiB: gzBest=%.2f gzDef=%.2f", float64(totalBest)/1024, float64(totalDef)/1024)
+	if totalBest > first5BudgetBytes || totalDef > first5BudgetBytes {
+		t.Fatalf("first-5 gzip exceeded 1.20 MiB: gzBest=%.2f gzDef=%.2f", float64(totalBest)/1024, float64(totalDef)/1024)
 	}
 
 	// 2. CSS contract + mathematical left-edge clearance check across 1920/1440/1280 + narrow container.

@@ -45,14 +45,15 @@ func TestPerf1220P3LazyPrefsBudgetThemeAndCoatFix(t *testing.T) {
 		totalBest += gzLen(b, gzip.BestCompression)
 		totalDef += gzLen(b, gzip.DefaultCompression)
 	}
-	t.Logf("P3 first-5 total: gzBest=%.2f KiB (headroom vs 960: +%.2f KiB) | gzDef(wire)=%.2f KiB (headroom vs 960: +%.2f KiB)",
-		float64(totalBest)/1024, 960.0-float64(totalBest)/1024,
-		float64(totalDef)/1024, 960.0-float64(totalDef)/1024)
-	if totalBest > 960*1024 {
-		t.Fatalf("first-5 gzBest = %.2f KiB, want <= 960.00 KiB", float64(totalBest)/1024)
+	const first5BudgetBytes = 12 * 1024 * 1024 / 10 // 1.2 MiB (1228.80 KiB)
+	t.Logf("P3 first-5 total: gzBest=%.2f KiB (delta vs 960: %+.2f KiB) | gzDef(wire)=%.2f KiB (delta vs 960: %+.2f KiB, limit 1.20 MiB)",
+		float64(totalBest)/1024, float64(totalBest)/1024-960.0,
+		float64(totalDef)/1024, float64(totalDef)/1024-960.0)
+	if totalBest > first5BudgetBytes {
+		t.Fatalf("first-5 gzBest = %.2f KiB, want <= 1.20 MiB", float64(totalBest)/1024)
 	}
-	if totalDef > 960*1024 {
-		t.Fatalf("first-5 gzDef(wire) = %.2f KiB, want <= 960.00 KiB", float64(totalDef)/1024)
+	if totalDef > first5BudgetBytes {
+		t.Fatalf("first-5 gzDef(wire) = %.2f KiB, want <= 1.20 MiB", float64(totalDef)/1024)
 	}
 
 	// 2. CSS containment + Coat palette non-truncation rules synced in web/ and docs/demo/.

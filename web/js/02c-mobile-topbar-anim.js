@@ -33,13 +33,17 @@
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
       if (st === "blocked" || st === "error") hasAlert = true;
     }
-    const filter = typeof buildCollieSessionFilter === "function" ? buildCollieSessionFilter() : null;
-    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
-    for (let i = 0; i < extList.length; i++) {
-      const e = extList[i];
-      if (!e || !e.live) continue;
-      if (filter && filter.isCollieExternal(e)) continue;
-      if (e.status === "blocked") hasAlert = true;
+    if (!hasAlert) {
+      let filter = null;
+      const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+      for (let i = 0; i < extList.length; i++) {
+        const e = extList[i];
+        if (!e || !e.live || e.status !== "blocked") continue;
+        if (!filter && typeof buildCollieSessionFilter === "function") filter = buildCollieSessionFilter();
+        if (filter && filter.isCollieExternal(e)) continue;
+        hasAlert = true;
+        break;
+      }
     }
     const runningCount = typeof countLiveBusyTasks === "function" ? countLiveBusyTasks() : 0;
     let dotKind = "idle";
