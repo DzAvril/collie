@@ -40,20 +40,23 @@ func (b workerTurnBaseline) active() bool {
 // after a worker's turn baseline (e.g. thinking or tool calls that ended with
 // zero visible assistant text output).
 type workerTurnActivity struct {
-	hasActivity       bool
-	hasUserTurn       bool
-	hasBackground     bool
-	thoughts          int
-	tools             int
-	asks              int
-	rawAssistant      bool
-	lastTool          string
-	lastInterim       string
-	latestTurnID      string
-	latestAt          int64
-	msgCount          int
-	userCount         int
-	rawAssistantCount int
+	hasActivity            bool
+	hasUserTurn            bool
+	hasBackground          bool
+	hasForegroundAssistant bool
+	bgNonExemptTools       int
+	bgReplyOnly            bool
+	thoughts               int
+	tools                  int
+	asks                   int
+	rawAssistant           bool
+	lastTool               string
+	lastInterim            string
+	latestTurnID           string
+	latestAt               int64
+	msgCount               int
+	userCount              int
+	rawAssistantCount      int
 }
 
 type workerTurnOutcome struct {
@@ -353,7 +356,7 @@ var (
 	collieReportCmdRe = regexp.MustCompile(
 		`(?i)(?:^|[;&|\n]\s*|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']?|\bwsl\.exe\b[^\n]*?\s)(?:(?:env\s+)?(?:["']?[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s"']*)["']?\s+)*)["']?(?:[^\s"'` + "`" + `;&|]*[/\\])?collie(?:\.exe)?["']?(?:\s+--?[a-z0-9-]+(?:=\S+|\s+\S+)?)*\s+report(?:\s|$)`,
 	)
-	screenPlanToolRe    = regexp.MustCompile(`(?i)^[•●⏺✓✔✗✘✖]\s+(?:update_steps|todowrite|todo_write|update_plan)\s*[:(]`)
+	screenPlanToolRe    = regexp.MustCompile(`(?i)^[•●⏺✓✔✗✘✖]\s+(?:update_steps|todowrite|todo_write|update_plan|taskstop|task_stop)\s*[:(]`)
 	screenToolDigitsRe  = regexp.MustCompile(`\d+`)
 	trustTrailingBaseRe = regexp.MustCompile(`/([^/\n]+?)/?[ \t\f\r]*$`)
 )
@@ -727,7 +730,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				case "user", "ask":
 					return true
 				case "tool":
-					if !isPlanToolName(m.Name) && !isCollieReportTool(m) {
+					if !isPostReportExemptToolName(m.Name) && !isCollieReportTool(m) {
 						return true
 					}
 				}
@@ -743,7 +746,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 					return true
 				}
 			case "tool":
-				if isPlanToolName(m.Name) {
+				if isPostReportExemptToolName(m.Name) {
 					continue
 				}
 				// Any non-plan tool strictly started after reportAt + skew.
@@ -804,7 +807,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 		case "user", "ask":
 			return true
 		case "tool":
-			if !isPlanToolName(m.Name) && !isCollieReportTool(m) {
+			if !isPostReportExemptToolName(m.Name) && !isCollieReportTool(m) {
 				return true
 			}
 		}
@@ -889,15 +892,17 @@ func inspectScreenPostReportTools(screen string) (sawReport, hasToolAfter bool, 
 }
 
 // markWorkerPostReportWorkLocked marks an active post-report tracker (or
-// persisted ReportAt) as having continued substantive lifecycle activity
-// (such as hitting a blocked dialog or receiving a follow-up prompt),
-// clearing closing-report dedup suppression for the remainder of the turn.
+// persisted ReportAt) as having confirmed irreversible post-report work
+// (such as hitting a blocked dialog, receiving a follow-up prompt, retry, or
+// verified tool/reply activity), clearing closing-report dedup suppression for
+// the remainder of the turn.
 func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 	if sp == nil || name == "" {
 		return
 	}
 	if rt, ok := sp.workerReportState[name]; ok {
 		rt.lifecycleWorked = true
+		rt.lifecycleFromWorkingOnly = false
 		sp.workerReportState[name] = rt
 		return
 	}
@@ -911,6 +916,42 @@ func (sp *Super) markWorkerPostReportWorkLocked(name string) {
 				turnAt:          sp.workerTurnAt[name],
 				paneID:          w.PaneID,
 				lifecycleWorked: true,
+			}
+		}
+	}
+}
+
+// markWorkerEnteredWorkingPostReportLocked tentatively marks a post-report
+// worker as lifecycleWorked when herdr observes `working` (so active turns are
+// never treated as idle/retirable mid-flight), recording lifecycleFromWorkingOnly
+// only if no prior hard post-report work was already recorded. If the turn
+// subsequently settles as a verified zero-tool post-done `<task-notification>`,
+// that tentative working-entry mark can be unwound without ever erasing an
+// earlier blocked dialog, prompt, or real tool/reply.
+func (sp *Super) markWorkerEnteredWorkingPostReportLocked(name string) {
+	if sp == nil || name == "" {
+		return
+	}
+	if rt, ok := sp.workerReportState[name]; ok {
+		if !rt.lifecycleWorked {
+			rt.lifecycleWorked = true
+			rt.lifecycleFromWorkingOnly = true
+			sp.workerReportState[name] = rt
+		}
+		return
+	}
+	if sp.st != nil {
+		if w := sp.st.Workers[name]; w != nil && !w.ReportAt.IsZero() {
+			if sp.workerReportState == nil {
+				sp.workerReportState = map[string]workerReportTrack{}
+			}
+			sp.workerReportState[name] = workerReportTrack{
+				reportAt:                 w.ReportAt,
+				turnAt:                   sp.workerTurnAt[name],
+				paneID:                   w.PaneID,
+				oneShotDone:              sp.workerReportDoneExplicitLocked(w),
+				lifecycleWorked:          true,
+				lifecycleFromWorkingOnly: true,
 			}
 		}
 	}
@@ -1002,15 +1043,11 @@ func (sp *Super) observeWorkerPostReportScreenLocked(name, paneID string, res Re
 	sp.workerReportState[name] = rt
 }
 
-// workerReportDoneActiveLocked reports whether w's latest report carried an
-// explicit `--done` completion signal that has not been invalidated by a newer
-// turn or a newer non-done report. Works across Hub restarts even when the
-// in-memory workerReportState tracker is empty.
-func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
+// workerReportDoneExplicitLocked reports whether w's latest non-BLOCKED report
+// carried an explicit `--done` signal (ignoring whether a subsequent turn
+// bumped workerTurnAt).
+func (sp *Super) workerReportDoneExplicitLocked(w *Worker) bool {
 	if sp == nil || w == nil || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
-		return false
-	}
-	if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
 		return false
 	}
 	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.oneShotDone {
@@ -1042,6 +1079,77 @@ func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
 	return false
 }
 
+// workerReportDoneActiveLocked reports whether w's latest report carried an
+// explicit `--done` completion signal that has not been invalidated by a newer
+// turn or a newer non-done report. Works across Hub restarts even when the
+// in-memory workerReportState tracker is empty.
+func (sp *Super) workerReportDoneActiveLocked(w *Worker) bool {
+	if sp == nil || w == nil || w.ReportAt.IsZero() || isBlockedWorkerReport(w.LastReport) {
+		return false
+	}
+	if turnAt := sp.workerTurnAt[w.Name]; !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
+		return false
+	}
+	return sp.workerReportDoneExplicitLocked(w)
+}
+
+// workerDoneWithoutPostReportSendLocked reports whether w already completed
+// with an explicit non-BLOCKED `report --done` and received no newer external
+// send, prompt, or direct terminal activity after w.ReportAt.
+func (sp *Super) workerDoneWithoutPostReportSendLocked(w *Worker) bool {
+	if !sp.workerReportDoneExplicitLocked(w) {
+		return false
+	}
+	if sp.workerPromptAt[w.Name].After(w.ReportAt) || sp.gc.activity[w.Name].After(w.ReportAt) {
+		return false
+	}
+	if sp.st != nil && hasTriggerForWorkerAfterLocked(sp.st.Triggers, w.Name, w.ReportAt) {
+		return false
+	}
+	return true
+}
+
+// shouldSuppressPostDoneBgNotificationLocked reports whether a settled turn on
+// a Hub-local worker that already completed with an explicit non-BLOCKED
+// `report --done` (with no newer external send after ReportAt) was triggered
+// solely by a `background=true` `<task-notification>` / `<monitor-event>` turn
+// executing 0 non-exempt tools. Substantive tools, non-done workers, new
+// external sends, and fresh reports still wake the router normally.
+func (sp *Super) shouldSuppressPostDoneBgNotificationLocked(
+	w *Worker,
+	checkedReportAt time.Time,
+	hasTranscript, txPostReportWorked, foundNew bool,
+	turnAct workerTurnActivity,
+) bool {
+	if sp == nil || w == nil || !isHubLocalPane(w.PaneID) || !hasTranscript {
+		return false
+	}
+	if txPostReportWorked {
+		return false
+	}
+	if !checkedReportAt.IsZero() && w.ReportAt.After(checkedReportAt) {
+		return false
+	}
+	if !sp.workerDoneWithoutPostReportSendLocked(w) {
+		return false
+	}
+	if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.lifecycleWorked && !rt.lifecycleFromWorkingOnly {
+		return false
+	}
+	if !turnAct.hasBackground && !turnAct.bgReplyOnly {
+		return false
+	}
+	if turnAct.hasUserTurn || turnAct.hasActivity || turnAct.rawAssistant ||
+		turnAct.hasForegroundAssistant || turnAct.tools > 0 || turnAct.asks > 0 ||
+		turnAct.bgNonExemptTools > 0 {
+		return false
+	}
+	if foundNew && !turnAct.bgReplyOnly {
+		return false
+	}
+	return true
+}
+
 // shouldSuppressSettledByReportLocked reports whether the worker's latest
 // `collie report` genuinely closed this turn (suppressing duplicate
 // "finished a turn" notifications). When a local transcript is available,
@@ -1056,6 +1164,9 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 ) bool {
 	if w == nil {
 		return false
+	}
+	if sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct) {
+		return true
 	}
 	localCleanDone := func(reportRefreshed bool) bool {
 		if !isHubLocalPane(w.PaneID) || !sp.workerReportDoneActiveLocked(w) {
@@ -1548,6 +1659,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	}
 	if hasBg {
 		delete(sp.workerWaitingClearAt, w.Name)
+		suppressPostDoneBg := sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct)
 		if hasTranscript && (foundNew || turnAct.hasActivity || turnAct.hasBackground) {
 			// Advance transcript baseline while suppressing into/during waiting
 			// so a subsequent background-exit recheck never replays stale
@@ -1566,7 +1678,7 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 			// work so the eventual background-clear settle never swallows that
 			// reply. When !hasTranscript, foundNew is only the raw screen tail
 			// fallback rather than newly written assistant output.
-			if probeWorked || (hasTranscript && foundNew) {
+			if probeWorked || (hasTranscript && foundNew && !suppressPostDoneBg) {
 				sp.markWorkerPostReportWorkLocked(w.Name)
 				sp.cancelWorkerOneShotRetireLocked(w.Name)
 			}
@@ -1583,6 +1695,21 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				sp.scheduleWorkerOneShotRetireWithOptsLocked(w, w.ReportAt, false, memPressured)
 			}
 			return
+		}
+		if suppressPostDoneBg && !probeWorked {
+			// A verified zero-tool post-done `<task-notification>` excursion
+			// (waiting/done -> working -> waiting) must not leave behind a
+			// bumped workerTurnAt or tentative working-entry lifecycleWorked
+			// mark that would leak a duplicate wake once background clears or
+			// permanently disable oneshot auto-retirement.
+			if sp.workerTurnAt[w.Name].After(w.ReportAt) {
+				sp.workerTurnAt[w.Name] = w.ReportAt
+			}
+			if rt, ok := sp.workerReportState[w.Name]; ok && rt.reportAt.Equal(w.ReportAt) && rt.lifecycleWorked && rt.lifecycleFromWorkingOnly {
+				rt.lifecycleWorked = false
+				rt.lifecycleFromWorkingOnly = false
+				sp.workerReportState[w.Name] = rt
+			}
 		}
 		sp.changedLocked()
 		log.Printf("worker %s: turn ended with background work active; suppressing mid-turn wake", w.Name)
@@ -1608,7 +1735,8 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 				// and prevents a spurious "finished a turn" wake.
 				sp.initWorkerRetryMapsLocked()
 				sp.workerWaitingClearAt[w.Name] = now
-				if probeWorked || (hasTranscript && foundNew) {
+				suppressPostDoneBgBeat1 := sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct)
+				if probeWorked || (hasTranscript && foundNew && !suppressPostDoneBgBeat1) {
 					sp.markWorkerPostReportWorkLocked(w.Name)
 					sp.cancelWorkerOneShotRetireLocked(w.Name)
 				}
@@ -1624,7 +1752,8 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	}
 	prevStatus := w.Status
 	fromWorking := prevStatus == "working"
-	suppressSettled := sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter, foundNew, turnAct)
+	suppressPostDoneBg := sp.shouldSuppressPostDoneBgNotificationLocked(w, checkedReportAt, hasTranscript, txPostReportWorked, foundNew, turnAct)
+	suppressSettled := suppressPostDoneBg || sp.shouldSuppressSettledByReportLocked(w, turnAt, checkedReportAt, now, hasTranscript, txPostReportWorked, screenToolAfter, foundNew, turnAct)
 	curBase := sp.workerBaseline[w.Name]
 	alertEmpty := !suppressSettled && !foundNew && !txPostReportWorked && !screenToolAfter &&
 		shouldAlertEmptyTurn(turnAct, fromWorking, hasTranscript, w.ReportAt, turnAt, curBase)
@@ -1636,7 +1765,10 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 	if !sp.transitionWorkerSettledLocked(w, settledStatus, now) {
 		return
 	}
-	if foundNew || alertEmpty || turnAct.hasBackground {
+	if suppressPostDoneBg && sp.workerTurnAt[w.Name].After(w.ReportAt) {
+		sp.workerTurnAt[w.Name] = w.ReportAt
+	}
+	if foundNew || alertEmpty || turnAct.hasBackground || (suppressSettled && hasTranscript) {
 		advanceBaseline(alertEmpty)
 	}
 	sp.changedLocked()
@@ -1650,7 +1782,11 @@ func (sp *Super) workerSettled(ctx context.Context, fin tickFinishedWorker) {
 		sp.cancelWorkerOneShotRetireLocked(w.Name)
 	}
 	if suppressSettled {
-		log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
+		if suppressPostDoneBg {
+			log.Printf("worker %s: post-done zero-tool background notification; suppressing duplicate finished-a-turn", w.Name)
+		} else {
+			log.Printf("worker %s: closing report already delivered for this turn; suppressing duplicate finished-a-turn", w.Name)
+		}
 	} else {
 		if foundNew {
 			if w.NoTurnEndWake {
@@ -1756,6 +1892,11 @@ func (sp *Super) lockWorkerTranscript(w Worker, pane string, a agentDetail) *tra
 // masquerade as a completed turn. When base is inactive (zero), it falls back
 // to returning the latest non-interim assistant message.
 func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (text, turnID string, startedAt int64, ok bool) {
+	text, turnID, startedAt, _, _, ok = selectAssistantAfterBaselineWithMeta(msgs, base)
+	return text, turnID, startedAt, ok
+}
+
+func selectAssistantAfterBaselineWithMeta(msgs []*Message, base workerTurnBaseline) (text, turnID string, startedAt int64, background, isErr, ok bool) {
 	sinceMs := int64(0)
 	if !base.deliveredAt.IsZero() {
 		sinceMs = base.deliveredAt.UnixMilli() - 1000
@@ -1767,7 +1908,7 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 			continue
 		}
 		if !base.active() {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 		// The tail can stay at a fixed length as new messages displace old
 		// ones. Use timestamps when available and counts as a fallback.
@@ -1798,28 +1939,28 @@ func selectAssistantAfterBaseline(msgs []*Message, base workerTurnBaseline) (tex
 			continue
 		}
 		if sameTurnFresh {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 		if m.StartedAt > 0 && sinceMs > 0 {
 			if m.StartedAt >= sinceMs {
-				return m.Text, m.TurnID, m.StartedAt, true
+				return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 			}
 			continue
 		}
 		if m.background && m.StartedAt > watermarkAt {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 		if base.lastTurnID != "" && m.TurnID != "" && m.TurnID != base.lastTurnID {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 		if base.msgCount > 0 && i >= base.msgCount {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 		if sinceMs == 0 && base.lastTurnID == "" && base.msgCount == 0 && !base.resumed {
-			return m.Text, m.TurnID, m.StartedAt, true
+			return m.Text, m.TurnID, m.StartedAt, m.background, m.Error, true
 		}
 	}
-	return "", "", 0, false
+	return "", "", 0, false, false, false
 }
 
 // selectTurnActivityAfterBaseline inspects transcript messages and raw
@@ -1839,39 +1980,64 @@ func selectTurnActivityAfterBaseline(msgs []*Message, tr *transcript, base worke
 		sinceMs = base.deliveredAt.UnixMilli() - 1000
 	}
 	watermarkAt := max(base.lastActivityAt, base.lastAssistantAt)
+	afterBase := func(i int, m *Message) bool {
+		if !base.active() {
+			return true
+		}
+		if base.msgCount > 0 && i < base.msgCount && (m.StartedAt == 0 || (watermarkAt == 0 && sinceMs == 0)) {
+			return false
+		}
+		if watermarkAt > 0 && m.StartedAt > 0 && m.StartedAt <= watermarkAt {
+			return false
+		}
+		if !m.background && base.lastTurnID != "" && m.TurnID != "" && m.TurnID == base.lastTurnID {
+			sameTurnFresh := (base.msgCount > 0 && i >= base.msgCount) ||
+				(m.StartedAt > 0 && (sinceMs == 0 || m.StartedAt >= sinceMs) && (watermarkAt == 0 || m.StartedAt > watermarkAt))
+			if !sameTurnFresh {
+				return false
+			}
+		}
+		if m.StartedAt > 0 && sinceMs > 0 && m.StartedAt < sinceMs {
+			return false
+		}
+		if m.StartedAt == 0 {
+			return (base.msgCount > 0 && i >= base.msgCount) ||
+				(base.lastTurnID != "" && m.TurnID != "" && m.TurnID != base.lastTurnID) ||
+				(sinceMs == 0 && base.lastTurnID == "" && base.msgCount == 0 && !base.resumed)
+		}
+		return true
+	}
 	for i, m := range msgs {
-		if m == nil || m.background {
+		if m == nil {
+			continue
+		}
+		if m.background {
+			if m.Kind != "tool" && m.Kind != "ask" {
+				continue
+			}
+			if !afterBase(i, m) {
+				continue
+			}
+			if m.Kind == "ask" || !isPostReportExemptToolName(m.Name) {
+				act.bgNonExemptTools++
+			}
+			if m.StartedAt > act.latestAt {
+				act.latestAt = m.StartedAt
+			}
+			continue
+		}
+		if m.Kind == "assistant" && m.Phase != "interim" {
+			if afterBase(i, m) {
+				act.hasForegroundAssistant = true
+			}
 			continue
 		}
 		isInterim := m.Kind == "assistant" && m.Phase == "interim"
 		if m.Kind != "thought" && m.Kind != "tool" && m.Kind != "ask" && m.Kind != "user" && !isInterim {
 			continue
 		}
-		if base.active() {
-			if base.msgCount > 0 && i < base.msgCount && (m.StartedAt == 0 || (watermarkAt == 0 && sinceMs == 0)) {
-				continue
-			}
-			if watermarkAt > 0 && m.StartedAt > 0 && m.StartedAt <= watermarkAt {
-				continue
-			}
-			if base.lastTurnID != "" && m.TurnID != "" && m.TurnID == base.lastTurnID {
-				sameTurnFresh := (base.msgCount > 0 && i >= base.msgCount) ||
-					(m.StartedAt > 0 && (sinceMs == 0 || m.StartedAt >= sinceMs) && (watermarkAt == 0 || m.StartedAt > watermarkAt))
-				if !sameTurnFresh {
-					continue
-				}
-			}
-			if m.StartedAt > 0 && sinceMs > 0 && m.StartedAt < sinceMs {
-				continue
-			}
-			if m.StartedAt == 0 {
-				structural := (base.msgCount > 0 && i >= base.msgCount) ||
-					(base.lastTurnID != "" && m.TurnID != "" && m.TurnID != base.lastTurnID) ||
-					(sinceMs == 0 && base.lastTurnID == "" && base.msgCount == 0 && !base.resumed)
-				if !structural {
-					continue
-				}
-			}
+		if !afterBase(i, m) {
+			continue
 		}
 		if m.TurnID != "" {
 			act.latestTurnID = m.TurnID
@@ -2283,7 +2449,10 @@ func (sp *Super) inspectWorkerTurnOutcome(ctx context.Context, w *Worker, base w
 				msgs := tr.view()
 				worked := !reportAt.IsZero() && transcriptHasPostReportWork(msgs, reportAt, turnAt)
 				act := selectTurnActivityAfterBaseline(msgs, tr, base)
-				txt, tid, sat, ok := selectAssistantAfterBaseline(msgs, base)
+				txt, tid, sat, bgReply, errReply, ok := selectAssistantAfterBaselineWithMeta(msgs, base)
+				if ok && bgReply && !errReply {
+					act.bgReplyOnly = true
+				}
 				res := workerTurnOutcome{
 					hasTranscript:      true,
 					txPostReportWorked: worked,

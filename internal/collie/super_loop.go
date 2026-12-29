@@ -1283,7 +1283,7 @@ func (sp *Super) noteWorkerEnteredWorkingLocked(name string, now time.Time) {
 	delete(sp.workerWatchdog, name)
 	delete(sp.lastScreen, name)
 	delete(sp.workerBridgeIdleProbe, name)
-	sp.markWorkerPostReportWorkLocked(name)
+	sp.markWorkerEnteredWorkingPostReportLocked(name)
 }
 
 func (sp *Super) reconcileWorkersTickLocked(live, liveByPane map[string]liveAgent, answered map[string]bool, snapAt, now time.Time, plan *tickPlan) {

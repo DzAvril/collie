@@ -326,6 +326,21 @@ func isPlanToolName(name string) bool {
 	return false
 }
 
+// isPostReportExemptToolName reports whether a tool call is harmless wrap-up
+// housekeeping (plan checklist updates or stopping a background task) that
+// does not count as substantive post-report work. Strictly excludes
+// TaskOutput, Bash, and any read/write/edit/network tools.
+func isPostReportExemptToolName(name string) bool {
+	if isPlanToolName(name) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "taskstop", "task_stop":
+		return true
+	}
+	return false
+}
+
 func isPlanMessage(m *Message) bool {
 	if m == nil || m.Kind != "tool" || !isPlanToolName(m.Name) {
 		return false

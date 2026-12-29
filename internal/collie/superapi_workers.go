@@ -70,18 +70,16 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 				// cached status never queue onto an active/errored pane.
 				implicitSend := !body.OrSend && errors.Is(err, errWorkerOnlineIdle)
 				if (body.OrSend && errors.Is(err, errWorkerStillRunning)) || implicitSend {
+					var warmMeta *warmSendMetaUpdate
 					if implicitSend {
 						conflicts, warmStatus, stillWarm := s.sup.checkImplicitWarmSendOverrides(body.Resume, implicitWarmSendParams{
-							Name:          body.Name,
-							Label:         body.Label,
-							Topic:         body.Topic,
-							Origin:        body.Origin,
-							Model:         body.Model,
-							Effort:        body.Effort,
-							Thread:        body.Thread,
-							OneShot:       body.OneShot,
-							NoTurnEndWake: body.NoTurnEndWake,
-							Subscribe:     body.Subscribe,
+							Name:    body.Name,
+							Model:   body.Model,
+							Effort:  body.Effort,
+							Thread:  body.Thread,
+							Cwd:     body.Cwd,
+							Kind:    body.Kind,
+							Machine: body.Machine,
 						})
 						if !stillWarm {
 							// Worker left steady idle/done between resumeFrom and override check; retry.
@@ -95,6 +93,14 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 								),
 							})
 							return
+						}
+						warmMeta = &warmSendMetaUpdate{
+							Origin:        body.Origin,
+							Label:         body.Label,
+							Topic:         body.Topic,
+							OneShot:       body.OneShot,
+							NoTurnEndWake: body.NoTurnEndWake,
+							Subscribe:     body.Subscribe,
 						}
 					}
 					if strings.TrimSpace(body.Task) == "" {
@@ -110,10 +116,11 @@ func (s *Server) superSpawn(w http.ResponseWriter, r *http.Request) {
 						ifBusy = "fail"
 					}
 					if s.superSendRequest(w, r, superSendBody{
-						To:     body.Resume,
-						Text:   body.Task,
-						Thread: body.Thread,
-						IfBusy: ifBusy,
+						To:       body.Resume,
+						Text:     body.Task,
+						Thread:   body.Thread,
+						IfBusy:   ifBusy,
+						warmMeta: warmMeta,
 					}, map[string]any{
 						"worker": body.Resume,
 						"action": "send",
@@ -271,11 +278,12 @@ func validSendBusyPolicy(policy string) bool {
 }
 
 type superSendBody struct {
-	To        string `json:"to"`
-	Text      string `json:"text"`
-	Thread    string `json:"thread"`
-	IfBusy    string `json:"if_busy"`
-	Interrupt bool   `json:"interrupt"`
+	To        string              `json:"to"`
+	Text      string              `json:"text"`
+	Thread    string              `json:"thread"`
+	IfBusy    string              `json:"if_busy"`
+	Interrupt bool                `json:"interrupt"`
+	warmMeta  *warmSendMetaUpdate `json:"-"`
 }
 
 func (s *Server) superSend(w http.ResponseWriter, r *http.Request) {
@@ -550,9 +558,31 @@ func (s *Server) superSendRequest(w http.ResponseWriter, r *http.Request, body s
 	} else {
 		sp.transitionWorkerPromptLocked(wk, workerTransitionManualSend, now)
 	}
+	topicUpdated := sp.applyWarmSendMetaLocked(wk, body.Thread, body.warmMeta)
 	sp.reviveWorkerSendTopicLocked(wk, body.Thread)
 	t := sp.ingestLocked("router", orStr(body.Thread, wk.Thread), routerName, body.Text, "", body.To, "")
+	if body.warmMeta != nil {
+		if wk.Label != "" {
+			result["label"] = wk.Label
+		}
+		if wk.Topic != "" {
+			result["topic"] = wk.Topic
+		}
+		if wk.OriginEntry != "" {
+			result["origin_entry"] = wk.OriginEntry
+		}
+		if wk.OneShot {
+			result["oneshot"] = true
+		}
+		if wk.NoTurnEndWake {
+			result["no_turn_end_wake"] = true
+		}
+	}
+	spDir := sp.dir
 	sp.mu.Unlock()
+	if topicUpdated && spDir != "" {
+		sp.writeMessages()
+	}
 	result["trigger"], result["status"], result["queued"] = t.ID, "queued", queued+1
 	for k, v := range extraResp {
 		result[k] = v

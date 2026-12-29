@@ -724,7 +724,28 @@ func TestHarness1221DreamBudgetSplitAndDynamicWindow(t *testing.T) {
 			})
 		}
 
-		// 1) Small 200K window -> 240 KiB cap omits SESS_MORNING.
+		readAllShards := func(t *testing.T) string {
+			t.Helper()
+			entries, err := os.ReadDir(filepath.Join(sp.routerDir(), "dream", "sessions"))
+			if err != nil {
+				t.Fatalf("readdir dream/sessions: %v", err)
+			}
+			var combined strings.Builder
+			for _, ent := range entries {
+				b, err := os.ReadFile(filepath.Join(sp.routerDir(), "dream", "sessions", ent.Name()))
+				if err != nil {
+					t.Fatalf("read shard %s: %v", ent.Name(), err)
+				}
+				if len(b) >= dreamSessionShardMaxBytes {
+					t.Fatalf("shard %s size=%d >= %d", ent.Name(), len(b), dreamSessionShardMaxBytes)
+				}
+				combined.Write(b)
+				combined.WriteByte('\n')
+			}
+			return combined.String()
+		}
+
+		// 1) Small 200K window -> 240 KiB cap omits SESS_MORNING; dream/input.md stays <200 KiB index-first.
 		sp.mu.Lock()
 		sp.st.Settings.RouterKind = "cursor"
 		sp.routerUsage = ctxUsage{Used: 90000, Window: 200000}
@@ -736,15 +757,20 @@ func TestHarness1221DreamBudgetSplitAndDynamicWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(smallRaw) >= dreamInputMaxBytes {
+			t.Fatalf("200K dream/input.md len=%d >= 200 KiB", len(smallRaw))
+		}
 		smallTxt := string(smallRaw)
-		if !strings.Contains(smallTxt, "older sessions left out for length") || strings.Contains(smallTxt, "### Router SESS_MORNING") {
+		smallShards := readAllShards(t)
+		if !strings.Contains(smallTxt, "older sessions left out for length") || strings.Contains(smallTxt, "Router SESS_MORNING") || strings.Contains(smallShards, "### Router SESS_MORNING") {
 			t.Fatalf("200K window should omit oldest session under 240KiB budget (len=%d)", len(smallTxt))
 		}
-		if !strings.Contains(smallTxt, "### Router SESS_EVENING") {
-			t.Fatal("200K window should retain newest session")
+		if !strings.Contains(smallTxt, "Router SESS_EVENING") || !strings.Contains(smallShards, "### Router SESS_EVENING") {
+			t.Fatal("200K window should retain newest session in index and shard")
 		}
 
-		// 2) Large 512K window -> 576 KiB cap retains ALL 3 sessions including SESS_MORNING,
+		// 2) Large 512K window -> 576 KiB cap retains ALL 3 sessions including SESS_MORNING
+		//    across <180 KiB shards in dream/sessions/, while dream/input.md stays <200 KiB index-first,
 		//    with repeated session_start_inline and no-op timer turns stripped.
 		sp.mu.Lock()
 		sp.routerUsage = ctxUsage{Used: 220000, Window: 512000}
@@ -756,7 +782,21 @@ func TestHarness1221DreamBudgetSplitAndDynamicWindow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(largeRaw) >= dreamInputMaxBytes {
+			t.Fatalf("512K dream/input.md len=%d >= 200 KiB", len(largeRaw))
+		}
 		largeTxt := string(largeRaw)
+		largeShards := readAllShards(t)
+		for _, wantIdx := range []string{
+			"Router SESS_MORNING",
+			"Router SESS_NOON",
+			"Router SESS_EVENING",
+			"dream/sessions/",
+		} {
+			if !strings.Contains(largeTxt, wantIdx) {
+				t.Fatalf("512K dream/input.md index missing %q", wantIdx)
+			}
+		}
 		for _, want := range []string{
 			"### Router SESS_MORNING",
 			"### Router SESS_NOON",
@@ -765,8 +805,8 @@ func TestHarness1221DreamBudgetSplitAndDynamicWindow(t *testing.T) {
 			"ACTIONABLE_TIMER_SESS_MORNING",
 			"(1 no-op timer turns omitted.)",
 		} {
-			if !strings.Contains(largeTxt, want) {
-				t.Fatalf("512K dream/input.md missing %q", want)
+			if !strings.Contains(largeShards, want) {
+				t.Fatalf("512K dream/sessions shards missing %q", want)
 			}
 		}
 		for _, forbid := range []string{
@@ -775,8 +815,8 @@ func TestHarness1221DreamBudgetSplitAndDynamicWindow(t *testing.T) {
 			"NOOP_TIMER_POLL_SESS_MORNING",
 			"NOOP_TIMER_POLL_SESS_EVENING",
 		} {
-			if strings.Contains(largeTxt, forbid) {
-				t.Fatalf("512K dream/input.md leaked stripped noise %q", forbid)
+			if strings.Contains(largeTxt, forbid) || strings.Contains(largeShards, forbid) {
+				t.Fatalf("512K dream input/shards leaked stripped noise %q", forbid)
 			}
 		}
 	})
