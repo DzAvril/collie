@@ -953,6 +953,7 @@
     } else if (sg.pend && !sg.items.find((x) => x.entryId === sg.pend)?.isTail) {
       sg.pend = "";
     }
+    if (!opts._fromSuggest) sg.autoRe = "";
     syncComposerSuggest({ ui: 1 });
   };
   function syncReplyDraftWho() {
@@ -1527,12 +1528,16 @@
         if (idx >= 0) pendingSays.splice(idx, 1);
       }
       if (restoreRe && normRe && !replyTo) {
-        setReply(findChatEntryById(normRe.entry), {
-          focus: false,
-          mode: re?.mode,
-          ...(normRe.excerpt ? { excerptText: normRe.text } : {}),
-          ...(effTopic ? { topic: effTopic } : {}),
-        });
+        const target = findChatEntryById(normRe.entry);
+        if (target) {
+          setReply(target, {
+            focus: false,
+            mode: re?.mode,
+            ...(normRe.excerpt ? { excerptText: normRe.text } : {}),
+            ...(effTopic ? { topic: effTopic } : {}),
+            ...(opts.autoReFromSuggest && opts.autoReFromSuggest === normRe.entry ? { _fromSuggest: true } : {}),
+          });
+        }
       }
       opts.onRollback?.();
       const errSc = !scrollBottom && view === "collie" ? viewScroller("collie") : null;
@@ -2577,8 +2582,48 @@
     closeInlineDecision(openInlineDecisionId, { restoreFocus: false });
   });
 
-  const sg = { a: null, items: [], sup: new Set(), pend: "", list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
+  const sg = { a: null, items: [], sup: new Set(), pend: "", autoRe: "", last: null, list: [], known: null, th: null, onb: false, dom: 0, desc: "" };
   const SG_POPS = ["#quota-popover", "#tsb-more-menu", "#tc-ctx-menu", "#msg-more-menu", "#hub-switch-pop", "#side-plugins-pop"];
+
+  // Structured backend metadata (Entry.Channel / Via / SourceLabel / SourceURL / SourceHandoff / structured external Quote)
+  // is the single source of truth for distinguishing external/relayed user entries from direct Web UI messages.
+  function isExternalUserEntry(u) {
+    if (!u || u.role !== "user") return false;
+    const ch = String(u.channel || "").trim().toLowerCase();
+    if (ch && ch !== "web" && ch !== "collie" && ch !== "local") return true;
+    if (typeof cleanSourceBadgeLabel === "function" && cleanSourceBadgeLabel(u.source_label)) return true;
+    if (String(u.via || u.source_url || "").trim() || u.source_handoff) return true;
+    if (typeof isStructuredExternalQuote === "function" && isStructuredExternalQuote(u.re)) return true;
+    return false;
+  }
+
+  function isSuggestResolvedByUser(e, eTalkIdx, kIdx, eNum, tRoot, tTop, talk, known, ti, topOf) {
+    for (let k = 0; k < known.length; k++) {
+      const u = known[k];
+      if (u.role !== "user" || (kIdx >= 0 && k <= kIdx) || isExternalUserEntry(u)) continue;
+      const uNum = entryIdNum(u.id);
+      if (eNum > 0 && uNum > 0 && uNum < eNum) continue;
+      if (u.re?.entry && (u.re.entry === e.id || userReplyResolvesEntry(u, e, known, ti.byId))) return true;
+      const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
+      if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) return true;
+      if (!u.in_place && !u.re?.entry && !uTop && !tTop) {
+        if (activeThreadRoot && !talk.some((x) => x === u || (u.id && x.id === u.id))) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isTodayViewShowing() {
+    const vCol = $("#v-collie");
+    const box = $("#super-thread");
+    const sc = box?.parentElement;
+    return !!((typeof todayViewActive !== "undefined" && todayViewActive)
+      || vCol?.classList?.contains?.("is-today-view")
+      || box?.inert
+      || sc?.inert
+      || sc?.closest?.("[inert]"));
+  }
 
   function hasSuggestBlock() {
     return !!(isLoginVisible() || isMainOverlayBlocked() || superSearchOpen || ($("#super-search") && !$("#super-search").hidden)
@@ -2588,6 +2633,7 @@
   }
 
   function isSuggestVisible(it) {
+    if (isTodayViewShowing()) return false;
     const el = it?.el || it?.msg, sc = $("#super-thread")?.parentElement;
     if (!el || !sc || typeof el.getBoundingClientRect !== "function" || typeof sc.getBoundingClientRect !== "function") return true;
     if (el.isConnected === false || el.closest?.(".is-layout-parked")) return false;
@@ -2597,7 +2643,7 @@
 
   function resolveTabSuggest() {
     const it = sg.items[sg.items.length - 1] || null, inp = $("#super-input");
-    return it && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() && isSuggestVisible(it) ? it : null;
+    return it && view === "collie" && !isTodayViewShowing() && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && inp.value === "" && !superComposing && !$("#super-composer")?._files?.length && !replyTo && $("#cite-suggest")?.hidden !== false && !$("#pending-wrap")?.classList?.contains?.("open") && !hasSuggestBlock() && isSuggestVisible(it) ? it : null;
   }
 
   function paintSgBtn(b, it, isTab, pk, lang) {
@@ -2631,10 +2677,16 @@
       }
       if (ctx?.clear) {
         if (sg.dom && box) for (const r of [...(box.querySelectorAll?.(".msg-suggest-row") || [])]) r.remove();
-        sg.a = null; sg.items = []; sg.dom = 0; sg.desc = ""; inp?.removeAttribute?.("aria-description"); return false;
+        const autoRe = sg.autoRe;
+        sg.a = null; sg.items = []; sg.autoRe = ""; sg.last = null; sg.dom = 0; sg.desc = ""; inp?.removeAttribute?.("aria-description");
+        if (autoRe && replyTo?.entry === autoRe) setReply(null);
+        return false;
       }
+      const inToday = isTodayViewShowing();
+      const viewKey = `${view}:${inToday ? "today" : (activeThreadRoot || "")}`;
+      if (sg.last && sg.last.viewKey !== viewKey) sg.last = null;
       const out = [];
-      if (view === "collie" && !cachePreAuth && !sg.onb && !anchorWin && !sg.th?.hasNewer) {
+      if (view === "collie" && !inToday && !cachePreAuth && !sg.onb && !anchorWin && !sg.th?.hasNewer) {
         const alive = (e) => e && (e.id || e._localId) && !(e.id && isPendingChatDelete(e.id));
         const talk = sg.list.filter((e) => alive(e) && (e.role === "collie" || e.role === "user") && !isHiddenSuperEntry(e));
         if (talk.length) {
@@ -2644,35 +2696,32 @@
           const pend = typeof activePending === "function" ? activePending().filter((p) => p && pendingKindOf(p) !== "ask") : [];
           const topicPend = activeThreadRoot && pend.length && filterTopicPending(pend, known, ti).length > 0;
           const seenT = new Set(), tail = talk[talk.length - 1];
-          outer: for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 12); i >= lo; i--) {
-            const e = talk[i];
-            if (e.role !== "collie" || !e.id) continue;
+          const isBlocked = (e, tRoot, tTop) => !activeThreadRoot && pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop));
+          const evalEntry = (e, i) => {
+            if (!e || e.role !== "collie" || !e.id) return null;
             const tTop = topOf(e);
-            if (tTop && seenT.has(tTop)) continue;
+            if (tTop && seenT.has(tTop)) return null;
             if (tTop) seenT.add(tTop);
             const text = !topicPend && !e.check && !entryConfirmOptions(e).length ? String(e.suggest || "").replace(/[\0-\x1f\x7f\s]+/g, " ").trim() : "";
-            if (!text || sg.sup.has(e.id)) continue;
+            if (!text || sg.sup.has(e.id)) return null;
             const tRoot = rootOf(e.id);
-            if (!activeThreadRoot && pend.some((p) => p.id === e.id || rootOf(p.id) === tRoot || (tTop && normalizeTopicKey(p.topic || ti.byId?.get(p.id)?.topic || ti.allThreads?.get(rootOf(p.id))?.topicKey || "") === tTop))) continue;
+            if (isBlocked(e, tRoot, tTop)) return null;
             const kIdx = known.findIndex((x) => x === e || x.id === e.id), eNum = entryIdNum(e.id);
-            for (let k = 0; k < known.length; k++) {
-              const u = known[k];
-              if (u.role !== "user" || (kIdx >= 0 && k <= kIdx)) continue;
-              const uNum = entryIdNum(u.id);
-              if (eNum > 0 && uNum > 0 && uNum < eNum) continue;
-              if (u.re?.entry && (u.re.entry === e.id || userReplyResolvesEntry(u, e, known, ti.byId))) continue outer;
-              const uRoot = ti.allMsgToRoot?.get(entryKey(u)) || "", uTop = topOf(u);
-              if ((uRoot && tRoot && uRoot === tRoot && !topicsConflict(tTop, uTop)) || (tTop && uTop === tTop)) continue outer;
-              if (!u.in_place && !u.re?.entry && !uTop && !tTop) {
-                for (let p = talk.findIndex((x) => x === u || (u.id && x.id === u.id)) - 1; p >= i; p--) {
-                  if (talk[p].role !== "collie") continue;
-                  const pt = topOf(talk[p]);
-                  if (talk[p] === e || talk[p].id === e.id || !pt) continue outer;
-                  break;
-                }
-              }
+            if (isSuggestResolvedByUser(e, i, kIdx, eNum, tRoot, tTop, talk, known, ti, topOf)) return null;
+            return { entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id };
+          };
+          for (let i = talk.length - 1, lo = activeThreadRoot ? talk.length - 1 : Math.max(0, talk.length - 12); i >= lo; i--) {
+            const item = evalEntry(talk[i], i);
+            if (item) out.push(item);
+          }
+          // Keep the last valid suggest in the same view across >12 intervening
+          // external forwards or background reports (without a newer suggest).
+          if (!out.length && sg.last && sg.last.viewKey === viewKey && !sg.sup.has(sg.last.entryId)) {
+            const li = talk.findIndex((e) => e.id === sg.last.entryId);
+            if (li >= 0) {
+              const kept = evalEntry(talk[li], li);
+              if (kept) out.push(kept);
             }
-            out.push({ entryId: e.id, entry: e, text, isLatest: false, isTail: e.id === tail.id });
           }
           out.reverse();
         }
@@ -2685,7 +2734,13 @@
         }
       } else for (const it of out) mounted.push([it, null]);
       sg.items = mounted.map(([it]) => it);
-      if (sg.items.length) sg.items[sg.items.length - 1].isLatest = true;
+      if (sg.items.length) {
+        const lastIt = sg.items[sg.items.length - 1];
+        lastIt.isLatest = true;
+        sg.last = { entryId: lastIt.entryId, text: lastIt.text, viewKey };
+      } else {
+        sg.last = null;
+      }
       if (sg.pend && !sg.items.some((x) => x.entryId === sg.pend)) sg.pend = "";
       let dom = 0;
       if (box) {
@@ -2726,8 +2781,12 @@
     const it = entryId ? sg.items.find((x) => x.entryId === entryId) : resolveTabSuggest(), inp = $("#super-input");
     if (!it || !inp || inp.disabled || inp.dataset?.onbGated === "1") return false;
     sg.pend = it.entryId;
-    if (!it.isTail && it.entry) setReply(findChatEntryById(it.entryId) || it.entry, { mode: "quote", focus: false });
-    else if (it.isTail && replyTo) setReply(null);
+    if (!it.isTail && it.entry) {
+      setReply(findChatEntryById(it.entryId) || it.entry, { mode: "quote", focus: false, _fromSuggest: true });
+      sg.autoRe = it.entryId;
+    } else if (it.isTail && replyTo) {
+      setReply(null);
+    }
     inp.value = it.text;
     grow(inp);
     setMainComposerDraft(it.text, { immediate: true });
@@ -2764,7 +2823,7 @@
     if (isIMEComposing(e, trackIME(inp))) return;
     const a = resolveTabSuggest();
     if (a && canGlobalSuggestTab(t, inp, true)) { e.preventDefault(); acceptComposerSuggest(a.entryId); return; }
-    if (!a && view === "collie" && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && !hasSuggestBlock() && canGlobalSuggestTab(t, inp, false)) {
+    if (!a && view === "collie" && !isTodayViewShowing() && !cachePreAuth && !sg.onb && inp && !inp.disabled && inp.dataset?.onbGated !== "1" && !hasSuggestBlock() && canGlobalSuggestTab(t, inp, false)) {
       e.preventDefault();
       inp.focus?.({ preventScroll: true });
     }
@@ -2802,6 +2861,7 @@
         commitRead: !isInPlace && !activeThreadRoot,
         ...(effTopic ? { topic: effTopic } : {}),
         ...(ctx?.topicReplyTo ? { replyTo: ctx.topicReplyTo } : {}),
+        ...(ctx?.sgAutoRe ? { autoReFromSuggest: ctx.sgAutoRe } : {}),
         restore: isInPlace ? ctx?.restore : null,
         onRollback: () => {
           if (marksDecision) pickedReplyOpts.delete(targetEntry.id);
@@ -2826,7 +2886,14 @@
       if (replyTo?.mode === "supplement" && replyTo.entry) setInlineDraft(replyTo.entry, val);
       else setMainComposerDraft(val);
       if (!ctx) {
-        if (!String(val || "").trim()) sg.pend = "";
+        if (!String(val || "").trim()) {
+          sg.pend = "";
+          if (sg.autoRe && replyTo?.entry === sg.autoRe) {
+            sg.autoRe = "";
+            setReply(null);
+            return;
+          }
+        }
         syncComposerSuggest({ ui: 1 });
       }
     },
@@ -2834,9 +2901,10 @@
     beforeSend: () => {
       if (typeof closeSuperCiteSuggest === "function") closeSuperCiteSuggest();
       if (typeof flushMainComposerDraft === "function") flushMainComposerDraft();
-      const sgId = sg.pend;
+      const sgId = sg.pend, sgAutoRe = sg.autoRe, sgLast = sg.last;
       sg.pend = "";
-      if (sgId) sg.sup.add(sgId);
+      sg.autoRe = "";
+      if (sgId) { sg.sup.add(sgId); if (sg.last?.entryId === sgId) sg.last = null; }
       const explicitRe = replyTo;
       const sc = view === "collie" ? viewScroller("collie") : null;
       const topicCtx = (activeThreadRoot && typeof getActiveTopicSendContext === "function")
@@ -2857,18 +2925,27 @@
       }
       setReply(null);
       syncComposerSuggest();
-      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId };
+      return { re, explicitRe, topic, topicReplyTo: !explicitRe ? (topicCtx?.replyTo || "") : "", nearBot, restore: keepSnap, sgId, sgAutoRe, sgLast };
     },
     onError: (ctx) => {
       if (ctx?.sgId) { sg.sup.delete(ctx.sgId); sg.pend = ctx.sgId; }
+      if (ctx?.sgLast && !sg.last) sg.last = ctx.sgLast;
       const re = ctx?.explicitRe;
       if (re && !replyTo) {
-        setReply(findChatEntryById(re.entry), {
-          focus: false,
-          mode: re.mode,
-          ...(re.excerpt ? { excerptText: re.text } : {}),
-          ...(re.topic ? { topic: re.topic } : {}),
-        });
+        const entry = findChatEntryById(re.entry);
+        const isAutoRe = !!(entry && ctx?.sgAutoRe && ctx.sgAutoRe === re.entry);
+        if (entry) {
+          setReply(entry, {
+            focus: false,
+            mode: re.mode,
+            ...(re.excerpt ? { excerptText: re.text } : {}),
+            ...(re.topic ? { topic: re.topic } : {}),
+            ...(isAutoRe ? { _fromSuggest: true } : {}),
+          });
+          if (isAutoRe) sg.autoRe = ctx.sgAutoRe;
+        }
+      } else if (re && replyTo?.entry === re.entry && ctx?.sgAutoRe && ctx.sgAutoRe === re.entry && findChatEntryById(re.entry)) {
+        sg.autoRe = ctx.sgAutoRe;
       }
       syncComposerSuggest();
     },

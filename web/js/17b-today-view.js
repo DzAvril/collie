@@ -2002,6 +2002,7 @@
     if (typeof syncNotebookRefSections === "function") syncNotebookRefSections();
     setTodayMainHidden(true);
     vCollieEl?.classList?.add?.("is-today-view");
+    if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });
     todayPaneEl.hidden = false;
     if (!wasActive && !opts.immediate) {
       if (narrow() && typeof playMobNavAnim === "function") {
@@ -2290,6 +2291,7 @@
           scheduleTopicReadSync({ allowDwellArm: true });
         }
         if (typeof reconcileFloatingRefSuggest === "function") reconcileFloatingRefSuggest();
+        if (typeof syncComposerSuggest === "function") syncComposerSuggest();
       } else {
         if (opts.skipRestoreMain) {
           renderSuper({ noEnterAnim: true, deferMenu });

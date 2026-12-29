@@ -98,6 +98,29 @@ func TestComposerSuggestContractsAndInlineUX(t *testing.T) {
 		}
 	}
 
+	// Ensure natural-language prefix regex SG_EXT_PREFIX_RE is never reintroduced;
+	// external user entry detection must rely solely on structured backend metadata.
+	appJSStr := string(AppJS())
+	if strings.Contains(appJSStr, "SG_EXT_PREFIX_RE") {
+		t.Fatal("web/app.js must not contain natural-language SG_EXT_PREFIX_RE regex; use structured Entry metadata")
+	}
+
+	todayJS, err := rawFS.ReadFile("js/17b-today-view.js")
+	if err != nil {
+		t.Fatalf("read web/js/17b-today-view.js: %v", err)
+	}
+	if !strings.Contains(string(todayJS), `if (typeof syncComposerSuggest === "function") syncComposerSuggest({ clear: true });`) {
+		t.Fatalf("web/js/17b-today-view.js missing clear on enterTodayView")
+	}
+	fastRestoreIdx := strings.Index(string(todayJS), "if (canFastRestore) {")
+	if fastRestoreIdx < 0 {
+		t.Fatalf("web/js/17b-today-view.js missing canFastRestore block")
+	}
+	fastRestoreEnd := strings.Index(string(todayJS)[fastRestoreIdx:], "if (opts.skipRestoreMain) {")
+	if fastRestoreEnd < 0 || !strings.Contains(string(todayJS)[fastRestoreIdx:fastRestoreIdx+fastRestoreEnd], `syncComposerSuggest()`) {
+		t.Fatalf("web/js/17b-today-view.js canFastRestore must restore composer suggest via syncComposerSuggest()")
+	}
+
 	// 2. Runtime Node VM behavioral verification against BOTH web/app.js and docs/demo/app.js.
 	script := `
 const fs = require("fs");
@@ -488,7 +511,7 @@ async function runSuite(label, appSrc) {
       " accept: (id) => acceptComposerSuggest(id)," +
       " pushPendingSay: (m) => { pendingSays.push(m); }," +
       " clearPendingSays: () => { pendingSays.length = 0; }," +
-      " clearSup: () => { sg.sup.clear(); sg.pend = ''; }," +
+      " clearSup: () => { sg.sup.clear(); sg.pend = ''; sg.autoRe = ''; sg.last = null; }," +
       " settleIdle: () => { clearSuperLocalSend(); $('#super-working').hidden = true; }," +
       " };\n})();\n",
   );
@@ -975,6 +998,234 @@ async function runSuite(label, appSrc) {
   assert.equal(inp.value, "屏内按 Tab 上屏", label + ": scrolled-back v2 fills composer again");
   inp.value = "";
   inp.dispatch("input");
+
+  // ── Case 11: Persist suggest across external forwards & background reports; auto-quote on Tab when interrupted; clean reset ──
+  T.clearSup();
+  const s1 = { id: "s1", role: "collie", text: "Release checklist ready.", suggest: "Ship v2.1 now", at: "2026-12-28T10:00:00Z" };
+  const dom11a = mountCollieDOM([s1]);
+  T.setSup({ entries: [s1], pending: [] });
+  T.sync({ entries: [s1], knownEntries: [s1], onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "s1", label + ": s1 is active tail Tab target");
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, true, label + ": tail s1 Tab accepted");
+  assert.equal(inp.value, "Ship v2.1 now", label + ": tail s1 fills composer");
+  assert.equal(T.getReply(), null, label + ": tail s1 does NOT attach redundant quote");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft stays hidden for tail s1");
+  inp.value = "";
+  inp.dispatch("input");
+
+  // External relayed user messages identified via structured backend fields (channel / source_label / via / source_url / source_handoff / structured external quote) must NOT wipe s1.
+  const ext1 = { id: "ext1", role: "user", text: "FYI someone flagged this", source_label: "Slack", at: "2026-12-28T10:01:00Z" };
+  const ext2 = { id: "ext2", role: "user", text: "Check later", via: "relay", at: "2026-12-28T10:02:00Z" };
+  const ext3 = { id: "ext3", role: "user", text: "CI ping from Feishu", channel: "feishu", at: "2026-12-28T10:03:00Z" };
+  // Background Collie report with NO suggest must NOT wipe s1.
+  const bg1 = { id: "bg1", role: "collie", text: "Hourly digest complete.", topic: "Digest", at: "2026-12-28T10:04:00Z" };
+  const feed11 = [s1, ext1, ext2, ext3, bg1];
+  const dom11b = mountCollieDOM(feed11);
+  T.setSup({ entries: feed11, pending: [] });
+  T.sync({ entries: feed11, knownEntries: feed11, onbActiveNow: false });
+  assert.ok(sgBtnOf(dom11b.get("s1").msg), label + ": s1 survives external forwards & background report");
+  assert.equal(T.tabTarget()?.entryId, "s1", label + ": s1 remains active Tab target after interruptions");
+  assert.equal(sgBtnOf(dom11b.get("s1").msg).innerHTML.includes("ms-kbd"), true, label + ": interrupted s1 keeps Tab badge");
+
+  // Pressing Tab after interruption MUST fill text AND auto-attach quote to s1.
+  const intrTab = inp.dispatch("keydown", { key: "Tab" });
+  assert.equal(intrTab.defaultPrevented, true, label + ": interrupted s1 Tab accepted");
+  assert.equal(inp.value, "Ship v2.1 now", label + ": interrupted s1 fills text");
+  assert.equal(T.getReply()?.entry, "s1", label + ": interrupted s1 auto-quotes original message");
+  assert.equal(reDraft.hidden, false, label + ": #re-draft visible after interrupted Tab");
+
+  // Clearing input manually MUST clear both text and auto-attached quote, re-arming Tab cleanly.
+  inp.value = "";
+  inp.dispatch("input");
+  assert.equal(T.getReply(), null, label + ": clearing input clears auto-attached quote");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft hidden after clearing input");
+  assert.equal(T.tabTarget()?.entryId, "s1", label + ": s1 re-armed as Tab target after clearing draft");
+
+  // Retain s1 across >12 intervening background reports without a newer suggest.
+  const bgMany = [];
+  for (let n = 1; n <= 13; n++) {
+    bgMany.push({ id: "bgm" + n, role: "collie", text: "Bg update " + n, topic: "Bg" + n, at: "2026-12-28T10:05:" + String(n).padStart(2, "0") + "Z" });
+  }
+  const feed11Many = [s1, ...bgMany];
+  const dom11Many = mountCollieDOM(feed11Many);
+  T.setSup({ entries: feed11Many, pending: [] });
+  T.sync({ entries: feed11Many, knownEntries: feed11Many, onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "s1", label + ": s1 retained across >12 background reports");
+  assert.ok(sgBtnOf(dom11Many.get("s1").msg), label + ": s1 button rendered across >12 background reports");
+
+  // Switching to another view/topic clears retained s1 (no cross-view leak).
+  T.setActiveThread("bgm1");
+  T.sync({ entries: [bgMany[0]], knownEntries: feed11Many, activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.equal(T.tabTarget(), null, label + ": switching topic clears retained s1");
+  T.setActiveThread("");
+  T.setSup({ entries: feed11Many, pending: [] });
+  T.sync({ entries: feed11Many, knownEntries: feed11Many, onbActiveNow: false });
+  assert.equal(T.tabTarget(), null, label + ": returning to main after topic switch does not resurrect >12-old s1");
+
+  // New Collie reply carrying its own suggest naturally replaces old s1 as Tab target.
+  const s2 = { id: "s2", role: "collie", text: "Docs updated.", topic: "Docs", suggest: "Review diff", at: "2026-12-28T10:12:00Z" };
+  const feed11New = [s1, bg1, s2];
+  const dom11New = mountCollieDOM(feed11New);
+  T.setSup({ entries: feed11New, pending: [] });
+  T.sync({ entries: feed11New, knownEntries: feed11New, onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "s2", label + ": new suggest s2 replaces s1 as active Tab target");
+  assert.equal(sgBtnOf(dom11New.get("s2").msg).innerHTML.includes("ms-kbd"), true, label + ": s2 carries Tab badge");
+
+  // Direct human (non-external) message clears topicless suggest.
+  const s3 = { id: "s3", role: "collie", text: "Ready to proceed?", suggest: "Go ahead", at: "2026-12-28T10:13:00Z" };
+  const dom11Dir = mountCollieDOM([s3]);
+  T.setSup({ entries: [s3], pending: [] });
+  T.sync({ entries: [s3], knownEntries: [s3], onbActiveNow: false });
+  assert.ok(sgBtnOf(dom11Dir.get("s3").msg), label + ": s3 mounted before human reply");
+  const uDirect = { id: "uDirect", role: "user", text: "Hold on, let me check first.", at: "2026-12-28T10:13:10Z" };
+  T.sync({ entries: [s3, uDirect], knownEntries: [s3, uDirect], onbActiveNow: false });
+  assert.equal(sgRowOf(dom11Dir.get("s3").msg), null, label + ": direct human message clears s3 suggest");
+
+  // Sending an interrupted Tab-accepted suggest consumes it and clears quote cleanly.
+  T.clearSup();
+  const s4 = { id: "s4", role: "collie", text: "Patch ready.", suggest: "Merge patch", at: "2026-12-28T10:14:00Z" };
+  const feed11Send = [s4, bg1];
+  const dom11Send = mountCollieDOM(feed11Send);
+  T.setSup({ entries: feed11Send, pending: [] });
+  T.sync({ entries: feed11Send, knownEntries: feed11Send, onbActiveNow: false });
+  inp.dispatch("keydown", { key: "Tab" });
+  assert.equal(T.getReply()?.entry, "s4", label + ": interrupted s4 auto-quoted before send");
+  const beforeSendCount = sayCount;
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(sayCount, beforeSendCount + 1, label + ": interrupted s4 sent");
+  assert.equal(T.getReply(), null, label + ": sending clears auto-attached quote");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft hidden after send");
+  assert.equal(sgRowOf(dom11Send.get("s4").msg), null, label + ": sent s4 suggest consumed");
+  T.settleIdle();
+  T.clearPendingSays();
+
+  // ── Case 12: Regression guards (Today View, rollback, topic-bg+human, structured SSOT external detection, Topic View isolation) ──
+  // 12a. Today View (.is-today-view / inert) strictly blocks Tab suggest & hides aria-description.
+  T.clearSup();
+  const tv1 = { id: "tv1", role: "collie", text: "Main msg.", suggest: "Reply main", at: "2026-12-28T11:00:00Z" };
+  const dom12 = mountCollieDOM([tv1]);
+  T.setSup({ entries: [tv1], pending: [] });
+  T.sync({ entries: [tv1], knownEntries: [tv1], onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "tv1", label + ": tv1 active before entering Today View");
+  getEl("#v-collie").classList.add("is-today-view");
+  T.sync({ entries: [tv1], knownEntries: [tv1], onbActiveNow: false });
+  assert.equal(T.tabTarget(), null, label + ": Today View (.is-today-view) blocks Tab suggest");
+  assert.equal(inp.dispatch("keydown", { key: "Tab" }).defaultPrevented, false, label + ": Tab in Today View does not blind-fill");
+  assert.equal(inp.value, "", label + ": Today View Tab leaves input empty");
+  assert.equal(T.getReply(), null, label + ": Today View Tab never auto-quotes");
+  getEl("#v-collie").classList.remove("is-today-view");
+  thread.inert = true;
+  T.sync({ ui: 1 });
+  assert.equal(T.tabTarget(), null, label + ": inert #super-thread blocks Tab suggest");
+  thread.inert = false;
+  scroller.inert = true;
+  T.sync({ ui: 1 });
+  assert.equal(T.tabTarget(), null, label + ": inert scroller blocks Tab suggest");
+  scroller.inert = false;
+  T.sync({ entries: [tv1], knownEntries: [tv1], onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "tv1", label + ": leaving Today View restores tv1");
+
+  // 12b. syncComposerSuggest({ clear: true }) clears orphaned auto-attached replyTo.
+  const dom12Clear = mountCollieDOM([tv1, bg1]);
+  T.setSup({ entries: [tv1, bg1], pending: [] });
+  T.sync({ entries: [tv1, bg1], knownEntries: [tv1, bg1], onbActiveNow: false });
+  inp.dispatch("keydown", { key: "Tab" });
+  assert.equal(T.getReply()?.entry, "tv1", label + ": interrupted tv1 auto-quoted");
+  T.sync({ clear: true });
+  assert.equal(T.getReply(), null, label + ": clear:true clears orphaned auto-attached quote");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft hidden after clear:true");
+  inp.value = "";
+  inp.dispatch("input");
+
+  // 12c. Failed send on interrupted (>12-old) suggest restores sg.last, replyTo AND sg.autoRe cleanly.
+  T.clearSup();
+  const sOld = { id: "sOld", role: "collie", text: "Deploy ready.", suggest: "Ship patch", at: "2026-12-28T11:10:00Z" };
+  const bgMany2 = [];
+  for (let n = 1; n <= 13; n++) {
+    bgMany2.push({ id: "bgn" + n, role: "collie", text: "Digest " + n, topic: "D" + n, at: "2026-12-28T11:11:" + String(n).padStart(2, "0") + "Z" });
+  }
+  const feed12Fail = [sOld, ...bgMany2];
+  const dom12Fail = mountCollieDOM(feed12Fail);
+  T.setSup({ entries: feed12Fail, pending: [] });
+  T.sync({ entries: [sOld], knownEntries: [sOld], onbActiveNow: false });
+  T.sync({ entries: feed12Fail, knownEntries: feed12Fail, onbActiveNow: false });
+  assert.equal(T.tabTarget()?.entryId, "sOld", label + ": >12-old sOld retained before failed send");
+  inp.dispatch("keydown", { key: "Tab" });
+  assert.equal(T.getReply()?.entry, "sOld", label + ": sOld auto-quoted before failed send");
+  failNextSay = true;
+  form.requestSubmit();
+  await flushMicrotasks();
+  assert.equal(T.getReply()?.entry, "sOld", label + ": failed send preserves sOld quote");
+  assert.equal(sgBtnOf(dom12Fail.get("sOld").msg)?.classList.contains("is-picked"), true, label + ": failed send restores >12-old sOld in DOM");
+  inp.value = "";
+  inp.dispatch("input");
+  assert.equal(T.getReply(), null, label + ": clearing input after failed send clears auto-attached quote");
+  assert.equal(reDraft.hidden, true, label + ": #re-draft hidden after clearing post-failure draft");
+  assert.equal(T.tabTarget()?.entryId, "sOld", label + ": >12-old sOld re-armed for Tab after clearing post-failure draft");
+  T.settleIdle();
+  T.clearPendingSays();
+
+  // 12d. Topic-tagged background Collie report between topicless suggest and direct human message MUST still clear old suggest.
+  T.clearSup();
+  const sPlain = { id: "sPlain", role: "collie", text: "Need decision?", suggest: "Approve", at: "2026-12-28T11:20:00Z" };
+  const bgTopic = { id: "bgTopic", role: "collie", text: "Nightly backup ok.", topic: "Backup", at: "2026-12-28T11:20:10Z" };
+  const uAfterBg = { id: "uAfterBg", role: "user", text: "Let me inspect first.", at: "2026-12-28T11:20:20Z" };
+  const dom12Bg = mountCollieDOM([sPlain, bgTopic]);
+  T.setSup({ entries: [sPlain, bgTopic, uAfterBg], pending: [] });
+  T.sync({ entries: [sPlain, bgTopic, uAfterBg], knownEntries: [sPlain, bgTopic, uAfterBg], onbActiveNow: false });
+  assert.equal(sgRowOf(dom12Bg.get("sPlain").msg), null, label + ": direct human message clears topicless suggest even after topic-tagged background report");
+
+  // 12e. Structured backend metadata SSOT (PR #63 Entry.Channel / Via / SourceLabel / SourceURL / SourceHandoff / external Quote):
+  //      - Structured external metadata preserves suggest;
+  //      - Direct Web UI messages (including channel:"", channel:"web", or human-typed bracketed text without metadata) ALWAYS clear suggest.
+  T.clearSup();
+  const sMeta = { id: "sMeta", role: "collie", text: "Check repo?", suggest: "Open PR", at: "2026-12-28T11:30:00Z" };
+  const dom12Meta = mountCollieDOM([sMeta]);
+  const structuredExtSamples = [
+    { id: "uChFeishu", role: "user", channel: "feishu", text: "飞书同步消息", at: "2026-12-28T11:30:10Z" },
+    { id: "uChWechat", role: "user", channel: "WeChat", text: "微信消息", at: "2026-12-28T11:30:11Z" },
+    { id: "uChTelegram", role: "user", channel: "telegram", text: "tg ping", at: "2026-12-28T11:30:12Z" },
+    { id: "uChBridge", role: "user", channel: "bridge", text: "bridge relay", at: "2026-12-28T11:30:13Z" },
+    { id: "uChPeer", role: "user", channel: "peer", text: "pal message", at: "2026-12-28T11:30:14Z" },
+    { id: "uVia", role: "user", via: "webhook", text: "build green", at: "2026-12-28T11:30:15Z" },
+    { id: "uSrcLabel", role: "user", source_label: "Bridge · #ops", text: "ops alert", at: "2026-12-28T11:30:16Z" },
+    { id: "uSrcUrl", role: "user", source_url: "https://example.com/msg/1", text: "linked msg", at: "2026-12-28T11:30:17Z" },
+    { id: "uSrcHandoff", role: "user", source_handoff: true, text: "handoff msg", at: "2026-12-28T11:30:18Z" },
+    { id: "uExtQuote", role: "user", text: "follow up", re: { text: "quoted external snippet" }, at: "2026-12-28T11:30:19Z" },
+  ];
+  for (const extMsg of structuredExtSamples) {
+    T.setSup({ entries: [sMeta, extMsg], pending: [] });
+    T.sync({ entries: [sMeta, extMsg], knownEntries: [sMeta, extMsg], onbActiveNow: false });
+    assert.ok(sgBtnOf(dom12Meta.get("sMeta").msg), label + ": structured external metadata preserves suggest (" + extMsg.id + ")");
+  }
+  const directHumanSamples = [
+    { id: "uWebEmpty", role: "user", channel: "", text: "ordinary reply", at: "2026-12-28T11:31:00Z" },
+    { id: "uWebExplicit", role: "user", channel: "web", text: "explicit web channel", at: "2026-12-28T11:31:01Z" },
+    { id: "uMdLink", role: "user", text: "[via GitHub](https://example.com/pr/1) looks good", at: "2026-12-28T11:31:02Z" },
+    { id: "uBracketText", role: "user", text: "【静默标记触发】人类手动输入括号文本", at: "2026-12-28T11:31:03Z" },
+    { id: "uViaTextOnly", role: "user", text: "[via feishu] plain human paste without metadata", at: "2026-12-28T11:31:04Z" },
+    { id: "uBlankLabel", role: "user", source_label: "   ", text: "blank source_label is not external", at: "2026-12-28T11:31:05Z" },
+  ];
+  for (const humanMsg of directHumanSamples) {
+    T.setSup({ entries: [sMeta, humanMsg], pending: [] });
+    T.sync({ entries: [sMeta, humanMsg], knownEntries: [sMeta, humanMsg], onbActiveNow: false });
+    assert.equal(sgRowOf(dom12Meta.get("sMeta").msg), null, label + ": direct human message without structured external metadata clears suggest (" + humanMsg.id + ")");
+  }
+
+  // 12f. Topic View isolation: unrelated main-chat topicless user message in known MUST NOT clear active topic suggest.
+  T.clearSup();
+  const tpRoot = { id: "tpRoot", role: "collie", text: "Thread root", suggest: "Continue thread", at: "2026-12-28T11:40:00Z" };
+  const uMainUnrelated = { id: "uMainUnrelated", role: "user", text: "Unrelated main chat ping", at: "2026-12-28T11:40:10Z" };
+  const dom12Tp = mountCollieDOM([tpRoot]);
+  T.setActiveThread("tpRoot");
+  T.setSup({ entries: [tpRoot, uMainUnrelated], pending: [] });
+  T.sync({ entries: [tpRoot], knownEntries: [tpRoot, uMainUnrelated], activeTopicTh: { hasNewer: false }, onbActiveNow: false });
+  assert.ok(sgBtnOf(dom12Tp.get("tpRoot").msg), label + ": unrelated main-chat user msg does not clear topicless Topic View suggest");
+  assert.equal(T.tabTarget()?.entryId, "tpRoot", label + ": tpRoot remains Tab target in Topic View");
+  T.setActiveThread("");
+
+  void dom12; void dom12Clear;
 }
 
 (async () => {
