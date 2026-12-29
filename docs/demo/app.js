@@ -36100,15 +36100,8 @@
   }
   function openRouterTerminal(paneId = "") {
     const p = String(paneId || "").trim() || resolveRouterPaneId(sup.router);
-    if (!p) {
-      toast(tx("collie.asleepHint", "Collie 还在休眠；发一条消息就会唤醒它"));
-      return false;
-    }
-    if (typeof openDetailScreenPeek === "function") {
-      openDetailScreenPeek(p);
-    } else {
-      location.hash = "#/p/" + encodeURIComponent(p);
-    }
+    if (!p) { toast(tx("collie.asleepHint", "Collie 还在休眠；发一条消息就会唤醒它")); return false; }
+    if (typeof openDetailScreenPeek === "function") openDetailScreenPeek(p); else location.hash = "#/p/" + encodeURIComponent(p);
     return true;
   }
   function blockedWorkerLabel(agent, confirmation = STATUS_LABEL.blocked, supW = null, askObj = null) {

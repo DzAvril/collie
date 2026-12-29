@@ -215,14 +215,14 @@ assert.equal(getEl("#notes-pane").getAttribute("data-side-mode"), "threads");
 assert.equal(getEl("#np-panel-threads").hidden, false);
 assert.equal(getEl("#np-panel-pins").hidden, true);
 
-// Open search -> notebook hides; close search -> notebook restores
+// Open search on wide desktop -> notebook stays open without twitching; close search -> stays open
 getEl("#super-search-btn").dispatch("click");
 assert.equal(getEl("#super-search").hidden, false);
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), true, "opening search must hide floating notebook");
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "opening search on wide desktop must keep floating notebook visible");
 assert.equal(getEl("#v-collie").classList.contains("has-notes"), true, "chat slot must stay stable when transient popover opens");
 getEl("#super-search-close").dispatch("click");
 assert.equal(getEl("#super-search").hidden, true);
-assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "closing search must restore floating notebook");
+assert.equal(getEl("#notes-pane").classList.contains("is-hidden"), false, "closing search must keep floating notebook visible");
 
 // Open collie-menu -> notebook hides; Escape closes menu -> notebook restores
 const menuOpener = makeEl("menu-opener");
