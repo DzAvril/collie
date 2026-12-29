@@ -3397,6 +3397,35 @@ const css = fs.readFileSync(path.resolve("css/00-tokens-layout.css"), "utf8");
 const shareSrc = fs.readFileSync(path.resolve("share-card.js"), "utf8");
 const demoShareSrc = fs.readFileSync(path.resolve("../docs/demo/share-card.js"), "utf8");
 assert.equal(demoShareSrc, shareSrc, "docs/demo/share-card.js must stay byte-identical to web/share-card.js");
+const shareCss = fs.readFileSync(path.resolve("share-card.css"), "utf8");
+const demoShareCss = fs.readFileSync(path.resolve("../docs/demo/share-card.css"), "utf8");
+assert.equal(demoShareCss, shareCss, "docs/demo/share-card.css must stay byte-identical to web/share-card.css");
+
+function extractCssBlock(src, marker, label) {
+  const idx = src.indexOf(marker);
+  assert.ok(idx >= 0, "missing CSS block in " + label + ": " + marker);
+  const open = src.indexOf("{", idx);
+  assert.ok(open >= 0, "missing opening brace in " + label + ": " + marker);
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "{") depth++;
+    else if (src[i] === "}") {
+      depth--;
+      if (depth === 0) return src.slice(open + 1, i);
+    }
+  }
+  throw new Error("unclosed CSS block in " + label + ": " + marker);
+}
+
+function parseBlockVars(block, prefix) {
+  const out = {};
+  const re = new RegExp("(--" + prefix + "[a-z0-9-]+)\\s*:\\s*([^;]+);", "gi");
+  let m;
+  while ((m = re.exec(block)) !== null) {
+    out[m[1].trim()] = m[2].trim().replace(/\s+/g, " ").toLowerCase();
+  }
+  return out;
+}
 
 function parseCssVars(re, label) {
   const m = css.match(re);
@@ -3470,6 +3499,84 @@ for (const coat of coats) {
     } else {
       assert.equal(pal.paw.toLowerCase(), cssMap["--accent"], coat + " " + mode + " paw must equal --accent");
     }
+  }
+}
+
+// 3. Verify web/share-card.css stays 1:1 aligned with web/css/00-tokens-layout.css
+//    across all 6 coats x light / @media(prefers-color-scheme: dark) / [data-theme="dark"],
+//    including all 10 --sc-hl-* syntax highlight tokens and parity between both dark branches.
+const scMediaDarkBlock = extractCssBlock(shareCss, "@media (prefers-color-scheme: dark)", "share-card.css");
+const scLightRoot = parseBlockVars(extractCssBlock(shareCss, ':root,\n.sc-stage[data-sc-theme="light"]', "share-card.css"), "sc-");
+const scDarkMediaRoot = parseBlockVars(extractCssBlock(scMediaDarkBlock, ':root:not([data-theme="light"])', "share-card.css"), "sc-");
+const scDarkAttrRoot = parseBlockVars(extractCssBlock(shareCss, ':root[data-theme="dark"],\n.sc-stage[data-sc-theme="dark"]', "share-card.css"), "sc-");
+
+// 3a. All 10 --sc-hl-* syntax highlight tokens match --hl-* in 00-tokens-layout.css 1:1.
+for (const [label, scVars, cssMap] of [
+  ["light", scLightRoot, baseLight],
+  ["@media dark", scDarkMediaRoot, baseDark],
+  ['[data-theme="dark"]', scDarkAttrRoot, baseDark],
+]) {
+  for (const k of ["c", "k", "fn", "ty", "s", "n", "pr", "m", "add", "del"]) {
+    assert.equal(scVars["--sc-hl-" + k], cssMap["--hl-" + k], "share-card.css " + label + " --sc-hl-" + k + " drifted from 00-tokens-layout.css --hl-" + k);
+  }
+}
+
+// 3b. Every direct palette token in share-card.css matches 00-tokens-layout.css 1:1 across all 6 coats x 3 theme branches.
+const SC_CSS_TOKEN_MAP = [
+  ["--sc-card-bg", "--bg"],
+  ["--sc-bg-2", "--bg-2"],
+  ["--sc-bg-3", "--bg-3"],
+  ["--sc-q-bg", "--bg-2"],
+  ["--sc-q-border", "--line"],
+  ["--sc-table-head", "--bg-2"],
+  ["--sc-code-pill-fg", "--fg"],
+  ["--sc-code-bg", "--code-bg"],
+  ["--sc-code-head", "--code-head"],
+  ["--sc-code-fg", "--code-fg"],
+  ["--sc-rule-strong", "--fg"],
+  ["--sc-rule-mid", "--line-2"],
+  ["--sc-line", "--line"],
+  ["--sc-line-2", "--line-2"],
+  ["--sc-fg", "--fg"],
+  ["--sc-fg-2", "--fg-2"],
+  ["--sc-accent", "--accent"],
+  ["--sc-ok", "--ok"],
+  ["--sc-attn", "--attn"],
+  ["--sc-danger", "--danger"],
+  ["--sc-qr-border", "--line-2"],
+  ["--sc-redact-bg", "--bg-3"],
+  ["--sc-redact-fg", "--fg-2"],
+];
+
+for (const coat of coats) {
+  const scLight = coat === "border-collie"
+    ? scLightRoot
+    : { ...scLightRoot, ...parseBlockVars(extractCssBlock(shareCss, ':root[data-coat="' + coat + '"],\n:root[data-coat="' + coat + '"] .sc-stage[data-sc-theme="light"]', "share-card.css"), "sc-") };
+  const scDarkMedia = coat === "border-collie"
+    ? scDarkMediaRoot
+    : { ...scDarkMediaRoot, ...parseBlockVars(extractCssBlock(scMediaDarkBlock, ':root:not([data-theme="light"])[data-coat="' + coat + '"]', "share-card.css"), "sc-") };
+  const scDarkAttr = coat === "border-collie"
+    ? scDarkAttrRoot
+    : { ...scDarkAttrRoot, ...parseBlockVars(extractCssBlock(shareCss, ':root[data-theme="dark"][data-coat="' + coat + '"],\n:root[data-coat="' + coat + '"] .sc-stage[data-sc-theme="dark"]', "share-card.css"), "sc-") };
+
+  // Both dark branches (@media prefers-color-scheme: dark vs [data-theme="dark"]) must stay identical per coat.
+  assert.deepEqual(scDarkMedia, scDarkAttr, "share-card.css " + coat + " @media dark and [data-theme=dark] token sets drifted");
+
+  for (const [label, mode, scVars] of [
+    ["light", "light", scLight],
+    ["@media dark", "dark", scDarkMedia],
+    ['[data-theme="dark"]', "dark", scDarkAttr],
+  ]) {
+    const cssMap = cssPalettes[coat][mode];
+    const pal = PALETTE_PRESETS[coat][mode];
+    for (const [scVar, tokVar] of SC_CSS_TOKEN_MAP) {
+      assert.equal(scVars[scVar], cssMap[tokVar], "share-card.css [" + coat + "/" + label + "] " + scVar + " drifted from 00-tokens-layout.css " + tokVar);
+    }
+    const wantPaw = coat === "border-collie" ? cssMap["--sem-ok-dot"] : cssMap["--accent"];
+    assert.equal(scVars["--sc-paw"], wantPaw, "share-card.css [" + coat + "/" + label + "] --sc-paw drifted from 00-tokens-layout.css");
+    // WCAG-calibrated muted ink & code line numbers must stay aligned with PALETTE_PRESETS.
+    assert.equal(scVars["--sc-fg-3"], pal.fg3.toLowerCase(), "share-card.css [" + coat + "/" + label + "] --sc-fg-3 drifted from PALETTE_PRESETS");
+    assert.equal(scVars["--sc-code-ln"], pal.codeLn.toLowerCase(), "share-card.css [" + coat + "/" + label + "] --sc-code-ln drifted from PALETTE_PRESETS");
   }
 }
 `
