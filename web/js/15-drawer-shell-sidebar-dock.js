@@ -944,10 +944,6 @@
       const resizeNotesEl = (Math.abs(notesFrom) >= 0.5 && view === "collie" && $("#notes-pane")?.style) ? $("#notes-pane") : null;
       const compEl = view === "collie" && $("#super-composer")?.style ? $("#super-composer") : null;
       const headActsEl = view === "collie" ? $("#v-collie .d-head-acts") : null;
-      const compFromW = fromC.effCompW;
-      const compToW = toC.effCompW;
-      const compNeedsScale = !!compEl && Math.abs(compFromW - compToW) >= 0.5 && compToW > 0;
-      if (compNeedsScale) compEl.style.transformOrigin = "50% 50%";
       if (resizeNotesEl) resizeNotesEl.style.transition = "none";
 
       const dur = 300;
@@ -994,12 +990,7 @@
           resizeProseEl.style.opacity = op.toFixed(3);
         }
         if (compEl) {
-          if (compNeedsScale) {
-            const csx = (compFromW + (compToW - compFromW) * e) / compToW;
-            compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0) scaleX(${csx.toFixed(4)})`;
-          } else {
-            compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
-          }
+          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
         }
       };
       _drawerGlideCleanup = (snap) => {
@@ -1120,7 +1111,6 @@
     const startFromMidGlide = !!(startOffset && typeof startOffset === "object" && startOffset.fromMidGlide);
     const hasExplicitStart = (startOffset && typeof startOffset === "object") || typeof startOffset === "number";
     let chatFrom = 0, chatTo = 0, compFrom = 0, compTo = 0, drawerFrom = 0, drawerTo = 0;
-    let compFromW = 0, compToW = 0, compNeedsScale = false;
     let closeMineEls = [];
     let closeMineDelta = 0;
     let stageCls = "";
@@ -1237,10 +1227,6 @@
         closeMineEls = Array.isArray(passedMineEls) ? passedMineEls : [];
       }
       if (!startFromMidGlide && compEl && Math.abs(startC.effCompW - targetC.effCompW) >= 0.5 && targetC.effCompW > 0) {
-        compNeedsScale = true;
-        compFromW = startC.effCompW;
-        compToW = targetC.effCompW;
-        compEl.style.transformOrigin = "50% 50%";
         compFrom = effStartCompCenter != null ? effStartCompCenter : ((startMainW - canvas) / 2);
         compTo = targetShift;
       } else {
@@ -1277,12 +1263,7 @@
         for (let i = 0; i < closeMineEls.length; i++) closeMineEls[i].style.transform = mtr;
       }
       if (compEl) {
-        if (compNeedsScale) {
-          const csx = (compFromW + (compToW - compFromW) * eVal) / compToW;
-          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0) scaleX(${csx.toFixed(4)})`;
-        } else {
-          compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
-        }
+        compEl.style.transform = `translate3d(${cpx.toFixed(2)}px, 0, 0)`;
       }
       if (headActsEl?.style) {
         if (stageCls === "is-drawer-opening") headActsEl.style.transform = `translate3d(${dx.toFixed(2)}px, 0, 0)`;
@@ -1342,7 +1323,6 @@
       for (let i = 0; i < closeMineEls.length; i++) closeMineEls[i].style.transform = "";
       if (compEl) {
         compEl.style.transform = "";
-        if (compNeedsScale) compEl.style.transformOrigin = "";
       }
       _collieShiftCur = kind === "close" ? targetShift : 0;
       if (snap && onDone) onDone();

@@ -97,8 +97,6 @@
   --tc-hover-bg: color-mix(in srgb, var(--fg) 3.2%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 11%, transparent);
   --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 9%, transparent);
-  --tc-recent-border: color-mix(in oklab, var(--fg) 15%, transparent);
-  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 26%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 50%, var(--fg-2));
   /* Layer 2: Emotional & Instant Feedback (Sakura Pink Like / Sage Ok / Brick Danger) */
   --like-fg: #fb7299;
@@ -174,6 +172,9 @@
   --ease-out-expo: cubic-bezier(.22, 1, .36, 1);
   --ease-ink: cubic-bezier(.24, .86, .34, 1);
   --ease-send: cubic-bezier(.2, .9, .3, 1.02);
+  --glass-ease-in: cubic-bezier(.22, 1, .36, 1);
+  --glass-ease-out: cubic-bezier(.32, .72, 0, 1);
+  --glass-ease-press: cubic-bezier(.2, .9, .3, 1.04);
   --drawer-default-w: clamp(440px, 34vw, 540px);
   --col: clamp(780px, calc(480px + 20.8333vw), 880px); /* continuous conversation column width */
   --head-h: 60px;
@@ -301,8 +302,6 @@
     --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
     --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
     --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
-    --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
-    --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
     --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
     --like-fg: #ff85a8;
     --like-fg-hover: #ff9ab7;
@@ -433,8 +432,6 @@
   --tc-hover-bg: color-mix(in srgb, var(--fg) 5.5%, transparent);
   --tc-sep-bg: color-mix(in srgb, var(--fg) 13%, transparent);
   --tc-recent-sep-bg: color-mix(in oklab, var(--fg) 11%, transparent);
-  --tc-recent-border: color-mix(in oklab, var(--fg) 18%, transparent);
-  --tc-recent-border-hover: color-mix(in oklab, var(--fg) 30%, transparent);
   --sg-fg: color-mix(in srgb, var(--fg-3) 78%, var(--fg-2));
   --like-fg: #ff85a8;
   --like-fg-hover: #ff9ab7;
@@ -2154,6 +2151,26 @@ html.is-idle .working-row .wk-t {
 .menu {
   position: absolute; right: 0; top: 40px; z-index: var(--z-menu); min-width: 190px; padding: 6px;
   background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+  transform-origin: top right;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in), display 130ms;
+    transition-behavior: allow-discrete;
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+  .menu[hidden] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    pointer-events: none;
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms;
+    transition-behavior: allow-discrete;
+  }
 }
 .menu button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 8px; transition: background-color .12s ease, color .12s ease; }
 .menu button:hover { background: var(--st-tint); }

@@ -1,9 +1,9 @@
 
 /* ── Trigger: two-line decoupled header tracks ── */
 #v-collie .chp-title { display: flex; align-items: center; min-width: 0; overflow: visible; }
-#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; flex: 0 1 auto; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale .1s ease-out; }
+#collie-head-btn { display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1.5px; flex: 0 1 auto; max-width: calc(100% + 8px); min-width: 0; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 9px; background: transparent; color: var(--fg); font: inherit; line-height: 1.25; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; anchor-name: --chp-anchor; transition: background-color .14s ease-out, scale 160ms var(--glass-ease-press); }
 #collie-head-btn:hover:not(:has(.chp-state-hit.is-term-trig:hover)), #collie-head-btn[aria-expanded="true"] { background: var(--bg-2); }
-#collie-head-btn:active { scale: .985; }
+#collie-head-btn:active { scale: .97; transition: background-color 80ms ease-out, scale 80ms ease-out; }
 #collie-head-btn:focus-visible { outline: 2px solid CanvasText; outline-offset: 2px; }
 .chp-top { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 18px; }
 .chp-state-hit { display: inline-flex; align-items: center; gap: inherit; min-width: 0; }
@@ -84,13 +84,27 @@
     from { opacity: 0; }
     to { opacity: 1; }
   }
+  .chp-pop[popover] {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0) scale(.985);
+    transition: opacity 130ms var(--glass-ease-out), transform 130ms var(--glass-ease-out), display 130ms, overlay 130ms;
+    transition-behavior: allow-discrete;
+  }
   .chp-pop:is(:popover-open, .chp-fallback-open) {
-    animation: chp-pop-in .12s ease-out both;
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition-duration: 180ms;
+    transition-timing-function: var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
   }
   .chp-pop.is-maint-anim .chp-maint-list { animation: chp-eng-menu-in .14s var(--ease-out-expo) both; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .chp-pop:is(:popover-open, .chp-fallback-open) { animation: none; }
+  .chp-pop[popover],
+  .chp-pop:is(:popover-open, .chp-fallback-open) { animation: none; transition: none; transform: none; }
 }
 
 @supports (position-area: block-end) {
@@ -493,8 +507,9 @@
   :is(.chp-maint-sum, .chp-maint-btn) { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.chp-maint-sum, .chp-maint-btn), .chp-maint-sum::after, .chp-maint-btn.is-nav::after, .is-maint-open .chp-maint-lbl::before { transition: none; }
-  .chp-maint-btn:active { transform: none; }
+  :is(.chp-maint-sum, .chp-maint-btn), .chp-maint-sum::after, .chp-maint-btn.is-nav::after, .is-maint-open .chp-maint-lbl::before,
+  .chp-pop :is(.model-opt, .eff-opt, .pop-btn) { transition: none; }
+  .chp-pop :is(.model-opt, .eff-opt, .pop-btn, .chp-maint-btn):active { transform: none; }
 }
 
 /* Phone: keep the pop within the viewport and give the action full width. */

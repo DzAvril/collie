@@ -528,7 +528,7 @@
     #today-pane.is-mn-pop.is-mn-under { animation: mn-pop-under var(--mn-dur, 220ms) var(--ease-out-expo) both; }
     #td-body.is-mn-day-prev { animation: mn-day-prev 160ms var(--ease-out-expo) backwards; }
     #td-body.is-mn-day-next { animation: mn-day-next 160ms var(--ease-out-expo) backwards; }
-    #v-collie.is-mob-home-bar .mob-seg-tab:active { transform: scale(.97); }
+    #v-collie.is-mob-home-bar .mob-seg-tab:active { transform: scale(.97); transition: color 80ms ease-out, transform 80ms ease-out; }
   }
 
   /* ─── Mobile Quick Search Keyboard & Short-Viewport Fit ─── */

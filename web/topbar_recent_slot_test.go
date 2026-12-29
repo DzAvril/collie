@@ -64,21 +64,25 @@ func TestTopbarRecentSlotContractsAndRuntime(t *testing.T) {
 		label, src := pair[0], pair[1]
 		for _, want := range []string{
 			"--tc-recent-sep-bg:",
-			"--tc-recent-border:",
-			"--tc-recent-border-hover:",
 			".tc-sep.tc-recent-sep {",
 			".tc-pin-item.is-recent {",
-			"border: 1px dashed var(--tc-recent-border);",
 			".tc-pin-item.is-recent.is-selected {",
 			".tc-recent-ico {",
-			".tc-pin-item.is-recent { border: 1px dashed ButtonBorder; }",
 		} {
 			if !strings.Contains(src, want) {
 				t.Fatalf("%s missing recent-slot CSS contract %q", label, want)
 			}
 		}
-		if strings.Count(src, "--tc-recent-border:") < 3 {
-			t.Fatalf("%s must define --tc-recent-border across light, prefers-color-scheme:dark, and [data-theme=dark]", label)
+		for _, banned := range []string{
+			"--tc-recent-border:",
+			"--tc-recent-border-hover:",
+			"border: 1px dashed var(--tc-recent-border);",
+			"border: 1px dashed var(--tc-recent-border-hover);",
+			".tc-pin-item.is-recent { border: 1px dashed ButtonBorder; }",
+		} {
+			if strings.Contains(src, banned) {
+				t.Fatalf("%s must not retain dashed recent-slot border %q", label, banned)
+			}
 		}
 	}
 	for _, want := range []string{

@@ -2,7 +2,7 @@
   // Hoisted functions + var state: zero TDZ even when invoked from earlier modules.
   var pendingOpen = false;
   var pendingBarSig = "";
-  var pendingListSig = "";
+  var pendingListSig = "", pendingCloseTimer = 0;
   var superAsks = new Map();
   var _pqDismissAllBusy = false;
   var _pqBound = false;
@@ -482,6 +482,20 @@
     const ids = new Set([root, ...(th?.entryIDs || []), ...(th?.list || []).map((m) => m?.id)]), wks = new Set(th?.workers || []);
     return list.filter((p) => p && (pendingKindOf(p) === "ask" ? wks.has(p.worker?.name || p.agent?.name) || ids.has(p.worker?.origin_entry) || (tk && normalizeTopicKey(p.topic || p.worker?.topic) === tk) : ids.has(p.id) || (ti.allMsgToRoot?.get(p.id) || ti.msgToRoot?.get(p.id)) === root || (tk && normalizeTopicKey(pendingItemMeta(p, e, ti, ti.byId).topic || p.topic) === tk)));
   }
+  function cancelPendingListClose(listEl) {
+    if (pendingCloseTimer) { clearTimeout(pendingCloseTimer); pendingCloseTimer = 0; }
+    listEl?.removeAttribute?.("data-closing");
+  }
+  function hidePendingList(listEl, immediate) {
+    const clear = () => { cancelPendingListClose(listEl); listEl.hidden = true; if (listEl.style) listEl.style.maxHeight = ""; if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; } };
+    if (immediate || listEl.hidden || prefersReducedMotion() || document.hidden || typeof listEl.getAnimations !== "function") { clear(); return; }
+    if (listEl.hasAttribute?.("data-closing")) return;
+    listEl.setAttribute("data-closing", "");
+    const anims = listEl.getAnimations?.() || [];
+    if (!anims.length) { clear(); return; }
+    const finish = () => { if (listEl.hasAttribute?.("data-closing")) clear(); };
+    pendingCloseTimer = setTimeout(finish, 180); Promise.allSettled(anims.map((a) => a.finished)).then(finish);
+  }
   function renderPendingBar(opts = {}) {
     renderPinsUI();
     if (typeof renderNbTodos === "function") renderNbTodos();
@@ -494,23 +508,16 @@
     if (activeThreadRoot && pend.length) { entries ||= allKnownEntries(); threadInfo ||= computeReplyThreads(entries); pend = filterTopicPending(pend, entries, threadInfo); }
     const total = pend.length;
     if (!total) {
-      pendingOpen = false;
-      closePendingMoreMenu();
-      wrap.hidden = true;
-      wrap.classList.remove("open");
+      pendingOpen = false; closePendingMoreMenu(); wrap.hidden = true; wrap.classList.remove("open");
       $("#v-collie")?.classList?.remove?.("has-mob-pending");
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") listEl.innerHTML = "";
-      pendingBarSig = pendingListSig = "";
+      hidePendingList(listEl, true); pendingBarSig = "";
       if (!opts.skipJump) updateSuperJump();
       if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
     const activeItem = pend[0];
     const canExpand = total >= 2 || activeItem.kind === "ask";
     if (!canExpand) pendingOpen = false;
-    wrap.hidden = false;
-    wrap.classList.toggle("open", pendingOpen);
+    wrap.hidden = false; wrap.classList.toggle("open", pendingOpen);
     const colEl = $("#v-collie");
     const hadMobPending = !!colEl?.classList?.contains?.("has-mob-pending");
     colEl?.classList?.add?.("has-mob-pending");
@@ -524,11 +531,7 @@
     // Fast path when collapsed and bar inputs haven't changed (zero Map/threadInfo allocations).
     const fastHeadKey = `${curLang()}:${activeThreadRoot || ""}:${total}:${canExpand ? 1 : 0}:${activeItem.id}:${activeItem.who || ""}:${activeItem.topic || ""}:${pendingKindOf(activeItem)}:${activeItem.blockedKind || ""}:${activeItem.isRouterLogin ? 1 : 0}:${activeItem.summary || ""}`;
     if (!pendingOpen && pendingBarSig && pendingBarSig.startsWith(fastHeadKey + "|")) {
-      syncPendingToggleExpanded(bar, false);
-      closePendingMoreMenu();
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+      syncPendingToggleExpanded(bar, false); closePendingMoreMenu(); hidePendingList(listEl, false);
       if (!opts.skipJump) updateSuperJump();
       if (typeof syncComposerSuggest === "function") syncComposerSuggest(); return;
     }
@@ -610,13 +613,12 @@
         listEl.innerHTML = `${headHtml}<div class="pending-list-rows">${rows.join("")}</div>`;
         syncPendingMorePopoverEvents();
       }
+      cancelPendingListClose(listEl);
       listEl.hidden = false;
       if (typeof scheduleSyncComposerPopovers === "function") scheduleSyncComposerPopovers();
     } else {
       closePendingMoreMenu();
-      listEl.hidden = true;
-      if (listEl.style) listEl.style.maxHeight = "";
-      if (pendingListSig !== "") { listEl.innerHTML = ""; pendingListSig = ""; }
+      hidePendingList(listEl, false);
     }
     if (!opts.skipJump) updateSuperJump(); if (typeof syncComposerSuggest === "function") syncComposerSuggest();
   }

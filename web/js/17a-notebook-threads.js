@@ -390,10 +390,6 @@
       const slide = _nbPlay(el, [{ transform: `translate3d(0, ${isSub ? -3 : -5}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], eOpt);
       if (slide) flipAnims.push(slide);
     }
-    if (wide && beforePaneH > 0 && afterPaneH > 0 && Math.abs(afterPaneH - beforePaneH) >= 1) {
-      const cardAnim = _nbPlay(notesPane, [{ height: beforePaneH.toFixed(1) + "px" }, { height: afterPaneH.toFixed(1) + "px" }], { duration: dur, easing, fill: "none" });
-      if (cardAnim) flipAnims.push(cardAnim);
-    }
     if (flipAnims.length) {
       thPopList._nbAnims = flipAnims;
       Promise.allSettled(flipAnims.map(_nbAnimDone)).then(() => {
@@ -1154,17 +1150,19 @@
     const nextLeft = preNextWidth > 0 ? preNextLeft : (nextEl.offsetLeft || 0);
     if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return;
     if (typeof tcThumbEl.animate !== "function" || (typeof gmLive === "function" && !gmLive())) return;
-    const dx = prevLeft - nextLeft, sx = prevWidth / nextWidth;
+    const dx = prevLeft - nextLeft;
     tcThumbEl.hidden = false;
     tcThumbEl.style.left = `${nextLeft}px`;
     tcThumbEl.style.width = `${nextWidth}px`;
-    tcThumbEl.style.transformOrigin = "left center";
     tcTrackEl.classList.add("is-gliding");
     try {
-      const anim = tcThumbEl.animate([
-        { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-        { transform: "translate3d(0, 0, 0) scaleX(1)" },
-      ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+      const kf0 = { transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` };
+      const kf1 = { transform: "translate3d(0, 0, 0)" };
+      if (Math.abs(prevWidth - nextWidth) >= 0.5) {
+        kf0.width = `${prevWidth.toFixed(1)}px`;
+        kf1.width = `${nextWidth.toFixed(1)}px`;
+      }
+      const anim = tcThumbEl.animate([kf0, kf1], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
       _tcThumbAnim = anim;
       const done = () => {
         if (_tcThumbAnim !== anim) return;

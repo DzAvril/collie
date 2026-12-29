@@ -97,19 +97,20 @@
       if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return false;
       if (typeof thumbEl.animate !== "function") return false;
       const dx = prevLeft - nextLeft;
-      const sx = prevWidth / nextWidth;
       thumbEl.hidden = false;
       if (thumbEl.style) {
         thumbEl.style.left = `${nextLeft}px`;
         thumbEl.style.width = `${nextWidth}px`;
-        thumbEl.style.transformOrigin = "left center";
       }
       segEl.classList?.add?.("is-gliding");
       try {
-        const anim = thumbEl.animate([
-          { transform: `translate3d(${dx.toFixed(1)}px, 0, 0) scaleX(${sx.toFixed(4)})` },
-          { transform: "translate3d(0, 0, 0) scaleX(1)" },
-        ], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+        const kf0 = { transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` };
+        const kf1 = { transform: "translate3d(0, 0, 0)" };
+        if (Math.abs(prevWidth - nextWidth) >= 0.5) {
+          kf0.width = `${prevWidth.toFixed(1)}px`;
+          kf1.width = `${nextWidth.toFixed(1)}px`;
+        }
+        const anim = thumbEl.animate([kf0, kf1], { duration: 190, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
         _mobSegThumbAnim = anim;
         const done = () => {
           if (_mobSegThumbAnim !== anim) return;

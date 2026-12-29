@@ -89,7 +89,7 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 		for _, marker := range []string{
 			"right: var(--notes-right, 24px);",
 			"transform-origin: right top;",
-			"translate3d(10px, 0, 0) scale(.988)",
+			"translate3d(10px, 0, 0);",
 			"--notes-gutter-min: calc(56px / 3);",
 			"--notes-gutter-max: 64px;",
 			"--notes-left: 16px;",
@@ -101,7 +101,7 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			"#v-collie.notes-left .notepane {",
 			"left: var(--notes-left, 16px);",
 			"transform-origin: left top;",
-			"translate3d(-10px, 0, 0) scale(.988)",
+			"translate3d(-10px, 0, 0);",
 			".app #v-collie.has-notes.notes-left",
 			"@keyframes np-slot-exit-right",
 			"@keyframes np-slot-exit-left",
