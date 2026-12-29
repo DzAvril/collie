@@ -1217,7 +1217,7 @@
     for (const ch of (tcTrackEl.children || [])) {
       const isSeg = !!ch?.classList?.contains?.("tc-seg-item");
       if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep)) continue;
-      if (beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r && r.width > 0) beforeLeft.set(ch, r.left); }
+      if (beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r?.width > 0) beforeLeft.set(ch, r.left); }
       if (isSeg) {
         ch._tcL = ch.offsetLeft || 0; ch._tcW = ch.offsetWidth || 0;
         if (!prevSel && ch.classList.contains("is-selected")) prevSel = ch;
@@ -1229,28 +1229,17 @@
     if (!tcTrackEl || typeof document?.createElement !== "function" || typeof tcTrackEl.insertBefore !== "function") return;
     const renaming = !!tsbRenameState, skipReads = !!opts?.skipLayoutReads;
     const trackVisible = !skipReads && !!(tsbEl && !tsbEl.hidden && !tcTrackEl.hidden);
-    const canFlip = !renaming && trackVisible && opts?.wasVisible !== false && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive());
+    const canFlip = !opts?.immediate && !renaming && trackVisible && opts?.wasVisible !== false && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive());
     const preG = opts?.preGeom || (trackVisible ? _readTcTrackGeom(canFlip) : null);
     const overBefore = !!preG?.overBefore, beforeLeft = preG?.beforeLeft || null, prevSel = preG?.prevSel || null;
     const prevLeft = prevSel?._tcL || 0, prevWidth = prevSel?._tcW || 0;
-    if (tcMainBtn) {
-      const mainLbl = tx("topic.mainAnchor");
-      nbSetCls(tcMainBtn, "is-selected", mainSelected);
-      nbSetAttr(tcMainBtn, "aria-pressed", mainSelected ? "true" : "false");
-      nbSetProp(tcMainBtn, "title", mainSelected ? mainLbl : tx("topic.exitFilterAria"));
-      _setTcLabel(tcMainBtn, mainLbl);
-    }
+    const setSegBtn = (b, sel, lbl, ttl = lbl) => { nbSetCls(b, "is-selected", sel); nbSetAttr(b, "aria-pressed", String(sel)); nbSetProp(b, "title", ttl); _setTcLabel(b, lbl); };
+    if (tcMainBtn) { const l = tx("topic.mainAnchor"); setSegBtn(tcMainBtn, mainSelected, l, mainSelected ? l : tx("topic.exitFilterAria")); }
     const todaySelected = !!opts?.todaySelected;
-    if (tcTodayBtn && tcTodayBtn.parentNode === tcTrackEl) {
-      const todayLbl = tx("today.tab");
-      nbSetCls(tcTodayBtn, "is-selected", todaySelected);
-      nbSetAttr(tcTodayBtn, "aria-pressed", todaySelected ? "true" : "false");
-      nbSetProp(tcTodayBtn, "title", todayLbl);
-      _setTcLabel(tcTodayBtn, todayLbl);
-    }
-    const prevSepHidden = tcMainSep ? !!tcMainSep.hidden : false;
-    if (tcMainSep) tcMainSep.hidden = items.length === 0;
-    const sepChanged = tcMainSep ? (!!tcMainSep.hidden !== prevSepHidden) : false;
+    if (tcTodayBtn && tcTodayBtn.parentNode === tcTrackEl) setSegBtn(tcTodayBtn, todaySelected, tx("today.tab"));
+    const prevSepHidden = !!tcMainSep?.hidden;
+    if (tcMainSep) tcMainSep.hidden = !items.length;
+    const sepChanged = !!tcMainSep && !!tcMainSep.hidden !== prevSepHidden;
     const existing = new Map();
     for (const ch of [...(tcTrackEl.children || [])]) {
       if (ch?.classList?.contains?.("tc-pin-item")) {
@@ -1305,23 +1294,16 @@
     if (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i])) {
       domMutated = true;
       const renIdx = renamingBtn ? nodes.indexOf(renamingBtn) : -1;
+      const mvPin = (n, ref) => { if (n.parentNode === tcTrackEl && !(typeof Node !== "undefined" && n instanceof Node)) n.remove?.(); _nbPlace(tcTrackEl, n, ref); };
       if (renIdx >= 0 && tsbRenameForm?.parentNode === tcTrackEl) {
         // Reorder siblings around stationary tsbRenameForm so live input never blurs or loses IME state.
-        if (_nextSib(tsbRenameForm) !== renamingBtn) {
-          if (renamingBtn.parentNode === tcTrackEl && !(typeof Node !== "undefined" && renamingBtn instanceof Node)) renamingBtn.remove?.();
-          _nbPlace(tcTrackEl, renamingBtn, _nextSib(tsbRenameForm));
-        }
-        for (let i = 0; i < renIdx; i++) {
-          const node = nodes[i];
-          if (node.parentNode === tcTrackEl && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-          _nbPlace(tcTrackEl, node, tsbRenameForm);
-        }
+        if (_nextSib(tsbRenameForm) !== renamingBtn) mvPin(renamingBtn, _nextSib(tsbRenameForm));
+        for (let i = 0; i < renIdx; i++) mvPin(nodes[i], tsbRenameForm);
         let afterRef = null;
         for (let i = nodes.length - 1; i > renIdx; i--) {
           const node = nodes[i];
           if (node.parentNode === tcTrackEl && _nextSib(node) === afterRef) { afterRef = node; continue; }
-          if (node.parentNode === tcTrackEl && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-          _nbPlace(tcTrackEl, node, afterRef);
+          mvPin(node, afterRef);
           afterRef = node;
         }
       } else {
@@ -1331,8 +1313,7 @@
         for (let i = 0; i < nodes.length; i++) {
           const node = nodes[i], ref = (tcTrackEl.children || [])[baseIdx + i] || null;
           if (ref === node) continue;
-          if (node.parentNode === tcTrackEl && !(typeof Node !== "undefined" && node instanceof Node)) node.remove?.();
-          _nbPlace(tcTrackEl, node, ref && ref.parentNode === tcTrackEl ? ref : null);
+          mvPin(node, ref && ref.parentNode === tcTrackEl ? ref : null);
         }
       }
     }
@@ -1349,7 +1330,7 @@
       for (const [el, bLeft] of beforeLeft) {
         if (!el?.isConnected || el.hidden) continue;
         const r = el.getBoundingClientRect?.();
-        if (!r || !(r.width > 0)) continue;
+        if (!(r?.width > 0)) continue;
         const dx = bLeft - r.left;
         if (Math.abs(dx) >= 1 && Math.abs(dx) <= 600) moves.push([el, dx]);
       }
@@ -1442,12 +1423,13 @@
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
     const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || editing || hasTodayAnchor);
-    const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${renValid ? 1 : 0}` : "";
-    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${b.isTemp ? 1 : 0}|${b.isSelected ? 1 : 0}`).join("\x1e");
+    const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${+renValid}` : "";
+    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+b.isSelected}`).join("\x1e");
+    const sigTail = `${+editing}|${renSig}|${lang}|${onbGated}|${+topbarGated}|${itemsSig}`;
     const sig = active
-      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${isTempActive ? 1 : 0}|${meta.isNamed ? 1 : 0}|${meta.isPinned ? 1 : 0}|${meta.isClosed ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${canRename ? 1 : 0}|${topicCloseBusy ? 1 : 0}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`
-      : `0|${todayActive ? 1 : 0}|${editing ? 1 : 0}|${renSig}|${lang}|${onbGated}|${topbarGated ? 1 : 0}|${itemsSig}`;
-    const topbarOpts = opts?.immediate ? { immediate: true } : null;
+      ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${+isTempActive}|${+meta.isNamed}|${+meta.isPinned}|${+meta.isClosed}|${+canRename}|${+topicCloseBusy}|${sigTail}`
+      : `0|${+todayActive}|${sigTail}`;
+    const topbarOpts = opts?.immediate && !opts?.keepMobAnim ? { immediate: true } : null;
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
@@ -1457,7 +1439,7 @@
     const wasHidden = !!tsbEl?.hidden;
     const skipTopbarReads = !!opts?.skipTopbarReads || (typeof narrow === "function" && narrow());
     const preTopbarGeom = (!editing && !skipTopbarReads && showCrumb && !wasHidden && tsbEl && tcTrackEl && !tcTrackEl.hidden)
-      ? _readTcTrackGeom(!_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive()))
+      ? _readTcTrackGeom(!opts?.immediate && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive()))
       : null;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
@@ -1480,8 +1462,9 @@
       nbSetAttr(tsbMobBackBtn, "aria-label", backAria);
       nbSetProp(tsbMobBackBtn, "title", backAria);
     }
-    const skipGlide = _justExitedStageRename;
+    const skipGlide = _justExitedStageRename || !!opts?.immediate;
     _justExitedStageRename = false;
+    const showRen = (st) => { if (tsbRenameForm) { tsbRenameForm.dataset.tsbStatus = st || tsbRenameState.status || (active ? activeStatus : "idle"); tsbRenameForm.hidden = false; } };
     if (editing) {
       if (tcTrackRawEl) {
         syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide: true, todaySelected: todayActive });
@@ -1490,10 +1473,7 @@
         if (mountedInSlot) {
           tsbRenameState.wasInSlot = true;
           tcTrackRawEl.hidden = false;
-          if (tsbRenameForm) {
-            tsbRenameForm.dataset.tsbStatus = targetBtn?.dataset?.tcStatus || tsbRenameState.status || (active ? activeStatus : "idle");
-            tsbRenameForm.hidden = false;
-          }
+          showRen(targetBtn?.dataset?.tcStatus);
         } else if (tsbRenameState.wasInSlot) {
           if (renValid) {
             // Target pill was unpinned or bumped out of the 4-pin cap while topic still exists:
@@ -1504,10 +1484,7 @@
               _parkStageRenameForm();
               tcTrackRawEl.hidden = true;
             }
-            if (tsbRenameForm) {
-              tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
-              tsbRenameForm.hidden = false;
-            }
+            showRen();
           } else {
             // Target vanished via SSE (deleted/closed/remotely renamed or merged): cancel cleanly to restore topbar.
             cancelStageTitleRename({ skipSync: true });
@@ -1519,15 +1496,9 @@
           // Fallback (minimal DOM where #tc-track has no matching pill): park form under #topic-crumb BEFORE hiding #tc-track.
           _parkStageRenameForm();
           tcTrackRawEl.hidden = true;
-          if (tsbRenameForm) {
-            tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
-            tsbRenameForm.hidden = false;
-          }
+          showRen();
         }
-      } else if (tsbRenameForm) {
-        tsbRenameForm.dataset.tsbStatus = tsbRenameState.status || (active ? activeStatus : "idle");
-        tsbRenameForm.hidden = false;
-      }
+      } else showRen();
     } else {
       _parkStageRenameForm();
       if (tcTrackRawEl) tcTrackRawEl.hidden = false;
@@ -1548,24 +1519,22 @@
         _tcHideTimer = setTimeout(finishHide, 220);
         Promise.allSettled(hideAnims.map(_nbAnimDone)).then(finishHide);
       } else {
-        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, todaySelected: todayActive, preGeom: preTopbarGeom, skipLayoutReads: skipTopbarReads });
+        syncTopbarPinnedDom(segItems, !active && !todayActive, { wasVisible: !wasHidden && showCrumb, skipGlide, immediate: !!opts?.immediate, todaySelected: todayActive, preGeom: preTopbarGeom, skipLayoutReads: skipTopbarReads });
       }
     }
     if (typeof syncTodayMobBar === "function") syncTodayMobBar();
+    setItem(tsbRenameForm, !editing);
+    if (!editing) setItem(tsbRenameErrEl, true, "");
     if (!active) {
       if (!editing) clearStageTransient();
       else closeTsbMoreMenu();
       setItem(tsbTitleBtn, true);
-      setItem(tsbRenameForm, !editing);
-      if (!editing) setItem(tsbRenameErrEl, true, "");
       setItem(tcHeadActsEl, true);
       setItem(tsbMoreBtn, true);
       _syncTcCtxBusy();
       return;
     }
     if (tsbTitleBtn) setItem(tsbTitleBtn, editing, meta.title);
-    setItem(tsbRenameForm, !editing);
-    if (!editing) setItem(tsbRenameErrEl, true, "");
     const hasPin = meta.isNamed, hasClose = meta.isNamed && !globalThis.__collieDemo;
     const hasMenuActs = hasPin || canRename || hasClose;
     setItem(tcHeadActsEl, !hasMenuActs);

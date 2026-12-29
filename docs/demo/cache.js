@@ -526,7 +526,7 @@
       if (t.has_waiting_timer) item.has_waiting_timer = true;
       const wtNext = validWaitingTimerTime(t.waiting_timer_next_run);
       if (wtNext) item.waiting_timer_next_run = wtNext;
-      for (const key of ["pinned", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
+      for (const key of ["pinned", "closed", "unread", "router_busy", "stuck", "has_in_place", "worker_links_trimmed"]) {
         if (typeof t[key] === "boolean") item[key] = t[key];
       }
       for (const key of ["preview_role", "focus_id", "full_title", "branch_count", "progress", "active_workers", "worker_links"]) {
@@ -540,7 +540,12 @@
       return item;
     };
     if (Array.isArray(rawSup.topics) && rawSup.topics.length) {
-      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).slice(0, 30).map(compactTopic);
+      const seen = new Set();
+      compactSup.topics = rawSup.topics.filter((t) => t?.root_id).filter((t, i) => {
+        const id = String(t.root_id);
+        if (seen.has(id) || (i >= 30 && !t.pinned)) return false;
+        return seen.add(id);
+      }).map(compactTopic);
     }
     if (Array.isArray(rawSup.threads) && rawSup.threads.length) {
       compactSup.threads = rawSup.threads.filter((t) => t?.root_id && t.entry_ids?.some((id) => keptEntryIDs.has(id))).map(compactTopic);
