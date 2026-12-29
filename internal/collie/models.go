@@ -542,22 +542,32 @@ func matchesNativeAgentProcess(kind string, proc PaneProcess) bool {
 }
 
 func nodeScriptArg(args []string) string {
+	if idx := nodeScriptArgIndex(args); idx >= 0 {
+		return args[idx]
+	}
+	return ""
+}
+
+// nodeScriptArgIndex returns the index of the executed script in args (the
+// arguments after the node/bun binary), or -1 for non-script modes or
+// unrecognized options.
+func nodeScriptArgIndex(args []string) int {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "" {
 			// An empty first positional argument is never skipped by Node to
 			// execute a following data argument as the entrypoint script.
-			return ""
+			return -1
 		}
 		switch {
 		case arg == "--":
-			if i+1 < len(args) {
-				return args[i+1]
+			if i+1 < len(args) && args[i+1] != "" {
+				return i + 1
 			}
-			return ""
+			return -1
 		case arg == "-":
 			// Node reads script source from stdin; following args are script argv.
-			return ""
+			return -1
 		case arg == "-e" || arg == "--eval" ||
 			arg == "-p" || arg == "--print" ||
 			arg == "-c" || arg == "--check" ||
@@ -579,14 +589,14 @@ func nodeScriptArg(args []string) string {
 			strings.HasPrefix(arg, "-p="):
 			// Non-script execution modes (stdin, inline eval/print, syntax check,
 			// package script runner, test runner, snapshot build, REPL/info).
-			return ""
+			return -1
 		case strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 2 &&
 			strings.ContainsAny(arg[1:], "epcivh"):
 			// Combined short flags like -pe, -ep, -ic.
-			return ""
+			return -1
 		case isNodeValueFlag(arg):
 			if i+1 >= len(args) {
-				return ""
+				return -1
 			}
 			i++
 			continue
@@ -597,17 +607,17 @@ func nodeScriptArg(args []string) string {
 			}
 			// Fail closed on unrecognized --flag=value options whose execution
 			// mode semantics are unknown (e.g. future runner modes).
-			return ""
+			return -1
 		case isNodeKnownBoolFlag(arg):
 			continue
 		case strings.HasPrefix(arg, "-"):
 			// Fail closed on unrecognized options that might consume the next
 			// argument as a data value or change execution mode.
-			return ""
+			return -1
 		}
-		return arg
+		return i
 	}
-	return ""
+	return -1
 }
 
 func isNodeEqFlag(flag string) bool {

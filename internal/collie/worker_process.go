@@ -295,10 +295,16 @@ func paneACPServerChild(argv []string, provider string, parentArgv []string) boo
 	if isNonServerUtility(cmd) {
 		return false
 	}
+	if entryArgs, ok := mcpBinaryEntryArgs(norm, false); ok && isOneShotMCPArgs(entryArgs) {
+		return false
+	}
 	for i := 1; i < len(norm); i++ {
 		arg := strings.ToLower(norm[i])
-		if arg == "acp" || arg == "--acp" || arg == "--mode=rpc" ||
+		if arg == "--acp" || arg == "--mode=rpc" ||
 			(arg == "--mode" && i+1 < len(norm) && strings.EqualFold(norm[i+1], "rpc")) {
+			return true
+		}
+		if arg == "acp" && (i == 1 || !isCommonValueFlag(norm[i-1])) {
 			return true
 		}
 	}
@@ -479,10 +485,158 @@ func packageNameFromPath(cleanSlashPath string) string {
 	return ""
 }
 
-func isMCPName(name string) bool {
+func isBaseMCPName(name string) bool {
 	return name == "mcp" || strings.HasPrefix(name, "mcp-") ||
 		strings.HasSuffix(name, "-mcp-server") || strings.HasSuffix(name, "-mcp") ||
 		strings.HasSuffix(name, "-mcp-helper")
+}
+
+func isMCPName(name string) bool {
+	if isBaseMCPName(name) {
+		return true
+	}
+	// Strip a trailing dotted numeric version suffix (e.g. "-0.13.0", "-v1.2.3").
+	if i := strings.LastIndexByte(name, '-'); i > 0 && i+1 < len(name) {
+		ver := strings.TrimPrefix(name[i+1:], "v")
+		if strings.ContainsRune(ver, '.') && !strings.Contains(ver, "..") &&
+			!strings.HasPrefix(ver, ".") && !strings.HasSuffix(ver, ".") &&
+			strings.Trim(ver, "0123456789.") == "" {
+			return isBaseMCPName(name[:i])
+		}
+	}
+	return false
+}
+
+func isMCPNameArg(arg string, allowVersioned bool) bool {
+	// Plugin entry points can launch a persistent server of their own.
+	clean := filepath.Clean(arg)
+	dir, file := filepath.Split(clean)
+	if filepath.Base(dir) == "mcp" {
+		stem, ext, _ := strings.Cut(file, ".")
+		if (stem == "server" || stem == "launch") && ext != "" {
+			return true
+		}
+	}
+	slash := filepath.ToSlash(clean)
+	if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
+		return true
+	}
+	match := isBaseMCPName
+	if allowVersioned {
+		match = isMCPName
+	}
+	if pkg := packageNameFromPath(slash); pkg != "" && match(normalizedToolToken(pkg)) {
+		return true
+	}
+	return match(normalizedToolToken(arg))
+}
+
+func isCommonValueFlag(arg string) bool {
+	switch arg {
+	case "-p", "-C", "-m", "-f", "-o", "-H":
+		return true
+	}
+	switch strings.ToLower(arg) {
+	case "--project", "--profile", "--workspace", "--config", "--db", "--root",
+		"--cwd", "--dir", "--workdir", "--data-dir", "--model", "--name",
+		"--output", "--log-level", "--log", "--log-file", "--host", "--port",
+		"--listen", "--addr", "--address", "--transport", "--file", "--target",
+		"--env", "--session", "--thread", "--format", "--repo", "--socket":
+		return true
+	}
+	return false
+}
+
+// isOneShotMCPArgs reports whether args passed to a name-matched MCP binary
+// invoke an obvious one-shot subcommand or help/version flag. Short flags stay
+// case-sensitive so "-H" remains host while "-h" and "-V" exit early and "-v"
+// stays verbose.
+func isOneShotMCPArgs(args []string) bool {
+	flagArgs := argsBeforeDoubleDash(args)
+	seenPositional := false
+	for i := 0; i < len(flagArgs); i++ {
+		arg := flagArgs[i]
+		if arg == "" {
+			continue
+		}
+		lower := strings.ToLower(arg)
+		if arg == "-h" || arg == "-V" || arg == "-?" ||
+			lower == "--help" || lower == "--version" || lower == "--usage" ||
+			strings.HasPrefix(lower, "--help=") || strings.HasPrefix(lower, "--version=") || strings.HasPrefix(lower, "--usage=") {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "=") || (len(arg) >= 2 && arg[1] != '-' && strings.Trim(arg[1:], "qv") == "") {
+				continue
+			}
+			switch lower {
+			case "--quiet", "--verbose", "--debug", "--no-telemetry", "--stdio",
+				"--mcp", "--mcp-server", "--headless", "--json", "--readonly", "--read-only":
+				continue
+			}
+			if isCommonValueFlag(arg) {
+				i++
+				continue
+			}
+			if len(arg) > 2 && !strings.HasPrefix(arg, "--") && isCommonValueFlag(arg[:2]) {
+				continue
+			}
+			if i+1 < len(flagArgs) && !strings.HasPrefix(flagArgs[i+1], "-") && !strings.EqualFold(flagArgs[i+1], "cli") {
+				i++
+			}
+			continue
+		}
+		if seenPositional {
+			continue
+		}
+		seenPositional = true
+		if lower == "cli" || lower == "help" || lower == "version" {
+			return true
+		}
+		if lower == "config" && i+1 < len(flagArgs) &&
+			(strings.EqualFold(flagArgs[i+1], "get") || strings.EqualFold(flagArgs[i+1], "list")) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpBinaryEntryArgs returns the app arguments if norm directly invokes an MCP
+// binary or JS entrypoint by name (allowing a trailing dotted version suffix).
+func mcpBinaryEntryArgs(norm []string, liveFS bool) ([]string, bool) {
+	if len(norm) == 0 {
+		return nil, false
+	}
+	cmd := paneCommandName(norm[0])
+	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
+		return nil, false
+	}
+	if isJSRuntimeCmd(cmd) {
+		scriptIdx := nodeScriptArgIndex(norm[1:])
+		if scriptIdx < 0 {
+			return nil, false
+		}
+		script := norm[1+scriptIdx]
+		lexClean := filepath.Clean(script)
+		if isAgentMemoryStandalonePath(lexClean) || (cmd == "bun" && (script == "x" || script == "run")) {
+			return nil, false
+		}
+		resolved, ok := resolveJSEntrypointPath(script, liveFS)
+		if !ok || (!isMCPNameArg(lexClean, true) && !isMCPNameArg(resolved, true)) {
+			return nil, false
+		}
+		tail := norm[1+scriptIdx+1:]
+		// Bun consumes one leading "--" immediately after the script path; keep
+		// any second "--" as the script's own data boundary.
+		if cmd == "bun" && len(tail) > 0 && tail[0] == "--" {
+			tail = tail[1:]
+		}
+		return tail, true
+	}
+	if isMCPNameArg(norm[0], true) {
+		return norm[1:], true
+	}
+	return nil, false
 }
 
 func matchesServerSubcommand(args []string, verb string, follow ...string) bool {
@@ -515,24 +669,11 @@ func paneMCPServerArgvWithMode(argv []string, liveFS bool) bool {
 	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
 		return false
 	}
+	if entryArgs, ok := mcpBinaryEntryArgs(argv, liveFS); ok {
+		return !isOneShotMCPArgs(entryArgs)
+	}
 	server := func(arg string) bool {
-		// Plugin entry points can launch a persistent server of their own.
-		clean := filepath.Clean(arg)
-		dir, file := filepath.Split(clean)
-		if filepath.Base(dir) == "mcp" {
-			stem, ext, _ := strings.Cut(file, ".")
-			if (stem == "server" || stem == "launch") && ext != "" {
-				return true
-			}
-		}
-		slash := filepath.ToSlash(clean)
-		if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
-			return true
-		}
-		if pkg := packageNameFromPath(slash); pkg != "" && isMCPName(normalizedToolToken(pkg)) {
-			return true
-		}
-		return isMCPName(normalizedToolToken(arg))
+		return isMCPNameArg(arg, false)
 	}
 	if isJSRuntimeCmd(cmd) {
 		// Non-script JS execution modes (stdin `-`, `-e`/`--eval`, `-p`/`--print`,
@@ -913,6 +1054,9 @@ func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 			if !ok {
 				return false
 			}
+			if entryArgs, ok := mcpBinaryEntryArgs(norm, liveFS); ok {
+				return !isOneShotMCPArgs(entryArgs)
+			}
 			if paneMCPServerArgvWithMode(norm, liveFS) {
 				return true
 			}
@@ -936,6 +1080,9 @@ func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 			}
 			return false
 		}
+	}
+	if entryArgs, ok := mcpBinaryEntryArgs(norm, liveFS); ok {
+		return !isOneShotMCPArgs(entryArgs)
 	}
 	if cmd == "gitstatusd" || strings.HasPrefix(cmd, "gitstatusd-") || paneMCPServerArgvWithMode(norm, liveFS) {
 		return true

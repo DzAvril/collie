@@ -807,3 +807,268 @@ func TestCodexOneShotSettlesAndHibernatesWithAppServer(t *testing.T) {
 	defer sp.mu.Unlock()
 	t.Fatalf("codex --oneshot worker did not auto-hibernate: %+v", sp.st.Workers[w.Name])
 }
+
+func TestVersionedMCPServerNameAndArgs(t *testing.T) {
+	srv := &Server{}
+	agentInfo := PaneProcessInfo{
+		ShellPID: 10, ForegroundGroupID: 20,
+		ForegroundProcesses: []PaneProcess{{PID: 20, Name: "claude", Argv: []string{"claude"}}},
+	}
+	checkTree := func(argv []string) bool {
+		t.Helper()
+		tree := []procTreeEntry{{PID: 20, PPID: 10, PGID: 20}, {PID: 30, PPID: 20, PGID: 30}}
+		return srv.paneHasWorkDescendant(agentInfo, "claude", tree, map[int][]string{20: {"claude"}, 30: argv})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		argv   []string
+		wantOK bool
+	}{
+		// Versioned MCP binaries and ordinary server flags remain persistent servers.
+		{"bare dotted version", []string{"codebase-memory-mcp-0.13.0"}, true},
+		{"prefixed v version", []string{"/opt/bin/codebase-memory-mcp-v1.2.3"}, true},
+		{"underscore version", []string{"/opt/bin/codebase-memory-mcp_1.0.0"}, true},
+		{"windows exe version", []string{"codebase-memory-mcp-0.13.0.exe"}, true},
+		{"mcp-server versioned", []string{"foo-mcp-server-2.3.4"}, true},
+		{"env wrapped versioned", []string{"env", "FOO=1", "codebase-memory-mcp-0.13.0", "--db", "/tmp/a.db"}, true},
+		{"ordinary config flags", []string{"codebase-memory-mcp-0.13.0", "--db", "/tmp/a.db", "--root", "/repo", "--config", "/tmp/c.yaml", "--log-level", "debug", "--no-telemetry"}, true},
+		{"stdio with db flag", []string{"codebase-memory-mcp-0.13.0", "--stdio", "--db", "/tmp/a.db"}, true},
+		{"mcp with config flag", []string{"codebase-memory-mcp-0.13.0", "--mcp", "--config", "/tmp/c.yaml"}, true},
+		{"mcp headless", []string{"codebase-memory-mcp-0.13.0", "mcp", "--headless"}, true},
+		{"mcp start", []string{"codebase-memory-mcp-0.13.0", "mcp", "start"}, true},
+		{"mcp stdio", []string{"codebase-memory-mcp-0.13.0", "mcp", "stdio"}, true},
+		{"start-mcp-server", []string{"codebase-memory-mcp-0.13.0", "start-mcp-server"}, true},
+		{"bare config word", []string{"codebase-memory-mcp-0.13.0", "config"}, true},
+		{"db value equals cli", []string{"codebase-memory-mcp-0.13.0", "--db", "cli"}, true},
+		{"config value equals config", []string{"codebase-memory-mcp-0.13.0", "--config", "config", "list"}, true},
+		{"double dash hides help", []string{"codebase-memory-mcp-0.13.0", "--", "--help"}, true},
+		{"double dash hides config get", []string{"codebase-memory-mcp-0.13.0", "--", "config", "get", "auto_watch"}, true},
+		{"bun double dash keeps boundary", []string{"bun", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "--", "cli", "scan"}, true},
+		{"node dash keeps boundary", []string{"node", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "cli", "scan"}, true},
+		{"bun forwarded config flag", []string{"bun", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "--config", "/tmp/c.yaml"}, true},
+		{"node versioned mcp script", []string{"node", "/opt/bin/foo-mcp-1.2.3.js", "--db", "/tmp/a.db"}, true},
+		{"unversioned with db", []string{"codebase-memory-mcp", "--db", "/tmp/a.db"}, true},
+		{"verbose mcp-server-git", []string{"mcp-server-git", "-v", "--repository", "/repo"}, true},
+		{"versioned -v", []string{"demo-mcp-1.2.3", "-v"}, true},
+		{"versioned serve -v", []string{"demo-mcp-1.2.3", "serve", "-v"}, true},
+		{"versioned --stdio -v", []string{"demo-mcp-1.2.3", "--stdio", "-v"}, true},
+		{"unversioned -v", []string{"codebase-memory-mcp", "-v"}, true},
+
+		// Obvious one-shot invocations stay active.
+		{"versioned --help", []string{"codebase-memory-mcp-0.13.0", "--help"}, false},
+		{"versioned -h", []string{"codebase-memory-mcp-0.13.0", "-h"}, false},
+		{"versioned --version", []string{"codebase-memory-mcp-0.13.0", "--version"}, false},
+		{"versioned --usage", []string{"codebase-memory-mcp-0.13.0", "--usage"}, false},
+		{"versioned -V", []string{"codebase-memory-mcp-0.13.0", "-V"}, false},
+		{"versioned help", []string{"codebase-memory-mcp-0.13.0", "help"}, false},
+		{"versioned version", []string{"codebase-memory-mcp-0.13.0", "version"}, false},
+		{"versioned cli", []string{"codebase-memory-mcp-0.13.0", "cli"}, false},
+		{"versioned cli query", []string{"codebase-memory-mcp-0.13.0", "cli", "search_graph"}, false},
+		{"versioned config get", []string{"codebase-memory-mcp-0.13.0", "config", "get", "auto_watch"}, false},
+		{"versioned config list", []string{"codebase-memory-mcp-0.13.0", "config", "list"}, false},
+		{"versioned eq flag before cli", []string{"codebase-memory-mcp-0.13.0", "--db=test", "cli", "search_graph"}, false},
+		{"versioned val flag before cli", []string{"codebase-memory-mcp-0.13.0", "--db", "test", "cli", "search_graph"}, false},
+		{"versioned -v before cli", []string{"demo-mcp-1.2.3", "-v", "cli", "scan"}, false},
+		{"versioned -v before help", []string{"demo-mcp-1.2.3", "-v", "help"}, false},
+		{"versioned -vv before cli", []string{"codebase-memory-mcp-0.13.0", "-vv", "cli", "scan"}, false},
+		{"versioned -qv before cli", []string{"codebase-memory-mcp-0.13.0", "-qv", "cli", "scan"}, false},
+		{"versioned unknown bool before cli", []string{"codebase-memory-mcp-0.13.0", "--dry-run", "cli", "scan"}, false},
+		{"versioned unknown val before cli", []string{"codebase-memory-mcp-0.13.0", "--unknown", "val", "cli", "scan"}, false},
+		{"versioned attached -H before cli", []string{"codebase-memory-mcp-0.13.0", "-Hlocalhost", "cli"}, false},
+		{"versioned cli overrides --mcp", []string{"codebase-memory-mcp-0.13.0", "cli", "--mcp"}, false},
+		{"versioned --help overrides --stdio", []string{"codebase-memory-mcp-0.13.0", "--help", "--stdio"}, false},
+		{"unversioned --help", []string{"codebase-memory-mcp", "--help"}, false},
+		{"unversioned cli", []string{"codebase-memory-mcp", "cli"}, false},
+		{"node versioned mcp cli", []string{"node", "/opt/bin/foo-mcp-1.2.3.js", "cli"}, false},
+		{"node versioned mcp cli --stdio", []string{"node", "/opt/bin/foo-mcp-1.2.3.js", "cli", "--stdio"}, false},
+		{"bun forwarded cli scan", []string{"bun", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "cli", "scan"}, false},
+		{"bun forwarded -vv cli scan", []string{"bun", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "-vv", "cli", "scan"}, false},
+		{"bun forwarded --dry-run cli scan", []string{"bun", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "--dry-run", "cli", "scan"}, false},
+		{"bun dash before script and forwarded cli scan", []string{"bun", "--", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "cli", "scan"}, false},
+		{"bun run versioned cli scan", []string{"bun", "run", "/opt/bin/demo-mcp-1.2.3.cjs", "--", "cli", "scan"}, false},
+		{"node title alias does not hide cli", []string{"node", "--title", "/opt/bin/foo-mcp-1.2.3.js", "/opt/bin/foo-mcp-1.2.3.js", "cli"}, false},
+
+		// Invalid version suffixes and data arguments must not match.
+		{"single number suffix", []string{"foo-mcp-1"}, false},
+		{"prerelease suffix", []string{"foo-mcp-1.2.3-beta"}, false},
+		{"empty version segment", []string{"foo-mcp-1..2"}, false},
+		{"python data arg", []string{"python3", "./worker.py", "--input", "foo-mcp-1.2.3"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotMCP := paneMCPServer(tc.argv)
+			gotHelper := panePersistentHelper(tc.argv)
+			gotWork := checkTree(tc.argv)
+			if gotMCP != tc.wantOK || gotHelper != tc.wantOK || gotWork == tc.wantOK {
+				t.Fatalf("argv=%q: mcp=%v helper=%v work=%v, want server=%v", tc.argv, gotMCP, gotHelper, gotWork, tc.wantOK)
+			}
+		})
+	}
+
+	// Non-MCP utilities and SSH commands preserve origin/main behavior.
+	for _, tc := range []struct {
+		name       string
+		argv       []string
+		wantMCP    bool
+		wantHelper bool
+	}{
+		{"pv --no-splice", []string{"pv", "--no-splice", "mcp", "server"}, false, false},
+		{"ssh host cli mcp-server", []string{"ssh", "cli", "my-tool", "--mcp-server"}, true, true},
+		{"ssh -T host cli stdio", []string{"ssh", "-T", "buildhost", "cli", "--stdio"}, false, true},
+		{"ssh mcp serve", []string{"ssh", "buildhost", "mcp", "serve"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotMCP := paneMCPServer(tc.argv)
+			gotHelper := panePersistentHelper(tc.argv)
+			gotWork := checkTree(tc.argv)
+			if gotMCP != tc.wantMCP || gotHelper != tc.wantHelper || gotWork == tc.wantHelper {
+				t.Fatalf("argv=%q: mcp=%v helper=%v work=%v, want mcp=%v helper=%v", tc.argv, gotMCP, gotHelper, gotWork, tc.wantMCP, tc.wantHelper)
+			}
+		})
+	}
+}
+
+func TestACPServerChildAndMultiHop(t *testing.T) {
+	srv := &Server{}
+
+	if idx := nodeScriptArgIndex([]string{"--", "", "--acp"}); idx != -1 {
+		t.Fatalf("nodeScriptArgIndex(-- \"\" --acp) = %d, want -1", idx)
+	}
+	if idx := nodeScriptArgIndex([]string{"--", "/opt/agent.js", "--acp"}); idx != 1 {
+		t.Fatalf("nodeScriptArgIndex(-- /opt/agent.js --acp) = %d, want 1", idx)
+	}
+
+	for _, tc := range []struct {
+		name string
+		argv []string
+		want bool
+	}{
+		// Flag values named "acp" must not match as a bare acp subcommand.
+		{"project value acp", []string{"my-agent", "--project", "acp"}, false},
+		{"short -p value acp", []string{"my-agent", "-p", "acp"}, false},
+		{"config value acp", []string{"my-agent", "--config", "acp"}, false},
+		{"cwd value acp", []string{"my-agent", "--cwd", "acp"}, false},
+		{"model value acp", []string{"my-agent", "-m", "acp"}, false},
+		{"node wrapper project acp", []string{"node", "./wrapper.js", "--project", "acp"}, false},
+		{"versioned mcp help acp", []string{"codebase-memory-mcp-0.13.0", "--help", "acp"}, false},
+		{"versioned mcp -V acp", []string{"codebase-memory-mcp-0.13.0", "-V", "acp"}, false},
+
+		// Real ACP/RPC markers and runtime invocations remain recognized (no main regressions).
+		{"versioned mcp -v acp", []string{"codebase-memory-mcp-0.13.0", "-v", "acp"}, true},
+		{"project demo then acp", []string{"my-agent", "--project", "demo", "acp"}, true},
+		{"project=demo then acp", []string{"my-agent", "--project=demo", "acp"}, true},
+		{"project before explicit --acp", []string{"my-agent", "--project", "--acp"}, true},
+		{"custom bool with acp", []string{"my-agent", "--auto-approve", "acp"}, true},
+		{"mode rpc", []string{"pi", "--mode", "rpc"}, true},
+		{"mode=rpc", []string{"pi", "--mode=rpc"}, true},
+		{"bun run -i", []string{"bun", "run", "-i", "agent.cjs", "--acp"}, true},
+		{"bun run -c=bunfig.toml", []string{"bun", "run", "-c=bunfig.toml", "agent.cjs", "--acp"}, true},
+		{"bun run --config", []string{"bun", "run", "--config", "agent.cjs", "--acp"}, true},
+		{"bun run --shell bun", []string{"bun", "run", "--shell", "bun", "agent.cjs", "--acp"}, true},
+		{"bun run --user-agent local", []string{"bun", "run", "--user-agent", "local", "agent.cjs", "--acp"}, true},
+		{"bun run -d DEBUG:true", []string{"bun", "run", "-d", "DEBUG:true", "agent.cjs", "--acp"}, true},
+		{"bun -i", []string{"bun", "-i", "agent.cjs", "--acp"}, true},
+		{"bun -c=bunfig.toml", []string{"bun", "-c=bunfig.toml", "agent.cjs", "--acp"}, true},
+		{"bun script dash --acp", []string{"bun", "./agent.cjs", "--", "--acp"}, true},
+		{"node --test-skip-pattern sample", []string{"node", "--test-skip-pattern", "sample", "--", "agent.cjs", "--acp"}, true},
+		{"node --test-coverage-exclude glob", []string{"node", "--test-coverage-exclude", "glob", "--", "agent.cjs", "acp"}, true},
+		{"node --test-coverage-lines 80", []string{"node", "--test-coverage-lines", "80", "--", "agent.cjs", "--mode=rpc"}, true},
+		{"node allow-fs-read split", []string{"node", "--permission", "--allow-fs-read", "/work", "--", "./agent.cjs", "--acp"}, true},
+		{"node debug-port split", []string{"node", "--debug-port", "9229", "--", "./agent.cjs", "--acp"}, true},
+		{"ssh dash before host --acp", []string{"ssh", "-T", "--", "buildhost", "agent", "--acp"}, true},
+		{"ssh dash before host acp", []string{"ssh", "-T", "--", "buildhost", "agent", "acp"}, true},
+		{"ssh dash before host mode rpc", []string{"ssh", "-T", "--", "buildhost", "pi", "--mode", "rpc"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := paneACPServerChild(tc.argv, "custom-acp", []string{"/bin/sh", "-c", "x"}); got != tc.want {
+				t.Fatalf("paneACPServerChild(%q) = %v, want %v", tc.argv, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("custom plugin bare and custom flags keep acpServers anchor", func(t *testing.T) {
+		for _, pluginArgs := range [][]string{
+			{"my-plugin"},
+			{"my-plugin", "-m", "m1", "--cwd", "/work", "--auto-approve"},
+		} {
+			info := PaneProcessInfo{
+				ShellPID: 10, ForegroundGroupID: 20,
+				ForegroundProcesses: []PaneProcess{{PID: 20, Name: "collie", Argv: []string{"collie", "_bridge", "custom-acp"}}},
+			}
+			tree := []procTreeEntry{
+				{PID: 20, PPID: 10, PGID: 20},
+				{PID: 21, PPID: 20, PGID: 20},
+				{PID: 30, PPID: 21, PGID: 30},
+			}
+			args := map[int][]string{
+				20: {"collie", "_bridge", "custom-acp"},
+				21: pluginArgs,
+				30: {"codebase-memory-mcp-0.13.0", "--db", "/tmp/a.db"},
+			}
+			if srv.paneHasWorkDescendant(info, "custom-acp", tree, args) {
+				t.Fatalf("custom plugin %q with versioned MCP sidecar must settle", pluginArgs)
+			}
+			tree = append(tree, procTreeEntry{PID: 40, PPID: 21, PGID: 40})
+			args[40] = []string{"sleep", "30"}
+			if !srv.paneHasWorkDescendant(info, "custom-acp", tree, args) {
+				t.Fatalf("active child beneath custom plugin %q must stay active", pluginArgs)
+			}
+		}
+	})
+
+	t.Run("multi-hop node shim to native binary chains acpServers", func(t *testing.T) {
+		for _, withShell := range []bool{false, true} {
+			info := PaneProcessInfo{
+				ShellPID: 10, ForegroundGroupID: 20,
+				ForegroundProcesses: []PaneProcess{{PID: 20, Name: "collie", Argv: []string{"collie", "_bridge", "cursor"}}},
+			}
+			args := map[int][]string{20: {"collie", "_bridge", "cursor"}}
+			var tree []procTreeEntry
+			nativePID := 22
+			if withShell {
+				tree = []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 21, PPID: 20, PGID: 20},
+					{PID: 22, PPID: 21, PGID: 20},
+					{PID: 23, PPID: 22, PGID: 20},
+					{PID: 30, PPID: 23, PGID: 30},
+				}
+				args[21] = []string{"/bin/sh", "-c", "exec node /usr/local/bin/cursor-agent --model auto acp"}
+				args[22] = []string{"node", "/usr/local/bin/cursor-agent", "--model", "auto", "acp"}
+				args[23] = []string{"/opt/native/cursor-agent", "--model", "auto", "acp"}
+				nativePID = 23
+			} else {
+				tree = []procTreeEntry{
+					{PID: 20, PPID: 10, PGID: 20},
+					{PID: 21, PPID: 20, PGID: 20},
+					{PID: 22, PPID: 21, PGID: 20},
+					{PID: 30, PPID: 22, PGID: 30},
+				}
+				args[21] = []string{"node", "/usr/local/bin/cursor-agent", "--model", "auto", "acp"}
+				args[22] = []string{"/opt/native/cursor-agent", "--model", "auto", "acp"}
+			}
+			args[30] = []string{"codebase-memory-mcp-0.13.0", "--config", "/tmp/c.json"}
+			if srv.paneHasWorkDescendant(info, "cursor", tree, args) {
+				t.Fatalf("withShell=%v: multi-hop ACP chain must settle", withShell)
+			}
+			tree = append(tree, procTreeEntry{PID: 40, PPID: nativePID, PGID: 40})
+			args[40] = []string{"sleep", "30"}
+			if !srv.paneHasWorkDescendant(info, "cursor", tree, args) {
+				t.Fatalf("withShell=%v: active child beneath native ACP binary must stay active", withShell)
+			}
+		}
+	})
+
+	t.Run("paneAgentServiceHost keeps main behavior", func(t *testing.T) {
+		for _, argv := range [][]string{
+			{"/opt/app/helper", "--type=service", "--parent-pid", "123", "--socket", "/tmp/s.sock", "--port", "9000", "--log-level", "info"},
+			{"node", "/opt/app/service.js", "--type=service"},
+			{"python3", "/opt/app/helper.py", "--type=service"},
+			{"tsx", "/opt/app/file_utils_host.ts"},
+		} {
+			if !paneAgentServiceHost(argv) {
+				t.Errorf("paneAgentServiceHost(%q) = false, want true", argv)
+			}
+		}
+	})
+}
