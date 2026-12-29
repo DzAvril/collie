@@ -143,18 +143,11 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 		hasChild[proc.PPID] = true
 	}
 	launchers := map[int]bool{}
-	verifiedSelf := map[int]bool{}
 	addLauncher := func(pid int) {
 		for parents[pid] != 0 && !launchers[pid] {
 			launchers[pid] = true
 			pid = parents[pid]
 		}
-	}
-	addVerifiedLauncher := func(pid int) {
-		if parents[pid] != 0 {
-			verifiedSelf[pid] = true
-		}
-		addLauncher(pid)
 	}
 	addLauncher(info.ForegroundGroupID)
 
@@ -175,80 +168,56 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 	for _, proc := range info.ForegroundProcesses {
 		if provider, ok := collieBridgeProvider(processArgv(proc)); ok {
 			bridgeProviders[proc.PID] = provider
-			addVerifiedLauncher(proc.PID)
+			addLauncher(proc.PID)
 		}
 		if isAgent(proc) {
 			agents[proc.PID] = true
-			addVerifiedLauncher(proc.PID)
+			addLauncher(proc.PID)
 		}
 	}
 	for _, proc := range descendants {
 		if provider, ok := collieBridgeProvider(args[proc.PID]); ok {
 			bridgeProviders[proc.PID] = provider
-			addVerifiedLauncher(proc.PID)
+			addLauncher(proc.PID)
 		}
 	}
 
 	// listDescendantProcs visits parents before their children. The launcher
 	// chain and idle shells can contain jobs, so keep examining their children.
-	acpWrappers := map[int]string{}
 	acpServers := map[int]string{}
-	classifyBridgeChild := func(pid, ppid int, argv []string) bool {
-		if provider, ok := bridgeProviders[ppid]; ok {
-			// Direct child hosted by `collie _bridge <provider>`. Keep shell
-			// wrappers and unconfirmed launchers in acpWrappers so only
-			// confirmed ACP/RPC server processes enter acpServers; confirmed
-			// servers never re-enter acpWrappers, preventing ordinary child
-			// tools carrying "acp" as data from being promoted to launchers.
-			launchers[pid] = true
-			verifiedSelf[pid] = true
-			norm := normalizePaneArgv(argv)
-			if len(norm) > 0 && !shellNamesSet[paneCommandName(norm[0])] && paneACPServerChild(argv, provider, args[ppid]) {
-				acpServers[pid] = provider
-			} else {
-				acpWrappers[pid] = provider
-			}
-			return true
-		}
-		if provider, ok := acpWrappers[ppid]; ok && paneACPServerChild(argv, provider, args[ppid]) {
-			launchers[pid] = true
-			verifiedSelf[pid] = true
-			acpServers[pid] = provider
-			return true
-		}
-		return false
-	}
 	codexHelpers := map[int]bool{}
 	allowedShells := map[int]bool{}
 	ignored := map[int]bool{}
 	for _, proc := range descendants {
 		argv := args[proc.PID]
 		if launchers[proc.PID] {
-			if classifyBridgeChild(proc.PID, proc.PPID, argv) {
-				continue
+			if provider, ok := bridgeProviders[proc.PPID]; ok {
+				acpServers[proc.PID] = provider
+			} else if provider, ok := acpServers[proc.PPID]; ok && paneACPServerChild(argv, provider, args[proc.PPID]) {
+				acpServers[proc.PID] = provider
 			}
-			if !verifiedSelf[proc.PID] && paneVersionedMCPName(argv) {
-				// ForegroundGroupID or descendant ancestry alone must not
-				// exempt a versioned MCP candidate from agent-chain and
-				// persistent-argv checks, nor let it act as a launcher for
-				// its children.
-				delete(launchers, proc.PID)
-			} else {
-				continue
-			}
+			continue
 		}
 		if len(argv) == 0 {
 			continue
 		}
-		if classifyBridgeChild(proc.PID, proc.PPID, argv) {
+		if provider, ok := bridgeProviders[proc.PPID]; ok {
+			// Direct child hosted by `collie _bridge <provider>` is the
+			// persistent ACP/RPC server; treat it as a launcher so only real
+			// background tool processes spawned beneath it count as work.
+			launchers[proc.PID] = true
+			acpServers[proc.PID] = provider
 			continue
 		}
-		if launchers[proc.PPID] && !paneVersionedMCPName(argv) && paneAgentServiceHost(argv) {
+		if provider, ok := acpServers[proc.PPID]; ok && paneACPServerChild(argv, provider, args[proc.PPID]) {
+			launchers[proc.PID] = true
+			acpServers[proc.PID] = provider
+			continue
+		}
+		if launchers[proc.PPID] && paneAgentServiceHost(argv) {
 			// Persistent auxiliary host (e.g. file_utils_host / --type=service)
 			// stays alive across idle turns, while any tool child beneath it is
-			// still inspected as real work. Versioned MCP candidates bypass
-			// this generic flag check so one-shot commands carrying
-			// --type=service still go through the strict MCP classifier below.
+			// still inspected as real work.
 			launchers[proc.PID] = true
 			continue
 		}
@@ -271,21 +240,6 @@ func (s *Server) paneHasWorkDescendantWithMode(info PaneProcessInfo, kind string
 				// Skip ONLY the sidecar process itself — never add it to ignored
 				// even when its parent is ignored — so real background jobs spawned
 				// beneath it always remain detected as active work.
-				continue
-			}
-			return true
-		}
-		if paneVersionedMCPName(argv) {
-			// A version-suffixed MCP-named executable is only exempted in its
-			// persistent server form and only beneath a recognized agent chain.
-			// Every other form (a one-shot CLI subcommand, --version/--help, a
-			// non-agent parent, ...) fails closed here so the generic helper
-			// heuristics below cannot ignore it merely because a trailing flag
-			// such as --stdio is present.
-			if paneVersionedMCPServerArgv(argv) &&
-				paneVersionedMCPServerUnderAgent(proc.PPID, info.ShellPID, detectKind, parents, agents, acpServers, args) {
-				// Skip only the server process; do not mark it ignored so jobs
-				// beneath it stay visible.
 				continue
 			}
 			return true
@@ -328,38 +282,10 @@ func collieBridgeProvider(argv []string) (string, bool) {
 	return provider, true
 }
 
-func isACPBooleanFlag(arg string) bool {
-	switch strings.ToLower(arg) {
-	case "--force", "--approve-mcps", "--allow-home",
-		"-y", "--yes", "--approve", "--yolo", "--trust", "--no-color",
-		"--quiet", "-q", "--verbose", "-v", "--debug":
-		return true
-	}
-	return false
-}
-
-func isACPValueFlag(arg string) bool {
-	if arg == "-C" {
-		return true
-	}
-	switch strings.ToLower(arg) {
-	case "--model", "--approval-mode", "--permission-mode",
-		"--thinking", "--effort", "--provider", "--session":
-		return true
-	}
-	return false
-}
-
 // paneACPServerChild reports whether argv launched beneath a bridge's direct
 // wrapper process is itself the wrapped ACP/RPC server binary (e.g. a shell or
 // node wrapper exec/spawning `cursor-agent ... acp`, `doubao acp serve`,
 // `omp ... acp`, `pi --mode rpc`, or a custom `--acp` plugin server).
-// For JS runtimes it locates the script by index before splitting on "--" so
-// both `node -- script.js acp` and repeated `--require` values resolve cleanly.
-// Application arguments are parsed strictly left-to-right against the known
-// bridge boolean/value flags and stop at "--"; unknown flags or non-ACP
-// positional subcommands (such as "cli" or "search") fail closed immediately
-// even when followed or preceded by "--acp" or "--mode rpc".
 func paneACPServerChild(argv []string, provider string, parentArgv []string) bool {
 	norm := normalizePaneArgv(argv)
 	if len(norm) == 0 {
@@ -369,72 +295,18 @@ func paneACPServerChild(argv []string, provider string, parentArgv []string) boo
 	if isNonServerUtility(cmd) {
 		return false
 	}
-	appRaw := norm[1:]
-	if isJSRuntimeCmd(cmd) {
-		scriptIdx := nodeScriptArgIndex(appRaw)
-		if scriptIdx < 0 {
-			return false
-		}
-		appRaw = appRaw[scriptIdx+1:]
-	}
-	appArgs := argsBeforeDoubleDash(appRaw)
-	if paneVersionedMCPName(norm) && slices.ContainsFunc(appArgs, isVersionedMCPTerminatingArg) {
+	if entryArgs, ok := mcpBinaryEntryArgs(norm, false); ok && isOneShotMCPArgs(entryArgs) {
 		return false
 	}
-	var sawACPSubcommand, sawServeSubcommand, sawACPFlag, sawRPCMode, sawNonRPCMode bool
-	for i := 0; i < len(appArgs); i++ {
-		arg := appArgs[i]
-		lower := strings.ToLower(arg)
-		switch {
-		case lower == "--acp":
-			sawACPFlag = true
-		case lower == "--mode":
-			if i+1 >= len(appArgs) || appArgs[i+1] == "" || strings.HasPrefix(appArgs[i+1], "-") {
-				return false
-			}
-			if strings.EqualFold(appArgs[i+1], "rpc") {
-				sawRPCMode = true
-			} else {
-				sawNonRPCMode = true
-			}
-			i++
-		case strings.HasPrefix(lower, "--mode="):
-			val := arg[len("--mode="):]
-			if val == "" {
-				return false
-			}
-			if strings.EqualFold(val, "rpc") {
-				sawRPCMode = true
-			} else {
-				sawNonRPCMode = true
-			}
-		case isACPBooleanFlag(arg):
-			continue
-		case isACPValueFlag(arg):
-			if i+1 >= len(appArgs) || appArgs[i+1] == "" || strings.HasPrefix(appArgs[i+1], "-") {
-				return false
-			}
-			i++
-		case strings.HasPrefix(arg, "--") && strings.Contains(arg, "="):
-			flagName, val, _ := strings.Cut(arg, "=")
-			if !isACPValueFlag(flagName) || val == "" {
-				return false
-			}
-		case strings.HasPrefix(arg, "-"):
-			return false
-		case lower == "acp" && !sawACPSubcommand:
-			sawACPSubcommand = true
-		case lower == "serve" && sawACPSubcommand && !sawServeSubcommand:
-			sawServeSubcommand = true
-		default:
-			return false
+	for i := 1; i < len(norm); i++ {
+		arg := strings.ToLower(norm[i])
+		if arg == "--acp" || arg == "--mode=rpc" ||
+			(arg == "--mode" && i+1 < len(norm) && strings.EqualFold(norm[i+1], "rpc")) {
+			return true
 		}
-	}
-	if sawACPSubcommand || sawACPFlag || sawRPCMode {
-		return true
-	}
-	if sawNonRPCMode {
-		return false
+		if arg == "acp" && (i == 1 || !isCommonValueFlag(norm[i-1])) {
+			return true
+		}
 	}
 	if provider != "" {
 		parentNorm := normalizePaneArgv(parentArgv)
@@ -613,184 +485,157 @@ func packageNameFromPath(cleanSlashPath string) string {
 	return ""
 }
 
-func isMCPName(name string) bool {
+func isBaseMCPName(name string) bool {
 	return name == "mcp" || strings.HasPrefix(name, "mcp-") ||
 		strings.HasSuffix(name, "-mcp-server") || strings.HasSuffix(name, "-mcp") ||
 		strings.HasSuffix(name, "-mcp-helper")
 }
 
-// versionedMCPBaseName strips a trailing semantic-version core (optionally
-// prefixed with "v") from an executable name and returns the MCP-shaped base,
-// for example "codebase-memory-mcp-0.13.0" -> "codebase-memory-mcp" or
-// "foo-mcp-v1.2.3" -> "foo-mcp". The base must still satisfy isMCPName, so
-// ordinary versioned tools such as "python-3.12.0" or "go-1.26.0" never
-// qualify. The version core must contain a dot (major.minor[...] ) so a
-// plain numeric suffix such as "mcp-2" is not treated as a version.
-func versionedMCPBaseName(name string) (string, bool) {
-	idx := strings.LastIndex(name, "-")
-	if idx <= 0 || idx == len(name)-1 {
-		return "", false
-	}
-	base := name[:idx]
-	version := name[idx+1:]
-	if strings.HasPrefix(version, "v") {
-		version = version[1:]
-	}
-	if !isNumericVersionCore(version) || !isMCPName(base) {
-		return "", false
-	}
-	return base, true
-}
-
-// isNumericVersionCore reports whether s is a dotted numeric version core with
-// at least major.minor components ("0.13", "1.2.3", "1.2.3.4").
-func isNumericVersionCore(s string) bool {
-	if s == "" {
-		return false
-	}
-	parts := strings.Split(s, ".")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" {
-			return false
-		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// paneVersionedMCPName reports whether argv[0] is an MCP-named executable
-// whose filename carries a trailing semantic version (e.g.
-// codebase-memory-mcp-0.13.0).
-func paneVersionedMCPName(argv []string) bool {
-	norm := normalizePaneArgv(argv)
-	if len(norm) == 0 {
-		return false
-	}
-	_, ok := versionedMCPBaseName(normalizedToolToken(norm[0]))
-	return ok
-}
-
-// paneVersionedMCPServerArgv reports whether argv launches a version-suffixed
-// MCP server executable in an unambiguous persistent server form:
-//   - bare executable (no arguments), or
-//   - an optional dedicated server verb ("serve", "mcp", or "mcp serve")
-//     followed only by recognized lowercase stdio/MCP protocol flags
-//     ("--mcp", "--mcp-server", "--stdio", "--transport=stdio", or
-//     "--transport stdio").
-//
-// Terminating flags/verbs (-h/--help/-V/-v/--version/-?/--usage/help/version)
-// anywhere before "--", any "--" separator, any unknown positional argument or
-// subcommand (such as cli, status, stop, check), and any unknown flag fail
-// closed so one-shot invocations stay classified as active work. Both
-// "--transport=stdio" and "--transport stdio" require lowercase "stdio",
-// matching panePersistentHelperWithMode.
-//
-// This name-only heuristic is intentionally NOT wired into the generic
-// panePersistentHelper subtree ignore: paneHasWorkDescendantWithMode applies
-// the agent-parent gate and exempts only the server process itself.
-func paneVersionedMCPServerArgv(argv []string) bool {
-	norm := normalizePaneArgv(argv)
-	if len(norm) == 0 {
-		return false
-	}
-	if _, ok := versionedMCPBaseName(normalizedToolToken(norm[0])); !ok {
-		return false
-	}
-	if len(norm) == 1 {
+func isMCPName(name string) bool {
+	if isBaseMCPName(name) {
 		return true
 	}
-	args := norm[1:]
-	beforeDash := argsBeforeDoubleDash(args)
-	for _, arg := range beforeDash {
-		if isVersionedMCPTerminatingArg(arg) {
-			return false
+	// Strip a trailing dotted numeric version suffix (e.g. "-0.13.0", "-v1.2.3").
+	if i := strings.LastIndexByte(name, '-'); i > 0 && i+1 < len(name) {
+		ver := strings.TrimPrefix(name[i+1:], "v")
+		if strings.ContainsRune(ver, '.') && !strings.Contains(ver, "..") &&
+			!strings.HasPrefix(ver, ".") && !strings.HasSuffix(ver, ".") &&
+			strings.Trim(ver, "0123456789.") == "" {
+			return isBaseMCPName(name[:i])
 		}
-	}
-	if len(beforeDash) == 0 || len(beforeDash) != len(args) {
-		return false
-	}
-
-	idx := 0
-	switch strings.ToLower(args[0]) {
-	case "serve":
-		idx = 1
-	case "mcp":
-		idx = 1
-		if idx < len(args) && strings.ToLower(args[idx]) == "serve" {
-			idx = 2
-		}
-	}
-	for idx < len(args) {
-		switch args[idx] {
-		case "--mcp", "--mcp-server", "--stdio", "--transport=stdio":
-			idx++
-		case "--transport":
-			if idx+1 >= len(args) || args[idx+1] != "stdio" {
-				return false
-			}
-			idx += 2
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func isVersionedMCPTerminatingArg(arg string) bool {
-	lower := strings.ToLower(arg)
-	switch lower {
-	case "-h", "--help", "-v", "--version", "-?", "--usage", "help", "version":
-		return true
-	}
-	return strings.HasPrefix(lower, "--help=") ||
-		strings.HasPrefix(lower, "--version=") ||
-		strings.HasPrefix(lower, "--usage=")
-}
-
-// paneVersionedMCPServerUnderAgent reports whether a version-suffixed MCP
-// server process sits on a recognized agent or confirmed ACP/RPC server chain.
-// The walk starts at the direct parent and stops at the pane shell; any user
-// shell, unconfirmed versioned MCP ancestor, or unverified intermediate
-// process breaks the chain so wrappers remain active work even when promoted
-// into launchers by ForegroundGroupID or descendant ancestry. Confirmed ACP/RPC
-// servers remain valid anchors even when their binary name is versioned-MCP
-// shaped, and only independently recognized persistent service hosts (excluding
-// versioned MCP names) may forward parent-chain trust.
-func paneVersionedMCPServerUnderAgent(ppid, shellPID int, detectKind string, parents map[int]int, agents map[int]bool, acpServers map[int]string, args map[int][]string) bool {
-	pid := ppid
-	seen := map[int]bool{}
-	for depth := 0; pid > 0 && pid != shellPID && depth < 12; depth++ {
-		if seen[pid] {
-			break
-		}
-		seen[pid] = true
-		pnorm := normalizePaneArgv(args[pid])
-		if len(pnorm) == 0 {
-			return false
-		}
-		if shellNamesSet[paneCommandName(pnorm[0])] {
-			return false
-		}
-		if agents[pid] || acpServers[pid] != "" || matchesNativeAgentProcess(detectKind, PaneProcess{Argv: pnorm}) {
-			return true
-		}
-		if paneVersionedMCPName(pnorm) || !paneAgentServiceHost(pnorm) {
-			return false
-		}
-		next, ok := parents[pid]
-		if !ok {
-			break
-		}
-		pid = next
 	}
 	return false
+}
+
+func isMCPNameArg(arg string, allowVersioned bool) bool {
+	// Plugin entry points can launch a persistent server of their own.
+	clean := filepath.Clean(arg)
+	dir, file := filepath.Split(clean)
+	if filepath.Base(dir) == "mcp" {
+		stem, ext, _ := strings.Cut(file, ".")
+		if (stem == "server" || stem == "launch") && ext != "" {
+			return true
+		}
+	}
+	slash := filepath.ToSlash(clean)
+	if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
+		return true
+	}
+	match := isBaseMCPName
+	if allowVersioned {
+		match = isMCPName
+	}
+	if pkg := packageNameFromPath(slash); pkg != "" && match(normalizedToolToken(pkg)) {
+		return true
+	}
+	return match(normalizedToolToken(arg))
+}
+
+func isCommonValueFlag(arg string) bool {
+	switch arg {
+	case "-p", "-C", "-m", "-f", "-o", "-H":
+		return true
+	}
+	switch strings.ToLower(arg) {
+	case "--project", "--profile", "--workspace", "--config", "--db", "--root",
+		"--cwd", "--dir", "--workdir", "--data-dir", "--model", "--name",
+		"--output", "--log-level", "--log", "--log-file", "--host", "--port",
+		"--listen", "--addr", "--address", "--transport", "--file", "--target",
+		"--env", "--session", "--thread", "--format", "--repo", "--socket":
+		return true
+	}
+	return false
+}
+
+// isOneShotMCPArgs reports whether args passed to a name-matched MCP binary
+// invoke an obvious one-shot subcommand or help/version flag. Short flags stay
+// case-sensitive so "-H" remains host while "-h", "-v", and "-V" exit early.
+func isOneShotMCPArgs(args []string) bool {
+	flagArgs := argsBeforeDoubleDash(args)
+	seenPositional := false
+	for i := 0; i < len(flagArgs); i++ {
+		arg := flagArgs[i]
+		if arg == "" {
+			continue
+		}
+		lower := strings.ToLower(arg)
+		if arg == "-h" || arg == "-v" || arg == "-V" || arg == "-?" ||
+			lower == "--help" || lower == "--version" || lower == "--usage" ||
+			strings.HasPrefix(lower, "--help=") || strings.HasPrefix(lower, "--version=") || strings.HasPrefix(lower, "--usage=") {
+			return true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if strings.Contains(arg, "=") || (len(arg) >= 2 && arg[1] != '-' && strings.Trim(arg[1:], "qv") == "") {
+				continue
+			}
+			switch lower {
+			case "--quiet", "--verbose", "--debug", "--no-telemetry", "--stdio",
+				"--mcp", "--mcp-server", "--headless", "--json", "--readonly", "--read-only":
+				continue
+			}
+			if isCommonValueFlag(arg) {
+				i++
+				continue
+			}
+			if len(arg) > 2 && !strings.HasPrefix(arg, "--") && isCommonValueFlag(arg[:2]) {
+				continue
+			}
+			if i+1 < len(flagArgs) && !strings.HasPrefix(flagArgs[i+1], "-") && !strings.EqualFold(flagArgs[i+1], "cli") {
+				i++
+			}
+			continue
+		}
+		if seenPositional {
+			continue
+		}
+		seenPositional = true
+		if lower == "cli" || lower == "help" || lower == "version" {
+			return true
+		}
+		if lower == "config" && i+1 < len(flagArgs) &&
+			(strings.EqualFold(flagArgs[i+1], "get") || strings.EqualFold(flagArgs[i+1], "list")) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpBinaryEntryArgs returns the app arguments if norm directly invokes an MCP
+// binary or JS entrypoint by name (allowing a trailing dotted version suffix).
+func mcpBinaryEntryArgs(norm []string, liveFS bool) ([]string, bool) {
+	if len(norm) == 0 {
+		return nil, false
+	}
+	cmd := paneCommandName(norm[0])
+	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
+		return nil, false
+	}
+	if isJSRuntimeCmd(cmd) {
+		scriptIdx := nodeScriptArgIndex(norm[1:])
+		if scriptIdx < 0 {
+			return nil, false
+		}
+		script := norm[1+scriptIdx]
+		lexClean := filepath.Clean(script)
+		if isAgentMemoryStandalonePath(lexClean) || (cmd == "bun" && (script == "x" || script == "run")) {
+			return nil, false
+		}
+		resolved, ok := resolveJSEntrypointPath(script, liveFS)
+		if !ok || (!isMCPNameArg(lexClean, true) && !isMCPNameArg(resolved, true)) {
+			return nil, false
+		}
+		tail := norm[1+scriptIdx+1:]
+		// Bun consumes one leading "--" immediately after the script path; keep
+		// any second "--" as the script's own data boundary.
+		if cmd == "bun" && len(tail) > 0 && tail[0] == "--" {
+			tail = tail[1:]
+		}
+		return tail, true
+	}
+	if isMCPNameArg(norm[0], true) {
+		return norm[1:], true
+	}
+	return nil, false
 }
 
 func matchesServerSubcommand(args []string, verb string, follow ...string) bool {
@@ -823,24 +668,11 @@ func paneMCPServerArgvWithMode(argv []string, liveFS bool) bool {
 	if cmd == "codex-code-mode-host" || cmd == "agy-relay" {
 		return false
 	}
+	if entryArgs, ok := mcpBinaryEntryArgs(argv, liveFS); ok {
+		return !isOneShotMCPArgs(entryArgs)
+	}
 	server := func(arg string) bool {
-		// Plugin entry points can launch a persistent server of their own.
-		clean := filepath.Clean(arg)
-		dir, file := filepath.Split(clean)
-		if filepath.Base(dir) == "mcp" {
-			stem, ext, _ := strings.Cut(file, ".")
-			if (stem == "server" || stem == "launch") && ext != "" {
-				return true
-			}
-		}
-		slash := filepath.ToSlash(clean)
-		if strings.HasPrefix(arg, "@modelcontextprotocol/") || strings.Contains(slash, "/@modelcontextprotocol/") {
-			return true
-		}
-		if pkg := packageNameFromPath(slash); pkg != "" && isMCPName(normalizedToolToken(pkg)) {
-			return true
-		}
-		return isMCPName(normalizedToolToken(arg))
+		return isMCPNameArg(arg, false)
 	}
 	if isJSRuntimeCmd(cmd) {
 		// Non-script JS execution modes (stdin `-`, `-e`/`--eval`, `-p`/`--print`,
@@ -1162,135 +994,11 @@ func paneAgentMemorySidecarArgvWithMode(argv []string, liveFS bool) bool {
 	return false
 }
 
-func isPythonRuntimeCmd(cmd string) bool {
-	return cmd == "python" || isVersionedCommand(cmd, "python")
-}
-
-// pythonScriptArg returns the executed script path or -m module name in args
-// (the arguments after the python binary), or "" for inline/stdin/unrecognized
-// option forms. Returning only the actual entrypoint prevents data arguments
-// such as --input file_utils_host.js or flags after "--" from aliasing the
-// executed program.
-func pythonScriptArg(args []string) string {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "" || arg == "-" {
-			return ""
-		}
-		if arg == "--" {
-			if i+1 < len(args) {
-				return args[i+1]
-			}
-			return ""
-		}
-		if arg == "--check-hash-based-pycs" {
-			if i+1 >= len(args) {
-				return ""
-			}
-			i++
-			continue
-		}
-		if strings.HasPrefix(arg, "--check-hash-based-pycs=") {
-			continue
-		}
-		if strings.HasPrefix(arg, "--") {
-			return ""
-		}
-		if strings.HasPrefix(arg, "-") {
-			flags := arg[1:]
-			for j := 0; j < len(flags); j++ {
-				switch flags[j] {
-				case 'b', 'B', 'd', 'E', 'i', 'I', 'O', 'P', 'q', 's', 'S', 'u', 'v':
-					continue
-				case 'm':
-					if j+1 < len(flags) {
-						return flags[j+1:]
-					}
-					if i+1 < len(args) {
-						return args[i+1]
-					}
-					return ""
-				case 'W', 'X':
-					if j+1 < len(flags) {
-						j = len(flags)
-						break
-					}
-					if i+1 >= len(args) {
-						return ""
-					}
-					i++
-					j = len(flags)
-				default:
-					// Fail closed on -c, -h, -V, and unrecognized options.
-					return ""
-				}
-			}
-			continue
-		}
-		return arg
-	}
-	return ""
-}
-
-// bunRunLocalScriptArg returns the explicit local JS/TS script file targeted
-// by `bun run`, or "" for flags, bare task/package names, or missing targets.
-func bunRunLocalScriptArg(afterRun []string) string {
-	for i := 0; i < len(afterRun); i++ {
-		arg := afterRun[i]
-		if arg == "--" {
-			if i+1 < len(afterRun) && isExplicitLocalScriptPath(afterRun[i+1]) {
-				return afterRun[i+1]
-			}
-			return ""
-		}
-		if strings.HasPrefix(arg, "-") {
-			// Fail closed on flags after `bun run` so value flags such as
-			// --input file_utils_host.js never alias the executed script.
-			return ""
-		}
-		if isExplicitLocalScriptPath(arg) {
-			return arg
-		}
-		return ""
-	}
-	return ""
-}
-
-// isExplicitLocalScriptPath reports whether arg names an explicit local JS/TS
-// script file path (absolute or containing a path separator) recognized by
-// isFileUtilsHostArg. Requiring a path separator prevents bare package.json
-// task names such as "file_utils_host.js" from aliasing a local file under
-// `bun run`.
-func isExplicitLocalScriptPath(arg string) bool {
-	if arg == "" || strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "@") || strings.HasSuffix(filepath.ToSlash(arg), "/") {
-		return false
-	}
-	if !filepath.IsAbs(arg) && !strings.Contains(filepath.ToSlash(arg), "/") {
-		return false
-	}
-	switch strings.ToLower(filepath.Ext(arg)) {
-	case ".js", ".mjs", ".cjs", ".ts":
-		return true
-	}
-	return false
-}
-
 // paneAgentServiceHost reports whether argv starts a persistent agent auxiliary
 // host process (such as file_utils_host or an internal --type=service helper)
 // that stays alive across idle turns. Callers add matched processes to the
 // launcher chain rather than ignoring their subtree so real user commands
 // spawned underneath are still detected as active work.
-//
-// Executables whose own basename matches file_utils_host qualify directly
-// (excluding non-server utilities/shells). JS runtimes (including explicit
-// `bun run <path>` when no "--" precedes "run", accepting only an absolute or
-// slash-containing .js/.mjs/.cjs/.ts path immediately after `run` or `run --`)
-// and Python runtimes must execute a file_utils_host entrypoint directly; other
-// script runtimes in isScriptRuntime fail closed. For direct executables
-// matched by service-type flags, only an explicit allowlist of options
-// ("--type=service", "--type service", and "--no-sandbox") is accepted, with
-// at least one service type flag; any positional argument, "--", or unknown
-// short/long option (such as -mrun_job, -c..., or -e...) fails closed.
 func paneAgentServiceHost(argv []string) bool {
 	norm := normalizePaneArgv(argv)
 	if len(norm) == 0 {
@@ -1300,48 +1008,16 @@ func paneAgentServiceHost(argv []string) bool {
 	if isNonServerUtility(cmd) {
 		return false
 	}
-	if isFileUtilsHostArg(norm[0]) {
+	if isFileUtilsHostArg(norm[0]) || (isScriptRuntime(cmd) && slices.ContainsFunc(norm[1:], isFileUtilsHostArg)) {
 		return true
 	}
-	if isJSRuntimeCmd(cmd) {
-		args := norm[1:]
-		idx := nodeScriptArgIndex(args)
-		if idx < 0 {
-			return false
-		}
-		script := args[idx]
-		if cmd == "bun" && script == "run" && !slices.Contains(args[:idx], "--") {
-			script = bunRunLocalScriptArg(args[idx+1:])
-			return script != "" && isFileUtilsHostArg(script)
-		}
-		return isFileUtilsHostArg(script)
-	}
-	if isPythonRuntimeCmd(cmd) {
-		entry := pythonScriptArg(norm[1:])
-		return entry != "" && isFileUtilsHostArg(entry)
-	}
-	if isScriptRuntime(cmd) {
-		return false
-	}
-	sawServiceType := false
-	args := norm[1:]
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--type=service":
-			sawServiceType = true
-		case "--type":
-			if i+1 >= len(args) || args[i+1] != "service" {
-				return false
-			}
-			sawServiceType = true
-			i++
-		case "--no-sandbox":
-			continue
-		default:
-			return false
+	for i := 1; i < len(norm); i++ {
+		if norm[i] == "--type=service" ||
+			(norm[i] == "--type" && i+1 < len(norm) && norm[i+1] == "service") {
+			return true
 		}
 	}
-	return sawServiceType
+	return false
 }
 
 // panePersistentHelper reports whether argv starts a persistent agent or shell
@@ -1377,6 +1053,9 @@ func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 			if !ok {
 				return false
 			}
+			if entryArgs, ok := mcpBinaryEntryArgs(norm, liveFS); ok {
+				return !isOneShotMCPArgs(entryArgs)
+			}
 			if paneMCPServerArgvWithMode(norm, liveFS) {
 				return true
 			}
@@ -1400,6 +1079,9 @@ func panePersistentHelperWithMode(argv []string, liveFS bool) bool {
 			}
 			return false
 		}
+	}
+	if entryArgs, ok := mcpBinaryEntryArgs(norm, liveFS); ok {
+		return !isOneShotMCPArgs(entryArgs)
 	}
 	if cmd == "gitstatusd" || strings.HasPrefix(cmd, "gitstatusd-") || paneMCPServerArgvWithMode(norm, liveFS) {
 		return true

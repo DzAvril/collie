@@ -549,10 +549,8 @@ func nodeScriptArg(args []string) string {
 }
 
 // nodeScriptArgIndex returns the index of the executed script in args (the
-// arguments after the node/bun binary), or -1 if args invoke a non-script mode
-// or contain an unrecognized option. Returning the exact index preserves any
-// "--" before the script and avoids aliasing when an earlier flag value equals
-// the script path.
+// arguments after the node/bun binary), or -1 for non-script modes or
+// unrecognized options.
 func nodeScriptArgIndex(args []string) int {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -563,7 +561,7 @@ func nodeScriptArgIndex(args []string) int {
 		}
 		switch {
 		case arg == "--":
-			if i+1 < len(args) {
+			if i+1 < len(args) && args[i+1] != "" {
 				return i + 1
 			}
 			return -1
