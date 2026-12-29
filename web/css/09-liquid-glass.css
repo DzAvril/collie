@@ -365,15 +365,35 @@
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
     }
-    #v-collie .d-head > .topic-crumb .tc-track { padding-inline-end: 0; }
+    #v-collie .d-head > .topic-crumb .tc-track {
+      padding-inline-end: 0;
+      border-radius: 999px;
+    }
     #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected) {
       color: var(--glass-ink-soft);
     }
     #v-collie .d-head > .topic-crumb .tc-thumb,
     #v-collie .d-head > .topic-crumb .tc-seg-item.is-selected {
       background: var(--glass-sheen-hover), var(--glass-thumb-bg);
-      box-shadow: var(--glass-thumb-shadow);
+      box-shadow:
+        inset 0 1px 0 color-mix(in oklab, #fff 92%, transparent),
+        inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 5%, transparent),
+        inset 0 0 0 0.5px color-mix(in oklab, var(--fg) 6%, transparent);
       color: var(--fg);
+    }
+    :root[data-theme="dark"] #v-collie .d-head > .topic-crumb :is(.tc-thumb, .tc-seg-item.is-selected) {
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, .30),
+        inset 0 -0.5px 0 rgba(0, 0, 0, .28),
+        inset 0 0 0 0.5px rgba(255, 255, 255, .10);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) #v-collie .d-head > .topic-crumb :is(.tc-thumb, .tc-seg-item.is-selected) {
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, .30),
+          inset 0 -0.5px 0 rgba(0, 0, 0, .28),
+          inset 0 0 0 0.5px rgba(255, 255, 255, .10);
+      }
     }
     #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected):hover {
       background: var(--glass-row-hover);
