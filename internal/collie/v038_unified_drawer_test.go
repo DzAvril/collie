@@ -369,9 +369,11 @@ T.closeWorkerDrawer({ immediate: true });
 
 T.setSideCollapsed(true);
 T.renderCollieHead();
-assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "sidebar starts collapsed before clicking topbar running tasks status");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "sidebar starts collapsed before expanding");
 getEl("#collie-head-btn").dispatch("click", { target: getEl("#collie-head-human"), button: 0, detail: 1 });
-assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "clicking topbar • N 个任务在跑 while collapsed smoothly expands sidebar");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "clicking #collie-head-btn toggles popover without hijacking sidebar collapse");
+T.setSideCollapsed(false);
+assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "expanding sidebar restores live worker list");
 getEl("#live-list").dispatch("click", { target: liveWorkerTarget, button: 0 });
 assert.equal(getEl("#app").classList.contains("has-worker"), true, "selecting worker from expanded sidebar opens right 3-in-1 worker drawer");
 

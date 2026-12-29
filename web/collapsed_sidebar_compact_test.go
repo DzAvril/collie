@@ -41,10 +41,11 @@ func TestCollapsedSidebarMinimalAndTopbarTasksExpand(t *testing.T) {
 	if strings.Contains(cssStr, "sr-workers-btn") {
 		t.Fatal("AppCSS() must not contain removed .sr-workers-btn styling")
 	}
+	if strings.Contains(cssStr, "is-side-trig") {
+		t.Fatal("AppCSS() must not contain removed .is-side-trig styling")
+	}
 	for _, reStr := range []string{
 		`\.chp-state-hit\s*\{([^}]*)\}`,
-		`\.chp-state-hit\.is-side-trig\s*\{([^}]*)\}`,
-		`\.chp-state-hit\.is-side-trig:hover\s*\{([^}]*)\}`,
 	} {
 		m := regexp.MustCompile(reStr).FindStringSubmatch(cssStr)
 		if len(m) < 2 {
@@ -307,24 +308,25 @@ for (const lbl of zhNames) {
   assert.ok(getEl("#live-list").innerHTML.includes(lbl), "expanded #live-list still renders full worker row for " + lbl);
 }
 assert.equal(headHuman.textContent, "4 个任务在跑");
-assert.equal(stateHit.classList.contains("is-side-trig"), true, "collapsed + running tasks activates topbar status trigger");
-assert.equal(stateHit.getAttribute("role"), "button");
-assert.equal(stateHit.getAttribute("tabindex"), "0");
-assert.equal(stateHit.getAttribute("aria-controls"), "side-full");
-assert.equal(stateHit.getAttribute("aria-expanded"), "false");
-assert.equal(stateHit.title, "4 个任务在跑 · 点击展开侧栏");
-assert.equal(stateHit.getAttribute("aria-label"), "4 个任务在跑 · 点击展开侧栏");
+assert.equal(stateHit.classList.contains("is-side-trig"), false, "collapsed + running tasks must NOT hijack topbar status into a sidebar trigger");
+assert.equal(stateHit.hasAttribute("role"), false);
+assert.equal(stateHit.hasAttribute("tabindex"), false);
+assert.equal(stateHit.hasAttribute("aria-controls"), false);
+assert.equal(stateHit.hasAttribute("aria-expanded"), false);
+assert.equal(stateHit.title, "");
+assert.equal(stateHit.hasAttribute("aria-label"), false);
 
 // English locale parity
 ctx.CollieI18n.setLang("en");
 T.renderCollieHead();
 assert.equal(headHuman.textContent, "4 tasks running");
-assert.equal(stateHit.title, "4 tasks running · Click to expand sidebar");
-assert.equal(stateHit.getAttribute("aria-label"), "4 tasks running · Click to expand sidebar");
+assert.equal(stateHit.classList.contains("is-side-trig"), false);
+assert.equal(stateHit.title, "");
+assert.equal(stateHit.hasAttribute("aria-label"), false);
 ctx.CollieI18n.setLang("zh");
 T.renderCollieHead();
 
-// 3) Non-tasks status while collapsed (e.g. Collie thinking "在想…"): NOT a sidebar trigger, leaves #collie-head-btn popover intact
+// 3) Non-tasks status while collapsed (e.g. Collie thinking "在想…"): also never hijacks topbar click
 T.setSup({ router: { status: "working", alive: true }, entries: [], workers: runningWorkers });
 T.renderCollieHead();
 assert.equal(headHuman.textContent, "在想…");
@@ -337,53 +339,45 @@ assert.equal(thinkClick.defaultPrevented, false, "clicking 在想… leaves #col
 // Restore idle router with 4 running workers
 T.setSup({ router: { status: "idle", alive: true }, entries: [], workers: runningWorkers });
 T.renderCollieHead();
-assert.equal(stateHit.classList.contains("is-side-trig"), true);
+assert.equal(stateHit.classList.contains("is-side-trig"), false);
 
 // Clicking Collie title (.plan-title) on #collie-head-btn still opens model popover undisturbed
 const titleClick = headBtn.dispatch("click", { target: makeEl("plan-title", "SPAN"), button: 0, detail: 1 });
 assert.equal(titleClick.defaultPrevented, false, "clicking Collie title/model area still triggers #collie-head-pop normally");
 
-// 4) Clicking topbar • 4 个任务在跑 (dot or text) smoothly expands sidebar, opens #live-group, scrolls .side-scroll to top, focuses #live-list, and immediately clears trigger attrs
-getEl("#live-list")._qs["a.item, button"] = null;
+// 4) Collapsed rail + notebook + split drawer: clicking • 4 个任务在跑 (text or dot) leaves #collie-head-btn popover toggle intact and NEVER expands sidebar or closes notebook
+getEl("#v-collie").classList.add("has-notes");
+getEl("#pane").hidden = false;
 getEl("#live-group").open = false;
 getEl(".side-scroll").scrollTop = 180;
 lastFocusedId = "";
-const expandClick = headBtn.dispatch("click", { target: headHuman, button: 0, detail: 1 });
-assert.equal(expandClick.defaultPrevented, true, "clicking • N 个任务在跑 while collapsed cancels #collie-head-pop toggle");
-assert.equal(headBtn.getAttribute("aria-expanded"), "false", "clicking • N 个任务在跑 must not open #collie-head-pop");
-assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "clicking • N 个任务在跑 expands collapsed sidebar");
-assert.equal(getEl("#live-group").open, true, "clicking • N 个任务在跑 opens #live-group if closed");
-assert.equal(getEl(".side-scroll").scrollTop, 0, "clicking • N 个任务在跑 scrolls .side-scroll to top");
-assert.equal(lastFocusedId, "#live-list", "pointer click focuses #live-list");
-assert.equal(stateHit.classList.contains("is-side-trig"), false, "expanded sidebar immediately deactivates topbar status trigger");
-assert.equal(stateHit.hasAttribute("role"), false);
-assert.equal(stateHit.hasAttribute("tabindex"), false);
-assert.equal(stateHit.title, "");
+const statusClick = headBtn.dispatch("click", { target: headHuman, button: 0, detail: 1 });
+assert.equal(statusClick.defaultPrevented, false, "clicking • N 个任务在跑 while collapsed leaves #collie-head-pop toggle intact");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "clicking • N 个任务在跑 must NOT expand collapsed sidebar");
+assert.equal(getEl("#v-collie").classList.contains("has-notes"), true, "clicking • N 个任务在跑 must NOT close left notebook");
+assert.equal(getEl("#live-group").open, false, "clicking • N 个任务在跑 must NOT toggle #live-group");
+assert.equal(getEl(".side-scroll").scrollTop, 180, "clicking • N 个任务在跑 must NOT scroll .side-scroll");
+assert.equal(lastFocusedId, "", "clicking • N 个任务在跑 must NOT steal focus to #live-list");
 
-// When already expanded, clicking • 4 个任务在跑 falls right back to #collie-head-btn popover without intercepting
+const dotClick = headBtn.dispatch("click", { target: headDot, button: 0, detail: 1 });
+assert.equal(dotClick.defaultPrevented, false, "clicking status dot leaves #collie-head-pop toggle intact");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "clicking status dot must NOT expand collapsed sidebar");
+assert.equal(getEl("#v-collie").classList.contains("has-notes"), true, "clicking status dot must NOT close left notebook");
+
+// 5) Keyboard Enter/Space on #collie-head-state-hit never expands sidebar or intercepts parent button
+const enterEv = stateHit.dispatch("keydown", { target: stateHit, key: "Enter" });
+assert.equal(enterEv.defaultPrevented, false, "Enter on #collie-head-state-hit is not intercepted");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true);
+const spaceDown = stateHit.dispatch("keydown", { target: stateHit, key: " " });
+assert.equal(spaceDown.defaultPrevented, false, "Space keydown on #collie-head-state-hit is not intercepted");
+const spaceUp = stateHit.dispatch("keyup", { target: stateHit, key: " " });
+assert.equal(spaceUp.defaultPrevented, false, "Space keyup on #collie-head-state-hit is not intercepted");
+assert.equal(getEl("#app").classList.contains("side-collapsed"), true);
+
+// When already expanded, clicking • 4 个任务在跑 also leaves #collie-head-btn popover untouched
+T.setSideCollapsed(false, { immediate: true });
 const expandedClick = headBtn.dispatch("click", { target: headDot, button: 0, detail: 1 });
 assert.equal(expandedClick.defaultPrevented, false, "when sidebar is already expanded, clicking status text leaves #collie-head-btn popover untouched");
-
-// 5) Keyboard activation (Enter & Space) on #collie-head-state-hit focuses first worker item in #live-list
-T.setSideCollapsed(true, { immediate: true });
-assert.equal(stateHit.classList.contains("is-side-trig"), true, "collapsing sidebar immediately re-enables topbar status trigger");
-const firstWorkerLink = makeEl("first-worker-link", "A");
-getEl("#live-list")._qs["a.item, button"] = firstWorkerLink;
-lastFocusedId = "";
-const enterEv = stateHit.dispatch("keydown", { target: stateHit, key: "Enter" });
-assert.equal(enterEv.defaultPrevented, true);
-assert.equal(getEl("#app").classList.contains("side-collapsed"), false);
-assert.equal(lastFocusedId, "first-worker-link", "keyboard Enter focuses first worker row");
-
-T.setSideCollapsed(true, { immediate: true });
-lastFocusedId = "";
-const spaceDown = stateHit.dispatch("keydown", { target: stateHit, key: " " });
-assert.equal(spaceDown.defaultPrevented, true, "Space keydown prevents page scroll / parent button click");
-assert.equal(getEl("#app").classList.contains("side-collapsed"), true, "Space waits for keyup like native button");
-const spaceUp = stateHit.dispatch("keyup", { target: stateHit, key: " " });
-assert.equal(spaceUp.defaultPrevented, true);
-assert.equal(getEl("#app").classList.contains("side-collapsed"), false, "Space keyup expands sidebar");
-assert.equal(lastFocusedId, "first-worker-link", "keyboard Space focuses first worker row");
 
 // 6) Mobile phone viewport (<=760px) never intercepts #collie-head-btn
 ctx.innerWidth = 390;

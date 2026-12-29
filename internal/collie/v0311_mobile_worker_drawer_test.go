@@ -378,9 +378,13 @@ assert.equal(T.getActiveWorkerKey(), "fix-alpha");
 T.closeWorkerDrawer({ immediate: true });
 
 T.renderCollieHead();
-const topbarEv = getEl("#collie-head-btn").dispatch("click", { target: getEl("#collie-head-human"), button: 0, detail: 1 });
-assert.equal(topbarEv.defaultPrevented, true, "topbar • N 个任务在跑 expands sidebar overlay at 768px tablet viewport");
-assert.equal(getEl("#app").classList.contains("side-overlay-open"), true, "tablet topbar running tasks click opens #side-full overlay");
+// Clicking #collie-head-btn no longer hijacks into sidebar overlay; tablet opens #side-full via [data-toggle-side]
+getEl("#collie-head-btn").dispatch("click", { target: getEl("#collie-head-human"), button: 0, detail: 1 });
+assert.equal(getEl("#app").classList.contains("side-overlay-open"), false, "tablet #collie-head-btn click must not hijack into sidebar overlay");
+const sideToggleBtn = makeEl("side-toggle", "BUTTON");
+sideToggleBtn.closest = (sel) => (sel === "[data-toggle-side]" ? sideToggleBtn : null);
+doc.dispatch("click", { target: sideToggleBtn, button: 0, detail: 1 });
+assert.equal(getEl("#app").classList.contains("side-overlay-open"), true, "tablet sidebar rail toggle opens #side-full overlay");
 const tabletSideTarget = makeEl("tablet-side-w", "A");
 tabletSideTarget.dataset.sideWorker = "fix-beta";
 tabletSideTarget.dataset.paneId = "p-live-2";

@@ -109,18 +109,13 @@
   let chpSettingsHandledKey = "";
   let chpBusy = false, chpModelSaving = null, chpEffortSaving = null;
   let chpHandoverDoneAt = 0, chpPrevHandover = false;
-  let chpTasksRunningText = "";
   let chpBlockedTermPaneId = "";
   function syncCollieHeadTasksTrigger() {
     const hit = $("#collie-head-state-hit");
     if (!hit) return;
     const canOpenTerm = !!chpBlockedTermPaneId;
-    const canExpand = !canOpenTerm
-      && !!chpTasksRunningText
-      && typeof isTopbarSidebarCollapsed === "function"
-      && isTopbarSidebarCollapsed();
     hit.classList?.toggle?.("is-term-trig", canOpenTerm);
-    hit.classList?.toggle?.("is-side-trig", canExpand);
+    hit.classList?.remove?.("is-side-trig");
     if (canOpenTerm) {
       const hint = tx("collie.head.blockedTermHint", "{text} · 点击查看终端", { text: collieStatus("blocked") });
       if (hit.getAttribute?.("role") !== "button") hit.setAttribute?.("role", "button");
@@ -128,14 +123,6 @@
       for (const attr of ["aria-controls", "aria-expanded"]) {
         if (hit.hasAttribute?.(attr)) hit.removeAttribute?.(attr);
       }
-      if (hit.title !== hint) hit.setAttribute?.("title", hint);
-      if (hit.getAttribute?.("aria-label") !== hint) hit.setAttribute?.("aria-label", hint);
-    } else if (canExpand) {
-      const hint = tx("collie.head.tasksExpandHint", "{text} · 点击展开侧栏", { text: chpTasksRunningText });
-      if (hit.getAttribute?.("role") !== "button") hit.setAttribute?.("role", "button");
-      if (hit.getAttribute?.("tabindex") !== "0") hit.setAttribute?.("tabindex", "0");
-      if (hit.getAttribute?.("aria-controls") !== "side-full") hit.setAttribute?.("aria-controls", "side-full");
-      if (hit.getAttribute?.("aria-expanded") !== "false") hit.setAttribute?.("aria-expanded", "false");
       if (hit.title !== hint) hit.setAttribute?.("title", hint);
       if (hit.getAttribute?.("aria-label") !== hint) hit.setAttribute?.("aria-label", hint);
     } else {
@@ -759,7 +746,6 @@
     }
     const st = chpHeadState(r);
     const barText = st.idle ? "" : st.human;
-    chpTasksRunningText = st.dot === "running" ? barText : "";
     chpBlockedTermPaneId = isRouterBlockedNoAskCard(r) ? resolveRouterPaneId(r) : "";
     const modelText = chpHeadModelText(r);
     const engKind = modelText ? chpHeadEngineKind(r) : "";
@@ -2264,9 +2250,7 @@
     const isStateHitTrig = (target) => {
       if (!target) return null;
       const hit = $("#collie-head-state-hit");
-      const kind = hit?.classList?.contains?.("is-term-trig")
-        ? "term"
-        : (hit?.classList?.contains?.("is-side-trig") ? "side" : "");
+      const kind = hit?.classList?.contains?.("is-term-trig") ? "term" : "";
       if (!hit || !kind) return null;
       if (
         target === hit
@@ -2284,8 +2268,6 @@
       if (chpOpen || chpPopShown(pop)) closeCollieHeadPop();
       if (trig.kind === "term") {
         openRouterTerminal(chpBlockedTermPaneId);
-      } else if (typeof expandSidebarToWorkers === "function") {
-        expandSidebarToWorkers({ fromKeyboard });
       }
     };
     const onTasksTrigClick = (e) => {
