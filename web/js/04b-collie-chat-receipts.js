@@ -901,19 +901,60 @@
   }
   const inlineDecisionFiles = new Map();
   const getInlineFiles = (id) => (id ? (inlineDecisionFiles.get(id) || []) : []);
+  function inlineUploadTipOf(f) {
+    if (f.err) return f.err;
+    if (!f.uploading) return "";
+    if (f.phase === "processing") return tx("up.processingTip", "已传完，正在等待服务端保存…");
+    if (f.determinate) return tx("up.uploadingPct", "上传中 {pct}%", { pct: f.pct });
+    return tx("up.uploadingEllipsis", "上传中…");
+  }
+  function inlineUploadPctLabel(f) {
+    if (f.phase === "processing") return tx("up.processing", "处理中…");
+    return f.determinate && f.pct ? `${f.pct}%` : "…";
+  }
   function renderInlineFilesHtml(id) {
     const files = getInlineFiles(id);
     if (!files.length) return "";
     return files.map((f, i) => {
-      const thumb = f.isImage && f.thumb
+      const hasThumb = !!(f.isImage && f.thumb);
+      const thumb = hasThumb
         ? `<img src="${esc(f.thumb)}" alt="">`
         : `<span class="ri-file-name">${esc(shortFileName(f.name))}</span>`;
-      const st = f.err ? ` title="${esc(f.err)}"` : f.uploading ? ` title="${esc(tx("up.uploading", "上传中…"))}"` : "";
-      const nameHtml = f.isImage && f.thumb
-        ? (f.uploading ? `<span class="ri-file-name">${esc(f.pct ? f.pct + "%" : "…")}</span>` : f.err ? `<span class="ri-file-name">${esc(f.errTag || tx("up.failTag", "失败"))}</span>` : "")
+      const tip = inlineUploadTipOf(f);
+      const st = tip ? ` title="${esc(tip)}"` : "";
+      const pctLbl = f.uploading ? inlineUploadPctLabel(f) : "";
+      const nameHtml = hasThumb
+        ? (f.uploading ? `<span class="ri-file-name">${esc(pctLbl)}</span>` : f.err ? `<span class="ri-file-name">${esc(f.errTag || tx("up.failTag", "失败"))}</span>` : "")
         : "";
-      return `<span class="ri-file-chip${f.err ? " err" : f.uploading ? " up" : ""}"${st}>${thumb}${nameHtml}<button type="button" class="ri-file-rm" data-inline-file-rm="${i}" data-inline-file-entry="${esc(id)}" aria-label="${esc(tx("common.remove", "移除"))}">×</button></span>`;
+      f._paintKey = f.uploading ? `${f.phase}|${f.determinate ? 1 : 0}|${f.pct}|${hasThumb ? pctLbl : ""}|${tip}` : "";
+      const retryBtn = (f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
+        ? `<button type="button" class="ri-file-retry" data-inline-file-retry="${i}" data-inline-file-entry="${esc(id)}" title="${esc(tx("up.retryTitle", "重新上传"))}" aria-label="${esc(tx("up.retryAria", "重新上传 {name}", { name: f.name }))}">${esc(tx("common.retry", "重试"))}</button>`
+        : "";
+      return `<span class="ri-file-chip${f.err ? " err" : f.uploading ? " up" : ""}"${f.id ? ` data-fid="${esc(f.id)}"` : ""}${st}>${thumb}${nameHtml}${retryBtn}<button type="button" class="ri-file-rm" data-inline-file-rm="${i}" data-inline-file-entry="${esc(id)}" aria-label="${esc(tx("common.remove", "移除"))}">×</button></span>`;
     }).join("");
+  }
+  function patchInlineFileProgressDom(id, f) {
+    if (!id || !f || f.removed || !f.uploading) return;
+    const files = getInlineFiles(id);
+    if (!files.includes(f)) return;
+    const hasThumb = !!(f.isImage && f.thumb);
+    const label = hasThumb ? inlineUploadPctLabel(f) : "";
+    const tip = inlineUploadTipOf(f);
+    const paintKey = `${f.phase}|${f.determinate ? 1 : 0}|${f.pct}|${label}|${tip}`;
+    if (f._paintKey === paintKey) return;
+    f._paintKey = paintKey;
+    const boxes = [...document.querySelectorAll?.(`form.reply-inline[data-inline-box="${CSS.escape(id)}"]`) || []];
+    const fidSel = f.id ? `.ri-file-chip[data-fid="${CSS.escape(f.id)}"]` : "";
+    for (const box of boxes) {
+      const chip = fidSel ? box.querySelector?.(fidSel) : null;
+      const nameEl = hasThumb ? chip?.querySelector?.(".ri-file-name") : null;
+      if (chip && chip.classList?.contains?.("up") && (!hasThumb || nameEl)) {
+        if (chip.title !== tip) chip.title = tip;
+        if (nameEl && nameEl.textContent !== label) nameEl.textContent = label;
+      } else {
+        syncInlineFilesDom(id, box);
+      }
+    }
   }
   function syncInlineFilesDom(id, boxEl = null) {
     if (!id) return;

@@ -18131,19 +18131,60 @@
   }
   const inlineDecisionFiles = new Map();
   const getInlineFiles = (id) => (id ? (inlineDecisionFiles.get(id) || []) : []);
+  function inlineUploadTipOf(f) {
+    if (f.err) return f.err;
+    if (!f.uploading) return "";
+    if (f.phase === "processing") return tx("up.processingTip", "已传完，正在等待服务端保存…");
+    if (f.determinate) return tx("up.uploadingPct", "上传中 {pct}%", { pct: f.pct });
+    return tx("up.uploadingEllipsis", "上传中…");
+  }
+  function inlineUploadPctLabel(f) {
+    if (f.phase === "processing") return tx("up.processing", "处理中…");
+    return f.determinate && f.pct ? `${f.pct}%` : "…";
+  }
   function renderInlineFilesHtml(id) {
     const files = getInlineFiles(id);
     if (!files.length) return "";
     return files.map((f, i) => {
-      const thumb = f.isImage && f.thumb
+      const hasThumb = !!(f.isImage && f.thumb);
+      const thumb = hasThumb
         ? `<img src="${esc(f.thumb)}" alt="">`
         : `<span class="ri-file-name">${esc(shortFileName(f.name))}</span>`;
-      const st = f.err ? ` title="${esc(f.err)}"` : f.uploading ? ` title="${esc(tx("up.uploading", "上传中…"))}"` : "";
-      const nameHtml = f.isImage && f.thumb
-        ? (f.uploading ? `<span class="ri-file-name">${esc(f.pct ? f.pct + "%" : "…")}</span>` : f.err ? `<span class="ri-file-name">${esc(f.errTag || tx("up.failTag", "失败"))}</span>` : "")
+      const tip = inlineUploadTipOf(f);
+      const st = tip ? ` title="${esc(tip)}"` : "";
+      const pctLbl = f.uploading ? inlineUploadPctLabel(f) : "";
+      const nameHtml = hasThumb
+        ? (f.uploading ? `<span class="ri-file-name">${esc(pctLbl)}</span>` : f.err ? `<span class="ri-file-name">${esc(f.errTag || tx("up.failTag", "失败"))}</span>` : "")
         : "";
-      return `<span class="ri-file-chip${f.err ? " err" : f.uploading ? " up" : ""}"${st}>${thumb}${nameHtml}<button type="button" class="ri-file-rm" data-inline-file-rm="${i}" data-inline-file-entry="${esc(id)}" aria-label="${esc(tx("common.remove", "移除"))}">×</button></span>`;
+      f._paintKey = f.uploading ? `${f.phase}|${f.determinate ? 1 : 0}|${f.pct}|${hasThumb ? pctLbl : ""}|${tip}` : "";
+      const retryBtn = (f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
+        ? `<button type="button" class="ri-file-retry" data-inline-file-retry="${i}" data-inline-file-entry="${esc(id)}" title="${esc(tx("up.retryTitle", "重新上传"))}" aria-label="${esc(tx("up.retryAria", "重新上传 {name}", { name: f.name }))}">${esc(tx("common.retry", "重试"))}</button>`
+        : "";
+      return `<span class="ri-file-chip${f.err ? " err" : f.uploading ? " up" : ""}"${f.id ? ` data-fid="${esc(f.id)}"` : ""}${st}>${thumb}${nameHtml}${retryBtn}<button type="button" class="ri-file-rm" data-inline-file-rm="${i}" data-inline-file-entry="${esc(id)}" aria-label="${esc(tx("common.remove", "移除"))}">×</button></span>`;
     }).join("");
+  }
+  function patchInlineFileProgressDom(id, f) {
+    if (!id || !f || f.removed || !f.uploading) return;
+    const files = getInlineFiles(id);
+    if (!files.includes(f)) return;
+    const hasThumb = !!(f.isImage && f.thumb);
+    const label = hasThumb ? inlineUploadPctLabel(f) : "";
+    const tip = inlineUploadTipOf(f);
+    const paintKey = `${f.phase}|${f.determinate ? 1 : 0}|${f.pct}|${label}|${tip}`;
+    if (f._paintKey === paintKey) return;
+    f._paintKey = paintKey;
+    const boxes = [...document.querySelectorAll?.(`form.reply-inline[data-inline-box="${CSS.escape(id)}"]`) || []];
+    const fidSel = f.id ? `.ri-file-chip[data-fid="${CSS.escape(f.id)}"]` : "";
+    for (const box of boxes) {
+      const chip = fidSel ? box.querySelector?.(fidSel) : null;
+      const nameEl = hasThumb ? chip?.querySelector?.(".ri-file-name") : null;
+      if (chip && chip.classList?.contains?.("up") && (!hasThumb || nameEl)) {
+        if (chip.title !== tip) chip.title = tip;
+        if (nameEl && nameEl.textContent !== label) nameEl.textContent = label;
+      } else {
+        syncInlineFilesDom(id, box);
+      }
+    }
   }
   function syncInlineFilesDom(id, boxEl = null) {
     if (!id) return;
@@ -34119,6 +34160,18 @@
       }
       return true;
     }
+    const retryFileBtn = ev.target.closest("[data-inline-file-retry]");
+    if (retryFileBtn) {
+      ev.preventDefault();
+      const entryId = retryFileBtn.dataset.inlineFileEntry || retryFileBtn.closest?.("[data-inline-box]")?.dataset?.inlineBox || "";
+      const idx = +retryFileBtn.dataset.inlineFileRetry;
+      const list = getInlineFiles(entryId);
+      const f = (entryId && idx >= 0 && idx < list.length) ? list[idx] : null;
+      if (!f || f.uploading || f.removed || (!f.blob && !f.entry?.isFile && !f.rawFile)) return true;
+      const needsRefresh = !f.blob || (f.blob === f.rawFile && !!f.entry?.isFile);
+      f.done = needsRefresh ? retryInlineFile(entryId, f) : uploadInlineFile(entryId, f);
+      return true;
+    }
     const rmFileBtn = ev.target.closest("[data-inline-file-rm]");
     if (rmFileBtn) {
       ev.preventDefault();
@@ -34129,6 +34182,7 @@
         const [f] = list.splice(idx, 1);
         if (f) {
           f.removed = true;
+          try { f._cancelRead?.(); } catch {}
           try { f.abort?.abort(); } catch {}
           if (f.thumb) { try { URL.revokeObjectURL(f.thumb); } catch {} f.thumb = ""; }
           f.blob = null;
@@ -34306,121 +34360,59 @@
     }
     inlineFilePickerEl.click?.();
   }
+  function uploadInlineFile(entryId, f, opts = {}) {
+    if (!entryId) return Promise.resolve();
+    return uploadAttachmentEntry(f, {
+      getMachine: () => targetNow().machine || "",
+      fallbackToHubOnOffline: true,
+      logTag: "inline-upload",
+      onStart: () => {
+        syncInlineFilesDom(entryId);
+        pulseSuperTyping({ uploading: true });
+      },
+      onProgress: (item) => patchInlineFileProgressDom(entryId, item),
+      onOfflineFallback: (offlineId) => {
+        if (opts.isOfflineNotified?.()) return;
+        opts.markOfflineNotified?.();
+        toast(tx("up.offlineFallbackHub", "{machine} 当前离线，附件已暂存到 Hub 本机", { machine: machineOfflineLabel(offlineId) }));
+      },
+      onFinally: (item) => {
+        if (!item.removed) syncInlineFilesDom(entryId);
+        pulseSuperTyping({ uploading: hasActiveSuperUpload() });
+      },
+    });
+  }
+  function retryInlineFile(entryId, f) {
+    if (!entryId) return Promise.resolve();
+    return retryAttachmentEntry(f, {
+      logTag: "inline-retry-read",
+      onStart: () => {
+        syncInlineFilesDom(entryId);
+        pulseSuperTyping({ uploading: true });
+      },
+      onFailFinally: (item) => {
+        if (!item.removed) syncInlineFilesDom(entryId);
+        pulseSuperTyping({ uploading: hasActiveSuperUpload() });
+      },
+      upload: (item) => uploadInlineFile(entryId, item),
+    });
+  }
   function addInlineFileEntries(entryId, entries, source = "paste") {
     if (!entryId || !entries?.length) return;
     let list = inlineDecisionFiles.get(entryId);
     if (!list) { list = []; inlineDecisionFiles.set(entryId, list); }
-    let pasteClipReadUsed = false;
-    let offlineFallbackNotified = false;
-    for (const entry of entries) {
-      const cands = entry.candidates || [];
-      if (!cands.length) continue;
-      const attempts = cands.map((c) => startReadCandidate(c, source));
-      const primary = cands.find((c) => c.file && !isSyntheticClipImg(c.file))?.file || cands[0].file || cands[0].prebuilt;
-      const primaryMime = guessMime(primary) || String(primary?._itemType || "").toLowerCase();
-      const f = {
-        id: "fi" + (++fileChipSeq),
-        name: primary?.name || (isImageFile(primary) || primaryMime.startsWith("image/") ? tx("up.pastedImgPng", "粘贴的图片.png") : tx("up.file", "文件")),
-        size: primary?.size || 0,
-        isImage: isImageFile(primary) || primaryMime.startsWith("image/"),
-        thumb: "", thumbFailed: false, blob: null, mime: primaryMime, machine: "", path: "",
-        err: "", errTag: "", retryable: false, uploading: true, phase: "preparing",
-        progress: 0, pct: 0, determinate: false, removed: false, abort: null,
-      };
-      f.done = (async () => {
-        const results = await Promise.all(attempts);
-        if (f.removed) return;
-        const goodFile = results.filter((r) => r.ok && !r.fromHtml);
-        let winner = goodFile.find((r) => !r.synthetic && r.sniffed)
-          || goodFile.find((r) => r.sniffed)
-          || goodFile.find((r) => !r.synthetic && !isUnpreviewableImage(r.type))
-          || goodFile[0];
-        const tooBig = !winner && results.some((r) => r.reason === "too-large");
-        if (!winner && !tooBig && source === "paste" && f.isImage && !pasteClipReadUsed) {
-          pasteClipReadUsed = true;
-          winner = await readClipboardBitmapFallback(f.name);
-          if (f.removed) return;
-        }
-        if (!winner && !tooBig) winner = results.find((r) => r.ok && r.fromHtml) || null;
-        if (!winner) {
-          const info = tooBig
-            ? { msg: tx("up.tooBig", "文件太大了（最多 25 MB）"), tag: tx("up.tooBigTag", "过大") }
-            : readFailInfo(source, f.isImage);
-          f.err = info.msg; f.errTag = info.tag; f.uploading = false;
-          toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-          syncInlineFilesDom(entryId);
-          return;
-        }
-        f.blob = winner.blob; f.size = winner.size; f.mime = winner.type;
-        f.isImage = (winner.type || "").startsWith("image/") || f.isImage;
-        if (winner.synthetic && results.length > 1) f.name = swapExtForMime(f.name, winner.type);
-        else if (winner.name) f.name = winner.name;
-        if (f.isImage && !f.thumbFailed && !isUnpreviewableImage(f.mime)) {
-          try { f.thumb = URL.createObjectURL(f.blob); } catch { f.thumb = ""; }
-        }
+    enqueueAttachmentEntries(list, entries, source, {
+      logTag: "inline-prepare",
+      onPrepareFail: () => {
         syncInlineFilesDom(entryId);
-        let m = targetNow().machine || "";
-        let fellBackFrom = "";
-        if (m && !isMachineOnline(m)) {
-          fellBackFrom = m;
-          m = "";
-        }
-        const doUp = async (targetMach) => {
-          f.machine = targetMach || "";
-          const up = routeReq(`/api/uploads?name=${encodeURIComponent(f.name)}${targetMach ? "&machine=" + encodeURIComponent(targetMach) : ""}`);
-          return {
-            up,
-            res: await authUpload(up, f.blob, {
-              setAbort: (h) => { f.abort = h; },
-              isAborted: () => !!f.removed,
-              onProgress: (ev) => {
-                if (f.removed) return;
-                const total = ev?.lengthComputable && ev.total > 0 ? Number(ev.total) : f.size;
-                if (total > 0) { f.pct = Math.min(99, Math.max(0, Math.round((Number(ev?.loaded) || 0) * 100 / total))); syncInlineFilesDom(entryId); }
-              },
-            }),
-          };
-        };
-        try {
-          let { up, res } = await doUp(m);
-          if (f.removed) return;
-          if (m && !res.ok && isOfflineMachineUploadResp(res)) {
-            fellBackFrom = m;
-            m = "";
-            ({ up, res } = await doUp(""));
-            if (f.removed) return;
-          }
-          const d = res.data || {};
-          if (!res.ok) {
-            const info = friendlyUploadError(null, res.status, d.error || res.statusText, up.hub, d);
-            f.err = info.msg; f.errTag = info.tag;
-            toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-          } else {
-            f.path = d.path; f.pct = 100; f.phase = "done";
-            if (f.isImage && f.path && f.blob && !thumbs.get(f.path)) {
-              try { thumbs.set(f.path, URL.createObjectURL(f.blob)); } catch {}
-            }
-            if (fellBackFrom && !offlineFallbackNotified) {
-              offlineFallbackNotified = true;
-              toast(tx("up.offlineFallbackHub", "{machine} 当前离线，附件已暂存到 Hub 本机", { machine: machineOfflineLabel(fellBackFrom) }));
-            }
-          }
-        } catch (err) {
-          if (!f.removed && !err?.aborted) {
-            const info = friendlyUploadError(err, 0, "", false);
-            f.err = info.msg; f.errTag = info.tag;
-            toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-          }
-        } finally {
-          f.abort = null; f.uploading = false;
-          if (!f.removed) syncInlineFilesDom(entryId);
-          pulseSuperTyping({ uploading: hasActiveSuperUpload() });
-        }
-      })();
-      list.push(f);
-    }
-    syncInlineFilesDom(entryId);
-    pulseSuperTyping({ uploading: true });
+        pulseSuperTyping({ uploading: hasActiveSuperUpload() });
+      },
+      onBatchAdded: () => {
+        syncInlineFilesDom(entryId);
+        pulseSuperTyping({ uploading: true });
+      },
+      upload: (item, batchCtx) => uploadInlineFile(entryId, item, batchCtx),
+    });
   }
   function syncInlineInputState(inp, opts = {}) {
     if (!inp) return;
@@ -34588,7 +34580,7 @@
       if (lastInlineFocusMeta && !ev.target?.closest?.("[data-toggle-inline]")) lastInlineFocusMeta = null;
       return;
     }
-    const inlineBtn = ev.target.closest?.("button[data-inline-send], button[data-inline-attach], button[data-inline-quote-clear], button[data-inline-file-rm]");
+    const inlineBtn = ev.target.closest?.("button[data-inline-send], button[data-inline-attach], button[data-inline-quote-clear], button[data-inline-file-rm], button[data-inline-file-retry]");
     if (inlineBtn) {
       if (findVisibleMainInlineBox(box) && ($("#v-collie")?.classList?.contains?.("is-inline-focus") || isMainInlineFocused())) {
         holdCollieInlineFocus();
@@ -71078,21 +71070,69 @@
     return !n
       || /^(?:image|picture|clipboard|paste|粘贴的图片)(?:[ _-]?\d+)?\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(n);
   };
+  var transferEntryMap = typeof WeakMap === "function" ? new WeakMap() : null;
+  function getTransferEntry(f) {
+    return (f && (transferEntryMap?.get(f) || f._entry)) || null;
+  }
+  const ENTRY_RETRY_DELAYS = [80, 200];
+  function logUploadReadWarn(stage, err, name) {
+    try {
+      const eName = String(err?.name || "Error");
+      const eMsg = String(err?.message || err || "")
+        .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\)[^\s'"]*/g, "<path>")
+        .slice(0, 160);
+      console.warn(`[upload] ${stage} (${shortFileName(name || "")}): ${eName}${eMsg ? " - " + eMsg : ""}`);
+    } catch {}
+  }
+  function fetchEntryFile(fsEntry) {
+    if (!fsEntry?.isFile || typeof fsEntry.file !== "function") return Promise.resolve(null);
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const ok = (f) => { if (!settled) { settled = true; resolve(f || null); } };
+      const fail = (e) => { if (!settled) { settled = true; reject(e || new Error("entry-file-error")); } };
+      try {
+        const ret = fsEntry.file(ok, fail);
+        if (ret && typeof ret.then === "function") ret.then(ok, fail);
+      } catch (e) {
+        fail(e);
+      }
+    });
+  }
   function collectTransferFiles(dt) {
     if (!dt) return [];
     const out = [], seenObj = new Set(), itemKeys = new Set();
-    const keyOf = (f) => `${f.name || ""}\0${f.size ?? ""}\0${f.type || f._itemType || ""}\0${f.lastModified ?? ""}`;
+    const keyOf = (f) => `${f.name || ""}\0${f.size ?? ""}\0${f.type || ""}\0${f.lastModified ?? ""}`;
     if (dt.items && dt.items.length) {
       for (const item of [...dt.items]) {
         if (item?.kind !== "file") continue;
         try {
+          let entry = null;
+          let isDir = false;
+          try {
+            const maybeEntry = item.webkitGetAsEntry?.();
+            if (maybeEntry?.isDirectory === true) isDir = true;
+            else if (maybeEntry?.isFile) entry = maybeEntry;
+          } catch {}
+          if (isDir) {
+            const dirFile = item.getAsFile?.();
+            if (dirFile) {
+              seenObj.add(dirFile);
+              itemKeys.add(keyOf(dirFile));
+            }
+            continue;
+          }
           const f = item.getAsFile?.();
           if (f && !seenObj.has(f)) {
+            const origKey = keyOf(f);
             if (!f.type && item.type) {
               try { f._itemType = item.type; } catch {}
             }
+            if (entry?.isFile) {
+              transferEntryMap?.set(f, entry);
+              try { f._entry = entry; } catch {}
+            }
             seenObj.add(f);
-            itemKeys.add(keyOf(f));
+            itemKeys.add(origKey);
             out.push(f);
           }
         } catch {}
@@ -71108,13 +71148,17 @@
   }
   function buildTransferEntries(rawFiles, htmlImgs, source) {
     const htmlCands = (htmlImgs || []).slice(0, 1).map((h) => ({ prebuilt: { ...h, fromHtml: true } }));
+    const candOf = (f) => {
+      const entry = getTransferEntry(f);
+      return entry?.isFile ? { file: f, entry } : { file: f };
+    };
     if (!rawFiles.length) {
       return (htmlImgs || []).map((h) => ({ candidates: [{ prebuilt: { ...h, fromHtml: true } }] }));
     }
     if (rawFiles.length === 1) {
       const f = rawFiles[0];
       const extra = (source === "paste" || source === "drop") && isImageFile(f) ? htmlCands : [];
-      return [{ candidates: [{ file: f }, ...extra] }];
+      return [{ candidates: [candOf(f), ...extra] }];
     }
     if (source === "paste") {
       const imgFiles = rawFiles.filter(isImageFile);
@@ -71125,72 +71169,127 @@
         const hasHashCache = imgFiles.some((f) => isHashCacheName(f.name));
         if (nonSynth.length <= 1 || sameStem || (hasHashCache && imgFiles.length <= 3)) {
           return [
-            { candidates: [...imgFiles.map((f) => ({ file: f })), ...htmlCands] },
-            ...otherFiles.map((f) => ({ candidates: [{ file: f }] })),
+            { candidates: [...imgFiles.map(candOf), ...htmlCands] },
+            ...otherFiles.map((f) => ({ candidates: [candOf(f)] })),
           ];
         }
       }
     }
-    return rawFiles.map((f) => ({ candidates: [{ file: f }, ...(source === "paste" && isImageFile(f) ? htmlCands : [])] }));
+    return rawFiles.map((f) => ({ candidates: [candOf(f), ...(source === "paste" && isImageFile(f) ? htmlCands : [])] }));
   }
-  function startReadCandidate(cand, source) {
+  function startReadCandidate(cand, source, opts = {}) {
     if (cand.prebuilt) {
       return Promise.resolve({ ok: true, ...cand.prebuilt, synthetic: true });
     }
     const file = cand.file;
-    const mime = guessMime(file) || String(file?._itemType || "").toLowerCase();
+    const entry = cand.entry?.isFile ? cand.entry : getTransferEntry(file);
+    const canUseEntry = source !== "paste" && !!entry?.isFile;
+    const isCancelled = () => !!opts?.isCancelled?.();
+    const waitBackoff = (ms) => new Promise((resolve) => {
+      if (isCancelled()) { resolve(false); return; }
+      let timer = null;
+      const done = (ok) => {
+        if (timer !== null) { try { clearTimeout(timer); } catch {} timer = null; }
+        resolve(ok);
+      };
+      opts?.registerCancel?.(() => done(false));
+      timer = setTimeout(() => done(!isCancelled()), ms);
+    });
+    const mimeOf = (target) => guessMime(target) || String(target?._itemType || file?._itemType || "").toLowerCase();
+    const mime = mimeOf(file);
     const img = isImageFile(file) || mime.startsWith("image/");
     if ((file?.size || 0) > MAX_UPLOAD_BYTES) {
-      return Promise.resolve({ ok: false, reason: "too-large", file });
+      return Promise.resolve({ ok: false, reason: "too-large", file, entry });
     }
-    const readViaFileReader = () => (typeof FileReader === "function" && typeof Blob === "function" && file instanceof Blob)
+    const directResult = (target, targetMime, targetIsImg) => ({
+      ok: true,
+      blob: target,
+      name: target?.name || (targetIsImg ? tx("up.pastedImgPng", "粘贴的图片.png") : tx("up.file", "文件")),
+      type: targetMime || (targetIsImg ? "image/png" : "application/octet-stream"),
+      size: target?.size || 0,
+      sniffed: targetIsImg ? targetMime : "",
+      synthetic: isSyntheticClipImg(target),
+      file: target,
+      entry,
+    });
+    // Non-image drag/drop/pick files (e.g. videos, documents) skip full arrayBuffer() copies
+    // and stream directly via POST /api/uploads.
+    if (source !== "paste" && !img) {
+      if (!opts?.refreshEntry && file && (file.size || 0) > 0) {
+        return Promise.resolve(directResult(file, mime, false));
+      }
+      if (canUseEntry) {
+        return (async () => {
+          let latest = file || null;
+          let lastErr = null;
+          const tryFetch = async () => {
+            try {
+              const nextFile = await fetchEntryFile(entry);
+              if (isCancelled()) return { done: true, res: { ok: false, reason: "cancelled", file: latest, entry } };
+              if (nextFile) {
+                latest = nextFile;
+                if ((nextFile.size || 0) > MAX_UPLOAD_BYTES) {
+                  return { done: true, res: { ok: false, reason: "too-large", file: nextFile, entry } };
+                }
+                if ((nextFile.size || 0) > 0) {
+                  return { done: true, res: directResult(nextFile, mimeOf(nextFile) || mime, false) };
+                }
+              }
+            } catch (err) {
+              if (isCancelled()) return { done: true, res: { ok: false, reason: "cancelled", file: latest, entry } };
+              lastErr = err;
+              logUploadReadWarn("entry.file", err, file?.name);
+            }
+            return { done: false };
+          };
+          if (opts?.refreshEntry) {
+            const first = await tryFetch();
+            if (first.done) return first.res;
+          }
+          for (const delay of ENTRY_RETRY_DELAYS) {
+            if (!(await waitBackoff(delay)) || isCancelled()) {
+              return { ok: false, reason: "cancelled", file: latest, entry };
+            }
+            const step = await tryFetch();
+            if (step.done) return step.res;
+          }
+          // Persistent 0-byte file after entry.file() retries must fail as unreadable (retryable).
+          return { ok: false, reason: "unreadable", err: lastErr, file: latest || file, entry };
+        })();
+      }
+      if (!file) return Promise.resolve({ ok: false, reason: "unreadable", file, entry });
+      return Promise.resolve(directResult(file, mime, false));
+    }
+    const readViaFileReader = (target) => (typeof FileReader === "function" && typeof Blob === "function" && target instanceof Blob)
       ? new Promise((resolve, reject) => {
         const fr = new FileReader();
         fr.onload = () => resolve(fr.result);
         fr.onerror = () => reject(fr.error || new Error("read-error"));
-        fr.readAsArrayBuffer(file);
+        fr.readAsArrayBuffer(target);
       })
       : null;
-    let bufPromise = null;
-    try {
-      if (typeof file?.arrayBuffer === "function") {
-        bufPromise = Promise.resolve(file.arrayBuffer()).catch((err) => {
-          const frp = readViaFileReader();
+    const readTargetBuf = (target) => {
+      if (typeof target?.arrayBuffer === "function") {
+        return Promise.resolve(target.arrayBuffer()).catch((err) => {
+          const frp = readViaFileReader(target);
           if (frp) return frp;
           throw err;
         });
-      } else {
-        bufPromise = readViaFileReader();
       }
-    } catch (err) {
-      return Promise.resolve({ ok: false, reason: "unreadable", err, file });
-    }
-    if (!bufPromise) {
-      if ((file?.size || 0) === 0 && (img || source === "paste")) {
-        return Promise.resolve({ ok: false, reason: "unreadable", file });
-      }
-      return Promise.resolve({
-        ok: true,
-        blob: file,
-        name: file?.name || (img ? tx("up.pastedImgPng", "粘贴的图片.png") : tx("up.file", "文件")),
-        type: mime,
-        size: file?.size || 0,
-        sniffed: img ? mime : "",
-        synthetic: isSyntheticClipImg(file),
-        file,
-      });
-    }
-    return bufPromise.then(async (buf) => {
+      return readViaFileReader(target);
+    };
+    const finalizeBuf = async (buf, target) => {
+      const targetMime = mimeOf(target) || mime;
       const byteLen = buf?.byteLength || 0;
-      if (byteLen > MAX_UPLOAD_BYTES) return { ok: false, reason: "too-large", file };
-      if (byteLen === 0 && ((file?.size || 0) > 0 || img || source === "paste")) {
-        return { ok: false, reason: "unreadable", file };
+      if (byteLen > MAX_UPLOAD_BYTES) return { ok: false, reason: "too-large", file: target, entry };
+      if (byteLen === 0 && ((target?.size || 0) > 0 || img || source === "paste")) {
+        return { ok: false, reason: "unreadable", file: target, entry };
       }
-      const sniffed = sniffImageMime(buf) || (mime === "image/svg+xml" && byteLen > 0 ? mime : "");
-      let finalMime = sniffed || mime || "application/octet-stream";
-      let blob = typeof Blob === "function" ? new Blob([buf], { type: finalMime }) : file;
+      const sniffed = sniffImageMime(buf) || (targetMime === "image/svg+xml" && byteLen > 0 ? targetMime : "");
+      let finalMime = sniffed || targetMime || "application/octet-stream";
+      let blob = typeof Blob === "function" ? new Blob([buf], { type: finalMime }) : target;
       let finalSize = byteLen;
-      let finalName = file?.name || (finalMime.startsWith("image/") ? tx("up.pastedImg", "粘贴的图片") + (MIME_EXT[finalMime] || ".png") : tx("up.file", "文件"));
+      let finalName = target?.name || (finalMime.startsWith("image/") ? tx("up.pastedImg", "粘贴的图片") + (MIME_EXT[finalMime] || ".png") : tx("up.file", "文件"));
       if (/^image\/(tiff|bmp)$/i.test(finalMime)) {
         const pngBlob = await maybeTranscodeToPng(blob, finalMime);
         if (pngBlob) {
@@ -71207,10 +71306,76 @@
         type: finalMime,
         size: finalSize,
         sniffed: sniffed || (finalMime === "image/png" ? "image/png" : ""),
-        synthetic: isSyntheticClipImg(file),
-        file,
+        synthetic: isSyntheticClipImg(target),
+        file: target,
+        entry,
       };
-    }, (err) => ({ ok: false, reason: "unreadable", err, file }));
+    };
+    const recoverViaEntry = async (initialErr) => {
+      let latest = file || null;
+      let lastErr = initialErr || null;
+      for (const delay of ENTRY_RETRY_DELAYS) {
+        if (!(await waitBackoff(delay)) || isCancelled()) {
+          return { ok: false, reason: "cancelled", file: latest, entry };
+        }
+        try {
+          const nextFile = await fetchEntryFile(entry);
+          if (isCancelled()) return { ok: false, reason: "cancelled", file: latest, entry };
+          if (!nextFile) continue;
+          latest = nextFile;
+          if ((nextFile.size || 0) > MAX_UPLOAD_BYTES) {
+            return { ok: false, reason: "too-large", file: nextFile, entry };
+          }
+          const retryBufP = readTargetBuf(nextFile);
+          if (!retryBufP) {
+            if ((nextFile.size || 0) > 0) {
+              return directResult(nextFile, mimeOf(nextFile) || mime, isImageFile(nextFile) || mimeOf(nextFile).startsWith("image/"));
+            }
+            continue;
+          }
+          const buf = await retryBufP;
+          if (isCancelled()) return { ok: false, reason: "cancelled", file: latest, entry };
+          const res = await finalizeBuf(buf, nextFile);
+          if (res.ok || res.reason === "too-large") return res;
+        } catch (err) {
+          if (isCancelled()) return { ok: false, reason: "cancelled", file: latest, entry };
+          lastErr = err;
+          logUploadReadWarn("entry-retry", err, latest?.name || file?.name);
+        }
+      }
+      return { ok: false, reason: "unreadable", err: lastErr, file: latest || file, entry };
+    };
+    let bufPromise = null;
+    try {
+      bufPromise = readTargetBuf(file);
+    } catch (err) {
+      if (!isCancelled() && source !== "paste") logUploadReadWarn("read", err, file?.name);
+      if (canUseEntry) return recoverViaEntry(err);
+      return Promise.resolve({ ok: false, reason: "unreadable", err, file, entry });
+    }
+    if (!bufPromise) {
+      if ((file?.size || 0) === 0 && (img || source === "paste")) {
+        if (canUseEntry) return recoverViaEntry(null);
+        return Promise.resolve({ ok: false, reason: "unreadable", file, entry });
+      }
+      return Promise.resolve(directResult(file, mime, img));
+    }
+    return bufPromise.then(
+      async (buf) => {
+        if (isCancelled()) return { ok: false, reason: "cancelled", file, entry };
+        const res = await finalizeBuf(buf, file);
+        if (!res.ok && res.reason === "unreadable" && canUseEntry) {
+          return recoverViaEntry(null);
+        }
+        return res;
+      },
+      (err) => {
+        if (isCancelled()) return { ok: false, reason: "cancelled", file, entry };
+        if (source !== "paste") logUploadReadWarn("read", err, file?.name);
+        if (canUseEntry) return recoverViaEntry(err);
+        return { ok: false, reason: "unreadable", err, file, entry };
+      },
+    );
   }
   const CLIP_IMG_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
   async function readClipboardBitmapFallback(baseName) {
@@ -71350,7 +71515,7 @@
     }
     return { msg: tx("up.failed", "上传失败，请稍后重试"), tag: tx("up.failTag", "失败"), retryable: true };
   }
-  const fileErrHint = (files) => files.some((f) => f.err && f.retryable && f.blob)
+  const fileErrHint = (files) => files.some((f) => f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
     ? tx("up.pendingRetry", "有附件没传上去，点重试或移除后再发")
     : tx("up.pendingRemove", "有附件没传上去，移除后再发");
 
@@ -71858,6 +72023,323 @@
     return out;
   }
 
+  function replaceAttachmentThumb(f) {
+    if (!f) return;
+    if (f.thumb) {
+      try { URL.revokeObjectURL(f.thumb); } catch {}
+      f.thumb = "";
+    }
+    if (f.isImage && f.blob && !f.thumbFailed && !isUnpreviewableImage(f.mime)) {
+      try { f.thumb = URL.createObjectURL(f.blob); } catch { f.thumb = ""; }
+    }
+  }
+  async function uploadAttachmentEntry(f, cfg) {
+    if (!f || f.removed || !f.blob) return;
+    f.uploading = true;
+    f.phase = "uploading";
+    f.progress = 0;
+    f.pct = 0;
+    f.determinate = false;
+    f._paintKey = "";
+    f.err = "";
+    f.errTag = "";
+    f.retryable = false;
+    cfg.onStart?.(f);
+    let m = cfg.getMachine?.() || "";
+    let fellBackFrom = "";
+    if (cfg.fallbackToHubOnOffline && m && !isMachineOnline(m)) {
+      fellBackFrom = m;
+      m = "";
+    }
+    let activeAbort = null;
+    const setAbort = (handle) => {
+      activeAbort = handle;
+      f.abort = handle;
+    };
+    const sendTo = async (targetMach) => {
+      f.machine = targetMach || "";
+      const up = routeReq(`/api/uploads?name=${encodeURIComponent(f.name)}${targetMach ? "&machine=" + encodeURIComponent(targetMach) : ""}`);
+      const res = await authUpload(up, f.blob, {
+        setAbort,
+        isAborted: () => !!f.removed,
+        onReset: () => {
+          if (f.removed) return;
+          f.phase = "uploading";
+          f.progress = 0;
+          f.pct = 0;
+          f.determinate = false;
+          cfg.onProgress?.(f);
+        },
+        onProgress: (ev) => {
+          if (f.removed) return;
+          const loaded = Number(ev?.loaded) || 0;
+          const total = (ev?.lengthComputable && ev.total > 0)
+            ? Number(ev.total)
+            : (f.size > 0 && loaded <= f.size * 1.1 ? f.size : 0);
+          if (total > 0) {
+            const raw = Math.max(0, Math.min(1, loaded / total));
+            f.determinate = true;
+            if (raw >= 1) {
+              f.progress = 1;
+              f.pct = 99;
+              f.phase = "processing";
+            } else {
+              f.progress = raw;
+              f.pct = Math.min(99, Math.max(0, Math.round(raw * 100)));
+              f.phase = "uploading";
+            }
+          } else {
+            f.determinate = false;
+            f.phase = "uploading";
+          }
+          cfg.onProgress?.(f);
+        },
+        onUploadLoad: () => {
+          if (f.removed || f.path || f.err) return;
+          f.determinate = true;
+          f.progress = 1;
+          f.pct = 99;
+          f.phase = "processing";
+          cfg.onProgress?.(f);
+        },
+      });
+      return { up, res };
+    };
+    try {
+      let { up, res } = await sendTo(m);
+      if (f.removed) return;
+      if (cfg.fallbackToHubOnOffline && m && !res.ok && isOfflineMachineUploadResp(res)) {
+        fellBackFrom = m;
+        m = "";
+        ({ up, res } = await sendTo(""));
+        if (f.removed) return;
+      }
+      if (res.status === 401 && !up.hub) {
+        const info = friendlyUploadError(null, 401, res.data?.error || res.statusText, up.hub, res.data);
+        f.err = info.msg;
+        f.errTag = info.tag;
+        f.retryable = false;
+        f.phase = "error";
+        showLogin();
+        return;
+      }
+      const d = res.data || {};
+      if (!res.ok) {
+        const info = friendlyUploadError(null, res.status, d.error || res.statusText, up.hub, d);
+        if (!f.removed) {
+          f.err = info.msg;
+          f.errTag = info.tag;
+          f.retryable = info.retryable && !!(f.blob || f.entry?.isFile || f.rawFile);
+          f.phase = "error";
+          toast(`${shortFileName(f.name)}：${f.err}`, "attn");
+        }
+        return;
+      }
+      if (!f.removed) {
+        f.path = d.path;
+        f.progress = 1;
+        f.pct = 100;
+        f.phase = "done";
+        if (typeof d.size === "number" && d.size > 0) f.size = d.size;
+        if (f.path && Number(d.w) > 0 && Number(d.h) > 0 && !thumbDims.has(f.path)) {
+          thumbDims.set(f.path, { w: Number(d.w), h: Number(d.h) });
+        }
+        if (f.isImage && f.path && f.blob && !thumbs.get(f.path)) {
+          try { thumbs.set(f.path, URL.createObjectURL(f.blob)); } catch {}
+        }
+        if (fellBackFrom) cfg.onOfflineFallback?.(fellBackFrom);
+      }
+    } catch (err) {
+      if (f.removed || err?.aborted) return;
+      logUploadReadWarn(cfg.logTag || "upload", err, f.name);
+      const info = friendlyUploadError(err, 0, "", false);
+      f.err = info.msg;
+      f.errTag = info.tag;
+      f.retryable = info.retryable && !!(f.blob || f.entry?.isFile || f.rawFile);
+      f.phase = "error";
+      toast(`${shortFileName(f.name)}：${f.err}`, "attn");
+    } finally {
+      if (f.abort === activeAbort) f.abort = null;
+      f.uploading = false;
+      cfg.onFinally?.(f);
+    }
+  }
+  async function retryAttachmentEntry(f, cfg) {
+    if (!f || f.removed) return;
+    const cancels = [];
+    f._cancelRead = () => { while (cancels.length) { try { cancels.pop()(); } catch {} } };
+    f.uploading = true;
+    f.phase = "preparing";
+    f.err = "";
+    f.errTag = "";
+    f.retryable = false;
+    cfg.onStart?.(f);
+    let readyToUpload = false;
+    try {
+      const cand = {
+        file: f.rawFile || null,
+        entry: f.entry?.isFile ? f.entry : getTransferEntry(f.rawFile),
+      };
+      const refreshEntry = !!(f.entry?.isFile && f.blob && f.blob === f.rawFile);
+      const res = await startReadCandidate(cand, f.source || "drop", {
+        refreshEntry,
+        isCancelled: () => !!f.removed,
+        registerCancel: (fn) => cancels.push(fn),
+      });
+      if (f.removed || res?.reason === "cancelled") return;
+      if (!res?.ok) {
+        const tooBig = res?.reason === "too-large";
+        const info = tooBig
+          ? { msg: tx("up.tooBig", "文件太大了（最多 25 MB）"), tag: tx("up.tooBigTag", "过大") }
+          : readFailInfo(f.source || "drop", f.isImage);
+        if (res?.err) logUploadReadWarn(cfg.logTag || "retry-read", res.err, f.name);
+        if (res?.file) f.rawFile = res.file;
+        if (res?.entry?.isFile) f.entry = res.entry;
+        f.blob = null;
+        f.err = info.msg;
+        f.errTag = info.tag;
+        f.retryable = !tooBig && (f.source !== "paste") && !!(f.entry?.isFile || f.rawFile);
+        f.phase = "error";
+        toast(`${shortFileName(f.name)}：${f.err}`, "attn");
+        return;
+      }
+      f.blob = res.blob;
+      f.size = res.size;
+      f.mime = res.type;
+      f.isImage = (res.type || "").startsWith("image/") || f.isImage;
+      if (res.name) f.name = res.name;
+      if (res.file) f.rawFile = res.file;
+      if (res.entry?.isFile) f.entry = res.entry;
+      replaceAttachmentThumb(f);
+      readyToUpload = true;
+    } catch (err) {
+      if (f.removed) return;
+      logUploadReadWarn(cfg.logTag || "retry-read", err, f.name);
+      const info = readFailInfo(f.source || "drop", f.isImage);
+      f.err = info.msg;
+      f.errTag = info.tag;
+      f.retryable = (f.source !== "paste") && !!(f.entry?.isFile || f.rawFile);
+      f.phase = "error";
+      toast(`${shortFileName(f.name)}：${f.err}`, "attn");
+    } finally {
+      f._cancelRead = null;
+      if (!readyToUpload) {
+        f.uploading = false;
+        cfg.onFailFinally?.(f);
+      }
+    }
+    if (readyToUpload && !f.removed) {
+      await cfg.upload(f);
+    }
+  }
+  function enqueueAttachmentEntries(list, entries, source, cfg) {
+    if (!list || !entries?.length) return;
+    let pasteClipReadUsed = false;
+    let offlineFallbackNotified = false;
+    const batchCtx = {
+      isOfflineNotified: () => offlineFallbackNotified,
+      markOfflineNotified: () => { offlineFallbackNotified = true; },
+    };
+    for (const entry of entries) {
+      const cands = entry.candidates || [];
+      if (!cands.length) continue;
+      const primary = cands.find((c) => c.file && !isSyntheticClipImg(c.file))?.file
+        || cands[0].file
+        || cands[0].prebuilt;
+      const primaryEntry = cands.find((c) => c.entry?.isFile)?.entry || getTransferEntry(primary);
+      const primaryMime = guessMime(primary) || String(primary?._itemType || "").toLowerCase();
+      const cancels = [];
+      const f = {
+        id: "fi" + (++fileChipSeq),
+        name: primary?.name || (isImageFile(primary) || primaryMime.startsWith("image/") ? tx("up.pastedImgPng", "粘贴的图片.png") : tx("up.file", "文件")),
+        size: primary?.size || 0,
+        isImage: isImageFile(primary) || primaryMime.startsWith("image/"),
+        thumb: "",
+        thumbFailed: false,
+        blob: null,
+        rawFile: cands.find((c) => c.file)?.file || null,
+        entry: primaryEntry?.isFile ? primaryEntry : null,
+        source,
+        mime: primaryMime,
+        machine: "",
+        path: "",
+        err: "",
+        errTag: "",
+        retryable: false,
+        uploading: true,
+        phase: "preparing",
+        progress: 0,
+        pct: 0,
+        determinate: false,
+        _paintKey: "",
+        _cancelRead: () => { while (cancels.length) { try { cancels.pop()(); } catch {} } },
+        removed: false,
+        abort: null,
+      };
+      list.push(f);
+      // Read transient clipboard/drop file handles synchronously.
+      const attempts = cands.map((c) => startReadCandidate(c, source, {
+        isCancelled: () => !!f.removed,
+        registerCancel: (fn) => cancels.push(fn),
+      }));
+      f.done = (async () => {
+        const results = await Promise.all(attempts);
+        f._cancelRead = null;
+        if (f.removed || results.every((r) => r.reason === "cancelled")) return;
+        // 1) Prefer readable clipboardData file items first.
+        const goodFile = results.filter((r) => r.ok && !r.fromHtml);
+        let winner = goodFile.find((r) => !r.synthetic && r.sniffed)
+          || goodFile.find((r) => r.sniffed)
+          || goodFile.find((r) => !r.synthetic && !isUnpreviewableImage(r.type))
+          || goodFile[0];
+        const tooBig = !winner && results.some((r) => r.reason === "too-large");
+        // 2) Fallback to navigator.clipboard.read() bitmap.
+        if (!winner && !tooBig && source === "paste" && f.isImage && !pasteClipReadUsed) {
+          pasteClipReadUsed = true;
+          winner = await readClipboardBitmapFallback(f.name);
+          if (f.removed) return;
+        }
+        // 3) Final fallback: text/html data:image/ embedded bitmap.
+        if (!winner && !tooBig) {
+          winner = results.find((r) => r.ok && r.fromHtml) || null;
+        }
+        if (!winner) {
+          const failRes = results.find((r) => !r.ok && r.err);
+          const updatedFile = results.find((r) => !r.ok && r.file)?.file;
+          const updatedEntry = results.find((r) => !r.ok && r.entry?.isFile)?.entry;
+          if (updatedFile) f.rawFile = updatedFile;
+          if (updatedEntry) f.entry = updatedEntry;
+          if (failRes?.err && source !== "paste") logUploadReadWarn(cfg.logTag || "prepare", failRes.err, f.name);
+          const info = tooBig
+            ? { msg: tx("up.tooBig", "文件太大了（最多 25 MB）"), tag: tx("up.tooBigTag", "过大") }
+            : readFailInfo(source, f.isImage);
+          f.err = info.msg;
+          f.errTag = info.tag;
+          f.retryable = !tooBig && source !== "paste" && !!(f.entry?.isFile || f.rawFile);
+          f.uploading = false;
+          f.phase = "error";
+          toast(`${shortFileName(f.name)}：${f.err}`, "attn");
+          cfg.onPrepareFail?.(f);
+          return;
+        }
+        f.blob = winner.blob;
+        f.size = winner.size;
+        f.mime = winner.type;
+        if (winner.file) f.rawFile = winner.file;
+        if (winner.entry?.isFile) f.entry = winner.entry;
+        f.isImage = (winner.type || "").startsWith("image/") || f.isImage;
+        if (winner.synthetic && results.length > 1) {
+          f.name = swapExtForMime(f.name, winner.type);
+        } else if (winner.name) {
+          f.name = winner.name;
+        }
+        replaceAttachmentThumb(f);
+        await cfg.upload(f, batchCtx);
+      })();
+    }
+    cfg.onBatchAdded?.();
+  }
+
   function bindFiles(form, machine, opts = {}) {
     const box = $(".files", form), picker = $('input[type="file"]', form);
     if (!box || !picker) return;
@@ -71893,7 +72375,7 @@
         const media = (f.thumb && !f.thumbFailed)
           ? `<img class="fi-thumb" src="${f.thumb}" alt="" data-fi="${i}">`
           : iconFor(f);
-        const retryBtn = (f.err && f.retryable && f.blob)
+        const retryBtn = (f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
           ? `<button type="button" class="retry" data-retry="${i}" title="${esc(tx("up.retryTitle", "重新上传"))}" aria-label="${esc(tx("up.retryAria", "重新上传 {name}", { name: f.name }))}">${esc(tx("common.retry", "重试"))}</button>`
           : "";
         const rmTitle = busy ? tx("up.cancelTitle", "取消上传") : tx("common.remove", "移除");
@@ -71959,223 +72441,27 @@
       lastOfflineFallbackToastAt = now;
       toast(tx("up.offlineFallbackHub", "{machine} 当前离线，附件已暂存到 Hub 本机", { machine: machineOfflineLabel(offlineId) }));
     };
-    const uploadEntry = async (f) => {
-      if (f.removed || !f.blob) return;
-      f.uploading = true;
-      f.phase = "uploading";
-      f.progress = 0;
-      f.pct = 0;
-      f.determinate = false;
-      f._paintKey = "";
-      f.err = "";
-      f.errTag = "";
-      f.retryable = false;
-      if (form._files.includes(f)) draw();
-      let m = machine() || "";
-      let fellBackFrom = "";
-      if (opts.fallbackToHubOnOffline && m && !isMachineOnline(m)) {
-        fellBackFrom = m;
-        m = "";
-      }
-      let activeAbort = null;
-      const setAbort = (handle) => {
-        activeAbort = handle;
-        f.abort = handle;
-      };
-      const sendTo = async (targetMach) => {
-        f.machine = targetMach || "";
-        const up = routeReq(`/api/uploads?name=${encodeURIComponent(f.name)}${targetMach ? "&machine=" + encodeURIComponent(targetMach) : ""}`);
-        const res = await authUpload(up, f.blob, {
-          setAbort,
-          isAborted: () => !!f.removed,
-          onReset: () => {
-            if (f.removed) return;
-            f.phase = "uploading";
-            f.progress = 0;
-            f.pct = 0;
-            f.determinate = false;
-            patchProgress(f);
-          },
-          onProgress: (ev) => {
-            if (f.removed) return;
-            const loaded = Number(ev?.loaded) || 0;
-            const total = (ev?.lengthComputable && ev.total > 0)
-              ? Number(ev.total)
-              : (f.size > 0 && loaded <= f.size * 1.1 ? f.size : 0);
-            if (total > 0) {
-              const raw = Math.max(0, Math.min(1, loaded / total));
-              f.determinate = true;
-              if (raw >= 1) {
-                f.progress = 1;
-                f.pct = 99;
-                f.phase = "processing";
-              } else {
-                f.progress = raw;
-                f.pct = Math.min(99, Math.max(0, Math.round(raw * 100)));
-                f.phase = "uploading";
-              }
-            } else {
-              f.determinate = false;
-              f.phase = "uploading";
-            }
-            patchProgress(f);
-          },
-          onUploadLoad: () => {
-            if (f.removed || f.path || f.err) return;
-            f.determinate = true;
-            f.progress = 1;
-            f.pct = 99;
-            f.phase = "processing";
-            patchProgress(f);
-          },
-        });
-        return { up, res };
-      };
-      try {
-        let { up, res } = await sendTo(m);
-        if (f.removed) return;
-        if (opts.fallbackToHubOnOffline && m && !res.ok && isOfflineMachineUploadResp(res)) {
-          fellBackFrom = m;
-          m = "";
-          ({ up, res } = await sendTo(""));
-          if (f.removed) return;
-        }
-        if (res.status === 401 && !up.hub) {
-          const info = friendlyUploadError(null, 401, res.data?.error || res.statusText, up.hub, res.data);
-          f.err = info.msg;
-          f.errTag = info.tag;
-          f.retryable = false;
-          f.phase = "error";
-          showLogin();
-          return;
-        }
-        const d = res.data || {};
-        if (!res.ok) {
-          const info = friendlyUploadError(null, res.status, d.error || res.statusText, up.hub, d);
-          if (!f.removed) {
-            f.err = info.msg;
-            f.errTag = info.tag;
-            f.retryable = info.retryable && !!f.blob;
-            f.phase = "error";
-            toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-          }
-          return;
-        }
-        if (!f.removed) {
-          f.path = d.path;
-          f.progress = 1;
-          f.pct = 100;
-          f.phase = "done";
-          if (typeof d.size === "number" && d.size > 0) f.size = d.size;
-          if (f.path && Number(d.w) > 0 && Number(d.h) > 0 && !thumbDims.has(f.path)) {
-            thumbDims.set(f.path, { w: Number(d.w), h: Number(d.h) });
-          }
-          if (f.isImage && f.path && f.blob && !thumbs.get(f.path)) {
-            try {
-              thumbs.set(f.path, URL.createObjectURL(f.blob));
-            } catch {}
-          }
-          if (fellBackFrom) notifyOfflineFallback(fellBackFrom);
-        }
-      } catch (err) {
-        if (f.removed || err?.aborted) return;
-        const info = friendlyUploadError(err, 0, "", false);
-        f.err = info.msg;
-        f.errTag = info.tag;
-        f.retryable = info.retryable && !!f.blob;
-        f.phase = "error";
-        toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-      } finally {
-        if (f.abort === activeAbort) f.abort = null;
-        f.uploading = false;
-        if (!f.removed && form._files.includes(f)) draw();
-      }
-    };
-    const addEntries = (entries, source = "pick") => {
-      let pasteClipReadUsed = false;
-      for (const entry of entries) {
-        const cands = entry.candidates || [];
-        if (!cands.length) continue;
-        // Read transient clipboard/drop file handles synchronously.
-        const attempts = cands.map((c) => startReadCandidate(c, source));
-        const primary = cands.find((c) => c.file && !isSyntheticClipImg(c.file))?.file
-          || cands[0].file
-          || cands[0].prebuilt;
-        const primaryMime = guessMime(primary) || String(primary?._itemType || "").toLowerCase();
-        const f = {
-          id: "fi" + (++fileChipSeq),
-          name: primary?.name || (isImageFile(primary) || primaryMime.startsWith("image/") ? tx("up.pastedImgPng", "粘贴的图片.png") : tx("up.file", "文件")),
-          size: primary?.size || 0,
-          isImage: isImageFile(primary) || primaryMime.startsWith("image/"),
-          thumb: "",
-          thumbFailed: false,
-          blob: null,
-          mime: primaryMime,
-          machine: "",
-          path: "",
-          err: "",
-          errTag: "",
-          retryable: false,
-          uploading: true,
-          phase: "preparing",
-          progress: 0,
-          pct: 0,
-          determinate: false,
-          _paintKey: "",
-          removed: false,
-          abort: null,
-        };
-        f.done = (async () => {
-          const results = await Promise.all(attempts);
-          if (f.removed) return;
-          // 1) Prefer readable clipboardData file items first.
-          const goodFile = results.filter((r) => r.ok && !r.fromHtml);
-          let winner = goodFile.find((r) => !r.synthetic && r.sniffed)
-            || goodFile.find((r) => r.sniffed)
-            || goodFile.find((r) => !r.synthetic && !isUnpreviewableImage(r.type))
-            || goodFile[0];
-          const tooBig = !winner && results.some((r) => r.reason === "too-large");
-          // 2) Fallback to navigator.clipboard.read() bitmap.
-          if (!winner && !tooBig && source === "paste" && f.isImage && !pasteClipReadUsed) {
-            pasteClipReadUsed = true;
-            winner = await readClipboardBitmapFallback(f.name);
-            if (f.removed) return;
-          }
-          // 3) Final fallback: text/html data:image/ embedded bitmap.
-          if (!winner && !tooBig) {
-            winner = results.find((r) => r.ok && r.fromHtml) || null;
-          }
-          if (!winner) {
-            const info = tooBig
-              ? { msg: tx("up.tooBig", "文件太大了（最多 25 MB）"), tag: tx("up.tooBigTag", "过大") }
-              : readFailInfo(source, f.isImage);
-            f.err = info.msg;
-            f.errTag = info.tag;
-            f.retryable = false;
-            f.uploading = false;
-            toast(`${shortFileName(f.name)}：${f.err}`, "attn");
-            draw();
-            return;
-          }
-          f.blob = winner.blob;
-          f.size = winner.size;
-          f.mime = winner.type;
-          f.isImage = (winner.type || "").startsWith("image/") || f.isImage;
-          if (winner.synthetic && results.length > 1) {
-            f.name = swapExtForMime(f.name, winner.type);
-          } else if (winner.name) {
-            f.name = winner.name;
-          }
-          if (f.isImage && !f.thumbFailed && !isUnpreviewableImage(f.mime)) {
-            try { f.thumb = URL.createObjectURL(f.blob); } catch { f.thumb = ""; }
-          }
-          draw();
-          await uploadEntry(f);
-        })();
-        form._files.push(f);
-      }
-      draw();
-    };
+    const uploadEntry = (f) => uploadAttachmentEntry(f, {
+      getMachine: () => machine() || "",
+      fallbackToHubOnOffline: !!opts.fallbackToHubOnOffline,
+      logTag: "upload",
+      onStart: (item) => { if (form._files.includes(item)) draw(); },
+      onProgress: patchProgress,
+      onOfflineFallback: notifyOfflineFallback,
+      onFinally: (item) => { if (!item.removed && form._files.includes(item)) draw(); },
+    });
+    const retryReadAndUpload = (f) => retryAttachmentEntry(f, {
+      logTag: "retry-read",
+      onStart: (item) => { if (form._files.includes(item)) draw(); },
+      onFailFinally: (item) => { if (!item.removed && form._files.includes(item)) draw(); },
+      upload: uploadEntry,
+    });
+    const addEntries = (entries, source = "pick") => enqueueAttachmentEntries(form._files, entries, source, {
+      logTag: "prepare",
+      onPrepareFail: draw,
+      onBatchAdded: draw,
+      upload: (item) => uploadEntry(item),
+    });
     const add = (list, source = "pick") => addEntries(list.map((file) => ({ candidates: [{ file }] })), source);
     $(".attach", form)?.addEventListener("click", (ev) => {
       ev?.preventDefault?.();
@@ -72214,8 +72500,9 @@
       const retryBtn = e.target.closest?.("[data-retry]");
       if (retryBtn) {
         const f = form._files[+retryBtn.dataset.retry];
-        if (!f || !f.blob || f.uploading) return;
-        f.done = uploadEntry(f);
+        if (!f || f.uploading || f.removed || (!f.blob && !f.entry?.isFile && !f.rawFile)) return;
+        const needsRefresh = !f.blob || (f.blob === f.rawFile && !!f.entry?.isFile);
+        f.done = needsRefresh ? retryReadAndUpload(f) : uploadEntry(f);
         return;
       }
       const rmBtn = e.target.closest?.("[data-rm]");
@@ -72223,6 +72510,7 @@
       const [f] = form._files.splice(+rmBtn.dataset.rm, 1);
       if (f) {
         f.removed = true;
+        try { f._cancelRead?.(); } catch {}
         try { f.abort?.abort(); } catch {}
         if (f.thumb) { try { URL.revokeObjectURL(f.thumb); } catch {} f.thumb = ""; }
         f.blob = null;
@@ -72287,7 +72575,7 @@
       });
     };
     form._clearFiles = () => {
-      form._files.forEach((f) => { f.removed = true; try { f.abort?.abort(); } catch {} });
+      form._files.forEach((f) => { f.removed = true; try { f._cancelRead?.(); } catch {} try { f.abort?.abort(); } catch {} });
       form._revokeFiles(form._files);
       form._files = [];
       draw();
