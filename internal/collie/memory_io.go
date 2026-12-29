@@ -59,20 +59,21 @@ type PeerBackupBundle struct {
 }
 
 type PeerBackupRecord struct {
-	ID            string   `json:"id"`
-	HubID         string   `json:"hub_id"`
-	Name          string   `json:"name"`
-	Note          string   `json:"note,omitempty"`
-	Avatar        string   `json:"avatar,omitempty"`
-	Addrs         []string `json:"addrs,omitempty"`
-	Mode          string   `json:"mode"`
-	Status        string   `json:"status"`
-	LinkMode      string   `json:"link_mode,omitempty"`
-	InboundHash   string   `json:"inbound_hash,omitempty"`
-	OutboundToken string   `json:"outbound_token,omitempty"`
-	ProtocolVer   int      `json:"protocol_ver,omitempty"`
-	CreatedAt     int64    `json:"created_at,omitempty"`
-	UpdatedAt     int64    `json:"updated_at,omitempty"`
+	ID              string   `json:"id"`
+	HubID           string   `json:"hub_id"`
+	Name            string   `json:"name"`
+	Note            string   `json:"note,omitempty"`
+	Avatar          string   `json:"avatar,omitempty"`
+	Addrs           []string `json:"addrs,omitempty"`
+	Mode            string   `json:"mode"`
+	Status          string   `json:"status"`
+	LinkMode        string   `json:"link_mode,omitempty"`
+	AutoApproveSend bool     `json:"auto_approve_send,omitempty"`
+	InboundHash     string   `json:"inbound_hash,omitempty"`
+	OutboundToken   string   `json:"outbound_token,omitempty"`
+	ProtocolVer     int      `json:"protocol_ver,omitempty"`
+	CreatedAt       int64    `json:"created_at,omitempty"`
+	UpdatedAt       int64    `json:"updated_at,omitempty"`
 }
 
 type PeerBlocklistBackup struct {
@@ -157,15 +158,22 @@ func exportPeerBackupBundle(db *sql.DB, secrets *SecretStore) (*PeerBackupBundle
 		}
 	}
 
-	rows, err := db.Query(`SELECT id, hub_id, name, note, avatar, addrs, mode, status, link_mode, inbound_hash, protocol_ver, created_at, updated_at FROM peers ORDER BY created_at ASC, id ASC`)
+	hasAutoApproveCol, _ := tableHasColumn(db, "peers", "auto_approve_send")
+	peerSelectSQL := `SELECT id, hub_id, name, note, avatar, addrs, mode, status, link_mode, 0, inbound_hash, protocol_ver, created_at, updated_at FROM peers ORDER BY created_at ASC, id ASC`
+	if hasAutoApproveCol {
+		peerSelectSQL = `SELECT id, hub_id, name, note, avatar, addrs, mode, status, link_mode, auto_approve_send, inbound_hash, protocol_ver, created_at, updated_at FROM peers ORDER BY created_at ASC, id ASC`
+	}
+	rows, err := db.Query(peerSelectSQL)
 	if err == nil {
 		for rows.Next() {
 			var rec PeerBackupRecord
 			var addrsRaw string
-			if err := rows.Scan(&rec.ID, &rec.HubID, &rec.Name, &rec.Note, &rec.Avatar, &addrsRaw, &rec.Mode, &rec.Status, &rec.LinkMode, &rec.InboundHash, &rec.ProtocolVer, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+			var autoApprove int
+			if err := rows.Scan(&rec.ID, &rec.HubID, &rec.Name, &rec.Note, &rec.Avatar, &addrsRaw, &rec.Mode, &rec.Status, &rec.LinkMode, &autoApprove, &rec.InboundHash, &rec.ProtocolVer, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 				rows.Close()
 				return nil, err
 			}
+			rec.AutoApproveSend = autoApprove != 0
 			_ = json.Unmarshal([]byte(addrsRaw), &rec.Addrs)
 			if secrets != nil {
 				rec.OutboundToken = strings.TrimSpace(secrets.GetKey("peer:"+rec.ID, "outbound_token"))
@@ -491,7 +499,9 @@ func parsePeerBackupBundle(raw []byte) (*PeerBackupBundle, error) {
 		}
 		p.Mode = normMode
 		switch p.Status {
-		case "active", "paused", "auth_failed", "revoked_by_peer", "pending_incoming", "pending_outgoing":
+		case "active", "paused", "auth_failed":
+		case "revoked_by_peer", "pending_incoming", "pending_outgoing":
+			p.AutoApproveSend = false
 		default:
 			return nil, &memoryIOError{status: 400, msg: "peers-config.json 包含非法好友状态"}
 		}
@@ -704,9 +714,13 @@ func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackup
 				}
 			}
 		}
+		autoApproveInt := 0
+		if p.AutoApproveSend && p.Status != "revoked_by_peer" && p.Status != "pending_incoming" && p.Status != "pending_outgoing" {
+			autoApproveInt = 1
+		}
 		if _, err := tx.Exec(`
-			INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, inbound_hash, protocol_ver, last_ok_at, last_active_at, created_at, updated_at)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+			INSERT INTO peers(id, hub_id, name, note, avatar, addrs, mode, status, link_mode, auto_approve_send, inbound_hash, protocol_ver, last_ok_at, last_active_at, created_at, updated_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 				hub_id=excluded.hub_id,
 				name=excluded.name,
@@ -716,10 +730,11 @@ func importPeerBackupBundle(db *sql.DB, secrets *SecretStore, bundle *PeerBackup
 				mode=excluded.mode,
 				status=excluded.status,
 				link_mode=excluded.link_mode,
+				auto_approve_send=excluded.auto_approve_send,
 				inbound_hash=excluded.inbound_hash,
 				protocol_ver=excluded.protocol_ver,
 				updated_at=excluded.updated_at
-		`, p.ID, p.HubID, p.Name, p.Note, SanitizePeerAvatar(p.Avatar), string(addrsJSON), p.Mode, p.Status, p.LinkMode, p.InboundHash, p.ProtocolVer, createdAt, updatedAt); err != nil {
+		`, p.ID, p.HubID, p.Name, p.Note, SanitizePeerAvatar(p.Avatar), string(addrsJSON), p.Mode, p.Status, p.LinkMode, autoApproveInt, p.InboundHash, p.ProtocolVer, createdAt, updatedAt); err != nil {
 			return 0, err
 		}
 	}
