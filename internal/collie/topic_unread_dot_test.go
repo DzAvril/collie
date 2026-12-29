@@ -873,16 +873,19 @@ async function runSuite(label, appSrc) {
     // Earlier unread Topic X
     { id: "e3", role: "user", text: "问话题X", at: hAgo(1.2), topic: "话题X" },
     { id: "e4", role: "collie", text: "话题X 最新结论。", at: hAgo(1.1), re: { entry: "e3" }, topic: "话题X" },
-    // Single ungrouped unread Collie reply (totalCount===1, topic==="")
-    { id: "e5", role: "collie", text: "独立未归类提醒：镜像构建完成。", at: hAgo(0.8) },
+    // Single ungrouped unread Collie reply with an open --opt card (totalCount===1, topic==="")
+    { id: "e5", role: "collie", text: "独立未归类提醒：镜像构建完成。", options: ["确认上线", "暂缓"], at: hAgo(0.8) },
     // Later unread Topic Y
     { id: "e6", role: "user", text: "问话题Y", at: hAgo(0.5), topic: "话题Y" },
     { id: "e7", role: "collie", text: "话题Y 最新结论。", at: hAgo(0.4), re: { entry: "e6" }, topic: "话题Y" },
   ];
+  const a6Pending = [
+    { id: "e5", at: hAgo(0.8), summary: "独立未归类提醒：镜像构建完成。", options: ["确认上线", "暂缓"] },
+  ];
   H7.T.setView("collie");
   H7.T.setState({ agents: [] });
   H7.T.setReadCursorId("e2");
-  H7.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", entries: a6Entries, workers: [], pending: [] });
+  H7.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", entries: a6Entries, workers: [], pending: a6Pending });
   H7.ctx.window.CollieI18n.setLang("zh");
   H7.scroller.scrollTop = 0;
   H7.T.renderSuper({ force: true });
@@ -891,7 +894,7 @@ async function runSuite(label, appSrc) {
 
   // Clicking single ungrouped unread entry e5 clears its unread dot immediately without skipping earlier Topic X!
   H7.T.openThreadDrawer("e5", "e5", "e5", { immediate: true });
-  assert.ok(!H7.rowOf("e5").includes('data-th-unread="1"'), label + " [A6]: opening single ungrouped unread entry e5 clears its unread dot immediately");
+  assert.ok(H7.rowOf("e5").length > 0 && !H7.rowOf("e5").includes('data-th-unread="1"'), label + " [A6]: opening single ungrouped unread entry e5 clears its unread dot immediately");
   assert.ok(H7.rowOf("e3").includes('data-th-unread="1"'), label + " [A6]: earlier Topic X remains unread after opening out-of-order e5");
   assert.equal(H7.T.getReadCursorId(), "e2", label + " [A6]: opening lone ungrouped e5 does not prematurely skip unread Topic X");
   H7.T.closeThreadDrawer({ immediate: true });
@@ -909,11 +912,11 @@ async function runSuite(label, appSrc) {
   H7Reload.T.setView("collie");
   H7Reload.T.setState({ agents: [] });
   H7Reload.scroller.clientHeight = 160;
-  H7Reload.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", topic_read_floor: a6ServerFloor, topic_read_cursors: { ...a6ServerCursors }, entries: a6Entries, workers: [], pending: [] });
+  H7Reload.T.setSup({ router: { status: "idle", alive: true }, last_read_entry_id: "e2", topic_read_floor: a6ServerFloor, topic_read_cursors: { ...a6ServerCursors }, entries: a6Entries, workers: [], pending: a6Pending });
   H7Reload.ctx.window.CollieI18n.setLang("zh");
   H7Reload.scroller.scrollTop = 0;
   H7Reload.T.renderSuper({ force: true });
-  assert.ok(!H7Reload.rowOf("e5").includes('data-th-unread="1"'), label + " [A6-reload]: single ungrouped e5 stays read across reload via server topic_read_cursors");
+  assert.ok(H7Reload.rowOf("e5").length > 0 && !H7Reload.rowOf("e5").includes('data-th-unread="1"'), label + " [A6-reload]: single ungrouped e5 stays read across reload via server topic_read_cursors");
   assert.ok(!H7Reload.rowOf("e6").includes('data-th-unread="1"'), label + " [A6-reload]: Topic Y stays read across reload via server topic_read_cursors");
   assert.ok(H7Reload.rowOf("e3").includes('data-th-unread="1"'), label + " [A6-reload]: untouched Topic X remains unread across reload");
 
