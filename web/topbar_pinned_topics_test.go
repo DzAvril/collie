@@ -151,8 +151,8 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-head-acts {",
 			"#v-collie .d-head-acts > .tc-head-acts { order: -1; }",
 			"@media (min-width: 761px) and (hover: hover) and (pointer: fine)",
-			"#v-collie:not(.is-topic-needs-acts) .d-head-acts > .tc-head-acts { display: none; }",
-			"--fade-size: 12px;",
+			"#v-collie .d-head-acts > .tc-head-acts { display: none; }",
+			"--fade-size: 16px;",
 			"padding-inline-end: 4px;",
 			".tsb-more-btn {",
 			"html.tc-dragging",
@@ -174,6 +174,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			"--tc-thumb-line",
 			".tsb-pin-btn",
 			"@media (min-width: 761px) and (hover: none) and (pointer: coarse)",
+			"is-topic-needs-acts",
 		} {
 			if strings.Contains(src, forbidden) {
 				t.Fatalf("%s must NOT retain removed tray/border/topbar-pin CSS token %q", label, forbidden)

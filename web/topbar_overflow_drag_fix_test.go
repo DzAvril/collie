@@ -14,8 +14,8 @@ func TestTopbarOverflowWheelAndDragFixContracts(t *testing.T) {
 
 	// 1. Conventional desktop flex shrink & opaque drag pill + absolute drop marker.
 	for _, want := range []string{
-		".tc-pin-item { flex: 0 1 auto; min-width: 60px; max-width: 144px; }",
-		"min-width: 72px;",
+		".tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }",
+		"min-width: 88px;",
 		".tc-pin-item.is-dragging,\n#v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {",
 		"background: var(--bg-2); opacity: 1; pointer-events: none; transition: none;",
 		"content: \"\"; position: absolute; pointer-events: none; z-index: var(--z-header-pop);",

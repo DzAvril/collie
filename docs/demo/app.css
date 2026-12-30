@@ -7989,7 +7989,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   #v-collie .d-head-acts > .tc-head-acts { order: -1; }
 }
 @media (min-width: 761px) and (hover: hover) and (pointer: fine) {
-  #v-collie:not(.is-topic-needs-acts) .d-head-acts > .tc-head-acts { display: none; }
+  #v-collie .d-head-acts > .tc-head-acts { display: none; }
 }
 @media (min-width: 761px) {
   @container collie-top (inline-size >= 540px) {
@@ -8036,7 +8036,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 
 /* Inner horizontal scroll track with scroll-driven edge fades + JS fallback */
 .tc-track {
-  --fade-size: 12px;
+  --fade-size: 16px;
   --fade-dir: right;
   --fade-start-pos: 0;
   --fade-end-pos: 100%;
@@ -8132,7 +8132,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   -webkit-tap-highlight-color: transparent;
   transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 160ms var(--glass-ease-press);
 }
-.tc-pin-item { flex: 0 1 auto; min-width: 60px; max-width: 144px; }
+.tc-pin-item { flex: 0 1 auto; min-width: 88px; max-width: 144px; }
 @media (hover: hover) {
   .tc-seg-item:not(.is-selected):hover {
     background: var(--tc-hover-bg);
@@ -8208,7 +8208,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 
 /* Restrained visual cue for the single persistent recent-unpinned slot (left hairline separator + subtle clock icon, zero dashed border) */
 .tc-pin-item.is-recent {
-  min-width: 72px;
+  min-width: 88px;
   padding: 0 10px;
   border: none;
   color: var(--fg-2);
@@ -8437,7 +8437,7 @@ html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user
 
 /* Compact desktop & tablet landscape: tighten per-item cap while retaining internal horizontal scroll + edge fade */
 @container collie-top (inline-size <= 840px) {
-  .tc-pin-item { max-width: 116px; }
+  .tc-pin-item { min-width: 84px; max-width: 120px; }
   .tc-seg-item { padding: 0 9px; }
   .tc-pin-item.is-recent { padding: 0 8px; }
   .tsb-rename-form { padding: 0 9px; max-width: min(220px, 100%); }
@@ -22708,6 +22708,12 @@ html.is-idle .np-skel-bar { animation: none; }
   #v-collie.has-notes:not(.notes-left) .topic-crumb {
     --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));
     max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
+  }
+  @container collie-top (inline-size < 1360px) {
+    #v-collie.has-notes:not(.notes-left) .topic-crumb {
+      --tc-s: 0px;
+      max-width: min(100%, var(--col));
+    }
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,

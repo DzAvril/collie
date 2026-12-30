@@ -62921,7 +62921,7 @@
     const recentSepChanged = !!activeRecentSep && (!!activeRecentSep.hidden !== prevRecentSepHidden);
     const anySepChanged = sepChanged || recentSepChanged;
     const scrollTarget = renaming && tsbRenameForm?.parentNode === tcTrackEl ? tsbRenameForm : nextSel;
-    if (!skipReads && !renaming && scrollTarget && (domMutated || anySepChanged || overBefore) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
+    if (!skipReads && !renaming && scrollTarget && (domMutated || anySepChanged || overBefore || prevSel !== nextSel) && tcTrackEl.scrollWidth > tcTrackEl.clientWidth + 1 && typeof scrollTarget.scrollIntoView === "function") {
       try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
       catch { try { scrollTarget.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
     }
@@ -63048,12 +63048,11 @@
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${+renValid}` : "";
     const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+!!b.isRecent}|${+b.isSelected}`).join("\x1e");
     const sigTail = `${+editing}|${renSig}|${lang}|${onbGated}|${+topbarGated}|${itemsSig}`;
-    const needsDesktopActs = active && (meta.isClosed || isTempActive);
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${+isTempActive}|${+meta.isNamed}|${+meta.isPinned}|${+meta.isClosed}|${+canRename}|${+topicCloseBusy}|${sigTail}`
       : `0|${+todayActive}|${sigTail}`;
     const topbarOpts = opts?.immediate && !opts?.keepMobAnim ? { immediate: true } : null;
-    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && !!$("#v-collie")?.classList?.contains?.("is-topic-needs-acts") === needsDesktopActs && (!tsbEl || tsbEl.hidden === !showCrumb)) {
+    if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
       if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
@@ -63066,7 +63065,6 @@
       ? _readTcTrackGeom(!opts?.immediate && !_tcDrag?.started && typeof tcTrackEl.getBoundingClientRect === "function" && (typeof gmLive !== "function" || gmLive()))
       : null;
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
-    $("#v-collie")?.classList?.toggle?.("is-topic-needs-acts", needsDesktopActs);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
     if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
     syncSideActive();

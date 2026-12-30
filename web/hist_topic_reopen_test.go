@@ -13,9 +13,12 @@ func TestHistTopicReopenStaticContracts(t *testing.T) {
 		t.Fatalf("read 01-conversation-composer.css: %v", err)
 	}
 	css := string(cssRaw)
-	wantCSS := "#v-collie:not(.is-topic-needs-acts) .d-head-acts > .tc-head-acts { display: none; }"
+	wantCSS := "@media (min-width: 761px) and (hover: hover) and (pointer: fine) {\n  #v-collie .d-head-acts > .tc-head-acts { display: none; }\n}"
 	if !strings.Contains(css, wantCSS) {
 		t.Fatalf("desktop topbar topic actions CSS missing %q", wantCSS)
+	}
+	if strings.Contains(css, "is-topic-needs-acts") {
+		t.Fatalf("desktop topbar topic actions CSS must not retain is-topic-needs-acts")
 	}
 
 	jsRaw, err := os.ReadFile(filepath.Join("js", "17a-notebook-threads.js"))
@@ -32,12 +35,15 @@ func TestHistTopicReopenStaticContracts(t *testing.T) {
 		"function _buildThCtxTarget(item)",
 		`thPopList?.addEventListener("contextmenu"`,
 		`thPopList?.addEventListener("keydown"`,
-		"const needsDesktopActs = active && (meta.isClosed || isTempActive);",
-		`$("#v-collie")?.classList?.toggle?.("is-topic-needs-acts", needsDesktopActs);`,
 		"|| (sup?.threads || []).find((t) => t && ((tk && normalizeTopicKey(t.topic) === tk) || t.root_id === activeThreadRoot));",
 	} {
 		if !strings.Contains(js, needle) {
 			t.Fatalf("17a-notebook-threads.js missing expected contract: %s", needle)
+		}
+	}
+	for _, forbidden := range []string{"needsDesktopActs", "is-topic-needs-acts"} {
+		if strings.Contains(js, forbidden) {
+			t.Fatalf("17a-notebook-threads.js must not retain %s", forbidden)
 		}
 	}
 
