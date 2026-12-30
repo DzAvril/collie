@@ -466,6 +466,7 @@ vm.runInContext(cacheSrc, ctx);
 const tailIdx = appSrc.lastIndexOf("})();");
 const hookCode = [
   "  globalThis.__T = {",
+  "    clearRecent: () => clearLastUnpinnedTopicIfMatch({ rootId: getLastUnpinnedTopicRoot() }),",
   "    setMainData: (data) => {",
   "      booted = true; cachePreAuth = false; view = 'collie';",
   "      sup.chat_revision = data.chat_revision || 1;",
@@ -565,7 +566,7 @@ const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =>
   T.exitTopicFilter({ immediate: true });
   serverPins = ["发版规划", "设计评审", "文档整理", "性能压测", "安全审计"];
   T.setMainData({ entries, topics, pinned_topics: serverPins });
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理", "性能压测"]);
+  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "设计评审", "文档整理", "性能压测", "线上排障"]);
   const stayNodes = [pinBtns()[0], pinBtns()[2], pinBtns()[3]];
 
   const d3 = makeDeferred();
@@ -574,7 +575,7 @@ const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =>
   startedAnims = [];
   pinBtns()[1].dispatchEvent({ type: "contextmenu", clientX: 660, clientY: 30 });
   tcCtxPin.dispatchEvent({ type: "click" });
-  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "文档整理", "性能压测", "安全审计"], "unpinning 2nd promotes 5th into 4th slot immediately");
+  assert.deepEqual(visibleOrder(), ["*主对话", "发版规划", "文档整理", "性能压测", "安全审计", "线上排障"], "unpinning 2nd promotes 5th into 4th slot immediately while keeping staging slot");
   assert.equal(pinBtns()[0], stayNodes[0]);
   assert.equal(pinBtns()[1], stayNodes[1]);
   assert.equal(pinBtns()[2], stayNodes[2]);
@@ -606,6 +607,7 @@ const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) =>
   await flush();
 
   // 5. Unpinning last pin in Main view defers child removal during #topic-crumb hide fade (0px jump), then cleans up on finish
+  T.clearRecent();
   serverPins = ["发版规划"];
   T.setMainData({ entries, topics, pinned_topics: serverPins });
   assert.equal(topicCrumb.hidden, false);

@@ -2871,7 +2871,20 @@
     for (const [lk, lv] of [...pinnedTopicsLocal.entries()]) if (lk === canonKey || cands.some((ck) => lv.keys.includes(ck))) pinnedTopicsLocal.delete(lk);
     const keys = cands.length ? cands : [canonKey], fallbackRec = { key: canonKey, root_id: cleanRootId, topic: cleanTopic };
     pinnedTopicsLocal.set(canonKey, { canonKey, pinned: nextPinned, seq: opSeq, inflight: true, keys, rootId: cleanRootId, topic: cleanTopic });
-    if (nextPinned) clearLastUnpinnedTopicIfMatch({ rootId: cleanRootId, topic: cleanTopic });
+    if (nextPinned) {
+      clearLastUnpinnedTopicIfMatch({ rootId: cleanRootId, topic: cleanTopic });
+    } else {
+      const inTodayView = typeof todayViewActive !== "undefined" && !!todayViewActive;
+      const activeTk = activeThreadRoot && !inTodayView
+        ? normalizeTopicKey(resolveActiveTopicThread()?.topic || _topicFilterFallbackTopic || "")
+        : "";
+      const isUnpinningActive = !inTodayView && !!activeThreadRoot && (
+        (cleanRootId && cleanRootId === activeThreadRoot)
+        || (activeTk && activeTk === normalizeTopicKey(cleanTopic))
+      );
+      if (isUnpinningActive) rememberRecentUnpinnedTopic({ rootId: activeThreadRoot || cleanRootId, topic: cleanTopic });
+      else clearLastUnpinnedTopicIfMatch({ rootId: cleanRootId, topic: cleanTopic });
+    }
     const refresh = () => { syncPinnedTopicsFallbackFromState(); _refreshPinsUI(); };
     const dropLoc = () => { if (pinnedTopicsLocal.get(canonKey)?.seq === opSeq) pinnedTopicsLocal.delete(canonKey); };
     const settleLatest = () => { const ok = opSeq >= (_topicPinSettledSeq.get(canonKey) || 0); if (ok) _topicPinSettledSeq.set(canonKey, opSeq); return ok; };

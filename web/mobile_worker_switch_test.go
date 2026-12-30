@@ -280,6 +280,7 @@ function bootEnv(label, appPath, workerPath, { width = 390 } = {}) {
     "    handleMobileLiveTriggerClick,\n" +
     "    handleMobileTopicWorkerTriggerClick,\n" +
     "    toggleMobileWorkerSwitcher,\n" +
+    "    openMobileWorkerSwitcher,\n" +
     "    closeMobileWorkerSwitcher,\n" +
     "    isMobileWorkerSwitcherOpen,\n" +
     "    syncWorkerDrawerSwitcher,\n" +
@@ -710,6 +711,40 @@ for (const [label, appPath, workerPath] of [
     E.T.syncMobileTopicWorkerPill();
     assert.equal(E.getEl("#topic-crumb").classList.contains("has-topic-wk"), false, label + ": desktop viewport removes .has-topic-wk");
     assert.equal(E.getEl("#mob-topic-wk-btn").hidden, true, label + ": desktop viewport hides topic ● N button");
+
+    // ─── Case 8: Desktop drawer switcher groups current-topic active tasks first in topic view ───
+    E.T.openWorkerDrawer({ worker: "t-run", paneId: "w20:p1", title: "PR 终检复核" });
+    E.T.syncWorkerDrawerSwitcher();
+    assert.equal(E.getEl("#wd-switch-pill").hidden, false, label + ": drawer switch pill visible in topic view");
+    E.T.openMobileWorkerSwitcher({ mode: "drawer", triggerEl: E.getEl("#wd-switch-pill") });
+    const topicDrawerHtml = pop.innerHTML;
+    const iThisGrp = topicDrawerHtml.indexOf("本话题 · 2");
+    const iTopicBlk = topicDrawerHtml.indexOf("移动端顶栏自验");
+    const iTopicRun = topicDrawerHtml.indexOf("PR 终检复核");
+    const iOtherGrp = topicDrawerHtml.indexOf("其他话题 · 1");
+    const iOtherTask = topicDrawerHtml.indexOf("其他话题在跑");
+    assert.ok(iThisGrp >= 0 && iTopicBlk > iThisGrp && iTopicRun > iTopicBlk, label + ": drawer in topic view groups current-topic active tasks first");
+    assert.ok(iOtherGrp > iTopicRun && iOtherTask > iOtherGrp, label + ": drawer in topic view groups other-topic active tasks below");
+    E.T.closeMobileWorkerSwitcher({ immediate: true });
+
+    // Topic view with 0 current-topic active workers: no empty "本话题" block, other tasks remain directly visible and switchable.
+    E.T.setActiveTopic("e999", "空任务话题");
+    E.T.syncWorkerDrawerSwitcher();
+    E.T.openMobileWorkerSwitcher({ mode: "drawer", triggerEl: E.getEl("#wd-switch-pill") });
+    const emptyTopicDrawerHtml = pop.innerHTML;
+    assert.equal(emptyTopicDrawerHtml.includes("本话题 · 0"), false, label + ": no empty current-topic header when 0 tasks match");
+    assert.ok(emptyTopicDrawerHtml.includes("其他话题 · 3"), label + ": all other active tasks stay grouped under 其他话题 · 3");
+    E.T.closeMobileWorkerSwitcher({ immediate: true });
+
+    // Main view (no activeThreadRoot): drawer switcher stays flat with zero topic section headers.
+    E.T.setActiveTopic("", "");
+    E.T.syncWorkerDrawerSwitcher();
+    E.T.openMobileWorkerSwitcher({ mode: "drawer", triggerEl: E.getEl("#wd-switch-pill") });
+    const mainDrawerHtml = pop.innerHTML;
+    assert.equal(mainDrawerHtml.includes("本话题 ·"), false, label + ": main view omits topic section header");
+    assert.equal(mainDrawerHtml.includes("其他话题 ·"), false, label + ": main view omits other-topics section header");
+    assert.ok(mainDrawerHtml.includes("移动端顶栏自验") && mainDrawerHtml.includes("其他话题在跑"), label + ": main view keeps all active tasks");
+    E.T.closeMobileWorkerSwitcher({ immediate: true });
   }
 }
 

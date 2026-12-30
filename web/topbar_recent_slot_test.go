@@ -626,6 +626,7 @@ function makeHarness(initialLS = {}) {
     "    reconcileDel: (nextSnap) => { reconcileChatDeletion(nextSnap); _tsbUiSig = ''; syncTopicStageUI(); },\n" +
     "    enter: (root, topic) => enterTopicFilter(root, '', root, { immediate: true, _loaded: true, defaultBottom: true, ...(topic ? { fallbackTopic: topic } : {}) }),\n" +
     "    enterRaw: (root, focus = '', anchor = '', opts = {}) => enterTopicFilter(root, focus, anchor, opts),\n" +
+    "    togglePin: (pinKey, rootId = '', topic = '', title = '') => toggleTopicPin(pinKey, rootId, topic, title),\n" +
     "    clearLRU: () => clearTopicSliceLRU(),\n" +
     "    migrateRoot: (from, to, topic = '') => migrateLastUnpinnedTopicRoot(from, to, topic),\n" +
     "    probeTarget: (targetId, curTh, curKey) => probeTargetInActiveTopicServer(targetId, curTh, curKey),\n" +
@@ -1253,6 +1254,57 @@ function makeHarness(initialLS = {}) {
     assert.equal(H.T.state().activeRoot, null);
     assert.equal(H.T.state().recentRoot, "e75");
     assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "冷拉回填专项"]);
+  }
+
+  // ── 11. Unpinning active pinned topic moves it into right-hand staging slot; unpinning inactive topic drops it ──
+  {
+    const H = makeHarness();
+    await H.flush();
+    const pins4 = ["发版规划", "设计评审", "性能优化", "安全审计"];
+    H.setServerPins(pins4);
+    H.T.setData({ chat_revision: 20, entries: baseEntries, topics: baseTopics, pinned_topics: pins4 });
+
+    // Enter pinned topic "设计评审" (e20) and unpin it while active -> drops into right-hand staging slot & stays selected!
+    H.T.enter("e20", "设计评审");
+    assert.equal(H.T.state().activeRoot, "e20");
+    await H.T.togglePin("设计评审", "e20", "设计评审", "设计评审");
+    await H.flush();
+    assert.equal(H.T.state().activeRoot, "e20", "active topic remains open after unpinning");
+    assert.equal(H.T.state().recentRoot, "e20", "unpinned active topic is saved into recent staging slot");
+    const lastAfterActiveUnpin = H.pinBtns()[H.pinBtns().length - 1];
+    assert.equal(lastAfterActiveUnpin.dataset.tcRoot, "e20");
+    assert.equal(lastAfterActiveUnpin.classList.contains("is-recent"), true, "unpinned active topic renders in staging slot");
+    assert.equal(lastAfterActiveUnpin.classList.contains("is-selected"), true, "unpinned active topic keeps active highlight");
+    assert.equal(H.tcRecentSep.hidden, false, "staging divider visible before unpinned active topic");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "性能优化", "安全审计", "*设计评审"]);
+
+    // Switching back to Main keeps the unpinned topic in the staging slot; switching to another unpinned topic replaces it naturally.
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().activeRoot, null);
+    assert.equal(H.T.state().recentRoot, "e20");
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "性能优化", "安全审计", "设计评审"]);
+
+    H.T.enter("e50", "线上排障");
+    assert.equal(H.T.state().recentRoot, "e50", "visiting another unpinned topic naturally replaces staging slot");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "性能优化", "安全审计", "*线上排障"]);
+
+    // Unpinning a NON-active pinned topic ("性能优化" e30 while viewing "线上排障" e50) removes it directly without touching staging slot.
+    await H.T.togglePin("性能优化", "e30", "性能优化", "性能优化");
+    await H.flush();
+    assert.equal(H.T.state().recentRoot, "e50", "unpinning non-active topic must NOT overwrite staging slot");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "安全审计", "*线上排障"]);
+
+    // Unpinning an overflow topic sitting in the staging slot while viewing Main removes it cleanly from the topbar.
+    const pins5 = ["发版规划", "安全审计", "线上排障", "性能优化", "设计评审"];
+    H.setServerPins(pins5);
+    H.T.setData({ chat_revision: 21, entries: baseEntries, topics: baseTopics, pinned_topics: pins5 });
+    H.T.enter("e20", "设计评审");
+    H.tcMainBtn.dispatchEvent({ type: "click" });
+    assert.equal(H.T.state().recentRoot, "e20", "5th pinned topic sits in staging slot while on Main");
+    await H.T.togglePin("设计评审", "e20", "设计评审", "设计评审");
+    await H.flush();
+    assert.equal(H.T.state().recentRoot, "", "unpinning inactive overflow topic clears it from staging slot");
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "安全审计", "线上排障", "性能优化"]);
   }
 })().catch((err) => {
   console.error(err);

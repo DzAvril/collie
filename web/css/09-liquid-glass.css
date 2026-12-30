@@ -11,14 +11,14 @@
 :root {
   --in-oklab: ;
   --glass-blur: blur(22px) saturate(190%) brightness(0.99);
-  --glass-blur-pill: blur(32px) saturate(190%) brightness(1.01);
-  --glass-blur-bar: blur(30px) saturate(190%) brightness(1.00);
+  --glass-blur-pill: blur(24px) saturate(196%) brightness(1.00);
+  --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
   --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
   --glass-bg: color-mix(in oklab, var(--fg) 4.2%, color-mix(in oklab, var(--bg) 76%, transparent));
-  --glass-bg-pill: color-mix(in oklab, var(--fg) 4.8%, color-mix(in oklab, var(--bg) 82%, transparent));
-  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg) 88%, transparent));
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 5.2%, color-mix(in oklab, var(--bg) 72%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg) 80%, transparent));
   --glass-bg-focus: color-mix(in oklab, var(--bg) 96%, transparent);
-  --glass-bg-bar: color-mix(in oklab, var(--fg) 4.4%, color-mix(in oklab, var(--bg) 84%, transparent));
+  --glass-bg-bar: color-mix(in oklab, var(--fg) 4.6%, color-mix(in oklab, var(--bg) 78%, transparent));
   --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 2.2%, color-mix(in oklab, var(--bg) 90%, transparent));
   --glass-bg-lens: color-mix(in oklab, var(--fg) 4.8%, color-mix(in oklab, var(--bg) 78%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4.6%, color-mix(in oklab, var(--bg) 82%, transparent));
@@ -100,14 +100,14 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-    --glass-blur-pill: blur(34px) saturate(195%) brightness(1.16);
-    --glass-blur-bar: blur(32px) saturate(192%) brightness(1.14);
+    --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
+    --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
     --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
     --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
-    --glass-bg-pill: color-mix(in oklab, var(--fg) 6.8%, color-mix(in oklab, var(--bg-3) 76%, transparent));
-    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 84%, transparent));
+    --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
+    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
     --glass-bg-focus: var(--glass-bg-pill-hover);
-    --glass-bg-bar: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg-3) 80%, transparent));
+    --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
     --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
     --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
     --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
@@ -178,14 +178,14 @@
 }
 :root[data-theme="dark"] {
   --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-  --glass-blur-pill: blur(34px) saturate(195%) brightness(1.16);
-  --glass-blur-bar: blur(32px) saturate(192%) brightness(1.14);
+  --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
+  --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
   --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
   --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
-  --glass-bg-pill: color-mix(in oklab, var(--fg) 6.8%, color-mix(in oklab, var(--bg-3) 76%, transparent));
-  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 84%, transparent));
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
   --glass-bg-focus: var(--glass-bg-pill-hover);
-  --glass-bg-bar: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg-3) 80%, transparent));
+  --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
   --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
   --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));

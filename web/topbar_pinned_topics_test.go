@@ -816,12 +816,13 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.ok(apiCalls.some((c) => c.url === "/api/super/topics/pin" && c.body?.topic === "线上排障" && c.body?.pinned === false));
   tcMainBtn.dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null);
-  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理"], "temporary unpinned pill must vanish immediately on exit");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "线上排障"], "active topic unpinned in-place remains in right-hand staging slot after exit");
+  assert.equal(pinBtns().at(-1).classList.contains("is-recent"), true, "retained unpinned active topic carries .is-recent in staging slot");
 
-  // 7. Capacity cap (>4 pinned topics): max 4 shown in topbar; selecting 5th pinned topic appends temporary segment cleanly
+  // 7. Capacity cap (>4 pinned topics): max 4 shown in topbar (+ retained staging slot); selecting 5th pinned topic replaces staging slot cleanly
   serverPins = ["发版规划", "设计评审", "文档整理", "性能压测", "安全审计", "成本优化"];
   T.setMainData({ entries: baseEntries, topics: baseTopics, workers: baseWorkers, pending: basePending, pinned_topics: serverPins });
-  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测"], "desktop topbar must cap pinned strip to at most 4 items");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "线上排障"], "desktop topbar must cap pinned strip to at most 4 items plus staging slot");
 
   T.enterTopicFilter("e60", "", "e60", { defaultBottom: true, fallbackTopic: "安全审计" });
   assert.deepEqual(visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*安全审计"]);

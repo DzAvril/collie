@@ -368,17 +368,23 @@
     if (!pop) return;
     const isDrawer = mode === "drawer";
     const isTopic = mode === "topic";
+    const isTopicDrawer = isDrawer && Array.isArray(snap.otherActive);
+    const otherActive = (isTopic || isTopicDrawer) && Array.isArray(snap.otherActive) ? snap.otherActive : [];
+    const totalActive = isTopicDrawer ? snap.activeCount + otherActive.length : snap.activeCount;
+    const totalBlocked = isTopicDrawer ? snap.blockedCount + otherActive.filter((it) => it.bucket === "blocked").length : snap.blockedCount;
+    const totalError = isTopicDrawer ? snap.errorCount + otherActive.filter((it) => it.bucket === "error").length : snap.errorCount;
+    const totalWarn = isTopicDrawer ? totalBlocked + totalError : snap.warnCount;
     const headTitle = isDrawer
       ? tx("worker.switchDrawerTitle", "切换子任务")
       : isTopic
         ? tx("worker.switchTopicTitle", "本话题子任务")
         : tx("worker.switchMainTitle", "进行中的子任务");
-    const headSub = snap.warnCount > 0
-      ? (snap.blockedCount > 0 && snap.errorCount === 0
-        ? tx("worker.switchHeadBlocked", "{warn} 项待确认 · 共 {n} 个在跑", { warn: snap.blockedCount, n: snap.activeCount })
-        : tx("worker.switchHeadWarn", "{warn} 项待处理 · 共 {n} 个在跑", { warn: snap.warnCount, n: snap.activeCount }))
-      : (snap.activeCount > 0
-        ? tx("side.liveAllRunning", "{n} 个在跑", { n: snap.activeCount })
+    const headSub = totalWarn > 0
+      ? (totalBlocked > 0 && totalError === 0
+        ? tx("worker.switchHeadBlocked", "{warn} 项待确认 · 共 {n} 个在跑", { warn: totalBlocked, n: totalActive })
+        : tx("worker.switchHeadWarn", "{warn} 项待处理 · 共 {n} 个在跑", { warn: totalWarn, n: totalActive }))
+      : (totalActive > 0
+        ? tx("side.liveAllRunning", "{n} 个在跑", { n: totalActive })
         : tx("worker.switchEmpty", "暂无在跑任务"));
 
     _mobWkPopItemsByKey = new Map();
@@ -400,14 +406,19 @@
         + `<span class="mob-wk-end">${endHtml}</span></button>`;
     };
 
-    const activeHtml = snap.active.map(rowHtml).join("");
+    const activeHtml = isTopicDrawer
+      ? (snap.active.length
+        ? `<div class="mob-wk-subhead"><span>${esc(tx("worker.switchThisTopicGroup", "本话题"))} · ${snap.active.length}</span></div>${snap.active.map(rowHtml).join("")}`
+        : "")
+      : snap.active.map(rowHtml).join("");
     const doneHtml = snap.recentDone.length
       ? `${snap.active.length ? '<hr class="mob-wk-sep">' : ""}${snap.recentDone.map(rowHtml).join("")}`
       : "";
-    const otherActive = isTopic && Array.isArray(snap.otherActive) ? snap.otherActive : [];
     const otherHtml = otherActive.length
       ? `${(snap.active.length || snap.recentDone.length) ? '<hr class="mob-wk-sep">' : ""}`
-        + `<div class="mob-wk-subhead"><span>${esc(tx("worker.switchOtherActive", "其他在跑"))}</span><span>${otherActive.length}</span></div>`
+        + (isTopicDrawer
+          ? `<div class="mob-wk-subhead"><span>${esc(tx("worker.switchOtherTopicsGroup", "其他话题"))} · ${otherActive.length}</span></div>`
+          : `<div class="mob-wk-subhead"><span>${esc(tx("worker.switchOtherActive", "其他在跑"))}</span><span>${otherActive.length}</span></div>`)
         + otherActive.map(rowHtml).join("")
       : "";
     const footBtn = !isDrawer
@@ -529,7 +540,9 @@
     const pop = $("#mob-wk-switch-pop");
     const mode = opts.mode === "drawer" ? "drawer" : opts.mode === "topic" ? "topic" : "main";
     if (!pop || ((mode === "main" || mode === "topic") && !narrow())) return false;
-    const snap = opts.snap || (mode === "topic" ? collectTopicSwitchWorkers() : collectLiveSwitchWorkers());
+    const isTopicDrawer = mode === "drawer" && typeof activeThreadRoot === "string" && !!activeThreadRoot;
+    const baseSnap = opts.snap || (mode === "topic" ? collectTopicSwitchWorkers() : collectLiveSwitchWorkers());
+    const snap = isTopicDrawer && !Array.isArray(baseSnap.otherActive) ? collectTopicSwitchWorkers(baseSnap) : baseSnap;
     if (!snap.all.length) { closeMobileWorkerSwitcher({ immediate: true }); return false; }
     const triggerEl = opts.triggerEl || $(mode === "drawer" ? "#wd-switch-pill" : mode === "topic" ? "#mob-topic-wk-btn" : "#mob-live-btn");
     const anchorEl = $(mode === "drawer" ? "#worker-drawer .wd-head" : mode === "topic" ? "#topic-crumb" : "#mob-left-island") || triggerEl;
@@ -682,7 +695,11 @@
     }
     if (popOpenDrawer) {
       if (!switchable) closeMobileWorkerSwitcher({ immediate: true });
-      else renderMobileWorkerSwitcherBody($("#mob-wk-switch-pop"), snap, "drawer");
+      else {
+        const isTopicDrawer = typeof activeThreadRoot === "string" && !!activeThreadRoot;
+        const popSnap = isTopicDrawer ? collectTopicSwitchWorkers(snap) : snap;
+        renderMobileWorkerSwitcherBody($("#mob-wk-switch-pop"), popSnap, "drawer");
+      }
     }
   }
 
