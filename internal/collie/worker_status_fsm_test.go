@@ -1054,7 +1054,7 @@ func TestWorkerStatusSingleWriteEntrypoint(t *testing.T) {
 						(fname == "worker_display.go" && fnName == "cloneWorkerForDisplay") {
 						continue
 					}
-					if fname == "super.go" && fnName == "cloneWorker" && sel.Sel.Name != "Status" {
+					if fname == "super_flush.go" && fnName == "cloneWorker" && sel.Sel.Name != "Status" {
 						continue
 					}
 					if (fname == "superapi_worker_stop.go" && sel.Sel.Name == "Session") ||
