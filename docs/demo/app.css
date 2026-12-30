@@ -8005,6 +8005,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   z-index: 2;
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   min-width: 0;
   max-width: min(100%, var(--col));
   height: 28px;
@@ -8014,10 +8015,19 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   background: transparent;
   box-shadow: none;
   box-sizing: border-box;
-  transform: translateX(var(--tc-s));
+  transform: translateX(calc(var(--tc-s) + var(--tc-glide-x, 0px)));
   -webkit-user-select: none;
   user-select: none;
 }
+.tc-anchors {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  height: 100%;
+  box-sizing: border-box;
+}
+.tc-anchors:empty { display: none; }
 .topic-crumb.is-renaming {
   background: transparent;
 }
@@ -8044,6 +8054,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 100%;
   height: 100%;
@@ -8155,6 +8166,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   box-shadow: none;
   color: var(--fg);
 }
+.topic-crumb.is-gliding .tc-seg-item.is-selected,
 .tc-track.is-gliding .tc-seg-item.is-selected {
   background: transparent;
 }
@@ -8218,6 +8230,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   border: none;
   color: var(--fg);
 }
+.topic-crumb.is-gliding .tc-pin-item.is-recent.is-selected,
 .tc-track.is-gliding .tc-pin-item.is-recent.is-selected {
   background: transparent;
 }
@@ -22714,7 +22727,7 @@ html.is-idle .np-skel-bar { animation: none; }
     position: absolute;
     left: 50%;
     top: 50%;
-    transform: translate(calc(-50% + var(--tc-s)), -50%);
+    transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);
     max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
@@ -34022,6 +34035,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
       background: var(--glass-row-hover);
       color: var(--fg);
     }
+    #v-collie .d-head > .topic-crumb.is-gliding .tc-seg-item.is-selected,
     #v-collie .d-head > .topic-crumb .tc-track.is-gliding .tc-seg-item.is-selected {
       background: transparent;
       box-shadow: none;

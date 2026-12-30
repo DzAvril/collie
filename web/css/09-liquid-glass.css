@@ -399,6 +399,7 @@
       background: var(--glass-row-hover);
       color: var(--fg);
     }
+    #v-collie .d-head > .topic-crumb.is-gliding .tc-seg-item.is-selected,
     #v-collie .d-head > .topic-crumb .tc-track.is-gliding .tc-seg-item.is-selected {
       background: transparent;
       box-shadow: none;

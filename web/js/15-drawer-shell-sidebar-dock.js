@@ -3781,7 +3781,12 @@
     }
 
     const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
-    const tcFrom = tcAfter?.width > 0 ? tcBefore.left - tcAfter.left : 0;
+    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes && !col?.classList?.contains?.("notes-left"));
+    const tcFrom = tcAfter?.width > 0
+      ? (tcUseCenter
+        ? (tcBefore.left + tcBefore.width / 2) - (tcAfter.left + tcAfter.width / 2)
+        : tcBefore.left - tcAfter.left)
+      : 0;
     const tcGlide = Math.abs(tcFrom) >= 0.5;
     const actsL = tcGlide ? $("#v-collie .d-head-acts")?.getBoundingClientRect?.()?.left : 0;
     const tcClipMax = tcGlide ? Math.min(actsL > 0 ? actsL - 12 : Infinity, Math.max(tcBefore.right, tcAfter.right)) : 0;
@@ -3843,9 +3848,11 @@
       }
       if (tcGlide) {
         const tx = tcFrom * (1 - prog);
-        tcEl.style.transform = formatVarTr("var(--tc-s, 0px)", tx);
-        const cr = tcAfter.right + tx - tcClipMax;
-        tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
+        tcEl.style.setProperty("--tc-glide-x", `${tx.toFixed(2)}px`);
+        if (!tcUseCenter) {
+          const cr = tcAfter.right + tx - tcClipMax;
+          tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
+        }
       }
       if (threadEls.length) {
         const ctr = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
@@ -3870,7 +3877,7 @@
       if (sideFullEl?.style) { sideFullEl.style.transform = ""; sideFullEl.style.opacity = ""; }
       if (sideRailEl?.style) { sideRailEl.style.transform = ""; sideRailEl.style.opacity = ""; }
       for (const el of headPushEls) el.style.transform = "";
-      if (tcGlide) { tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
+      if (tcGlide) { tcEl.style.removeProperty("--tc-glide-x"); tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
       if (isOpening) appEl.classList.remove("is-side-opening");
       for (const el of threadEls) el.style.transform = "";
       if (compEl) compEl.style.transform = "";

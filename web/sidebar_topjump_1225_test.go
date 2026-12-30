@@ -43,8 +43,8 @@ func TestSidebarCollapseTopJumpRegression(t *testing.T) {
 		if !strings.Contains(pair[1], "exactBottom: true") {
 			t.Fatalf("%s missing exactBottom capture in setSideCollapsed", pair[0])
 		}
-		if !strings.Contains(pair[1], `formatVarTr("var(--tc-s, 0px)"`) {
-			t.Fatalf("%s missing var(--tc-s, 0px)-preserving transform glide for #topic-crumb", pair[0])
+		if !strings.Contains(pair[1], `tcEl.style.setProperty("--tc-glide-x"`) {
+			t.Fatalf("%s missing --tc-glide-x transform glide for #topic-crumb", pair[0])
 		}
 	}
 
@@ -213,7 +213,8 @@ function tcLayoutRect() {
 }
 tcEl.getBoundingClientRect = () => {
   const base = tcLayoutRect();
-  const dx = parseCalcTx(tcEl.style.transform);
+  const gx = parseFloat(tcEl.style.getPropertyValue("--tc-glide-x") || "0") || 0;
+  const dx = gx || parseCalcTx(tcEl.style.transform);
   return { ...base, left: base.left + dx, right: base.right + dx };
 };
 
@@ -384,7 +385,8 @@ assert.equal(tcLeftBefore, 475.67);
 T.setSideCollapsed(true);
 assert.equal(appEl.classList.contains("is-side-closing"), true, "1080px collapse enters stageCollieClose");
 assert.equal(collieTopEl.style.marginLeft, "-226.8px", ".collie-top stages to collapsed width on frame 0");
-assert.ok(tcEl.style.transform.includes("var(--tc-s, 0px)"), "#topic-crumb transform preserves var(--tc-s, 0px)");
+assert.ok(tcEl.style.getPropertyValue("--tc-glide-x").endsWith("px"), "#topic-crumb sets --tc-glide-x without overwriting CSS transform");
+assert.equal(tcEl.style.transform, "", "#topic-crumb leaves inline transform empty so centered translate3d(-50%) is never clobbered");
 assert.ok(Math.abs(tcEl.getBoundingClientRect().left - tcLeftBefore) < 0.05, "frame 0 #topic-crumb visual left has 0px jump");
 assert.ok(tcEl.style.clipPath.startsWith("inset(0 "), "widened #topic-crumb applies right clip-path on frame 0 so it never overlaps .d-head-acts");
 assert.ok(dTitleEl.style.transform.includes("226.80px"), ".d-title starts aligned to expanded sidebar edge");
@@ -399,6 +401,7 @@ assert.ok(midLeft < tcLeftBefore && midLeft > 248.88, "mid-glide #topic-crumb mo
 stepFrames(25, 20);
 assert.equal(appEl.classList.contains("is-side-closing"), false);
 assert.equal(collieTopEl.style.marginLeft, "", "cleanup clears .collie-top marginLeft");
+assert.equal(tcEl.style.getPropertyValue("--tc-glide-x"), "", "cleanup clears #topic-crumb --tc-glide-x");
 assert.equal(tcEl.style.transform, "", "cleanup clears #topic-crumb inline transform");
 assert.equal(tcEl.style.clipPath, "", "cleanup clears #topic-crumb clip-path");
 assert.equal(tcEl.getBoundingClientRect().left, 248.88, "settled #topic-crumb lands at exact collapsed left");

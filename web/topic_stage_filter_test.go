@@ -113,7 +113,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);",
 			".topic-crumb {",
 			"--tc-s:",
-			"transform: translateX(var(--tc-s));",
+			"transform: translateX(calc(var(--tc-s) + var(--tc-glide-x, 0px)));",
 			".tc-seg-item {",
 			"border: none;",
 			"border-radius: 999px;",

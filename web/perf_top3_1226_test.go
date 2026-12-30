@@ -70,7 +70,7 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 			"#v-collie.has-notes:not(.notes-left) .topic-crumb {",
 			"--tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));",
 			"grid-area: 1 / 1 / 2 / -1;",
-			"transform: translate(calc(-50% + var(--tc-s)), -50%);",
+			"transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);",
 			"max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));",
 			".app #v-collie.has-notes.notes-left .topic-crumb {",
 		} {

@@ -740,7 +740,7 @@ html.is-idle .np-skel-bar { animation: none; }
     position: absolute;
     left: 50%;
     top: 50%;
-    transform: translate(calc(-50% + var(--tc-s)), -50%);
+    transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);
     max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */

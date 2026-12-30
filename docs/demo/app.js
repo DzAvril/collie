@@ -58842,7 +58842,12 @@
     }
 
     const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
-    const tcFrom = tcAfter?.width > 0 ? tcBefore.left - tcAfter.left : 0;
+    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes && !col?.classList?.contains?.("notes-left"));
+    const tcFrom = tcAfter?.width > 0
+      ? (tcUseCenter
+        ? (tcBefore.left + tcBefore.width / 2) - (tcAfter.left + tcAfter.width / 2)
+        : tcBefore.left - tcAfter.left)
+      : 0;
     const tcGlide = Math.abs(tcFrom) >= 0.5;
     const actsL = tcGlide ? $("#v-collie .d-head-acts")?.getBoundingClientRect?.()?.left : 0;
     const tcClipMax = tcGlide ? Math.min(actsL > 0 ? actsL - 12 : Infinity, Math.max(tcBefore.right, tcAfter.right)) : 0;
@@ -58904,9 +58909,11 @@
       }
       if (tcGlide) {
         const tx = tcFrom * (1 - prog);
-        tcEl.style.transform = formatVarTr("var(--tc-s, 0px)", tx);
-        const cr = tcAfter.right + tx - tcClipMax;
-        tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
+        tcEl.style.setProperty("--tc-glide-x", `${tx.toFixed(2)}px`);
+        if (!tcUseCenter) {
+          const cr = tcAfter.right + tx - tcClipMax;
+          tcEl.style.clipPath = cr > 0.5 ? `inset(0 ${cr.toFixed(2)}px 0 0)` : "";
+        }
       }
       if (threadEls.length) {
         const ctr = `translate3d(${cx.toFixed(2)}px, 0, 0)`;
@@ -58931,7 +58938,7 @@
       if (sideFullEl?.style) { sideFullEl.style.transform = ""; sideFullEl.style.opacity = ""; }
       if (sideRailEl?.style) { sideRailEl.style.transform = ""; sideRailEl.style.opacity = ""; }
       for (const el of headPushEls) el.style.transform = "";
-      if (tcGlide) { tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
+      if (tcGlide) { tcEl.style.removeProperty("--tc-glide-x"); tcEl.style.transform = ""; tcEl.style.clipPath = ""; }
       if (isOpening) appEl.classList.remove("is-side-opening");
       for (const el of threadEls) el.style.transform = "";
       if (compEl) compEl.style.transform = "";
@@ -61914,6 +61921,7 @@
     "topic-crumb", "tc-track", "tc-thumb", "tc-main-btn", "tc-main-sep", "tc-head-acts", "tsb-mob-back", "tsb-title", "tsb-rename-form", "tsb-title-input", "tsb-rename-err", "tsb-more-btn", "tsb-more-menu", "tsb-more-list", "tsb-act-pin", "tsb-act-rename", "tsb-act-sep", "tsb-act-close",
   ].map((id) => $("#" + id));
   var tcTodayBtn = $("#tc-today-btn");
+  var tcAnchorsEl = $("#tc-anchors");
   var tcRecentSep = $("#tc-recent-sep");
   const tcTrackEl = tcTrackRawEl || tsbEl;
   var tcCtxMenu = $("#tc-ctx-menu"), tcCtxList = $("#tc-ctx-list"), tcCtxPinBtn = $("#tc-ctx-pin"), tcCtxRenameBtn = $("#tc-ctx-rename"), tcCtxSep = $("#tc-ctx-sep"), tcCtxCloseBtn = $("#tc-ctx-close");
@@ -62550,13 +62558,25 @@
   function _stopTcThumbGlide() {
     if (_tcThumbAnim) { try { _tcThumbAnim.cancel?.(); } catch {} _tcThumbAnim = null; }
     tcTrackEl?.classList?.remove?.("is-gliding");
+    tsbEl?.classList?.remove?.("is-gliding");
     if (tcThumbEl) tcThumbEl.hidden = true;
+  }
+  function _tcThumbPos(el) {
+    if (!el) return { left: 0, width: 0 };
+    const host = (typeof tcThumbEl !== "undefined" && tcThumbEl?.parentNode) || tcTrackEl;
+    if (host && host !== tcTrackEl && typeof el.getBoundingClientRect === "function" && typeof host.getBoundingClientRect === "function") {
+      const er = el.getBoundingClientRect(), hr = host.getBoundingClientRect();
+      return { left: er.left - hr.left, width: er.width };
+    }
+    return { left: el.offsetLeft || 0, width: el.offsetWidth || 0 };
   }
   function _tcGlideThumb(prevEl, prevLeft, prevWidth, nextEl, preNextLeft = -1, preNextWidth = -1) {
     _stopTcThumbGlide();
     if (!prevEl || !nextEl || prevEl === nextEl || !(prevWidth > 0) || !tcThumbEl || !tcTrackEl) return;
-    const nextWidth = preNextWidth > 0 ? preNextWidth : (nextEl.offsetWidth || 0);
-    const nextLeft = preNextWidth > 0 ? preNextLeft : (nextEl.offsetLeft || 0);
+    const useHostRect = !!(tcThumbEl.parentNode && tcThumbEl.parentNode !== tcTrackEl && typeof nextEl.getBoundingClientRect === "function");
+    const np = useHostRect ? _tcThumbPos(nextEl) : null;
+    const nextWidth = np ? np.width : (preNextWidth > 0 ? preNextWidth : (nextEl.offsetWidth || 0));
+    const nextLeft = np ? np.left : (preNextWidth > 0 ? preNextLeft : (nextEl.offsetLeft || 0));
     if (!(nextWidth > 0) || (Math.abs(nextLeft - prevLeft) < 1 && Math.abs(nextWidth - prevWidth) < 1)) return;
     if (typeof tcThumbEl.animate !== "function" || (typeof gmLive === "function" && !gmLive())) return;
     const dx = prevLeft - nextLeft;
@@ -62564,6 +62584,7 @@
     tcThumbEl.style.left = `${nextLeft}px`;
     tcThumbEl.style.width = `${nextWidth}px`;
     tcTrackEl.classList.add("is-gliding");
+    tsbEl?.classList?.add?.("is-gliding");
     try {
       const kf0 = { transform: `translate3d(${dx.toFixed(1)}px, 0, 0)` };
       const kf1 = { transform: "translate3d(0, 0, 0)" };
@@ -62577,6 +62598,7 @@
         if (_tcThumbAnim !== anim) return;
         _tcThumbAnim = null;
         tcTrackEl?.classList?.remove?.("is-gliding");
+        tsbEl?.classList?.remove?.("is-gliding");
         if (tcThumbEl) tcThumbEl.hidden = true;
       };
       anim.onfinish = done;
@@ -62780,15 +62802,20 @@
     const beforeLeft = canFlip ? new Map() : null;
     const recentSepRef = typeof tcRecentSep !== "undefined" ? tcRecentSep : null;
     let prevSel = null;
-    for (const ch of (tcTrackEl.children || [])) {
-      const isSeg = !!ch?.classList?.contains?.("tc-seg-item");
-      if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep && ch !== recentSepRef)) continue;
-      if (beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r?.width > 0) beforeLeft.set(ch, r.left); }
-      if (isSeg) {
-        ch._tcL = ch.offsetLeft || 0; ch._tcW = ch.offsetWidth || 0;
-        if (!prevSel && ch.classList.contains("is-selected")) prevSel = ch;
+    const scanParent = (parent, allowFlip) => {
+      for (const ch of (parent?.children || [])) {
+        const isSeg = !!ch?.classList?.contains?.("tc-seg-item");
+        if (!ch || ch.hidden || (!isSeg && ch !== tcMainSep && ch !== recentSepRef)) continue;
+        if (allowFlip && beforeLeft) { const r = ch.getBoundingClientRect?.(); if (r?.width > 0) beforeLeft.set(ch, r.left); }
+        if (isSeg) {
+          const p = typeof _tcThumbPos === "function" ? _tcThumbPos(ch) : { left: ch.offsetLeft || 0, width: ch.offsetWidth || 0 };
+          ch._tcL = p.left; ch._tcW = p.width;
+          if (!prevSel && ch.classList.contains("is-selected")) prevSel = ch;
+        }
       }
-    }
+    };
+    if (typeof tcAnchorsEl !== "undefined" && tcAnchorsEl && tcAnchorsEl !== tcTrackEl) scanParent(tcAnchorsEl, false);
+    scanParent(tcTrackEl, true);
     return { overBefore, beforeLeft, prevSel };
   }
   function syncTopbarPinnedDom(items, mainSelected, opts = null) {
@@ -62802,7 +62829,7 @@
     const setSegBtn = (b, sel, lbl, ttl = lbl) => { nbSetCls(b, "is-selected", sel); nbSetAttr(b, "aria-pressed", String(sel)); nbSetProp(b, "title", ttl); _setTcLabel(b, lbl); };
     if (tcMainBtn) { const l = tx("topic.mainAnchor"); setSegBtn(tcMainBtn, mainSelected, l, mainSelected ? l : tx("topic.exitFilterAria")); }
     const todaySelected = !!opts?.todaySelected;
-    if (tcTodayBtn && tcTodayBtn.parentNode === tcTrackEl) setSegBtn(tcTodayBtn, todaySelected, tx("today.tab"));
+    if (tcTodayBtn && (tcTodayBtn.parentNode === tcTrackEl || (tcAnchorsEl && tcTodayBtn.parentNode === tcAnchorsEl))) setSegBtn(tcTodayBtn, todaySelected, tx("today.tab"));
     const prevSepHidden = !!tcMainSep?.hidden;
     if (tcMainSep) tcMainSep.hidden = !items.length;
     const sepChanged = !!tcMainSep && !!tcMainSep.hidden !== prevSepHidden;
@@ -63054,7 +63081,7 @@
     }
     const hasRecentSlot = segItems.some((b) => b.isRecent);
     const todayActive = typeof todayViewActive !== "undefined" && !!todayViewActive;
-    const hasTodayAnchor = !!(tcTodayBtn && tcTrackEl && tcTodayBtn.parentNode === tcTrackEl);
+    const hasTodayAnchor = !!(tcTodayBtn && (tcTodayBtn.parentNode === tcTrackEl || (tcAnchorsEl && tcTodayBtn.parentNode === tcAnchorsEl)));
     const editing = !!tsbRenameState, canRename = active && canRenameThreadObj(meta.th);
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
     const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || !!recentItem || editing || hasTodayAnchor);
