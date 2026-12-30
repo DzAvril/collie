@@ -33666,14 +33666,14 @@ html.is-composer-focus #super-thread .tl-spin::after {
 :root {
   --in-oklab: ;
   --glass-blur: blur(22px) saturate(190%) brightness(0.99);
-  --glass-blur-pill: blur(24px) saturate(196%) brightness(1.00);
-  --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
+  --glass-blur-pill: blur(32px) saturate(190%) brightness(1.01);
+  --glass-blur-bar: blur(30px) saturate(190%) brightness(1.00);
   --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
   --glass-bg: color-mix(in oklab, var(--fg) 4.2%, color-mix(in oklab, var(--bg) 76%, transparent));
-  --glass-bg-pill: color-mix(in oklab, var(--fg) 5.2%, color-mix(in oklab, var(--bg) 72%, transparent));
-  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg) 80%, transparent));
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 4.8%, color-mix(in oklab, var(--bg) 82%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg) 88%, transparent));
   --glass-bg-focus: color-mix(in oklab, var(--bg) 96%, transparent);
-  --glass-bg-bar: color-mix(in oklab, var(--fg) 4.6%, color-mix(in oklab, var(--bg) 78%, transparent));
+  --glass-bg-bar: color-mix(in oklab, var(--fg) 4.4%, color-mix(in oklab, var(--bg) 84%, transparent));
   --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 2.2%, color-mix(in oklab, var(--bg) 90%, transparent));
   --glass-bg-lens: color-mix(in oklab, var(--fg) 4.8%, color-mix(in oklab, var(--bg) 78%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4.6%, color-mix(in oklab, var(--bg) 82%, transparent));
@@ -33755,14 +33755,14 @@ html.is-composer-focus #super-thread .tl-spin::after {
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-    --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
-    --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
+    --glass-blur-pill: blur(34px) saturate(195%) brightness(1.16);
+    --glass-blur-bar: blur(32px) saturate(192%) brightness(1.14);
     --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
     --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
-    --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
-    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
+    --glass-bg-pill: color-mix(in oklab, var(--fg) 6.8%, color-mix(in oklab, var(--bg-3) 76%, transparent));
+    --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 84%, transparent));
     --glass-bg-focus: var(--glass-bg-pill-hover);
-    --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
+    --glass-bg-bar: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg-3) 80%, transparent));
     --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
     --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
     --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
@@ -33833,14 +33833,14 @@ html.is-composer-focus #super-thread .tl-spin::after {
 }
 :root[data-theme="dark"] {
   --glass-blur: blur(24px) saturate(192%) brightness(1.14);
-  --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
-  --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
+  --glass-blur-pill: blur(34px) saturate(195%) brightness(1.16);
+  --glass-blur-bar: blur(32px) saturate(192%) brightness(1.14);
   --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
   --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
-  --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
-  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 6.8%, color-mix(in oklab, var(--bg-3) 76%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 84%, transparent));
   --glass-bg-focus: var(--glass-bg-pill-hover);
-  --glass-bg-bar: color-mix(in oklab, var(--fg) 7%, color-mix(in oklab, var(--bg-3) 75%, transparent));
+  --glass-bg-bar: color-mix(in oklab, var(--fg) 6.5%, color-mix(in oklab, var(--bg-3) 80%, transparent));
   --glass-bg-bar-hover: color-mix(in oklab, var(--fg) 10.5%, color-mix(in oklab, var(--bg-3) 82%, transparent));
   --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
@@ -33978,6 +33978,71 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head > :is(.d-title, .topic-crumb, .d-head-acts, .icon-btn, .mob-left-island, .mob-seg-tabs),
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > :is(.peer-req-bar, .topic-merge-hint, .tsb-more-pop, .tc-ctx-pop, .msg-more-pop, .tsb-rename-err) {
     pointer-events: auto;
+  }
+
+  /* ── 1b) Centered Floating Glass Capsule for Top Notification Banners (.peer-req-bar / .router-pending-bar) ── */
+  #v-collie > .collie-top > .router-pending-bar:not([hidden]) {
+    width: fit-content;
+    max-width: min(var(--thread-max, 720px), calc(100% - 32px));
+    margin: 2px auto 8px;
+    min-height: 34px;
+    padding: 4px 5px 4px 13px;
+    box-sizing: border-box;
+    gap: 9px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-rim);
+    background: var(--glass-sheen), var(--glass-bg-bar);
+    box-shadow: var(--glass-shadow-pill);
+    color: var(--glass-ink-soft);
+    -webkit-backdrop-filter: var(--glass-blur-bar);
+    backdrop-filter: var(--glass-blur-bar);
+    isolation: isolate;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  #v-collie > .collie-top > .router-pending-bar:not([hidden]):hover {
+    border-color: var(--glass-rim-strong);
+    background: var(--glass-sheen-hover), var(--glass-bg-bar-hover);
+    box-shadow: var(--glass-shadow-hover);
+  }
+  #v-collie > .collie-top > .router-pending-bar .dot.blocked {
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--attn);
+    box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--attn) 18%, transparent);
+  }
+  #v-collie > .collie-top > .peer-req-bar .dot.blocked {
+    background: var(--fg-3);
+    box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--fg-3) 18%, transparent);
+  }
+  #v-collie > .collie-top > .router-pending-bar .rp-text {
+    flex: 0 1 auto;
+    color: var(--glass-ink-soft);
+  }
+  #v-collie > .collie-top > .router-pending-bar .rp-btn {
+    min-block-size: 26px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-rim-strong);
+    background: var(--glass-thumb-bg);
+    color: var(--fg);
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--fg) 6%, transparent);
+  }
+  #v-collie > .collie-top > .router-pending-bar .rp-btn:hover:not(:disabled) {
+    border-color: var(--glass-rim-focus);
+    background: var(--glass-bg-focus);
+  }
+  @media (max-width: 760px) {
+    #v-collie > .collie-top > .router-pending-bar:not([hidden]) {
+      max-width: calc(100% - 24px);
+      margin: 0 auto 6px;
+      padding: 4px 5px 4px 12px;
+      font-size: 12px;
+    }
+    #v-collie > .collie-top > .router-pending-bar .rp-btn {
+      min-block-size: 28px;
+      padding: 0 11px;
+    }
   }
 
   /* Desktop top & tail clearance so first/last content never sits occluded while mid-scroll glides crisply under glass */
@@ -34408,7 +34473,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
 
 /* ── 7) Accessibility Fallbacks (Reduced Motion -> High Contrast -> Reduced Transparency -> Forced Colors LAST) ── */
 @media (prefers-reduced-motion: reduce) {
-  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item, #super-composer .cbox, .pending-bar),
+  #v-collie :is(#collie-head-btn, .topic-crumb, .notes-head-btn, .today-head-btn, .tsb-more-btn, .tc-seg-item, .router-pending-bar, #super-composer .cbox, .pending-bar),
   .side :is(.side-search-trig, .nav-item, .item) {
     transition: none;
   }
@@ -34455,6 +34520,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   .side :is(.nav-item, .item).active,
   .side .sr-btn:is(.active, .on),
   .side .sf-btn.active { background: var(--st-tint-strong); box-shadow: none; }
+  #v-collie > .collie-top > .router-pending-bar,
   #v-collie #collie-head-btn,
   #v-collie .d-head > .topic-crumb,
   #v-collie .d-head > .d-head-acts > :is(.head-text-btn, .tsb-more-btn),
@@ -34502,6 +34568,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     border-color: ButtonBorder;
     box-shadow: none;
   }
+  #v-collie > .collie-top > .router-pending-bar,
   #v-collie #collie-head-btn,
   #v-collie .d-head > .topic-crumb,
   #v-collie .d-head > .d-head-acts > :is(.head-text-btn, .tsb-more-btn),
