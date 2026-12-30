@@ -265,16 +265,12 @@
   background: var(--fg-3);
   pointer-events: none;
 }
-.msg.assistant ul:not([class]) ul:not([class]) > li::before {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.25px var(--fg-3);
+/* 3-level ul bullets: disc -> circle -> square (mixed ul/ol aware) */
+.msg.assistant :is(ul, ol):not([class]) ul:not([class]) > li::before {
+  background: transparent; box-shadow: inset 0 0 0 1.25px var(--fg-3); border-radius: 50%; width: 5px; height: 5px;
 }
-.msg.assistant ul:not([class]) ul:not([class]) ul:not([class]) > li::before {
-  background: var(--fg-3);
-  box-shadow: none;
-  border-radius: 1px;
-  width: 4.5px;
-  height: 4.5px;
+.msg.assistant :is(ul, ol):not([class]) :is(ul, ol):not([class]) ul:not([class]) > li::before {
+  background: var(--fg-3); box-shadow: none; border-radius: 1px; width: 4.5px; height: 4.5px;
 }
 .msg.assistant ol:not([class]) {
   --ol-start: 0;
@@ -296,6 +292,17 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+/* 3-level ol markers: 1. -> a. -> i. */
+.msg.assistant :is(ul, ol):not([class]) ol:not([class]) > li::before { content: counter(cm-ol, lower-alpha) "."; }
+.msg.assistant :is(ul, ol):not([class]) :is(ul, ol):not([class]) ol:not([class]) > li { padding-left: 1.95em; }
+.msg.assistant :is(ul, ol):not([class]) :is(ul, ol):not([class]) ol:not([class]) > li::before { content: counter(cm-ol, lower-roman) "."; width: 1.65em; }
+:is(.msg.user.is-md, .tl-note-text) ol:not([class]) { list-style-type: decimal; }
+:is(.msg.user.is-md, .tl-note-text) :is(ul, ol):not([class]) ol:not([class]) { list-style-type: lower-alpha; }
+:is(.msg.user.is-md, .tl-note-text) :is(ul, ol):not([class]) :is(ul, ol):not([class]) ol:not([class]) { list-style-type: lower-roman; padding-left: 1.55em; }
+:is(.msg.user.is-md, .tl-note-text) ul:not([class]) { list-style-type: disc; }
+:is(.msg.user.is-md, .tl-note-text) ul:not([class]) > li::marker { font-size: 1.05em; }
+:is(.msg.user.is-md, .tl-note-text) :is(ul, ol):not([class]) ul:not([class]) { list-style-type: circle; }
+:is(.msg.user.is-md, .tl-note-text) :is(ul, ol):not([class]) :is(ul, ol):not([class]) ul:not([class]) { list-style-type: square; }
 .msg.assistant a { text-underline-offset: 3px; }
 .msg code {
   font-family: var(--mono);
