@@ -355,7 +355,22 @@ func isExemptWriteStdinArgs(args map[string]any) bool {
 	if !ok {
 		return false
 	}
-	return chars == "" || strings.TrimSpace(chars) == "exit"
+	if chars == "" {
+		return true
+	}
+	// Allow only horizontal whitespace around "exit" plus a single optional
+	// trailing CR/LF; forbid leading newlines (e.g. "\nexit\n") because an
+	// initial newline submits whatever is already buffered in the PTY.
+	trimmed := chars
+	if strings.HasSuffix(trimmed, "\r\n") {
+		trimmed = trimmed[:len(trimmed)-2]
+	} else if strings.HasSuffix(trimmed, "\n") || strings.HasSuffix(trimmed, "\r") {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	if strings.ContainsAny(trimmed, "\r\n") {
+		return false
+	}
+	return strings.Trim(trimmed, " \t") == "exit"
 }
 
 func isExemptWriteStdinRawArgs(raw json.RawMessage) bool {

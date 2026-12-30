@@ -631,51 +631,78 @@ func (b *acpBridge) childExited() bool {
 
 // sendCancelBounded writes a standard ACP v1 session/cancel notification to
 // acpIn without waiting for any JSON-RPC response. Running the write on a
-// bounded goroutine prevents a wedged child pipe from stalling promptLoop or
-// cleanup while preserving strict wire ordering before any queued next prompt.
+// bounded goroutine prevents a wedged child pipe from stalling promptLoop,
+// inputLoop, or cleanup while preserving strict wire ordering before any
+// queued next prompt. Before writing under writeMu, the pre-write guard checks
+// !aborted and (when clearTurnSeq > 0) turnSeq == clearTurnSeq &&
+// unsettledTurnSeq == clearTurnSeq (lock order: writeMu -> stateMu) so an
+// abandoned timed-out cancel goroutine can never cancel a newer turn.
+// Returns skipClose=true when the write failed or timed out so cleanup() skips
+// session/close and falls straight through to EOF->SIGTERM->SIGKILL.
 func (b *acpBridge) sendCancelBounded(sid string, clearTurnSeq int64, closePipeOnTimeout bool) bool {
 	if sid == "" || b.acpIn == nil || b.childExited() {
-		return false
+		return sid != ""
 	}
 	timeout := b.cancelNotifyTimeoutOrDefault()
+	var aborted atomic.Bool
+	resCh := make(chan error, 1)
 	sent := make(chan struct{})
 	b.requestWG.Add(1)
 	go func() {
 		defer close(sent)
 		defer b.requestWG.Done()
-		if err := b.sendJSONWithTimeout(map[string]any{
+		var clearOnWrote func()
+		if clearTurnSeq > 0 {
+			clearOnWrote = func() {
+				b.stateMu.Lock()
+				if b.unsettledTurnSeq == clearTurnSeq {
+					b.unsettledSessionID = ""
+					b.unsettledTurnSeq = 0
+				}
+				b.stateMu.Unlock()
+			}
+		}
+		_, err := b.sendJSONWithGuard(map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "session/cancel",
 			"params":  map[string]any{"sessionId": sid},
-		}, timeout); err == nil && clearTurnSeq > 0 {
-			b.stateMu.Lock()
-			if b.unsettledTurnSeq == clearTurnSeq {
-				b.unsettledSessionID = ""
-				b.unsettledTurnSeq = 0
+		}, timeout, func() bool {
+			if aborted.Load() {
+				return false
 			}
-			b.stateMu.Unlock()
-		}
+			if clearTurnSeq > 0 {
+				b.stateMu.Lock()
+				ok := b.turnSeq == clearTurnSeq && b.unsettledTurnSeq == clearTurnSeq
+				b.stateMu.Unlock()
+				if !ok {
+					return false
+				}
+			}
+			return true
+		}, clearOnWrote)
+		resCh <- err
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-sent:
-		return false
+		return <-resCh != nil
 	case <-timer.C:
+		aborted.Store(true)
 		if closePipeOnTimeout {
 			// Closing the pipe releases a blocked write if the child stopped
 			// reading stdin; stopBridgeChildProcess then escalates EOF->SIGTERM->SIGKILL.
 			_ = b.acpIn.Close()
 			<-sent
-			return true
 		}
-		return false
+		return true
 	}
 }
 
 // cancelUnsettledForCleanup sends a bounded best-effort ACP v1 session/cancel
 // notification before teardown when the last prompt did not finish with a
-// normal stopReason. Returns true if the timeout closed acpIn to unblock write.
+// normal stopReason. Returns true when the write failed or timed out so
+// cleanup() skips session/close and escalates directly to EOF->SIGTERM->SIGKILL.
 func (b *acpBridge) cancelUnsettledForCleanup(timedOut bool) bool {
 	b.stateMu.Lock()
 	sid := b.unsettledSessionID
@@ -692,8 +719,8 @@ func (b *acpBridge) cleanup() {
 	b.cancelWD.disarm()
 	if b.cmd != nil {
 		timedOut := b.cancelWD.expired()
-		pipeClosed := b.cancelUnsettledForCleanup(timedOut)
-		if !pipeClosed && !timedOut && b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
+		skipClose := b.cancelUnsettledForCleanup(timedOut)
+		if !skipClose && !timedOut && b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			closed := make(chan struct{})
 			go func() {
@@ -731,14 +758,27 @@ func (b *acpBridge) sendJSON(v any) error {
 }
 
 func (b *acpBridge) sendJSONWithTimeout(v any, timeout time.Duration) error {
+	_, err := b.sendJSONWithGuard(v, timeout, nil, nil)
+	return err
+}
+
+// sendJSONWithGuard marshals v and, after acquiring writeMu, evaluates an
+// optional canWrite predicate (lock order: writeMu -> stateMu; stateMu is
+// never held across sendJSON). If canWrite returns false, the write is skipped
+// cleanly. Optional onWrote runs while still holding writeMu once Write
+// succeeds so state transitions are atomic with respect to subsequent writers.
+func (b *acpBridge) sendJSONWithGuard(v any, timeout time.Duration, canWrite func() bool, onWrote func()) (bool, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		return err
+		return false, err
 	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
+	if canWrite != nil && !canWrite() {
+		return false, nil
+	}
 	if b.acpIn == nil {
-		return io.ErrClosedPipe
+		return false, io.ErrClosedPipe
 	}
 	if timeout > 0 {
 		if f, ok := b.acpIn.(*os.File); ok {
@@ -748,7 +788,13 @@ func (b *acpBridge) sendJSONWithTimeout(v any, timeout time.Duration) error {
 		}
 	}
 	_, err = b.acpIn.Write(append(raw, '\n'))
-	return err
+	if err != nil {
+		return false, err
+	}
+	if onWrote != nil {
+		onWrote()
+	}
+	return true, nil
 }
 
 func (b *acpBridge) callACP(ctx context.Context, method string, params any) (json.RawMessage, error) {
@@ -1846,7 +1892,7 @@ func (b *acpBridge) armCancelWatchdog(turnSeq int64, cancel context.CancelFunc) 
 	})
 }
 
-func (b *acpBridge) sendCancelAsync(sid string, clearTurnSeq int64) {
+func (b *acpBridge) sendCancelAsync(sid string, expectedTurnSeq int64) {
 	if sid == "" {
 		return
 	}
@@ -1854,18 +1900,19 @@ func (b *acpBridge) sendCancelAsync(sid string, clearTurnSeq int64) {
 	b.requestWG.Add(1)
 	go func() {
 		defer b.requestWG.Done()
-		if err := b.sendJSONWithTimeout(map[string]any{
+		_, _ = b.sendJSONWithGuard(map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "session/cancel",
 			"params":  map[string]any{"sessionId": sid},
-		}, timeout); err == nil && clearTurnSeq > 0 {
-			b.stateMu.Lock()
-			if b.unsettledTurnSeq == clearTurnSeq {
-				b.unsettledSessionID = ""
-				b.unsettledTurnSeq = 0
+		}, timeout, func() bool {
+			if expectedTurnSeq <= 0 {
+				return true
 			}
+			b.stateMu.Lock()
+			ok := b.working && b.turnSeq == expectedTurnSeq
 			b.stateMu.Unlock()
-		}
+			return ok
+		}, nil)
 	}()
 }
 
@@ -1916,10 +1963,10 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 					}
 				} else if working && sid != "" {
 					b.armCancelWatchdog(turnSeq, cancel)
-					b.sendCancelAsync(sid, 0)
+					b.sendCancelAsync(sid, turnSeq)
 				} else if !working {
 					if unsettledSID != "" {
-						b.sendCancelAsync(unsettledSID, unsettledTurn)
+						b.sendCancelBounded(unsettledSID, unsettledTurn, false)
 					}
 					b.reportAgent("idle", "")
 				}
@@ -1940,7 +1987,7 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 				} else if working && time.Since(prev) > 2*time.Second && sid != "" {
 					b.printf("\n\x1b[33m[Interrupting… press Ctrl-C again to exit]\x1b[0m\n")
 					b.armCancelWatchdog(turnSeq, cancel)
-					b.sendCancelAsync(sid, 0)
+					b.sendCancelAsync(sid, turnSeq)
 				} else {
 					cancel()
 					return

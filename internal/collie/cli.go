@@ -1085,7 +1085,8 @@ func runQueueCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	case len(args) > 0 && (args[0] == "list" || args[0] == "ls"):
 		fs := newCLIFlagSet("queue list", out, errOut, "usage: collie queue list|ls [--before <id>]")
 		before := fs.String("before", "", "list before this trigger ID (next_before from the previous page)")
-		if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		reordered := reorderKnownFlagsFirst(args[1:], map[string]bool{"before": true}, map[string]bool{"h": true, "help": true})
+		if err := fs.Parse(reordered); errors.Is(err, flag.ErrHelp) {
 			return nil
 		} else if err != nil {
 			return err
@@ -1105,7 +1106,8 @@ func runQueueCLI(args []string, call cliAPICaller, out, errOut io.Writer) error 
 	case len(args) > 0 && args[0] == "cancel":
 		const cancelUsage = "usage: collie queue cancel <id> [id ...]"
 		fs := newCLIFlagSet("queue cancel", out, errOut, cancelUsage)
-		if err := fs.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
+		reordered := reorderKnownFlagsFirst(args[1:], nil, map[string]bool{"h": true, "help": true})
+		if err := fs.Parse(reordered); errors.Is(err, flag.ErrHelp) {
 			return nil
 		} else if err != nil {
 			return err

@@ -25,6 +25,26 @@ type roundTripFunc1230 func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc1230) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+type lockedBufWriteCloser1230 struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *lockedBufWriteCloser1230) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *lockedBufWriteCloser1230) Close() error { return nil }
+
+type errWriteCloser1230 struct {
+	err error
+}
+
+func (w *errWriteCloser1230) Write([]byte) (int, error) { return 0, w.err }
+func (w *errWriteCloser1230) Close() error              { return nil }
+
 // ---------------------------------------------------------------------------
 // Item 1: ACP session/cancel closure + stopWorker error ACP & plugin Codex
 // ---------------------------------------------------------------------------
@@ -359,6 +379,195 @@ for raw in sys.stdin:
 		if !strings.Contains(string(rawWire), "cancel:sid-stoperr-1") {
 			t.Fatalf("expected cleanup session/cancel after abnormal stopReason=error, wire:\n%s", string(rawWire))
 		}
+	})
+
+	t.Run("idle_esc_followed_by_turn2_preserves_wire_order_and_deduplicates_double_esc", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		wirePath := filepath.Join(dir, "wire.log")
+		mockBin := filepath.Join(dir, "mock-acp-idle-esc-order")
+		const script = `#!/usr/bin/env python3
+import json, sys
+
+wire_path = sys.argv[1]
+def log(line):
+    with open(wire_path, "a") as f:
+        f.write(line + "\n")
+
+def send(obj):
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", **obj}) + "\n")
+    sys.stdout.flush()
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        send({"id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"id": mid, "result": {"sessionId": "sid-order-1"}})
+    elif method == "session/prompt":
+        text = params["prompt"][0]["text"]
+        log("prompt:" + text)
+        if text == "turn1":
+            send({"id": mid, "result": {"stopReason": "error"}})
+        else:
+            send({"method": "session/update", "params": {"sessionId": "sid-order-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "turn2-ok"}}}})
+            send({"id": mid, "result": {"stopReason": "end_turn"}})
+    elif method == "session/cancel":
+        log("cancel:" + params.get("sessionId", ""))
+`
+		if err := os.WriteFile(mockBin, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		pr, pw := io.Pipe()
+		var out bytes.Buffer
+		b := &acpBridge{
+			provider: &pluginProvider{spec: &AgentPluginSpec{
+				ID: "mock-acp-order", Label: "Mock ACP Order", Protocol: "acp",
+				Command: mockBin, Args: []string{wirePath},
+			}},
+			cfg:                 acpBridgeConfig{Cwd: dir, CollieHome: dir, Bin: mockBin, Bypass: true},
+			transcriptDir:       filepath.Join(dir, "tx"),
+			stdin:               pr,
+			stdout:              &out,
+			stderr:              &out,
+			cancelNotifyTimeout: 300 * time.Millisecond,
+		}
+		readOut := func() string { b.outMu.Lock(); defer b.outMu.Unlock(); return out.String() }
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- b.run(ctx) }()
+
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) && !strings.Contains(readOut(), "❯ ") {
+			time.Sleep(15 * time.Millisecond)
+		}
+		_, _ = io.WriteString(pw, "turn1\r")
+		for time.Now().Before(deadline) && strings.Count(readOut(), "❯ ") < 2 {
+			time.Sleep(15 * time.Millisecond)
+		}
+		// Send double idle Esc followed immediately by Turn 2 prompt.
+		// Because idle Esc waits synchronously for sendCancelBounded, cancel
+		// must be emitted once and strictly before prompt:turn2.
+		_, _ = pw.Write([]byte{0x1b})
+		time.Sleep(55 * time.Millisecond) // allow parseBridgeInput 40ms standalone-Esc timer
+		_, _ = pw.Write([]byte{0x1b})
+		time.Sleep(55 * time.Millisecond)
+		_, _ = io.WriteString(pw, "turn2\r")
+		for time.Now().Before(deadline) && !strings.Contains(readOut(), "turn2-ok") {
+			time.Sleep(15 * time.Millisecond)
+		}
+		_ = pw.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("bridge exited with error: %v\n%s", err, readOut())
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("bridge did not exit cleanly")
+		}
+		rawWire, err := os.ReadFile(wirePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := string(rawWire)
+		if got := strings.Count(wire, "cancel:sid-order-1"); got != 1 {
+			t.Fatalf("expected exactly 1 session/cancel across double idle Esc, got %d\nwire:\n%s", got, wire)
+		}
+		cancelIdx := strings.Index(wire, "cancel:sid-order-1")
+		turn2Idx := strings.Index(wire, "prompt:turn2")
+		if cancelIdx < 0 || turn2Idx < 0 || cancelIdx >= turn2Idx {
+			t.Fatalf("expected cancel strictly before prompt:turn2\nwire:\n%s", wire)
+		}
+	})
+
+	t.Run("timed_out_sendCancelBounded_never_writes_ghost_cancel_into_turn2", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		var bufMu sync.Mutex
+		writer := &lockedBufWriteCloser1230{mu: &bufMu, buf: &buf}
+		b := &acpBridge{
+			acpIn:               writer,
+			sessionID:           "sid-ghost",
+			turnSeq:             1,
+			unsettledSessionID:  "sid-ghost",
+			unsettledTurnSeq:    1,
+			cancelNotifyTimeout: 40 * time.Millisecond,
+		}
+		// Hold writeMu so Turn 1's sendCancelBounded times out before acquiring writeMu.
+		b.writeMu.Lock()
+		timedOut := b.sendCancelBounded("sid-ghost", 1, false)
+		if !timedOut {
+			b.writeMu.Unlock()
+			t.Fatal("expected sendCancelBounded to time out while writeMu is held")
+		}
+		// Advance to Turn 2 before releasing writeMu (simulating promptLoop starting Turn 2).
+		b.stateMu.Lock()
+		b.turnSeq = 2
+		b.unsettledTurnSeq = 2
+		b.working = true
+		b.stateMu.Unlock()
+		b.writeMu.Unlock()
+
+		// Write Turn 2 prompt and drain the abandoned Turn 1 cancel goroutine.
+		if err := b.sendJSON(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      2,
+			"method":  "session/prompt",
+			"params":  map[string]any{"sessionId": "sid-ghost", "prompt": []map[string]any{{"type": "text", "text": "turn2"}}},
+		}); err != nil {
+			t.Fatalf("sendJSON turn2: %v", err)
+		}
+		b.requestWG.Wait()
+
+		bufMu.Lock()
+		gotWire := buf.String()
+		bufMu.Unlock()
+		if strings.Contains(gotWire, `"session/cancel"`) {
+			t.Fatalf("abandoned timed-out Turn 1 cancel must never write ghost session/cancel into Turn 2:\n%s", gotWire)
+		}
+		if !strings.Contains(gotWire, `"session/prompt"`) {
+			t.Fatalf("expected Turn 2 session/prompt on wire:\n%s", gotWire)
+		}
+
+		// Also verify sendCancelAsync drops stale Turn 1 working-Esc once Turn 2 starts.
+		b.writeMu.Lock()
+		b.sendCancelAsync("sid-ghost", 1)
+		b.writeMu.Unlock()
+		b.requestWG.Wait()
+		bufMu.Lock()
+		gotWireAfter := buf.String()
+		bufMu.Unlock()
+		if strings.Contains(gotWireAfter, `"session/cancel"`) {
+			t.Fatalf("stale sendCancelAsync for Turn 1 must never cancel Turn 2:\n%s", gotWireAfter)
+		}
+	})
+
+	t.Run("cleanup_skips_session_close_when_cancel_write_returns_error", func(t *testing.T) {
+		t.Parallel()
+		errWriter := &errWriteCloser1230{err: os.ErrDeadlineExceeded}
+		b := &acpBridge{
+			acpIn:               errWriter,
+			unsettledSessionID:  "sid-deadline",
+			unsettledTurnSeq:    1,
+			cancelNotifyTimeout: 300 * time.Millisecond,
+		}
+		start := time.Now()
+		skipClose := b.cancelUnsettledForCleanup(false)
+		elapsed := time.Since(start)
+		if !skipClose {
+			t.Fatal("expected cancelUnsettledForCleanup to return skipClose=true when Write returns os.ErrDeadlineExceeded")
+		}
+		if elapsed > 200*time.Millisecond {
+			t.Fatalf("write-error cancel should return immediately without waiting for timer, took %v", elapsed)
+		}
+		b.requestWG.Wait()
 	})
 }
 
@@ -799,6 +1008,23 @@ func TestHarness1230CLISyntaxSymmetry(t *testing.T) {
 		if summary.OK || !slices.Equal(summary.Cancelled, []string{"t1", "t3"}) || !slices.Equal(summary.Failed, []string{"t-bad"}) {
 			t.Fatalf("unexpected partial-cancel summary: %+v", summary)
 		}
+
+		// Trailing -h/--help after positional args must reorder and show help with 0 API calls.
+		calls = nil
+		out.Reset()
+		for _, helpArgs := range [][]string{
+			{"cancel", "t1", "-h"},
+			{"cancel", "t1", "--help"},
+			{"ls", "--before", "t1", "-h"},
+			{"ls", "t1", "-h"},
+		} {
+			if err := runQueueCLI(helpArgs, fakeCall, &out, &errOut); err != nil {
+				t.Fatalf("runQueueCLI(%v) failed: %v", helpArgs, err)
+			}
+		}
+		if len(calls) != 0 {
+			t.Fatalf("trailing -h/--help must never invoke API, got calls: %+v", calls)
+		}
 	})
 
 	t.Run("show_source_scrollback_maps_to_recent_unwrapped", func(t *testing.T) {
@@ -920,7 +1146,8 @@ func TestHarness1230WriteStdinPostReportExempt(t *testing.T) {
 		`{"session_id":101,"chars":"","yield_time_ms":1000}`,
 		`{"session_id":101,"chars":"exit"}`,
 		`{"session_id":101,"chars":"exit\n"}`,
-		`{"session_id":101,"chars":"  exit \r\n","yield_time_ms":500}`,
+		`{"session_id":101,"chars":"  exit \t\r\n","yield_time_ms":500}`,
+		`{"session_id":101,"chars":"\texit\r"}`,
 	}
 	for _, args := range exemptArgs {
 		m := parseCodexTool(t, args)
@@ -932,6 +1159,11 @@ func TestHarness1230WriteStdinPostReportExempt(t *testing.T) {
 	nonExemptArgs := []string{
 		`{"session_id":101,"chars":"\n"}`,
 		`{"session_id":101,"chars":"   "}`,
+		`{"session_id":101,"chars":"\nexit\n"}`,
+		`{"session_id":101,"chars":"\rexit\n"}`,
+		`{"session_id":101,"chars":" \nexit\n"}`,
+		`{"session_id":101,"chars":"exit\n\n"}`,
+		`{"session_id":101,"chars":"exit\r\n\r\n"}`,
 		`{"session_id":101,"chars":"git status\n"}`,
 		`{"session_id":101,"chars":"exit 1\n"}`,
 		`{"session_id":101,"chars":"exit && rm -rf /"}`,
@@ -1047,6 +1279,17 @@ func TestHarness1230CodexCrossRestartDoneDedup(t *testing.T) {
 		sp7.workerPromptAt = map[string]time.Time{"wk-codex": t0.Add(15 * time.Second)}
 		if sp7.shouldSuppressSettledByReportLocked(wk7, time.Time{}, t0, now, true, false, false, false, workerTurnActivity{}) {
 			t.Fatal("new prompt after ReportAt must wake router")
+		}
+
+		// 8) In-process active baseline + timestamp-less empty user turn (hasUserTurn only) must wake router,
+		// whereas cold restart (no active baseline) still suppresses clean persisted --done.
+		sp8, wk8 := makeEnv()
+		if !sp8.shouldSuppressSettledByReportLocked(wk8, time.Time{}, t0, now, true, false, false, false, workerTurnActivity{hasUserTurn: true}) {
+			t.Fatal("cold restart with no baseline should still suppress clean persisted --done")
+		}
+		sp8.workerBaseline = map[string]workerTurnBaseline{"wk-codex": {msgCount: 4, userCount: 1}}
+		if sp8.shouldSuppressSettledByReportLocked(wk8, time.Time{}, t0, now, true, false, false, false, workerTurnActivity{hasUserTurn: true}) {
+			t.Fatal("in-process active baseline with empty post-baseline user turn (hasUserTurn=true) must wake router")
 		}
 	})
 

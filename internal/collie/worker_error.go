@@ -2430,9 +2430,9 @@ func (sp *Super) workerPersistedDoneCrossRestartLocked(
 		return false
 	}
 	// If an in-process baseline already exists (Turn 1 already settled in this
-	// Hub process), genuine post-baseline output or activity belongs to a newer
-	// turn and must wake the router.
-	if sp.workerBaseline[w.Name].active() && (foundNew || turnAct.hasActivity || turnAct.tools > 0) {
+	// Hub process), genuine post-baseline output, user input, or activity
+	// belongs to a newer turn and must wake the router.
+	if sp.workerBaseline[w.Name].active() && (foundNew || turnAct.hasActivity || turnAct.tools > 0 || turnAct.hasUserTurn) {
 		return false
 	}
 	return true
