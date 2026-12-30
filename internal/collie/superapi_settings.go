@@ -544,6 +544,7 @@ func (s *Server) normalizeMergedSettings(ns *Settings, prev Settings) {
 	if ns.RouterFallbackKind == "" {
 		ns.RouterFallbackModel = ""
 	}
+	ns.RouterFallbackOn = normalizeRouterFallbackOn(ns.RouterFallbackOn)
 	ns.RouterEffort = effectiveEffort(ns.RouterKind, ns.RouterModel, ns.RouterEffort)
 	ns.WorkerEffort = effectiveEffort(ns.WorkerKind, ns.WorkerModel, ns.WorkerEffort)
 	if len(ns.EngineDefaultEfforts) > 0 {

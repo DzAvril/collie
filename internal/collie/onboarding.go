@@ -21,13 +21,14 @@ import (
 // Code is a stable contract the web UI localizes; Detail is the raw clipped
 // diagnostic shown in the native <details> block and copied to the clipboard.
 type RouterErrorView struct {
-	Code     string    `json:"code"` // not_installed|auth|rate|quota|network|launch_failed|unknown
-	Reason   string    `json:"reason,omitempty"`
-	Kind     string    `json:"kind,omitempty"`
-	LoginCmd string    `json:"login_cmd,omitempty"`
-	Detail   string    `json:"detail,omitempty"`
-	At       time.Time `json:"at,omitempty"`
-	Retries  int       `json:"retries,omitempty"`
+	Code         string    `json:"code"`                    // not_installed|auth|region|rate|overloaded|quota|refusal|stream_cut|network|launch_failed|unknown
+	FailureClass string    `json:"failure_class,omitempty"` // "" | "rate_limit" | "overloaded" | "quota" | "refusal" | "stream_cut"
+	Reason       string    `json:"reason,omitempty"`
+	Kind         string    `json:"kind,omitempty"`
+	LoginCmd     string    `json:"login_cmd,omitempty"`
+	Detail       string    `json:"detail,omitempty"`
+	At           time.Time `json:"at,omitempty"`
+	Retries      int       `json:"retries,omitempty"`
 }
 
 // OnbCliView is one row of the supported-CLI checklist (the four CLIs the
@@ -349,11 +350,15 @@ func classifyRouterErrorCode(detail string) string {
 		return "quota"
 	case isRegionRestrictedError(detail):
 		return "region"
+	case isWorkerOverloadedError(detail):
+		return "overloaded"
 	case has("429", "rate limit", "rate-limit", "too many requests", "retry-after",
 		"频率限制", "限流", "请求过于频繁", "触发频率", "请求次数过多"):
 		return "rate"
 	case isWorkerContentBlockedError(detail):
 		return "refusal"
+	case isWorkerStreamCutError(detail):
+		return "stream_cut"
 	case isCLIAuthNotSignedIn(detail) || has("unauthorized", "unauthenticated", "invalid api key", "invalid apikey",
 		"api key", "apikey", "credential", "credentials", "not logged in", "not signed in",
 		"please log in", "please login", "log in", "login", "sign in", "auth token",
@@ -378,11 +383,12 @@ func classifyRouterErrorCode(detail string) string {
 func classifyRouterError(kind, detail string, retries int) *RouterErrorView {
 	code := classifyRouterErrorCode(detail)
 	v := &RouterErrorView{
-		Code:    code,
-		Kind:    kind,
-		Detail:  clipRunes(strings.TrimSpace(detail), 2000),
-		At:      time.Now(),
-		Retries: retries,
+		Code:         code,
+		FailureClass: classifyEngineFailureKind(detail),
+		Kind:         kind,
+		Detail:       clipRunes(strings.TrimSpace(detail), 2000),
+		At:           time.Now(),
+		Retries:      retries,
 	}
 	if code == "auth" {
 		spec := cliAuthSpecFor(kind)

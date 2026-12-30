@@ -733,6 +733,7 @@ func (sp *Super) applyRouterEngineSwitchForRestart(
 	}
 	respSettings := sp.st.Settings
 	respSettings.RouterArgs = slices.Clone(respSettings.RouterArgs)
+	respSettings.RouterFallbackOn = slices.Clone(respSettings.RouterFallbackOn)
 	respSettings.EngineOverrides = cloneEngineOverrides(respSettings.EngineOverrides)
 	respSettings.MorningBrief, respSettings.WeeklyReview, respSettings.StaleFollow, respSettings.ProactiveCheckin = respSettings.effectiveRoutines()
 	sp.changedLocked()

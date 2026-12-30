@@ -9,10 +9,12 @@
   function createSharedEventSource(opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const buildUrl = typeof o.buildUrl === "function" ? o.buildUrl : () => String(o.url || "/api/events");
-    const eventTypes = Array.isArray(o.eventTypes) && o.eventTypes.length ? o.eventTypes.slice() : ["ping", "super", "state", "quota"];
+    const rawEventTypes = Array.isArray(o.eventTypes) && o.eventTypes.length ? o.eventTypes.slice() : ["ping", "super", "state", "quota"];
+    const eventTypes = rawEventTypes.includes("resync") ? rawEventTypes : [...rawEventTypes, "resync"];
     const getEtags = typeof o.getEtags === "function" ? o.getEtags : () => ({});
     const expandSnapshot = typeof o.expandSnapshot === "function" ? o.expandSnapshot : null;
     const onNeedResync = typeof o.onNeedResync === "function" ? o.onNeedResync : null;
+    const maxBroadcastBytes = (typeof o.maxBroadcastBytes === "number" && o.maxBroadcastBytes > 0) ? o.maxBroadcastBytes : (512 * 1024);
     const channelKey = String(o.channelKey || "main");
     const channelName = "collie:sse:v1:" + channelKey;
     const leaseKey = "collie.sse.lease.v1." + channelKey;
@@ -61,6 +63,41 @@
     const safePost = (msg) => {
       if (closed || suspended || !bc) return;
       try { bc.postMessage(msg); } catch {}
+    };
+    const parseResyncTarget = (raw) => {
+      try {
+        const p = JSON.parse(raw);
+        return (p && typeof p === "object") ? p : null;
+      } catch { return null; }
+    };
+    const clearCachedEvent = (target) => {
+      if (!target || target === "ping" || target === "resync") return;
+      delete lastRaw[target];
+      delete prevEtags[target];
+    };
+    const postEvOrResync = (evType, data, lid, prev, slim) => {
+      if (closed || suspended || !bc) return;
+      const makeResync = () => ({
+        t: "ev",
+        id: tabId,
+        ep: epoch,
+        ev: "resync",
+        data: JSON.stringify({ event: evType, reason: "frame_too_large", bytes: data.length, limit: maxBroadcastBytes, etag: lid || "" }),
+        lid: lid || "",
+        prev: "",
+        slim: false,
+      });
+      if (evType !== "ping" && evType !== "resync" && data.length > maxBroadcastBytes) {
+        try { bc.postMessage(makeResync()); } catch {}
+        return;
+      }
+      try {
+        bc.postMessage({ t: "ev", id: tabId, ep: epoch, ev: evType, data, lid, prev, slim });
+      } catch {
+        if (evType !== "ping" && evType !== "resync") {
+          try { bc.postMessage(makeResync()); } catch {}
+        }
+      }
     };
     const readLease = () => {
       try {
@@ -184,6 +221,15 @@
           lastActivityAt = Date.now();
           const data = typeof e?.data === "string" ? e.data : "";
           const rawLid = (evType !== "quota" && e?.lastEventId) ? String(e.lastEventId) : "";
+          if (evType === "resync") {
+            const parsed = parseResyncTarget(data);
+            clearCachedEvent(parsed?.event);
+            const hasListener = !!(listeners.get("resync")?.size);
+            emitLocal("resync", { type: "resync", data, lastEventId: rawLid });
+            if (!hasListener && onNeedResync) try { onNeedResync("sse-resync", parsed); } catch {}
+            safePost({ t: "ev", id: tabId, ep: epoch, ev: "resync", data, lid: rawLid, prev: "", slim: false });
+            return;
+          }
           const prev = prevEtags[evType] || "";
           const slim = evType === "super" && SLIM_SUPER_RE.test(data);
           // Apply locally first so Leader's state is authoritative before any sync-req.
@@ -193,7 +239,7 @@
             lastRaw[evType] = { data, lid, slim };
             if (lid) prevEtags[evType] = lid;
           }
-          safePost({ t: "ev", id: tabId, ep: epoch, ev: evType, data, lid, prev, slim });
+          postEvOrResync(evType, data, lid, prev, slim);
         });
       }
       cur.onopen = () => {
@@ -257,7 +303,7 @@
       const snapshots = [];
       let needRest = false;
       for (const evType of eventTypes) {
-        if (evType === "ping") continue;
+        if (evType === "ping" || evType === "resync") continue;
         const rec = lastRaw[evType];
         const myEtag = myEtags[evType] || "";
         const recEtag = rec?.lid || "";
@@ -422,6 +468,14 @@
           if (!adoptLeader(msg, now, true) || leader) return;
           const evType = String(msg.ev || ""), data = typeof msg.data === "string" ? msg.data : "";
           const lid = typeof msg.lid === "string" ? msg.lid : "";
+          if (evType === "resync") {
+            const parsed = parseResyncTarget(data);
+            clearCachedEvent(parsed?.event);
+            const hasListener = !!(listeners.get("resync")?.size);
+            emitLocal("resync", { type: "resync", data, lastEventId: lid });
+            if (!hasListener && onNeedResync) try { onNeedResync("sse-resync", parsed); } catch {}
+            return;
+          }
           if (evType === "super" && msg.slim) {
             const mine = currentEtags().super || "", prev = typeof msg.prev === "string" ? msg.prev : "";
             if (!mine || !prev || mine !== prev) { requestSync(true); return; }

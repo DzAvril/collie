@@ -177,6 +177,7 @@ type routerRuntime struct {
 	routerRenamePoll          time.Duration         // optional test override for canonical rename polling (default 150ms)
 	routerRenamePendingMax    time.Duration         // optional test override for launch_pending rename wait ceiling (default 65s)
 	routerLastRefusalSwitchAt time.Time             // anti-oscillation cooldown timestamp for automatic refusal fallback cold-switch
+	routerLastFailureSwitchAt time.Time             // anti-oscillation cooldown timestamp for automatic rate/overload/stream_cut fallback cold-switch
 	routerRefusalDialogPane   string                // pane ID where refusal_fallback_prompt was auto-answered
 	routerRefusalDialogAt     time.Time             // when refusal_fallback_prompt was last auto-answered on routerRefusalDialogPane
 	routerRefusalDialogCount  int                   // consecutive auto-answers on routerRefusalDialogPane within cooldown window
@@ -398,6 +399,7 @@ type deliveryQueue struct {
 	lastChatDeleteUntil          time.Time
 	chatDeleteHold               map[string]time.Time  // entry ID → hold deadline during client 5s undo window
 	chatDeleteHoldTimer          *time.Timer           // wakes router loop when earliest delete hold expires
+	answeredDialogs              map[string]time.Time  // "<paneID>\x00<dialogID>" → answered timestamp (anti-replay for interactive approvals)
 	humanWrite                   *humanWrite           // candidate-only transaction changes
 	entryCache                   map[string]*Entry     // older later/pending entries resolved from SQLite
 	sayDedup                     map[string]sayReceipt // client_msg_id → recent /api/super/say receipt

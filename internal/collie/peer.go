@@ -389,15 +389,18 @@ type PeerInboxPayload struct {
 }
 
 type PeerSendRequest struct {
-	TopicID       string `json:"topic_id,omitempty"`
-	Topic         string `json:"topic,omitempty"` // legacy alias for TopicID when TopicID/InReplyTo are empty; routes peer thread only, never chat:main e.Topic
-	Kind          string `json:"kind,omitempty"`
-	Subject       string `json:"subject,omitempty"`
-	Body          string `json:"body"`
-	InReplyTo     string `json:"in_reply_to,omitempty"`
-	Hop           int    `json:"hop,omitempty"`
-	Confirm       bool   `json:"confirm"`
-	ApprovalToken string `json:"approval_token,omitempty"`
+	TopicID         string `json:"topic_id,omitempty"`
+	Topic           string `json:"topic,omitempty"` // legacy alias for TopicID when TopicID/InReplyTo are empty; routes peer thread only, never chat:main e.Topic
+	Kind            string `json:"kind,omitempty"`
+	Subject         string `json:"subject,omitempty"`
+	Body            string `json:"body"`
+	InReplyTo       string `json:"in_reply_to,omitempty"`
+	Hop             int    `json:"hop,omitempty"`
+	Confirm         bool   `json:"confirm"`
+	ApprovalToken   string `json:"approval_token,omitempty"`
+	ApprovalSession string `json:"session_id,omitempty"`
+	ApprovalPane    string `json:"pane_id,omitempty"`
+	ApprovalThread  string `json:"thread,omitempty"`
 }
 
 type PeerSendResult struct {
@@ -5776,9 +5779,14 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 		return PeerSendResult{}, http.StatusBadRequest, fmt.Errorf("必须先获主人明确确认并传入有效审批令牌（confirm / approval_token）才能向好狗友发信")
 	}
 	payloadSHA := sha256HexString(strings.TrimSpace(req.Body))
+	actx := approvalContext{
+		SessionID: strings.TrimSpace(req.ApprovalSession),
+		PaneID:    strings.TrimSpace(req.ApprovalPane),
+		Thread:    strings.TrimSpace(req.ApprovalThread),
+	}
 	autoApproved := pm.sp != nil && req.Confirm && approvalTok == "" && pm.sp.isPeerAutoApproved(id, p)
 	if pm.sp != nil && !autoApproved {
-		if err := pm.sp.validateApprovalTokenWithPayload(approvalTok, approvalActionPeerSend, strings.TrimSpace(id), payloadSHA); err != nil {
+		if err := pm.sp.validateApprovalTokenWithContext(approvalTok, approvalActionPeerSend, strings.TrimSpace(id), payloadSHA, actx); err != nil {
 			return PeerSendResult{}, approvalHTTPStatus(err), err
 		}
 	}
@@ -5890,7 +5898,7 @@ func (pm *PeerManager) SendToPeer(ctx context.Context, id string, req PeerSendRe
 	defer func() { _ = lease.Release() }()
 	if pm.sp != nil && !autoApproved {
 		var leaseErr error
-		lease, leaseErr = pm.sp.acquireApprovalLeaseWithPayload(approvalTok, approvalActionPeerSend, p.ID, payloadSHA)
+		lease, leaseErr = pm.sp.acquireApprovalLeaseWithContext(approvalTok, approvalActionPeerSend, p.ID, payloadSHA, actx)
 		if leaseErr != nil {
 			return PeerSendResult{}, approvalHTTPStatus(leaseErr), leaseErr
 		}

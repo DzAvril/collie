@@ -658,21 +658,28 @@ func (s *Server) superPeersSend(w http.ResponseWriter, r *http.Request) {
 		Hop           int          `json:"hop,omitempty"`
 		Confirm       confirmParam `json:"confirm"`
 		ApprovalToken string       `json:"approval_token,omitempty"`
+		SessionID     string       `json:"session_id,omitempty"`
+		PaneID        string       `json:"pane_id,omitempty"`
+		Thread        string       `json:"thread,omitempty"`
 	}
 	if !decode(w, r, &rawReq) {
 		return
 	}
 	confirmed, tok := resolveConfirmToken(rawReq.Confirm, rawReq.ApprovalToken)
+	actx := extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
 	req := PeerSendRequest{
-		TopicID:       rawReq.TopicID,
-		Topic:         rawReq.Topic,
-		Kind:          rawReq.Kind,
-		Subject:       rawReq.Subject,
-		Body:          rawReq.Body,
-		InReplyTo:     rawReq.InReplyTo,
-		Hop:           rawReq.Hop,
-		Confirm:       confirmed,
-		ApprovalToken: tok,
+		TopicID:         rawReq.TopicID,
+		Topic:           rawReq.Topic,
+		Kind:            rawReq.Kind,
+		Subject:         rawReq.Subject,
+		Body:            rawReq.Body,
+		InReplyTo:       rawReq.InReplyTo,
+		Hop:             rawReq.Hop,
+		Confirm:         confirmed,
+		ApprovalToken:   tok,
+		ApprovalSession: actx.SessionID,
+		ApprovalPane:    actx.PaneID,
+		ApprovalThread:  actx.Thread,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
@@ -827,26 +834,33 @@ func (s *Server) superPeersCirclesSend(w http.ResponseWriter, r *http.Request) {
 		InReplyTo     string       `json:"in_reply_to,omitempty"`
 		Confirm       confirmParam `json:"confirm"`
 		ApprovalToken string       `json:"approval_token,omitempty"`
+		SessionID     string       `json:"session_id,omitempty"`
+		PaneID        string       `json:"pane_id,omitempty"`
+		Thread        string       `json:"thread,omitempty"`
 		Preview       bool         `json:"preview,omitempty"`
 	}
 	if !decode(w, r, &rawReq) {
 		return
 	}
 	confirmed, tok := resolveConfirmToken(rawReq.Confirm, rawReq.ApprovalToken)
+	actx := extractApprovalContext(r, rawReq.SessionID, rawReq.PaneID, rawReq.Thread)
 	topicID := strings.TrimSpace(rawReq.TopicID)
 	if topicID == "" {
 		topicID = strings.TrimSpace(rawReq.Topic)
 	}
 	req := PeerCircleSendRequest{
-		TopicID:       topicID,
-		Kind:          rawReq.Kind,
-		Subject:       rawReq.Subject,
-		Body:          rawReq.Body,
-		Hop:           rawReq.Hop,
-		InReplyTo:     rawReq.InReplyTo,
-		Confirm:       confirmed,
-		ApprovalToken: tok,
-		Preview:       rawReq.Preview,
+		TopicID:         topicID,
+		Kind:            rawReq.Kind,
+		Subject:         rawReq.Subject,
+		Body:            rawReq.Body,
+		Hop:             rawReq.Hop,
+		InReplyTo:       rawReq.InReplyTo,
+		Confirm:         confirmed,
+		ApprovalToken:   tok,
+		ApprovalSession: actx.SessionID,
+		ApprovalPane:    actx.PaneID,
+		ApprovalThread:  actx.Thread,
+		Preview:         rawReq.Preview,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()

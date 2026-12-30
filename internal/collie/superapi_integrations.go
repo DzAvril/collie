@@ -53,7 +53,8 @@ func (s *Server) superConsumeApproval(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	res, err := s.sup.consumeApprovalTokenStrict(req.Token, req.Action, req.Target, req.PayloadSHA256)
+	actx := extractApprovalContext(r, req.SessionID, req.PaneID, req.Thread)
+	res, err := s.sup.consumeApprovalTokenStrictWithContext(req.Token, req.Action, req.Target, req.PayloadSHA256, actx)
 	if err != nil {
 		resp := map[string]any{
 			"ok":    false,
@@ -65,14 +66,21 @@ func (s *Server) superConsumeApproval(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, approvalHTTPStatus(err), resp)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"ok":             true,
 		"token":          res.Token,
 		"action":         res.Action,
 		"target":         res.Target,
 		"payload_sha256": res.PayloadSHA256,
 		"consumed_at":    res.ConsumedAt.UTC().Format(time.RFC3339),
-	})
+	}
+	if res.SessionID != "" {
+		resp["session_id"] = res.SessionID
+	}
+	if res.PaneID != "" {
+		resp["pane_id"] = res.PaneID
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) superIntegrations(w http.ResponseWriter, r *http.Request) {
@@ -377,6 +385,9 @@ func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 		Text             string       `json:"text"`
 		Confirm          confirmParam `json:"confirm"`
 		ApprovalToken    string       `json:"approval_token"`
+		SessionID        string       `json:"session_id,omitempty"`
+		PaneID           string       `json:"pane_id,omitempty"`
+		Thread           string       `json:"thread,omitempty"`
 		NoMention        bool         `json:"no_mention"`
 	}
 	if !decode(w, r, &body) {
@@ -387,11 +398,12 @@ func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "必须先获主人明确确认并传入有效审批令牌（confirm / approval_token）才能向飞书群回复"})
 		return
 	}
+	actx := extractApprovalContext(r, body.SessionID, body.PaneID, body.Thread)
 	targetKey := strings.TrimSpace(body.ChatID) + ":" + strings.TrimSpace(body.ReplyToMessageID)
 	payloadSHA := sha256HexString(strings.TrimSpace(body.Text))
 	autoApproved := token == "" && s.sup.isFeishuChatAutoApproved(body.ChatID)
 	if !autoApproved {
-		if err := s.sup.validateApprovalTokenWithPayload(token, approvalActionFeishuReply, targetKey, payloadSHA); err != nil {
+		if err := s.sup.validateApprovalTokenWithContext(token, approvalActionFeishuReply, targetKey, payloadSHA, actx); err != nil {
 			writeApprovalError(w, err)
 			return
 		}
@@ -407,7 +419,7 @@ func (s *Server) superFeishuReply(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}
 			var leaseErr error
-			lease, leaseErr = s.sup.acquireApprovalLeaseWithPayload(token, approvalActionFeishuReply, targetKey, payloadSHA)
+			lease, leaseErr = s.sup.acquireApprovalLeaseWithContext(token, approvalActionFeishuReply, targetKey, payloadSHA, actx)
 			return leaseErr
 		},
 	})
@@ -454,6 +466,8 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		Text          string       `json:"text"`
 		Confirm       confirmParam `json:"confirm"`
 		ApprovalToken string       `json:"approval_token"`
+		SessionID     string       `json:"session_id,omitempty"`
+		PaneID        string       `json:"pane_id,omitempty"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -463,6 +477,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "必须先获主人明确确认并传入有效审批令牌（confirm / approval_token）才能在远端发表评论"})
 		return
 	}
+	actx := extractApprovalContext(r, req.SessionID, req.PaneID, "")
 	commentBody := strings.TrimSpace(req.Body)
 	if commentBody == "" {
 		commentBody = strings.TrimSpace(req.Text)
@@ -472,7 +487,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 	if preTarget == "" && strings.TrimSpace(req.Repo) != "" && req.Number > 0 {
 		preTarget = fmt.Sprintf("%s:%s#%d", kind, normalizeForgeRepo(req.Repo), req.Number)
 	}
-	if err := s.sup.validateApprovalTokenWithPayload(token, approvalActionForgeComment, preTarget, payloadSHA); err != nil {
+	if err := s.sup.validateApprovalTokenWithContext(token, approvalActionForgeComment, preTarget, payloadSHA, actx); err != nil {
 		writeApprovalError(w, err)
 		return
 	}
@@ -516,7 +531,7 @@ func (s *Server) superForgeComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	finalTarget := fmt.Sprintf("%s:%s#%d", kind, normalizeForgeRepo(repo), number)
-	lease, err := s.sup.acquireApprovalLeaseWithPayload(token, approvalActionForgeComment, finalTarget, payloadSHA)
+	lease, err := s.sup.acquireApprovalLeaseWithContext(token, approvalActionForgeComment, finalTarget, payloadSHA, actx)
 	if err != nil {
 		writeApprovalError(w, err)
 		return

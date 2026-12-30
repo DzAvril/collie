@@ -48,9 +48,13 @@ func workerMatchesLivePane(w *Worker, a liveAgent, at time.Time) bool {
 }
 
 const (
-	workerBlockedKindRouter = "router"
-	workerBlockedKindQuota  = "quota"
-	workerErrorKindQuota    = "quota"
+	workerBlockedKindRouter   = "router"
+	workerBlockedKindQuota    = "quota"
+	workerErrorKindQuota      = engineFailQuota
+	workerErrorKindRateLimit  = engineFailRateLimit
+	workerErrorKindOverloaded = engineFailOverloaded
+	workerErrorKindRefusal    = engineFailRefusal
+	workerErrorKindStreamCut  = engineFailStreamCut
 )
 
 type workerDisplayStatus struct {
@@ -61,10 +65,12 @@ type workerDisplayStatus struct {
 }
 
 func workerDisplayErrorKind(status, lastError string) string {
-	if (status == workerStatusError || status == workerStatusFailed) && isQuotaExhaustedError(lastError) {
-		return workerErrorKindQuota
+	switch status {
+	case workerStatusError, workerStatusFailed, workerStatusRetrying:
+		return classifyEngineFailureKind(lastError)
+	default:
+		return ""
 	}
-	return ""
 }
 
 // resolveWorkerDisplayStatus applies the same precedence to every view of a

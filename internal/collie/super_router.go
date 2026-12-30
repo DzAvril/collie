@@ -2174,6 +2174,18 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		if class == routerErrPermanent {
 			attempts = 0
 		}
+		failClass := classifyEngineFailureKind(msg)
+		if class != routerErrPermanent && (failClass == engineFailRateLimit || failClass == engineFailOverloaded || failClass == engineFailStreamCut) {
+			fallbackTriggers := turnTriggers
+			if hadAnyReply && len(unansweredIDs) > 0 {
+				fallbackTriggers = unansweredIDs
+			}
+			sp.mu.Unlock()
+			if sp.tryAutoFailureFallback(ctx, pane, failClass, msg, fallbackTriggers, attempts) {
+				return
+			}
+			sp.mu.Lock()
+		}
 		sp.routerRetries = 0
 		sp.cancelRouterRetryLocked()
 		log.Printf("router %s error surfaced (retries=%d): %s", class.logLabel(), attempts, msg)
@@ -2334,7 +2346,7 @@ var (
 		`rate.?limit(?:ed|_error|\s+exceeded|\s+reached)?\b|too\s+many\s+requests|retry-after|` +
 		`overloaded(?:_error)?\b|service[\s_-]+unavailable|\btemporarily\s+unavailable\b|bad[\s_-]+gateway|gateway[\s_-]+timeout|internal\s+server\s+error|` +
 		networkTransportErrPattern + `|\btimed?\s*out\b|` +
-		`upstream\s+stream\s+error|stream\s+error|server\s+error\s+mid-response|the\s+response\s+above\s+may\s+be\s+incomplete|api\s+error:\s*server\s+error\b|` +
+		`upstream\s+stream\s+error|stream\s+error|server\s+error\s+mid-response|the\s+response\s+above\s+may\s+be\s+incomplete|api\s+error:\s*server\s+error\b|` + workerStreamCutPattern + `|` + workerOverloadedPattern + `|` +
 		`请求频率过高|触发限流|频率限制` +
 		`)`)
 
@@ -2495,6 +2507,10 @@ func formatRouterErrorNotice(rawMsg string, class routerErrorClass, retries int)
 	switch code {
 	case "rate":
 		return fmt.Sprintf("Collie 触发了模型频率限制，自动重试 %d 次后仍未恢复；可以稍后再试，或在 自动化 → 设置 里换一个引擎", retries)
+	case "overloaded":
+		return fmt.Sprintf("Collie 当前模型服务过载（529），自动重试 %d 次后仍未恢复；可以稍后再试，或在 自动化 → 设置 里换一个引擎", retries)
+	case "stream_cut":
+		return fmt.Sprintf("Collie 当前回合响应流中途中断（EOF/streamCut），自动重试 %d 次后仍未恢复；可以再发一次消息，或在 自动化 → 设置 里换一个引擎", retries)
 	case "network":
 		return fmt.Sprintf("Collie 连接模型服务超时或网络异常，自动重试 %d 次后仍未恢复；请检查网络或代理后再试", retries)
 	default:

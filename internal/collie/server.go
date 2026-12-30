@@ -675,7 +675,7 @@ type AgentView struct {
 	IsAgent        bool          `json:"is_agent"`
 	AskSilenced    bool          `json:"ask_silenced,omitempty"`
 	BlockedKind    string        `json:"blocked_kind,omitempty"` // "" (human) | "router" | "quota"
-	ErrorKind      string        `json:"error_kind,omitempty"`   // "" | "quota"
+	ErrorKind      string        `json:"error_kind,omitempty"`   // "" | "quota" | "rate_limit" | "overloaded" | "refusal" | "stream_cut"
 	Machine        string        `json:"machine"`
 	CreatedAt      *time.Time    `json:"created_at,omitempty"`
 	Model          string        `json:"model,omitempty"`  // launch model ("" = agent default)
@@ -945,19 +945,35 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 				} else {
 					skipSuperETag = ""
 					payload := selectSSESuperPayload(snap, hasSentSuper, lastHashes, lastTopics, lastWorkers)
+					evName, evData, downgraded := selectSSEFrameOrResync("super", snap.superETag, payload, bc.effectiveMaxFrameBytes())
 					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					lastWorkers = snapshotWorkerKeys(snap.superWorkerEntries)
-					hasSentSuper = true
-					if sse.sendWithID(snap.superETag, "super", payload) != nil {
+					if downgraded {
+						bc.sseResyncs.Add(1)
+						// Reset delta baseline so a subsequent smaller update cannot
+						// emit an unbased *_unchanged delta before the client fetches
+						// the full REST snapshot.
+						hasSentSuper = false
+						lastHashes = superSectionHashes{}
+						lastTopics = nil
+						lastWorkers = nil
+					} else {
+						lastHashes = snap.superHashes
+						lastTopics = snapshotTopicKeys(snap.superTopicEntries)
+						lastWorkers = snapshotWorkerKeys(snap.superWorkerEntries)
+						hasSentSuper = true
+					}
+					if sse.sendWithID(snap.superETag, evName, evData) != nil {
 						return
 					}
 				}
 			}
 			if snap.hasQuota && string(snap.quotaJSON) != lastQuota {
 				lastQuota = string(snap.quotaJSON)
-				if sse.send("quota", snap.quotaJSON) != nil {
+				evName, evData, downgraded := selectSSEFrameOrResync("quota", "", snap.quotaJSON, bc.effectiveMaxFrameBytes())
+				if downgraded {
+					bc.sseResyncs.Add(1)
+				}
+				if sse.send(evName, evData) != nil {
 					return
 				}
 			}
@@ -968,7 +984,11 @@ func (s *Server) streamState(w http.ResponseWriter, r *http.Request) {
 				} else {
 					skipStateETag = ""
 					lastStateETag = snap.stateETag
-					if sse.sendWithID(snap.stateETag, "state", snap.stateJSON) != nil {
+					evName, evData, downgraded := selectSSEFrameOrResync("state", snap.stateETag, snap.stateJSON, bc.effectiveMaxFrameBytes())
+					if downgraded {
+						bc.sseResyncs.Add(1)
+					}
+					if sse.sendWithID(snap.stateETag, evName, evData) != nil {
 						return
 					}
 				}
@@ -1185,24 +1205,86 @@ func isUnpaintedBlankRow(line string) bool {
 
 // ---------------------------------------------------------------- actions
 
+// verifyPaneApprovalBinding validates optional session_id and dialog_id fields
+// submitted with interactive ask-before-tool pane actions, enforcing current
+// session alignment, live dialog match, and atomic single-use replay protection.
+func (s *Server) verifyPaneApprovalBinding(ctx context.Context, paneID, wantSession, wantDialog string) (func(), error) {
+	wantSession = strings.TrimSpace(wantSession)
+	wantDialog = strings.TrimSpace(wantDialog)
+	if wantSession == "" && wantDialog == "" {
+		return nil, nil
+	}
+	liveSession := s.paneCurrentSessionID(ctx, paneID)
+	if wantSession != "" && wantSession != liveSession {
+		return nil, &ApprovalError{
+			Code:    "session_mismatch",
+			Status:  http.StatusConflict,
+			Message: "pane session changed; refusing cross-session interactive approval",
+		}
+	}
+	if wantDialog == "" {
+		return nil, nil
+	}
+	rr, err := s.herdr.Read(ctx, paneID, "detection", "text", 0)
+	if err != nil {
+		return nil, err
+	}
+	if !screenAsks(rr.Text) {
+		return nil, &ApprovalError{
+			Code:    "dialog_mismatch",
+			Status:  http.StatusConflict,
+			Message: "pane is no longer showing an interactive approval dialog",
+		}
+	}
+	liveDialog := approvalDialogID(paneID, liveSession, parseApproval(rr.Text))
+	if liveDialog != wantDialog {
+		return nil, &ApprovalError{
+			Code:    "dialog_mismatch",
+			Status:  http.StatusConflict,
+			Message: "interactive approval dialog changed; refusing stale approval",
+		}
+	}
+	if s.sup != nil {
+		return s.sup.reserveAnsweredDialog(paneID, wantDialog)
+	}
+	return nil, nil
+}
+
 func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Text  string `json:"text"`
-		Enter bool   `json:"enter"`
+		Text      string `json:"text"`
+		Enter     bool   `json:"enter"`
+		SessionID string `json:"session_id,omitempty"`
+		DialogID  string `json:"dialog_id,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
 	id := r.PathValue("id")
 	ctx := r.Context()
+	rollback, bindErr := s.verifyPaneApprovalBinding(ctx, id, body.SessionID, body.DialogID)
+	if bindErr != nil {
+		if approvalErrCode(bindErr) != "" {
+			writeApprovalError(w, bindErr)
+		} else {
+			fail(w, bindErr)
+		}
+		return
+	}
 	if body.Text != "" {
 		if err := s.herdr.Call(ctx, "pane.send_text", map[string]any{"pane_id": id, "text": body.Text}, nil); err != nil {
+			if rollback != nil {
+				rollback()
+			}
 			fail(w, err)
 			return
 		}
 	}
 	if body.Enter {
 		if err := s.herdr.Call(ctx, "pane.send_keys", map[string]any{"pane_id": id, "keys": []string{"enter"}}, nil); err != nil {
+			if rollback != nil {
+				rollback()
+			}
 			fail(w, err)
 			return
 		}
@@ -1215,7 +1297,9 @@ func (s *Server) sendText(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) sendKeys(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Keys []string `json:"keys"`
+		Keys      []string `json:"keys"`
+		SessionID string   `json:"session_id,omitempty"`
+		DialogID  string   `json:"dialog_id,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -1225,7 +1309,19 @@ func (s *Server) sendKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	rollback, bindErr := s.verifyPaneApprovalBinding(r.Context(), id, body.SessionID, body.DialogID)
+	if bindErr != nil {
+		if approvalErrCode(bindErr) != "" {
+			writeApprovalError(w, bindErr)
+		} else {
+			fail(w, bindErr)
+		}
+		return
+	}
 	if err := s.herdr.Call(r.Context(), "pane.send_keys", map[string]any{"pane_id": id, "keys": body.Keys}, nil); err != nil {
+		if rollback != nil {
+			rollback()
+		}
 		fail(w, err)
 		return
 	}

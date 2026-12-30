@@ -3069,10 +3069,11 @@ const (
 	routerUnflushedReasonQuotaSwitch     = "quota_switch"
 	routerUnflushedReasonContextOverflow = "context_overflow"
 	routerUnflushedReasonRefusalSwitch   = "refusal_switch"
+	routerUnflushedReasonFailureSwitch   = "failure_switch"
 )
 
 func (p *routerUnflushedPrev) usesTranscriptTail() bool {
-	return p != nil && (p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow)
+	return p != nil && (p.Reason == routerUnflushedReasonQuotaSwitch || p.Reason == routerUnflushedReasonContextOverflow || p.Reason == routerUnflushedReasonFailureSwitch)
 }
 
 // routerUnflushedPrev records a previous router session replaced without a

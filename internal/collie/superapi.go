@@ -174,6 +174,7 @@ var modelNameRe = regexp.MustCompile(`^[A-Za-z0-9._:/@\[\]=,-]{0,120}$`)
 func (sp *Super) settingsSnapshotLocked() Settings {
 	st := sp.st.Settings
 	st.RouterArgs = slices.Clone(st.RouterArgs)
+	st.RouterFallbackOn = slices.Clone(st.RouterFallbackOn)
 	st.EngineOverrides = cloneEngineOverrides(st.EngineOverrides)
 	st.EngineDefaultEfforts = maps.Clone(st.EngineDefaultEfforts)
 	st.EngineMaxConcurrent = maps.Clone(st.EngineMaxConcurrent)
@@ -246,6 +247,7 @@ type routerView struct {
 	// PrimaryModel retain the user's original preference so the header can offer
 	// a one-click return once quota resets.
 	FallbackActive bool   `json:"fallback_active,omitempty"`
+	FallbackReason string `json:"fallback_reason,omitempty"`
 	PrimaryKind    string `json:"primary_kind,omitempty"`
 	PrimaryModel   string `json:"primary_model,omitempty"`
 	// PendingSwitch is non-nil while a cross-engine switch is queued behind an
@@ -612,6 +614,7 @@ func (s *Server) superStateFromLive(ctx context.Context, live map[string]liveAge
 	v.Router.Error = sp.routerErr
 	if fb := sp.routerFallbackLocked(); fb != nil && fb.Active {
 		v.Router.FallbackActive = true
+		v.Router.FallbackReason = fb.TriggerClass
 		v.Router.PrimaryKind = normalizeRouterWebKind(sp.st.Settings.RouterKind)
 		v.Router.PrimaryModel = sp.st.Settings.RouterModel
 	}
@@ -1271,12 +1274,21 @@ func (s *Server) superEvents(w http.ResponseWriter, r *http.Request) {
 				} else {
 					skipSuperETag = ""
 					payload := selectSSESuperPayload(snap, hasSentSuper, lastHashes, lastTopics, lastWorkers)
+					evName, evData, downgraded := selectSSEFrameOrResync("super", snap.superETag, payload, bc.effectiveMaxFrameBytes())
 					lastSuperETag = snap.superETag
-					lastHashes = snap.superHashes
-					lastTopics = snapshotTopicKeys(snap.superTopicEntries)
-					lastWorkers = snapshotWorkerKeys(snap.superWorkerEntries)
-					hasSentSuper = true
-					if sse.sendWithID(snap.superETag, "super", payload) != nil {
+					if downgraded {
+						bc.sseResyncs.Add(1)
+						hasSentSuper = false
+						lastHashes = superSectionHashes{}
+						lastTopics = nil
+						lastWorkers = nil
+					} else {
+						lastHashes = snap.superHashes
+						lastTopics = snapshotTopicKeys(snap.superTopicEntries)
+						lastWorkers = snapshotWorkerKeys(snap.superWorkerEntries)
+						hasSentSuper = true
+					}
+					if sse.sendWithID(snap.superETag, evName, evData) != nil {
 						return
 					}
 				}

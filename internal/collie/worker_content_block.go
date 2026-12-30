@@ -595,6 +595,7 @@ func (sp *Super) enrichWorkerAPIErrorWithPath(w *Worker, errInfo workerAPIError,
 	log.Printf("worker %s: detected deterministic content block in Claude session tail; short-circuiting auto-retry (%s)", name, reason)
 	return workerAPIError{
 		Message:        reason,
+		Kind:           engineFailRefusal,
 		Retryable:      false,
 		ContentBlocked: true,
 	}

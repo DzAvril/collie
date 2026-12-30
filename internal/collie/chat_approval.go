@@ -1,6 +1,8 @@
 package collie
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -168,6 +170,9 @@ type Choice struct {
 
 type Approval struct {
 	Kind      string   `json:"kind,omitempty"` // "" (default) | "quota"
+	PaneID    string   `json:"pane_id,omitempty"`
+	SessionID string   `json:"session_id,omitempty"`
+	DialogID  string   `json:"dialog_id,omitempty"`
 	Title     string   `json:"title"`
 	Question  string   `json:"question"`
 	Choices   []Choice `json:"choices"`
@@ -177,6 +182,33 @@ type Approval struct {
 	after     int      // lines of other text below the menu
 	cursors   int      // choices marked with a selection cursor glyph
 	idleBelow bool     // an idle input prompt or shortcut footer appears below the menu
+}
+
+// approvalDialogID returns a deterministic fingerprint binding an interactive
+// terminal approval prompt to its exact pane, agent session, question, and
+// choices so answers cannot silently land on a rotated session or a different
+// tool prompt.
+func approvalDialogID(paneID, sessionID string, a Approval) string {
+	paneID = strings.TrimSpace(paneID)
+	sessionID = strings.TrimSpace(sessionID)
+	if paneID == "" && strings.TrimSpace(a.Question) == "" && len(a.Choices) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(paneID))
+	h.Write([]byte{0})
+	h.Write([]byte(sessionID))
+	h.Write([]byte{0})
+	h.Write([]byte(strings.TrimSpace(a.Title)))
+	h.Write([]byte{0})
+	h.Write([]byte(strings.TrimSpace(a.Question)))
+	for _, c := range a.Choices {
+		h.Write([]byte{0})
+		h.Write([]byte(strings.TrimSpace(c.Label)))
+		h.Write([]byte{1})
+		h.Write([]byte(strings.TrimSpace(c.Text)))
+	}
+	return "dlg_" + hex.EncodeToString(h.Sum(nil)[:12])
 }
 
 var (

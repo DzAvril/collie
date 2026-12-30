@@ -3406,10 +3406,12 @@
   function createSharedEventSource(opts) {
     const o = opts && typeof opts === "object" ? opts : {};
     const buildUrl = typeof o.buildUrl === "function" ? o.buildUrl : () => String(o.url || "/api/events");
-    const eventTypes = Array.isArray(o.eventTypes) && o.eventTypes.length ? o.eventTypes.slice() : ["ping", "super", "state", "quota"];
+    const rawEventTypes = Array.isArray(o.eventTypes) && o.eventTypes.length ? o.eventTypes.slice() : ["ping", "super", "state", "quota"];
+    const eventTypes = rawEventTypes.includes("resync") ? rawEventTypes : [...rawEventTypes, "resync"];
     const getEtags = typeof o.getEtags === "function" ? o.getEtags : () => ({});
     const expandSnapshot = typeof o.expandSnapshot === "function" ? o.expandSnapshot : null;
     const onNeedResync = typeof o.onNeedResync === "function" ? o.onNeedResync : null;
+    const maxBroadcastBytes = (typeof o.maxBroadcastBytes === "number" && o.maxBroadcastBytes > 0) ? o.maxBroadcastBytes : (512 * 1024);
     const channelKey = String(o.channelKey || "main");
     const channelName = "collie:sse:v1:" + channelKey;
     const leaseKey = "collie.sse.lease.v1." + channelKey;
@@ -3458,6 +3460,41 @@
     const safePost = (msg) => {
       if (closed || suspended || !bc) return;
       try { bc.postMessage(msg); } catch {}
+    };
+    const parseResyncTarget = (raw) => {
+      try {
+        const p = JSON.parse(raw);
+        return (p && typeof p === "object") ? p : null;
+      } catch { return null; }
+    };
+    const clearCachedEvent = (target) => {
+      if (!target || target === "ping" || target === "resync") return;
+      delete lastRaw[target];
+      delete prevEtags[target];
+    };
+    const postEvOrResync = (evType, data, lid, prev, slim) => {
+      if (closed || suspended || !bc) return;
+      const makeResync = () => ({
+        t: "ev",
+        id: tabId,
+        ep: epoch,
+        ev: "resync",
+        data: JSON.stringify({ event: evType, reason: "frame_too_large", bytes: data.length, limit: maxBroadcastBytes, etag: lid || "" }),
+        lid: lid || "",
+        prev: "",
+        slim: false,
+      });
+      if (evType !== "ping" && evType !== "resync" && data.length > maxBroadcastBytes) {
+        try { bc.postMessage(makeResync()); } catch {}
+        return;
+      }
+      try {
+        bc.postMessage({ t: "ev", id: tabId, ep: epoch, ev: evType, data, lid, prev, slim });
+      } catch {
+        if (evType !== "ping" && evType !== "resync") {
+          try { bc.postMessage(makeResync()); } catch {}
+        }
+      }
     };
     const readLease = () => {
       try {
@@ -3581,6 +3618,15 @@
           lastActivityAt = Date.now();
           const data = typeof e?.data === "string" ? e.data : "";
           const rawLid = (evType !== "quota" && e?.lastEventId) ? String(e.lastEventId) : "";
+          if (evType === "resync") {
+            const parsed = parseResyncTarget(data);
+            clearCachedEvent(parsed?.event);
+            const hasListener = !!(listeners.get("resync")?.size);
+            emitLocal("resync", { type: "resync", data, lastEventId: rawLid });
+            if (!hasListener && onNeedResync) try { onNeedResync("sse-resync", parsed); } catch {}
+            safePost({ t: "ev", id: tabId, ep: epoch, ev: "resync", data, lid: rawLid, prev: "", slim: false });
+            return;
+          }
           const prev = prevEtags[evType] || "";
           const slim = evType === "super" && SLIM_SUPER_RE.test(data);
           // Apply locally first so Leader's state is authoritative before any sync-req.
@@ -3590,7 +3636,7 @@
             lastRaw[evType] = { data, lid, slim };
             if (lid) prevEtags[evType] = lid;
           }
-          safePost({ t: "ev", id: tabId, ep: epoch, ev: evType, data, lid, prev, slim });
+          postEvOrResync(evType, data, lid, prev, slim);
         });
       }
       cur.onopen = () => {
@@ -3654,7 +3700,7 @@
       const snapshots = [];
       let needRest = false;
       for (const evType of eventTypes) {
-        if (evType === "ping") continue;
+        if (evType === "ping" || evType === "resync") continue;
         const rec = lastRaw[evType];
         const myEtag = myEtags[evType] || "";
         const recEtag = rec?.lid || "";
@@ -3819,6 +3865,14 @@
           if (!adoptLeader(msg, now, true) || leader) return;
           const evType = String(msg.ev || ""), data = typeof msg.data === "string" ? msg.data : "";
           const lid = typeof msg.lid === "string" ? msg.lid : "";
+          if (evType === "resync") {
+            const parsed = parseResyncTarget(data);
+            clearCachedEvent(parsed?.event);
+            const hasListener = !!(listeners.get("resync")?.size);
+            emitLocal("resync", { type: "resync", data, lastEventId: lid });
+            if (!hasListener && onNeedResync) try { onNeedResync("sse-resync", parsed); } catch {}
+            return;
+          }
           if (evType === "super" && msg.slim) {
             const mine = currentEtags().super || "", prev = typeof msg.prev === "string" ? msg.prev : "";
             if (!mine || !prev || mine !== prev) { requestSync(true); return; }
@@ -4578,6 +4632,8 @@
     if (!r) return;
     if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
     if (r.retryTimer) { clearTimeout(r.retryTimer); r.retryTimer = 0; }
+    if (r.resyncTimer) { clearTimeout(r.resyncTimer); r.resyncTimer = 0; }
+    r.resyncInFlight = false;
     if (r.es) { try { r.es.close(); } catch {} r.es = null; }
   }
   function closeAllRemoteHubs() {
@@ -4591,7 +4647,7 @@
     if (location?.protocol === "https:" && /^http:\/\//i.test(String(h?.url || "").trim())) { r.online = false; r.etag = ""; return; }
     const es = r.es = createSharedEventSource({
       channelKey: "remote:" + h.key,
-      eventTypes: ["ping", "state"],
+      eventTypes: ["ping", "state", "resync"],
       buildUrl: () => esURL("/api/events", h),
       getEtags: () => ({ state: r.online ? (r.etag || "") : "" }),
     });
@@ -4605,6 +4661,42 @@
       r.etag = e.lastEventId ? String(e.lastEventId) : sseDataTag(e.data);
       r.state = tagState(r.raw, h, true);
       remoteChanged();
+    });
+    es.addEventListener("resync", (e) => {
+      if (r.es !== es) return;
+      if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
+      let info = null;
+      try { info = JSON.parse(e.data || "{}"); } catch {}
+      if (info?.event && info.event !== "state") return;
+      const wantEtag = String(info?.etag || e.lastEventId || "");
+      if (r.online && wantEtag && r.etag === wantEtag) return;
+      if (document.hidden || isLoginVisible()) return;
+      const runRemoteResync = async () => {
+        if (r.es !== es || r.resyncInFlight || isLoginVisible() || document.hidden) return;
+        r.resyncInFlight = true;
+        r.resyncLastAt = Date.now();
+        try {
+          const next = await api("/api/state", { hub: h, timeout: 12000 });
+          if (r.es !== es || !next || next._notModified) return;
+          r.raw = next;
+          r.online = true;
+          if (wantEtag) r.etag = wantEtag;
+          r.state = tagState(r.raw, h, true);
+          remoteChanged();
+        } catch {
+          // Keep SSE connection alive; do not trigger reconnect storm.
+        } finally {
+          r.resyncInFlight = false;
+        }
+      };
+      const wait = Math.max(0, 1000 - (Date.now() - (r.resyncLastAt || 0)));
+      if (wait > 0) {
+        if (!r.resyncTimer) {
+          r.resyncTimer = setTimeout(() => { r.resyncTimer = 0; void runRemoteResync(); }, wait);
+        }
+        return;
+      }
+      void runRemoteResync();
     });
     es.onerror = () => {
       if (r.es !== es) return;
@@ -5540,7 +5632,7 @@
     const sseConnId = openSnapshotSseConnection();
     const ev = createSharedEventSource({
       channelKey: "main",
-      eventTypes: ["ping", "super", "state", "quota"],
+      eventTypes: ["ping", "super", "state", "quota", "resync"],
       buildUrl: buildMainEventsUrl,
       getEtags: () => ({
         super: liveSuperSynced ? (apiEtags.get("super") || "") : "",
@@ -5558,6 +5650,107 @@
       },
     });
     let lastSuperRaw = "", lastStateRaw = "", evHadError = false;
+    let resyncInFlight = false, resyncTimer = 0, resyncLastAt = 0, resyncFailStreak = 0;
+    let resyncLastAppliedKey = "", resyncPending = null;
+    const clearResyncTimer = () => {
+      if (resyncTimer) { clearTimeout(resyncTimer); resyncTimer = 0; }
+    };
+    const isResyncAlreadySynced = (target, etag) => {
+      if (!etag) return false;
+      if (target === "super") return liveSuperSynced && apiEtags.get("super") === etag;
+      if (target === "state") return !!localState?.ok && apiEtags.get("state") === etag;
+      return false;
+    };
+    const runSnapshotResync = async (target, etag) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      if (isLoginVisible() || !booted || cachePreAuth) return;
+      if (document.hidden) { pendingSseResync = true; return; }
+      if (isResyncAlreadySynced(target, etag)) return;
+      if (resyncInFlight) {
+        resyncPending = { target, etag };
+        return;
+      }
+      resyncInFlight = true;
+      resyncLastAt = Date.now();
+      const key = `${target}:${etag}`;
+      let ok = false;
+      try {
+        if (target === "super") {
+          const rawSup = await api("/api/super", { etagKey: "super", timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawSup && !rawSup._notModified) {
+            const wasCached = hydratedFromCache && !liveSuperSynced;
+            receiveSuperSnapshot(rawSup, { fromCacheReconcile: wasCached, allowNotify: false });
+          }
+          ok = true;
+        } else if (target === "state") {
+          const rawState = await api("/api/state", { etagKey: "state", timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawState && !rawState._notModified) {
+            receiveStateSnapshot(rawState, { render: true, cacheWrite: true });
+          }
+          ok = true;
+        } else if (target === "quota") {
+          const rawQuota = await api("/api/quota", { timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawQuota) {
+            lastQuotaEtag = sseDataTag(JSON.stringify(rawQuota));
+            try {
+              if (typeof handleQuotaSSEEvent === "function") handleQuotaSSEEvent(rawQuota);
+              else window.__collieQuota?.onEvent?.(rawQuota);
+            } catch {}
+          }
+          ok = true;
+        } else {
+          await silentRevalidateOnResume("sse-resync");
+          ok = true;
+        }
+      } catch (err) {
+        if (err?.gatewayAuth === true && tryAutoReloadOnGatewayAuth(err)) return;
+        resyncFailStreak = Math.min(resyncFailStreak + 1, 4);
+      } finally {
+        resyncInFlight = false;
+        if (ok) {
+          resyncFailStreak = 0;
+          if (etag) resyncLastAppliedKey = key;
+        }
+        if (resyncPending && liveEv === ev && !isLoginVisible() && !document.hidden) {
+          const next = resyncPending;
+          resyncPending = null;
+          if (!isResyncAlreadySynced(next.target, next.etag)) {
+            scheduleSnapshotResync(next.target, next.etag);
+          }
+        }
+      }
+    };
+    const scheduleSnapshotResync = (target, etag) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      if (isLoginVisible() || !booted || cachePreAuth) return;
+      if (document.hidden) { pendingSseResync = true; return; }
+      if (isResyncAlreadySynced(target, etag)) return;
+      const key = `${target}:${etag}`;
+      const minGap = resyncFailStreak > 0 ? Math.min(15000, 1500 * Math.pow(2, resyncFailStreak - 1)) : 1000;
+      const elapsed = Date.now() - resyncLastAt;
+      if (etag && key === resyncLastAppliedKey && elapsed < 5000) return;
+      if (resyncInFlight) {
+        resyncPending = { target, etag };
+        return;
+      }
+      if (elapsed < minGap) {
+        resyncPending = { target, etag };
+        if (!resyncTimer) {
+          resyncTimer = setTimeout(() => {
+            resyncTimer = 0;
+            const next = resyncPending;
+            resyncPending = null;
+            if (next) void runSnapshotResync(next.target, next.etag);
+          }, minGap - elapsed);
+        }
+        return;
+      }
+      clearResyncTimer();
+      void runSnapshotResync(target, etag);
+    };
     const touchSSE = () => {
       if (liveEv === ev) {
         lastSSEActivityAt = Date.now();
@@ -5565,6 +5758,15 @@
       }
     };
     ev.addEventListener("ping", touchSSE);
+    ev.addEventListener("resync", (e) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      touchSSE();
+      let info = null;
+      try { info = JSON.parse(e.data || "{}"); } catch {}
+      const target = typeof info?.event === "string" ? info.event : "";
+      const etag = String(info?.etag || e.lastEventId || "");
+      scheduleSnapshotResync(target, etag);
+    });
     ev.addEventListener("super", (e) => {
       if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
       touchSSE();
@@ -28360,13 +28562,16 @@
     }
     return { configure, hydrate, syncView };
   })();
-  const ONB_CODES = ["not_installed", "auth", "region", "rate", "quota", "network", "launch_failed", "unknown"];
+  const ONB_CODES = ["not_installed", "auth", "region", "rate", "overloaded", "quota", "refusal", "stream_cut", "network", "launch_failed", "unknown"];
   const ONB_BADGE = {
     not_installed: { key: "collie.onb.failBadge.not_installed", zh: "引擎未安装" },
     auth: { key: "collie.onb.failBadge.auth", zh: "凭据已过期" },
     region: { key: "collie.onb.failBadge.region", zh: "当前地区不支持" },
     rate: { key: "collie.onb.failBadge.rate", zh: "额度暂受限" },
+    overloaded: { key: "collie.onb.failBadge.overloaded", zh: "服务过载" },
     quota: { key: "collie.onb.failBadge.quota", zh: "额度不足" },
+    refusal: { key: "collie.onb.failBadge.refusal", zh: "安全拒答" },
+    stream_cut: { key: "collie.onb.failBadge.stream_cut", zh: "响应断流" },
     network: { key: "collie.onb.failBadge.network", zh: "网络连接异常" },
     launch_failed: { key: "collie.onb.failBadge.launch_failed", zh: "启动失败" },
     unknown: { key: "collie.onb.failBadge.unknown", zh: "启动遇到问题" },
@@ -28376,7 +28581,10 @@
     auth: { key: "collie.onb.failTitle.auth", zh: "{engine} 登录态已过期" },
     region: { key: "collie.onb.failTitle.region", zh: "{engine} 不支持当前网络地区" },
     rate: { key: "collie.onb.failTitle.rate", zh: "{engine} 当前触发频率限制" },
+    overloaded: { key: "collie.onb.failTitle.overloaded", zh: "{engine} 上游服务过载（529）" },
     quota: { key: "collie.onb.failTitle.quota", zh: "{engine} 额度已用完" },
+    refusal: { key: "collie.onb.failTitle.refusal", zh: "{engine} 触发模型安全拒答" },
+    stream_cut: { key: "collie.onb.failTitle.stream_cut", zh: "{engine} 响应流中途中断" },
     network: { key: "collie.onb.failTitle.network", zh: "{engine} 连接网络失败" },
     launch_failed: { key: "collie.onb.failTitle.launch_failed", zh: "{engine} 启动失败" },
     unknown: { key: "collie.onb.failTitle.unknown", zh: "{engine} 暂时无法启动" },
@@ -28386,7 +28594,10 @@
     auth: { key: "collie.onb.failHuman.auth", zh: "你已登录 Collie，但底层 {engine} CLI 的本机登录凭据已失效，暂时无法建立对话。你可以先一键切到其他已就绪引擎，或在终端重新登录后重试。" },
     region: { key: "collie.onb.failHuman.region", zh: "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）。可切换代理节点后重试，或直接切换到其他已装引擎。" },
     rate: { key: "collie.onb.failHuman.rate", zh: "上游接口返回了临时限流，预计几分钟后自动恢复。你可以先切到本机已就绪的其他引擎继续对话。" },
+    overloaded: { key: "collie.onb.failHuman.overloaded", zh: "上游模型服务暂时过载（HTTP 529），自动重试后仍未恢复。你可以稍后重试，或切换到本机已就绪的其他引擎。" },
     quota: { key: "collie.onb.failHuman.quota", zh: "{engine} 账户额度或余额已用完，暂时无法发起请求。请在对应账户补充额度后重试，或切换到其他已装引擎。" },
+    refusal: { key: "collie.onb.failHuman.refusal", zh: "当前回合触发了上游安全分类器或内容过滤拒答，未能输出回复。建议切换到其他引擎或新开干净会话重试。" },
+    stream_cut: { key: "collie.onb.failHuman.stream_cut", zh: "上游流式响应在传输中途意外断开（EOF/streamCut），自动重试后仍未恢复。可稍后重试或切换到其他已装引擎。" },
     network: { key: "collie.onb.failHuman.network", zh: "{engine} 无法连接到网络服务，可能是网络、代理或 DNS 问题。检查网络后重试，或切换到其他已装引擎。" },
     launch_failed: { key: "collie.onb.failHuman.launch_failed", zh: "{engine} 进程启动后未能就绪。可展开技术细节查看原始诊断，或重试启动、切换其他引擎。" },
     unknown: { key: "collie.onb.failHuman.unknown", zh: "{engine} 启动时遇到未预期的问题。展开技术细节查看诊断，或重试启动、切换其他已装引擎。" },
@@ -28394,7 +28605,10 @@
   const ONB_HINT = {
     region: { key: "collie.onb.hint.region", zh: "切换代理节点到受支持地区后点击重试，或切换其他引擎。" },
     rate: { key: "collie.onb.hint.rate", zh: "等待几分钟后点击重试。" },
+    overloaded: { key: "collie.onb.hint.overloaded", zh: "等待上游过载恢复后重试，或切换其他引擎。" },
     quota: { key: "collie.onb.hint.quota", zh: "在对应 CLI 账户中补充额度后重试。" },
+    refusal: { key: "collie.onb.hint.refusal", zh: "切换其他引擎或新开干净会话后再试。" },
+    stream_cut: { key: "collie.onb.hint.stream_cut", zh: "稍后点击重试，或切换其他引擎。" },
     network: { key: "collie.onb.hint.network", zh: "检查网络或代理设置后重试。" },
     generic: { key: "collie.onb.hint.generic", zh: "查看上方诊断，或切换其他引擎。" },
   };
@@ -50788,11 +51002,13 @@
     if (ask?.dataset.busy) return;
     let p;
     if (b.dataset.choice != null) {
-      const c = lastLive?.approval?.choices?.[+b.dataset.choice];
+      const ap = lastLive?.approval;
+      const c = ap?.choices?.[+b.dataset.choice];
       if (!c) return;
-      if (c.keys?.length) p = sendKeys(c.keys);
-      else if (c.text) p = sendText(c.text);
-      else p = sendKeys(["enter"]);
+      const bind = ap?.dialog_id ? { session_id: ap.session_id || "", dialog_id: ap.dialog_id } : null;
+      if (c.keys?.length) p = bind ? sendToPane("keys", { keys: c.keys, ...bind }) : sendKeys(c.keys);
+      else if (c.text) p = bind ? sendToPane("text", { text: c.text, ...bind }) : sendText(c.text);
+      else p = bind ? sendToPane("keys", { keys: ["enter"], ...bind }) : sendKeys(["enter"]);
     } else if (b.dataset.k) {
       p = sendKeys([b.dataset.k]);
     } else return;
