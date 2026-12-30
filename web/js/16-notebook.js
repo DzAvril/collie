@@ -1193,7 +1193,8 @@
       if (typeof cancelNotesTopicRename === "function") cancelNotesTopicRename({ skipRender: true });
       if (typeof hideTopicMergeBar === "function") hideTopicMergeBar("notes");
     }
-    const hideImmediate = immediate || (autoRestoreSide && !wantOpen);
+    const leftHidingAutoRestore = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !opts.fromSidebar && autoRestoreSide && !opts.fromDrawer && !opts.deferShift && !immediate;
+    const hideImmediate = immediate || (autoRestoreSide && !wantOpen && !leftHidingAutoRestore);
     if (!wantOpen || hideImmediate || drawerChanged) stopNotebookTransition();
     const suppressAnim = hideImmediate && (!stateUnchanged || drawerChanged);
     if (suppressAnim) {
@@ -1222,11 +1223,12 @@
     const reducedMotion = vpReducedMotion();
     const slotSideSwapped = wideNotes && !drawerChanged && !wasHidden && wantOpen && (wasNotesLeft !== notesLeft);
     const leftHidingBySidebar = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !!opts.fromSidebar;
-    const leftHidingDirect = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !opts.fromSidebar && !autoRestoreSide;
+    const leftHidingDirect = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !opts.fromSidebar && (!autoRestoreSide || leftHidingAutoRestore);
     const leftEnteringWithSideCollapse = wideNotes && !drawerChanged && wasHidden && wantOpen && notesLeft && (!!opts.fromSideCollapseRecall || (autoCollapseSide && !opts.fromDrawer));
     const leftEnteringDirect = wideNotes && !drawerChanged && wasHidden && wantOpen && notesLeft && !leftEnteringWithSideCollapse;
     const preLeftExitDx = leftHidingDirect
-      ? (col.clientWidth > 0 ? (computeLeftNotesGutter(col.clientWidth, currentColW()) - 16) : computeLeftNotesExitDx(0))
+      ? ((col.clientWidth > 0 ? (computeLeftNotesGutter(col.clientWidth, currentColW()) - 16) : computeLeftNotesExitDx(0))
+          + (leftHidingAutoRestore ? (SIDE_RAIL_W - expandedSideW()) : 0))
       : 0;
     if (immediate || reducedMotion || drawerChanged || !wideNotes) clearNotesSlotMotion();
     if (!wantOpen) {
