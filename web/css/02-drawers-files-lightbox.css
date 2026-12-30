@@ -700,6 +700,49 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   padding-top: max(10px, env(safe-area-inset-top));
 }
 .wd-top:not(.has-summary):not(.has-bar) .wd-head { padding-bottom: 10px; }
+@media (min-width: 761px) {
+  .wd-head {
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 12px 6px 18px;
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+  .wd-top:not(.has-summary):not(.has-bar) .wd-head {
+    min-height: calc(var(--head-h) + env(safe-area-inset-top));
+    padding-bottom: 10px;
+  }
+  .wd-head > .sd-back {
+    align-self: center;
+  }
+  .wd-head .sd-title-row {
+    min-height: 20px;
+  }
+  .wd-head #wd-title {
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: -.012em;
+  }
+  .wd-head .wd-meta {
+    margin-top: 2px;
+    line-height: 16px;
+  }
+  .wd-head .wd-head-acts {
+    height: 20px;
+    align-items: center;
+  }
+}
+@media (min-width: 761px) and (pointer: fine) {
+  .wd-head .sd-act-btn {
+    min-inline-size: 28px;
+    min-block-size: 28px;
+    width: 28px;
+    height: 28px;
+  }
+  .wd-head .sd-act-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+}
 .sd-act-btn.is-stop:hover {
   color: var(--danger-fg);
   background: var(--danger-tint);

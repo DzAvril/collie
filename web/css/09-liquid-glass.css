@@ -703,15 +703,22 @@
   @media (min-width: 1281px) and (hover: hover) and (pointer: fine) {
     .side-drawer,
     .side-drawer > :is(.sd-inner, .fv-inner, .wd-inner) {
-      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      background: var(--bg);
     }
     .side-drawer {
-      border-left-color: var(--glass-rim-strong);
-      box-shadow: inset 1px 0 0 var(--glass-rim);
+      border-left-color: var(--glass-side-edge);
+      box-shadow: none;
     }
-    .side-drawer :is(.sd-top, .fv-top, .wd-top, .sd-head, .fv-head, .wd-head) {
+    .side-drawer :is(.sd-top, .fv-top, .wd-top) {
+      background: inherit;
+      border-bottom-color: var(--glass-side-sep);
+    }
+    .side-drawer :is(.sd-head, .fv-head, .wd-head) {
       background: transparent;
-      border-bottom-color: var(--glass-rim);
+    }
+    .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) {
+      background: inherit;
+      border-top-color: var(--glass-side-sep);
     }
   }
 }
@@ -737,6 +744,7 @@
     --glass-rim: var(--line-2);
     --glass-rim-strong: var(--fg-3);
     --glass-side-edge: var(--line-2);
+    --glass-side-sep: var(--line);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -757,6 +765,9 @@
   #v-collie > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: calc(var(--mob-pend-clearance, 0px) + 10px); }
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
+  .side-drawer { border-left-color: var(--line); }
+  .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
+  .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }
   .side :is(.nav-item, .item).active,
   .side .sr-btn:is(.active, .on),
@@ -800,7 +811,10 @@
   .side .side-search-trig,
   .side :is(.nav-item, .item).active,
   .side .sr-btn:is(.active, .on),
-  .side .sf-btn.active {
+  .side .sf-btn.active,
+  .side-drawer,
+  .side-drawer :is(.sd-top, .fv-top, .wd-top),
+  .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) {
     background: Canvas;
     border-color: ButtonBorder;
     box-shadow: none;

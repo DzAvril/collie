@@ -12265,6 +12265,49 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
   padding-top: max(10px, env(safe-area-inset-top));
 }
 .wd-top:not(.has-summary):not(.has-bar) .wd-head { padding-bottom: 10px; }
+@media (min-width: 761px) {
+  .wd-head {
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 12px 6px 18px;
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+  .wd-top:not(.has-summary):not(.has-bar) .wd-head {
+    min-height: calc(var(--head-h) + env(safe-area-inset-top));
+    padding-bottom: 10px;
+  }
+  .wd-head > .sd-back {
+    align-self: center;
+  }
+  .wd-head .sd-title-row {
+    min-height: 20px;
+  }
+  .wd-head #wd-title {
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: -.012em;
+  }
+  .wd-head .wd-meta {
+    margin-top: 2px;
+    line-height: 16px;
+  }
+  .wd-head .wd-head-acts {
+    height: 20px;
+    align-items: center;
+  }
+}
+@media (min-width: 761px) and (pointer: fine) {
+  .wd-head .sd-act-btn {
+    min-inline-size: 28px;
+    min-block-size: 28px;
+    width: 28px;
+    height: 28px;
+  }
+  .wd-head .sd-act-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+}
 .sd-act-btn.is-stop:hover {
   color: var(--danger-fg);
   background: var(--danger-tint);
@@ -34029,15 +34072,22 @@ html.is-composer-focus #super-thread .tl-spin::after {
   @media (min-width: 1281px) and (hover: hover) and (pointer: fine) {
     .side-drawer,
     .side-drawer > :is(.sd-inner, .fv-inner, .wd-inner) {
-      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      background: var(--bg);
     }
     .side-drawer {
-      border-left-color: var(--glass-rim-strong);
-      box-shadow: inset 1px 0 0 var(--glass-rim);
+      border-left-color: var(--glass-side-edge);
+      box-shadow: none;
     }
-    .side-drawer :is(.sd-top, .fv-top, .wd-top, .sd-head, .fv-head, .wd-head) {
+    .side-drawer :is(.sd-top, .fv-top, .wd-top) {
+      background: inherit;
+      border-bottom-color: var(--glass-side-sep);
+    }
+    .side-drawer :is(.sd-head, .fv-head, .wd-head) {
       background: transparent;
-      border-bottom-color: var(--glass-rim);
+    }
+    .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) {
+      background: inherit;
+      border-top-color: var(--glass-side-sep);
     }
   }
 }
@@ -34063,6 +34113,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     --glass-rim: var(--line-2);
     --glass-rim-strong: var(--fg-3);
     --glass-side-edge: var(--line-2);
+    --glass-side-sep: var(--line);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -34083,6 +34134,9 @@ html.is-composer-focus #super-thread .tl-spin::after {
   #v-collie > .viewer.chatbg:not(.has-onb-shell) { --super-tail-clearance: calc(var(--mob-pend-clearance, 0px) + 10px); }
   #v-collie > #today-pane { padding-top: 20px; padding-bottom: 48px; }
   .side { background: var(--bg-2); border-right-color: var(--line); }
+  .side-drawer { border-left-color: var(--line); }
+  .side-drawer :is(.sd-top, .fv-top, .wd-top) { border-bottom-color: var(--line); }
+  .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) { border-top-color: var(--line); }
   .side .side-search-trig { background: var(--st-tint); border-color: var(--line); box-shadow: none; }
   .side :is(.nav-item, .item).active,
   .side .sr-btn:is(.active, .on),
@@ -34126,7 +34180,10 @@ html.is-composer-focus #super-thread .tl-spin::after {
   .side .side-search-trig,
   .side :is(.nav-item, .item).active,
   .side .sr-btn:is(.active, .on),
-  .side .sf-btn.active {
+  .side .sf-btn.active,
+  .side-drawer,
+  .side-drawer :is(.sd-top, .fv-top, .wd-top),
+  .side-drawer :is(.wd-dock-wrap, .wd-live.is-working) {
     background: Canvas;
     border-color: ButtonBorder;
     box-shadow: none;
