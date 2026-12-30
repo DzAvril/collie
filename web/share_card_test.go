@@ -19,9 +19,14 @@ func TestShareCardEmbeddedAndDemoSynced(t *testing.T) {
 		if len(embedded) < 1024 {
 			t.Fatalf("embedded web/%s unexpectedly small (%d bytes)", rel, len(embedded))
 		}
-		rawWeb, err := os.ReadFile(rel)
-		if err != nil {
-			t.Fatalf("read web/%s: %v", rel, err)
+		var rawWeb []byte
+		if rel == "share-card.js" {
+			rawWeb = ShareCardJS()
+		} else {
+			rawWeb, err = os.ReadFile(rel)
+			if err != nil {
+				t.Fatalf("read web/%s: %v", rel, err)
+			}
 		}
 		if len(embedded) >= len(rawWeb) {
 			t.Fatalf("served web.FS %s (%d B) should be stripped smaller than raw web/%s (%d B)", rel, len(embedded), rel, len(rawWeb))
@@ -37,8 +42,17 @@ func TestShareCardEmbeddedAndDemoSynced(t *testing.T) {
 		}
 	}
 
-	if out, err := runNodeCheck(t, "", "share-card.js"); err != nil {
-		t.Fatalf("node --check web/share-card.js failed: %v\n%s", err, string(out))
+	for _, rel := range ShareCardJSFiles {
+		if out, err := runNodeCheck(t, "", rel); err != nil {
+			t.Fatalf("node --check web/%s failed: %v\n%s", rel, err, string(out))
+		}
+	}
+	assembledSharePath := filepath.Join(t.TempDir(), "share-card.js")
+	if err := os.WriteFile(assembledSharePath, ShareCardJS(), 0o600); err != nil {
+		t.Fatalf("write assembled share-card.js: %v", err)
+	}
+	if out, err := runNodeCheck(t, "", assembledSharePath); err != nil {
+		t.Fatalf("node --check assembled web/share-card.js failed: %v\n%s", err, string(out))
 	}
 
 	htmlBytes, err := fs.ReadFile(FS, "index.html")
@@ -101,7 +115,7 @@ const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const allAppSrc = appSrc;
-const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareSrc = require(path.resolve("../scripts/web-bundle.cjs")).readWebShareCardJS(path.resolve(".."));
 const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 const htmlSrc = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
@@ -2259,7 +2273,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareSrc = require(path.resolve("../scripts/web-bundle.cjs")).readWebShareCardJS(path.resolve(".."));
 const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 
@@ -2516,7 +2530,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareSrc = require(path.resolve("../scripts/web-bundle.cjs")).readWebShareCardJS(path.resolve(".."));
 const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 
@@ -2795,7 +2809,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-const shareSrc = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const shareSrc = require(path.resolve("../scripts/web-bundle.cjs")).readWebShareCardJS(path.resolve(".."));
 const shareCss = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
 
@@ -3394,7 +3408,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 
 const css = fs.readFileSync(path.resolve("css/00-tokens-layout.css"), "utf8");
-const shareSrc = fs.readFileSync(path.resolve("share-card.js"), "utf8");
+const shareSrc = require(path.resolve("../scripts/web-bundle.cjs")).readWebShareCardJS(path.resolve(".."));
 const demoShareSrc = fs.readFileSync(path.resolve("../docs/demo/share-card.js"), "utf8");
 assert.equal(demoShareSrc, shareSrc, "docs/demo/share-card.js must stay byte-identical to web/share-card.js");
 const shareCss = fs.readFileSync(path.resolve("share-card.css"), "utf8");

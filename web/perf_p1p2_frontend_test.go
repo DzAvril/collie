@@ -29,23 +29,27 @@ func TestPerfP1P2FrontendContracts(t *testing.T) {
 	t.Parallel()
 
 	// 1) Verify P2a first-screen gzip savings (share-card.js/css removed from index.html AND stripped in BundleFS on demand).
+	gzipLenBytes := func(label string, raw []byte) int {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		if _, err := zw.Write(raw); err != nil {
+			t.Fatalf("gzip %s: %v", label, err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("close gzip %s: %v", label, err)
+		}
+		return buf.Len()
+	}
 	gzipLenFS := func(fsys fs.FS, name string) int {
 		t.Helper()
 		raw, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
-		var buf bytes.Buffer
-		zw := gzip.NewWriter(&buf)
-		if _, err := zw.Write(raw); err != nil {
-			t.Fatalf("gzip %s: %v", name, err)
-		}
-		if err := zw.Close(); err != nil {
-			t.Fatalf("close gzip %s: %v", name, err)
-		}
-		return buf.Len()
+		return gzipLenBytes(name, raw)
 	}
-	scRawGz := gzipLenFS(rawFS, "share-card.js") + gzipLenFS(rawFS, "share-card.css")
+	scRawGz := gzipLenBytes("share-card.js", ShareCardJS()) + gzipLenFS(rawFS, "share-card.css")
 	scServedGz := gzipLenFS(FS, "share-card.js") + gzipLenFS(FS, "share-card.css")
 	if scRawGz < 50*1024 {
 		t.Fatalf("expected raw share-card.js + share-card.css gzip size >= 50 KiB, got %d B", scRawGz)

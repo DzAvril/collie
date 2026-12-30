@@ -294,6 +294,62 @@ func AssembleServedAppViewerJS(fsys fs.FS) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ShareCardJSHeader and ShareCardJSFooter wrap the modular web/share-card/*.js
+// files inside the standalone share-card studio IIFE closure.
+const (
+	ShareCardJSHeader = "/* Collie — Chat Message Share Card Studio (Standalone zero-dependency module)\n" +
+		"   Pure frontend Canvas 2D v3 Thick-Bezel Liquid Glass HD renderer with true pixel redaction,\n" +
+		"   harmonious 6-coat × light/dark optical palettes (13px dark / 9px melted-seam light bezel),\n" +
+		"   760px/920px dual width, syntax highlighting, per-export light/dark toggle, de-shelled footer\n" +
+		"   with 40px notched Collie emblem + glass-bezel ISO 18004 QR, and Safari-safe ClipboardItem.\n" +
+		"   Bridged with app.js via window.__collieShareCard. */\n" +
+		"(() => {\n" +
+		"  \"use strict\";\n"
+	ShareCardJSFooter = "})();\n"
+)
+
+// ShareCardJSFiles is the deterministic load order for the modular share-card
+// studio assembled into /share-card.js. Every file passes `node --check`.
+var ShareCardJSFiles = []string{
+	"share-card/00-i18n-qr.js",
+	"share-card/01-palettes-glass-theme.js",
+	"share-card/02-inline-syntax-hl.js",
+	"share-card/03-svg-sanitizer.js",
+	"share-card/04-blocks-selection.js",
+	"share-card/05-context-dom-preview.js",
+	"share-card/06-canvas-primitives-glass.js",
+	"share-card/07-canvas-text-metrics.js",
+	"share-card/08-canvas-inline-layout.js",
+	"share-card/09-canvas-render.js",
+	"share-card/10-modal-export-api.js",
+}
+
+// AssembleShareCardJS concatenates ShareCardJSFiles from fsys verbatim inside
+// ShareCardJSHeader/ShareCardJSFooter for source checks, tests, and demo builds.
+func AssembleShareCardJS(fsys fs.FS) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString(ShareCardJSHeader)
+	for _, name := range ShareCardJSFiles {
+		part, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(part)
+	}
+	buf.WriteString(ShareCardJSFooter)
+	return buf.Bytes(), nil
+}
+
+// AssembleServedShareCardJS concatenates ShareCardJSFiles while stripping
+// comments and redundant whitespace for HTTP serving at /share-card.js.
+func AssembleServedShareCardJS(fsys fs.FS) ([]byte, error) {
+	raw, err := AssembleShareCardJS(fsys)
+	if err != nil {
+		return nil, err
+	}
+	return stripJSCommentLines(raw), nil
+}
+
 // stripJSCommentLines removes JS line comments (standalone and trailing), safe
 // block comments (preserving ASI newlines for multiline block comments and token
 // separation for inline block comments), leading indentation, trailing spaces,
@@ -2365,6 +2421,15 @@ func AppViewerJS() []byte {
 	return b
 }
 
+// ShareCardJS returns the assembled embedded /share-card.js bytes.
+func ShareCardJS() []byte {
+	b, err := AssembleShareCardJS(rawFS)
+	if err != nil {
+		panic("web: assemble embedded share-card.js: " + err.Error())
+	}
+	return b
+}
+
 // AppCSS returns the assembled embedded /app.css bytes.
 func AppCSS() []byte {
 	b, err := AssembleAppCSS(rawFS)
@@ -2557,7 +2622,10 @@ func (b *BundleFS) loadVirtual(name string) ([]byte, bool, error) {
 	case "quota.css":
 		return b.loadStrippedAsset(&b.quotaCSS, name, stripServedCSS)
 	case "share-card.js":
-		return b.loadStrippedAsset(&b.shareCardJS, name, stripJSCommentLines)
+		b.shareCardJS.once.Do(func() {
+			b.shareCardJS.bytes, b.shareCardJS.err = AssembleServedShareCardJS(b.raw)
+		})
+		return b.shareCardJS.bytes, true, b.shareCardJS.err
 	case "share-card.css":
 		return b.loadStrippedAsset(&b.shareCardCSS, name, stripServedCSS)
 	default:
@@ -2646,7 +2714,7 @@ func (b *BundleFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		merged = append(merged, e)
 		has[e.Name()] = true
 	}
-	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js"} {
+	for _, virt := range []string{"app.css", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "share-card.js"} {
 		if has[virt] {
 			continue
 		}

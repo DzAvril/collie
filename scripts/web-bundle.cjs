@@ -18,6 +18,16 @@ const APP_WORKER_JS_FOOTER = "  return __workerExport;\n};\n";
 const APP_VIEWER_JS_HEADER =
   "/* Collie — lazy file viewer & image lightbox. No build step, no framework. */\nwindow.__collieRegisterViewer = function(__H) {\n  \"use strict\";\n";
 const APP_VIEWER_JS_FOOTER = "  return __viewerExport;\n};\n";
+const SHARE_CARD_JS_HEADER =
+  "/* Collie — Chat Message Share Card Studio (Standalone zero-dependency module)\n" +
+  "   Pure frontend Canvas 2D v3 Thick-Bezel Liquid Glass HD renderer with true pixel redaction,\n" +
+  "   harmonious 6-coat × light/dark optical palettes (13px dark / 9px melted-seam light bezel),\n" +
+  "   760px/920px dual width, syntax highlighting, per-export light/dark toggle, de-shelled footer\n" +
+  "   with 40px notched Collie emblem + glass-bezel ISO 18004 QR, and Safari-safe ClipboardItem.\n" +
+  "   Bridged with app.js via window.__collieShareCard. */\n" +
+  "(() => {\n" +
+  "  \"use strict\";\n";
+const SHARE_CARD_JS_FOOTER = "})();\n";
 
 function readBundleManifest(rootDir, varName) {
   const bundlePath = path.join(rootDir, "web", "bundle.go");
@@ -67,6 +77,13 @@ function readWebAppViewerJS(rootDir = ".") {
   return APP_VIEWER_JS_HEADER + parts.join("") + APP_VIEWER_JS_FOOTER;
 }
 
+function readWebShareCardJS(rootDir = ".") {
+  const parts = readBundleManifest(rootDir, "ShareCardJSFiles").map((rel) =>
+    fs.readFileSync(path.join(rootDir, "web", rel), "utf8")
+  );
+  return SHARE_CARD_JS_HEADER + parts.join("") + SHARE_CARD_JS_FOOTER;
+}
+
 function readWebAllAppJS(rootDir = ".") {
   return (
     readWebAppJS(rootDir) +
@@ -111,6 +128,9 @@ function readWebAsset(filePath) {
   if (norm === "web/app-viewer.js" || norm.endsWith("/web/app-viewer.js")) {
     return readWebAppViewerJS(path.resolve(path.dirname(filePath), ".."));
   }
+  if (norm === "web/share-card.js" || norm.endsWith("/web/share-card.js")) {
+    return readWebShareCardJS(path.resolve(path.dirname(filePath), ".."));
+  }
   if (norm === "web/app.css" || norm.endsWith("/web/app.css")) {
     return readWebAppCSS(path.resolve(path.dirname(filePath), ".."));
   }
@@ -126,11 +146,14 @@ module.exports = {
   APP_WORKER_JS_FOOTER,
   APP_VIEWER_JS_HEADER,
   APP_VIEWER_JS_FOOTER,
+  SHARE_CARD_JS_HEADER,
+  SHARE_CARD_JS_FOOTER,
   readBundleManifest,
   readWebAppJS,
   readWebAppPanelsJS,
   readWebAppWorkerJS,
   readWebAppViewerJS,
+  readWebShareCardJS,
   readWebAllAppJS,
   readDemoAllAppJS,
   readWebAppCSS,

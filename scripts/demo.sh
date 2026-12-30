@@ -61,6 +61,10 @@ case "${1:-}" in
     read_bundle_manifest AppViewerJSFiles
     exit 0
     ;;
+  --list-share-card-js)
+    read_bundle_manifest ShareCardJSFiles
+    exit 0
+    ;;
   --list-css)
     read_bundle_manifest AppCSSFiles
     exit 0
@@ -68,15 +72,27 @@ case "${1:-}" in
   "")
     ;;
   *)
-    printf 'usage: sh scripts/demo.sh [--list-js|--list-panels-js|--list-worker-js|--list-viewer-js|--list-css]\n' >&2
+    printf 'usage: sh scripts/demo.sh [--list-js|--list-panels-js|--list-worker-js|--list-viewer-js|--list-share-card-js|--list-css]\n' >&2
     exit 2
     ;;
 esac
 
 out="${DEMO_OUT_DIR:-docs/demo}"
 rm -rf "$out" && mkdir -p "$out"
-cp -R web/vendor web/avatars web/quota.css web/share-card.css web/i18n.js web/cache.js web/quota.js web/share-card.js web/icon.svg web/icon-512.png web/apple-touch-icon.png "$out/"
+cp -R web/vendor web/avatars web/quota.css web/share-card.css web/i18n.js web/cache.js web/quota.js web/icon.svg web/icon-512.png web/apple-touch-icon.png "$out/"
 cat_bundle_files AppCSSFiles > "$out/app.css"
+{
+  printf '%s\n' '/* Collie — Chat Message Share Card Studio (Standalone zero-dependency module)'
+  printf '%s\n' '   Pure frontend Canvas 2D v3 Thick-Bezel Liquid Glass HD renderer with true pixel redaction,'
+  printf '%s\n' '   harmonious 6-coat × light/dark optical palettes (13px dark / 9px melted-seam light bezel),'
+  printf '%s\n' '   760px/920px dual width, syntax highlighting, per-export light/dark toggle, de-shelled footer'
+  printf '%s\n' '   with 40px notched Collie emblem + glass-bezel ISO 18004 QR, and Safari-safe ClipboardItem.'
+  printf '%s\n' '   Bridged with app.js via window.__collieShareCard. */'
+  printf '%s\n' '(() => {'
+  printf '%s\n' '  "use strict";'
+  cat_bundle_files ShareCardJSFiles
+  printf '%s\n' '})();'
+} > "$out/share-card.js"
 cp scripts/demo/demo.js scripts/demo/demo-qr.png scripts/demo/bench-pagination.html "$out/"
 # Absolute paths assume the hub serves the app at /; Pages serves it at /collie/demo/.
 {

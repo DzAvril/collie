@@ -33,7 +33,10 @@ func TestShareCardMultiMessageSeparator(t *testing.T) {
 		}
 	}
 
-	jsPath := filepath.Join("share-card.js")
+	jsPath := filepath.Join(t.TempDir(), "share-card.js")
+	if err := os.WriteFile(jsPath, ShareCardJS(), 0o600); err != nil {
+		t.Fatalf("write assembled share-card.js: %v", err)
+	}
 	demoJSPath := filepath.Join("..", "docs", "demo", "share-card.js")
 
 	script := `
