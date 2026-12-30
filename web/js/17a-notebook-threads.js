@@ -848,6 +848,14 @@
     if (at?.root_id) out.push(at);
     return out;
   };
+  function _isInShownTopPins(rootId, topicKey, topPins = null) {
+    const pins = Array.isArray(topPins)
+      ? topPins
+      : (typeof collectTopbarPinnedTopics === "function" && typeof collectNotebookTopicRows === "function"
+        ? collectTopbarPinnedTopics(collectNotebookTopicRows())
+        : []);
+    return pins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
+  }
   function rememberRecentUnpinnedTopic(ctx = {}) {
     const rid = String(ctx.rootId || "").trim(), reId = String(ctx.reEntry || "").trim();
     const rawTopic = cleanTopicText(ctx.topic || (/^topic:/i.test(rid) ? rid.slice(6) : "")), tk = normalizeTopicKey(rawTopic);
@@ -871,7 +879,7 @@
     }
     const effRoot = String(supHit?.root_id || hit?.root_id || hit?.rootId || rid || "").trim();
     const effTopic = cleanTopicText(supHit?.topic || hit?.topic || rawTopic || ""), effTk = normalizeTopicKey(effTopic);
-    if (!effRoot || !effTopic || supHit?.closed || hit?.closed || _isTopicClosedByKey(effTk) || isTopicRowPinned({ rootId: effRoot, topic: effTopic, topicKey: effTk })) return false;
+    if (!effRoot || !effTopic || supHit?.closed || hit?.closed || _isTopicClosedByKey(effTk) || _isInShownTopPins(effRoot, effTk)) return false;
     const effTitle = cleanNotebookTitle(supHit?.title || hit?.title || "") || cleanTopicText(supHit?.title || hit?.title || "") || effTopic;
     const effLatest = String(supHit?.latest_id || hit?.latest_id || hit?.latest?.id || effRoot).trim();
     return _saveLastUnpinnedTopicRoot(effRoot, {
@@ -899,7 +907,7 @@
     const cleanNext = cleanTopicText(nextTopic || ""), tk = normalizeTopicKey(cleanNext);
     const matched = lastUnpinnedTopicRoot === from || (!!tk && _recentMatches({ rootId: from, topic: cleanNext }));
     if (!matched) return false;
-    if (cleanNext && (isTopicRowPinned({ rootId: to || from, topic: cleanNext, topicKey: tk }) || _isTopicClosedByKey(tk))) return _saveLastUnpinnedTopicRoot("");
+    if (cleanNext && (_isInShownTopPins(to || from, tk) || _isTopicClosedByKey(tk))) return _saveLastUnpinnedTopicRoot("");
     if (!to) return false;
     const supTopics = Array.isArray(sup?.topics) ? sup.topics : [];
     const supHit = supTopics.find((g) => g && (g.root_id === to || (tk && normalizeTopicKey(g.topic || "") === tk))) || null;
@@ -1554,7 +1562,7 @@
     if (row) {
       const th = row.th || {}, topic = cleanTopicText(th.topic || ""), topicKey = normalizeTopicKey(topic), rootId = String(th.rootId || "").trim();
       const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
-      if (!topic || row.isClosed || row.isPinned || inTopPins) {
+      if (!topic || row.isClosed || inTopPins) {
         if (canPrune) _saveLastUnpinnedTopicRoot("");
         return null;
       }
@@ -1575,6 +1583,7 @@
         status: topbarTopicStatus(row),
         isTemp: true,
         isRecent: true,
+        isPinned: !!row.isPinned,
         isSelected: false,
       };
     }
@@ -1584,7 +1593,7 @@
     if (thMatch) {
       const topic = cleanTopicText(thMatch.topic || meta?.topic || ""), topicKey = normalizeTopicKey(topic), rootId = String(thMatch.root_id || lastUnpinnedTopicRoot || "").trim();
       const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
-      if (!topic || thMatch.closed || _isTopicClosedByKey(topicKey) || isTopicRowPinned({ rootId, topic, topicKey }) || inTopPins) {
+      if (!topic || thMatch.closed || _isTopicClosedByKey(topicKey) || inTopPins) {
         if (canPrune) _saveLastUnpinnedTopicRoot("");
         return null;
       }
@@ -1603,14 +1612,15 @@
         status: "idle",
         isTemp: true,
         isRecent: true,
+        isPinned: isTopicRowPinned({ rootId, topic, topicKey }),
         isSelected: false,
       };
     }
-    // Preserve off-window (>24h / >200-entry) historical unpinned topics via lightweight metadata unless closed/pinned/deleted.
+    // Preserve off-window (>24h / >200-entry) historical topics not shown in top 4 pins via lightweight metadata unless closed/deleted.
     if (meta?.topic && (meta.offWindow || !!sup?.earlier)) {
       const topic = cleanTopicText(meta.topic), topicKey = normalizeTopicKey(topic), rootId = lastUnpinnedTopicRoot;
       const inTopPins = Array.isArray(topPins) && topPins.some((p) => (rootId && p.rootId === rootId) || (topicKey && p.topicKey === topicKey));
-      if (!topic || _isTopicClosedByKey(topicKey) || isTopicRowPinned({ rootId, topic, topicKey }) || inTopPins) {
+      if (!topic || _isTopicClosedByKey(topicKey) || inTopPins) {
         if (canPrune) _saveLastUnpinnedTopicRoot("");
         return null;
       }
@@ -1624,6 +1634,7 @@
         status: "idle",
         isTemp: true,
         isRecent: true,
+        isPinned: isTopicRowPinned({ rootId, topic, topicKey }),
         isSelected: false,
       };
     }
@@ -1686,14 +1697,14 @@
         entered.push(btn);
       }
       used.add(btn);
-      const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent;
+      const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent, isUnpinnedRecent = isRecent && !item.isPinned;
       nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
       if (isRecent) btn.dataset.tcRecent = "1";
       else delete btn.dataset.tcRecent;
       nbSetAttr(btn, "aria-pressed", item.isSelected ? "true" : "false");
-      nbSetProp(btn, "title", isRecent ? tx("topic.recentSlotTitle", "最近打开 · {title}", { title: item.title }) : item.title);
-      if (isRecent) nbSetAttr(btn, "aria-description", tx("topic.recentSlotHint", "最近打开的未置顶话题"));
+      nbSetProp(btn, "title", isUnpinnedRecent ? tx("topic.recentSlotTitle", "最近打开 · {title}", { title: item.title }) : item.title);
+      if (isUnpinnedRecent) nbSetAttr(btn, "aria-description", tx("topic.recentSlotHint", "最近打开的未置顶话题"));
       else btn.removeAttribute?.("aria-description");
       const isRenameTarget = renaming && !renamingBtn && _matchStageRenameBtn(btn, tsbRenameState);
       if (isRenameTarget) {
@@ -1714,7 +1725,7 @@
       }
       const curIco = kids.find((c) => c?.classList?.contains?.("tc-recent-ico")) || null;
       const lblEl = kids.find((c) => c?.classList?.contains?.("tc-pin-lbl")) || null;
-      if (isRecent) {
+      if (isUnpinnedRecent) {
         if (!curIco) {
           const ico = mkTopicEl("span", "tc-recent-ico", "", { "aria-hidden": "true" });
           if (recentIcoHtml) ico.innerHTML = recentIcoHtml;
@@ -1881,8 +1892,9 @@
     const isTempActive = active && activePinIdx < 0;
     const segItems = topPins.map((p, i) => ({ ...p, isTemp: false, isRecent: false, isSelected: i === activePinIdx }));
     if (isTempActive) {
-      const isActiveRecent = !!(
-        meta.isNamed && !meta.isPinned && !meta.isClosed
+      const isOverflowPinned = !!(meta.isNamed && meta.isPinned && !meta.isClosed);
+      const isActiveRecent = isOverflowPinned || !!(
+        meta.isNamed && !meta.isClosed
         && lastUnpinnedTopicRoot
         && (
           activeThreadRoot === lastUnpinnedTopicRoot
@@ -1891,7 +1903,7 @@
         )
       );
       segItems.push({
-        key: (isActiveRecent && recentItem?.key) ? recentItem.key : (activeThreadRoot ? `r:${activeThreadRoot}` : `t:${activeKey}`),
+        key: (isActiveRecent && !isOverflowPinned && recentItem?.key) ? recentItem.key : (activeThreadRoot ? `r:${activeThreadRoot}` : `t:${activeKey}`),
         rootId: activeThreadRoot,
         latestId: String(meta.th?.latest?.id || activeThreadRoot || "").trim(),
         topic: meta.rawTopic || "",
@@ -1900,6 +1912,7 @@
         status: activeStatus,
         isTemp: true,
         isRecent: isActiveRecent,
+        isPinned: isOverflowPinned,
         isSelected: true,
       });
     } else if (recentItem) {
@@ -1912,7 +1925,7 @@
     const renValid = editing ? _stageRenameTargetStillValid(tsbRenameState) : false;
     const showCrumb = !topbarGated && (active || todayActive || topPins.length > 0 || !!recentItem || editing || hasTodayAnchor);
     const renSig = editing ? `${tsbRenameState.key || ""}|${tsbRenameState.rootId || ""}|${tsbRenameState.fromTopic || ""}|${+renValid}` : "";
-    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+!!b.isRecent}|${+b.isSelected}`).join("\x1e");
+    const itemsSig = segItems.map((b) => `${b.key}|${b.rootId}|${b.title}|${b.status}|${+b.isTemp}|${+!!b.isRecent}|${+!!b.isPinned}|${+b.isSelected}`).join("\x1e");
     const sigTail = `${+editing}|${renSig}|${lang}|${onbGated}|${+topbarGated}|${itemsSig}`;
     const sig = active
       ? `1|${activeThreadRoot}|${meta.title}|${meta.tone}|${activeStatus}|${activePinIdx}|${+isTempActive}|${+meta.isNamed}|${+meta.isPinned}|${+meta.isClosed}|${+canRename}|${+topicCloseBusy}|${sigTail}`

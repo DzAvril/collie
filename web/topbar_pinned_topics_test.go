@@ -826,6 +826,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   T.enterTopicFilter("e60", "", "e60", { defaultBottom: true, fallbackTopic: "安全审计" });
   assert.deepEqual(visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*安全审计"]);
   tcMainBtn.dispatchEvent({ type: "click" });
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "安全审计"], "5th overflow pinned topic must stay retained in the recent slot after returning to Main");
 
   // 8. Pointer drag-to-reorder & Main/Today anchor protection (NEVER draggable, NEVER right-clickable, stay at indices 0 & 1)
   apiCalls.length = 0;
@@ -860,7 +861,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false, "Escape must cancel drag cleanly");
   assert.equal(topicCrumb.hasAttribute("data-drop"), false);
-  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测"]);
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "安全审计"]);
 
   // Full drag commit: move "文档整理" (idx 2) before "发版规划" (idx 0) — Main & Today anchors remain leftmost
   pinBtns()[2].dispatchEvent({ type: "pointerdown", button: 0, pointerType: "mouse", pointerId: 2, clientX: r2.left + 30, clientY: 30 });
@@ -872,7 +873,7 @@ const visibleOrder = () => segBtns().map((c) => (c.classList.contains("is-select
   assert.equal(doc.documentElement.classList.contains("tc-dragging"), false);
   assert.equal(segBtns()[0], tcMainBtn, "Main anchor must stay at index 0 after drag reorder");
   assert.equal(segBtns()[1], tcTodayBtn, "Today anchor must stay at index 1 after drag reorder");
-  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "文档整理", "发版规划", "设计评审", "性能压测"], "committed pointer drag must reorder pinned topics");
+  assert.deepEqual(visibleOrder(), ["*主对话", "今日", "文档整理", "发版规划", "设计评审", "性能压测", "安全审计"], "committed pointer drag must reorder pinned topics while keeping retained 5th pin in recent slot");
   const reorderCall = apiCalls.find((c) => c.url === "/api/super/topics/pin" && Array.isArray(c.body?.order));
   assert.ok(reorderCall && reorderCall.body.order[0] === "文档整理", "committed pointer drag must persist order via POST /api/super/topics/pin");
   // Trailing click right after drag must be suppressed

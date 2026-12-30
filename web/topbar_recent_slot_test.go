@@ -730,19 +730,37 @@ function makeHarness(initialLS = {}) {
     assert.equal(H.pinBtns().filter((b) => b.classList.contains("is-temp")).length, 1, "at most 1 unpinned pill in topbar");
     assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*依赖升级"]);
 
-    // 5th overflow pinned topic e70 ("安全审计"): shows only *安全审计 while active (no coexistence with recent slot), does NOT overwrite recentRoot, restores e60 on Main
+    // 5th overflow pinned topic e70 ("安全审计"): uses the right-hand recent slot BOTH while active AND after switching back to Main/top-4 pins!
     const pins5 = [...pins4, "安全审计"];
     H.setServerPins(pins5);
     H.T.pushSSE({ pinned_topics: pins5 });
     H.T.enter("e70", "安全审计");
-    assert.equal(H.T.state().recentRoot, "e60", "entering 5th pinned topic must NOT overwrite recentRoot");
+    assert.equal(H.T.state().recentRoot, "e70", "entering 5th pinned topic records it in the recent slot");
     assert.equal(H.pinBtns().length, 5, "4 pinned + 1 active overflow pill (never 6 pills / no recent+temp coexistence)");
     assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "*安全审计"]);
-    assert.equal(H.pinBtns()[4].classList.contains("is-recent"), false, "5th overflow pinned topic is not styled as unpinned recent");
-    assert.equal(H.tcRecentSep.hidden, true, "5th overflow pinned topic hides recent divider");
+    assert.equal(H.pinBtns()[4].classList.contains("is-recent"), true, "5th overflow pinned topic reuses right-hand recent/temp slot while active");
+    assert.equal(H.pinBtns()[4].classList.contains("is-selected"), true, "5th overflow pinned topic is highlighted as selected");
+    assert.equal(H.pinBtns()[4].querySelector(".tc-recent-ico"), null, "5th overflow pinned topic omits unpinned clock icon");
+    assert.equal(H.pinBtns()[4].getAttribute("aria-description"), null, "5th overflow pinned topic does not claim to be unpinned");
+    assert.equal(H.tcRecentSep.hidden, false, "5th overflow pinned topic shows hairline divider after permanent 4 pins");
+    // Right-click #tc-ctx-menu on active 5th overflow pinned topic recognizes pinned state and shows Unpin.
+    H.pinBtns()[4].dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 28 });
+    assert.equal(H.tcCtxPin.textContent, "取消置顶话题", "context menu on 5th overflow pinned topic shows unpin action");
+    // Returning to Main keeps the 5th overflow pinned topic retained in the recent slot!
     H.tcMainBtn.dispatchEvent({ type: "click" });
-    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "依赖升级"], "returning to Main restores saved recent slot e60");
+    assert.equal(H.T.state().recentRoot, "e70", "5th overflow pinned topic stays in recentRoot after switching to Main");
+    assert.deepEqual(H.visibleOrder(), ["*主对话", "今日", "发版规划", "设计评审", "文档整理", "性能压测", "安全审计"], "returning to Main retains 5th overflow pinned topic in recent slot");
     assert.equal(H.tcRecentSep.hidden, false);
+    assert.equal(H.pinBtns()[4].classList.contains("is-recent"), true);
+    // Right-click #tc-ctx-menu on inactive retained 5th overflow pinned topic still recognizes pinned state!
+    H.pinBtns()[4].dispatchEvent({ type: "contextmenu", clientX: 640, clientY: 28 });
+    assert.equal(H.tcCtxPin.textContent, "取消置顶话题", "context menu on retained 5th overflow pinned topic still shows unpin action");
+    // Entering top-4 pinned topic e10 also retains e70 in recent slot!
+    H.T.enter("e10", "发版规划");
+    assert.deepEqual(H.visibleOrder(), ["主对话", "今日", "*发版规划", "设计评审", "文档整理", "性能压测", "安全审计"], "switching to a top-4 pin retains 5th overflow pinned topic in recent slot");
+    // Re-enter e60 to continue background SSE / drag-and-drop checks on an unpinned recent topic.
+    H.T.enter("e60", "依赖升级");
+    H.tcMainBtn.dispatchEvent({ type: "click" });
 
     // ── 2. Background SSE noise NEVER overwrites recent slot ──
     const noisyTopics = [
@@ -824,7 +842,8 @@ function makeHarness(initialLS = {}) {
     await H.flush();
     assert.equal(H.T.state().recentRoot, "", "pinning recent topic via ··· menu clears recent slot");
     assert.equal(H.lsMap.has("collie.lastUnpinnedTopicRoot"), false, "pinning clears localStorage key");
-    assert.equal(H.tcRecentSep.hidden, true, "pinning hides recent divider");
+    assert.equal(H.tcRecentSep.hidden, false, "active 5th overflow pinned topic keeps recent divider while selected");
+    assert.equal(H.pinBtns()[4].querySelector(".tc-recent-ico"), null, "active 5th overflow pinned topic removes unpinned clock icon");
 
     // 5c) Close via ··· menu -> clears recent slot + localStorage + hides after exit (no placeholder)
     H.T.enter("e50", "线上排障");
