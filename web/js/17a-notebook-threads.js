@@ -2626,6 +2626,7 @@
       else renderCollieThreadsMenu(info);
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
+    if (typeof FileDrawerTabs !== "undefined") FileDrawerTabs.onTopicChanged(departingRoot || "main", canonRoot || "main");
   }
   function commitStagedTopic(staged, focusMsgId, anchorFallback, fallbackTopic, opts, prev) {
     if (prev && prev !== staged.topic.root_id) tsLRUSaveActive();
@@ -2799,6 +2800,7 @@
         else renderCollieThreadsMenu();
       }
     }
+    if (typeof FileDrawerTabs !== "undefined") FileDrawerTabs.onTopicChanged(fromTarget.rootId || "main", "main", opts.forToday ? { hideOnly: true } : undefined);
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }

@@ -3,7 +3,7 @@ window.__collieRegisterViewer = function(__H) {
   "use strict";
   const __S = __H.s;
   const {
-    $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES, 
+    $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, FileDrawerTabs, HL_MAX_BYTES, HL_MAX_LINES, 
     HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, MD_EXT, VIDEO_EXT, applyThumbSrc, 
     authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates, buildSandboxedCardSrcdoc, 
     cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry, closeFilePane, 
@@ -627,17 +627,18 @@ window.__collieRegisterViewer = function(__H) {
 
   function applyFileScroll(bodyEl, seqId, opts = {}) {
     if (!bodyEl) return;
-    if (opts.anchor && !opts.restoringFileNav) {
+    const restoreScroll = !!(opts.restoringFileNav || opts.fromTabSwitch);
+    if (opts.anchor && !restoreScroll) {
       if (applyFileAnchor(bodyEl, seqId, __S.fvCur?.rawText || "", opts.anchor)) return;
     }
-    const top = opts.restoringFileNav ? Math.max(0, Number(opts.restoreScrollTop) || 0) : 0;
-    const left = opts.restoringFileNav ? Math.max(0, Number(opts.restoreScrollLeft) || 0) : 0;
-    if (opts.restoringFileNav || !opts.preResetScroll) {
+    const top = restoreScroll ? Math.max(0, Number(opts.restoreScrollTop) || 0) : 0;
+    const left = restoreScroll ? Math.max(0, Number(opts.restoreScrollLeft) || 0) : 0;
+    if (restoreScroll || !opts.preResetScroll) {
       fvProgrammaticScrollUntil = Date.now() + 140;
       bodyEl.scrollTop = top;
       bodyEl.scrollLeft = left;
     }
-    if (opts.restoringFileNav && (top > 0 || left > 0) && typeof requestAnimationFrame === "function") {
+    if (restoreScroll && (top > 0 || left > 0) && typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
         if (seqId === __S.fileSeq && bodyEl) {
           fvProgrammaticScrollUntil = Date.now() + 140;
@@ -852,28 +853,33 @@ window.__collieRegisterViewer = function(__H) {
     // drawer clicks under a multi-repo workspace root).
     const relQS = fileRelQuerySuffix(opts);
     if (!opts.invalid && IMG_EXT.test(primaryPath)) { openLightbox([{ path: primaryPath }], 0); return; }
+    const tabScope = FileDrawerTabs?.currentScope?.() || "main";
+    const restoringState = !!(opts.restoringFileNav || opts.fromTabSwitch);
     const body = $("#fv-body");
     if (!opts.invalid && __S.fvCur) {
       const sameCur = (__S.fvCur.path && __S.fvCur.path === primaryPath) || (__S.fvCur.reqPath && __S.fvCur.reqPath === primaryPath);
       if (sameCur) {
         const curMdPath = __S.fvCur.path || __S.fvCur.reqPath || primaryPath;
-        const autoAnchor = !opts.anchor && !opts.fromFileNav && MD_EXT.test(curMdPath) && isProgressMarkdownPath(curMdPath)
+        const autoAnchor = !opts.anchor && !opts.fromFileNav && !opts.fromTabSwitch && MD_EXT.test(curMdPath) && isProgressMarkdownPath(curMdPath)
           ? findSmartProgressAnchor(__S.fvCur.rawText || "")
           : null;
         const effAnchor = opts.anchor || autoAnchor;
         if (effAnchor && !opts.forceReload && __S.fvCur.kind === "text" && MD_EXT.test(curMdPath) && body?.querySelector?.("#fv-code-src")) {
           showFilePane(opts);
           applyFileScroll(body, __S.fileSeq, { ...opts, anchor: effAnchor });
+          FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
           scheduleFileAutoRefresh({ immediate: true });
           return;
         }
         if (opts.fromFileNav) {
           if (body) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; }
+          FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
           scheduleFileAutoRefresh({ immediate: true });
           return;
         }
       }
     }
+    if (__S.fvCur && !opts.fromTabSwitch) FileDrawerTabs?.captureCurrent?.(tabScope);
     const prevEntry = opts.fromFileNav ? captureFileNavEntry() : null;
     if (opts.fromFileNav) {
       if (prevEntry) {
@@ -928,6 +934,7 @@ window.__collieRegisterViewer = function(__H) {
       syncFileBar("fv", { langLabel: vExt, downloadable: vf.downloadable, wideHref: wideFileHash(usedPath, vf.machine || "") });
       if (vf.tooBig) {
         body.innerHTML = `<p class="fv-note">${esc(videoLimitNote(vf.downloadable))}</p>`;
+        FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
         if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), vf.path || usedPath);
         return;
       }
@@ -968,6 +975,7 @@ window.__collieRegisterViewer = function(__H) {
         vid.addEventListener("error", showErr, ac ? { once: true, signal: ac.signal } : { once: true });
         bindVideoSource(vid, usedPath, vf.machine || "", showErr);
       }
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), vf.path || usedPath);
       return;
     }
@@ -996,6 +1004,7 @@ window.__collieRegisterViewer = function(__H) {
         if (frame.style) frame.style.colorScheme = t;
         frame.srcdoc = buildSandboxedCardSrcdoc(hf.htmlText, { frameId: "", token: "", isFragment: false, isDark: t === "dark", measure: false });
       }
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), hf.path || usedPath);
       return;
     }
@@ -1020,11 +1029,13 @@ window.__collieRegisterViewer = function(__H) {
       __S.fileUrl = URL.createObjectURL(new Blob([f.blob], { type: imgMime(usedPath) }));
       body.innerHTML = `<div class="fv-img"><img src="${__S.fileUrl}" alt=""></div>`;
       applyFileScroll(body, seq, opts);
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       return;
     }
     if (f.kind !== "text") {
       syncFileBar("fv", { downloadable: canDl });
       body.innerHTML = `<p class="fv-note">${esc(tx("file.notText", "这个文件不是文本{tooBig}，没法在这里预览{canDl}。", { tooBig: f.size > 20 << 20 ? tx("file.tooBigClause", "，也太大了") : "", canDl: canDl ? tx("file.canDlClause", "（可点右上角下载原件）") : "" }))}</p>`;
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       return;
     }
     const text = await f.blob.text();
@@ -1040,33 +1051,36 @@ window.__collieRegisterViewer = function(__H) {
       __S.fvCur.isCsv = true;
       __S.fvCur.csvDelimiter = isTsv ? "\t" : ",";
       __S.fvCur.viewMode = opts.restoreCsvMode === "raw" ? "raw" : "table";
-      __S.fvCur.csvPage = opts.restoringFileNav ? Math.max(0, Number(opts.restoreCsvPage) || 0) : 0;
+      __S.fvCur.csvPage = restoringState ? Math.max(0, Number(opts.restoreCsvPage) || 0) : 0;
       __S.fvCur.csvParsed = null;
       syncFileBar("fv", { langLabel: isTsv ? "TSV" : "CSV", modeSeg: true, activeMode: __S.fvCur.viewMode, copyable: true, copyTitle: tx("file.copyFullRaw", "复制完整原文"), downloadable: canDl, wideHref: wHref });
       renderDelimitedStage("fv", __S.fvCur, body, cut);
       applyFileScroll(body, seq, opts);
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
       startFileAutoRefresh(seq);
       return;
     }
     if (MD_EXT.test(usedPath)) {
       syncFileBar("fv", { langLabel: "Markdown", copyable: true, copyTitle: tx("file.copyMd", "复制 Markdown 源码"), downloadable: canDl, wideHref: wHref });
-      const autoAnchor = !opts.restoringFileNav && !opts.anchor && isProgressMarkdownPath(f.path || usedPath)
+      const autoAnchor = !restoringState && !opts.anchor && isProgressMarkdownPath(f.path || usedPath)
         ? findSmartProgressAnchor(text)
         : null;
       const effAnchor = opts.anchor || autoAnchor;
-      if (!opts.restoringFileNav && !effAnchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
+      if (!restoringState && !effAnchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
       body.innerHTML = `<div class="msg assistant fv-md" id="fv-code-src">${md(text, { basePath: f.path || usedPath })}</div>${cut}`;
       hydrateRichContent(body);
-      applyFileScroll(body, seq, { ...opts, ...(effAnchor ? { anchor: effAnchor } : {}), preResetScroll: !opts.restoringFileNav && !effAnchor });
+      applyFileScroll(body, seq, { ...opts, ...(effAnchor ? { anchor: effAnchor } : {}), preResetScroll: !restoringState && !effAnchor });
+      FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
       if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
       startFileAutoRefresh(seq);
       return;
     }
-    if (!opts.restoringFileNav && !opts.anchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
+    if (!restoringState && !opts.anchor) { fvProgrammaticScrollUntil = Date.now() + 140; body.scrollTop = 0; body.scrollLeft = 0; }
     const lang = renderCodeBody(body, usedPath, text, cut, "fv-code-src", false);
     syncFileBar("fv", { langLabel: lang ? lang.label : "", copyable: true, copyTitle: tx("file.copyAll", "复制全文"), downloadable: canDl, wideHref: wHref });
-    applyFileScroll(body, seq, { ...opts, preResetScroll: !opts.restoringFileNav && !opts.anchor });
+    applyFileScroll(body, seq, { ...opts, preResetScroll: !restoringState && !opts.anchor });
+    FileDrawerTabs?.recordOpen?.(tabScope, __S.fvCur);
     if (__S.view === "collie") syncActiveFileMarks($("#super-thread"), f.path || usedPath);
     startFileAutoRefresh(seq);
   }

@@ -123,10 +123,14 @@
     const hadFile = !!appEl?.classList?.contains("has-file");
     const wasOpen = hadFile || (!!pane && !pane.hidden);
     const switching = !!opts.switching;
+    const preserveTabs = !!opts.preserveTabs;
     const desktopMode = isDesktopDrawerViewport();
     const dismissAll = !!opts.dismissAll;
     if (!opts.immediate && !switching && !hadFile && pane && !pane.hidden && (pane.classList?.contains("is-closing") || pane.classList?.contains("is-sheet-closing"))) {
       return;
+    }
+    if (!preserveTabs && typeof FileDrawerTabs !== "undefined") {
+      FileDrawerTabs.onPaneClosed(FileDrawerTabs.currentScope(), { explicit: !switching });
     }
     const hadFileNav = fileNavStack.length > 0;
     fileNavStack = [];

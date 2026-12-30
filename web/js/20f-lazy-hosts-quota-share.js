@@ -575,7 +575,7 @@
   function buildAppViewerHost() {
     return {
       fn: {
-        $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES,
+        $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, FileDrawerTabs, HL_MAX_BYTES, HL_MAX_LINES,
         HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, MD_EXT, VIDEO_EXT, applyThumbSrc,
         authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates,
         buildSandboxedCardSrcdoc, cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry,
@@ -723,6 +723,7 @@
     try { renderExt(); } catch {}
     try { renderNotebook(); } catch {}
     try { syncDrawerBackButtons(); } catch {}
+    try { FileDrawerTabs.render?.(); } catch {}
     if (activeWorkerKey) try { syncWorkerDrawerMeta({ skipThreadRedraw: true }); } catch {}
     try {
       if (window.__collieQuota?.onLangChange) window.__collieQuota.onLangChange();

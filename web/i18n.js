@@ -3316,6 +3316,8 @@
       "file.navBack": "返回上一个文件",
       "file.navBackTo": "返回 {name}",
       "file.invalidPath": "无效或越界的文件路径，无法打开。",
+      "file.tabsAria": "当前话题打开的文件",
+      "file.closeTab": "关闭标签页 {name}",
 
       "lb.title": "图片预览",
       "lb.image": "图片",
@@ -6955,6 +6957,8 @@
       "file.navBack": "Back to previous file",
       "file.navBackTo": "Back to {name}",
       "file.invalidPath": "Invalid or out-of-bounds file path.",
+      "file.tabsAria": "Open files in this topic",
+      "file.closeTab": "Close tab {name}",
 
       "lb.title": "Image preview",
       "lb.image": "Image",
