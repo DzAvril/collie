@@ -39,20 +39,36 @@ func TestV0324PeerRenameBackendContracts(t *testing.T) {
 		}
 	}
 
-	peer := read("internal/collie/peer.go")
+	var peerBuf strings.Builder
+	peerMatches, err := filepath.Glob(filepath.Join(root, "internal/collie/peer*.go"))
+	if err != nil {
+		t.Fatalf("glob internal/collie/peer*.go: %v", err)
+	}
+	for _, p := range peerMatches {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("read %s: %v", p, err)
+		}
+		peerBuf.Write(b)
+		peerBuf.WriteByte('\n')
+	}
+	peer := peerBuf.String()
 	for _, want := range []string{
 		`fmt.Errorf("备注名不能为空")`,
 		`fmt.Errorf("备注名最长 %d 个字符（当前 %d 个 rune）", peerHubNameMaxRunes, len(r))`,
 		`fmt.Sprintf("%s发来好狗友申请，点此审批", remoteName)`,
 	} {
 		if !strings.Contains(peer, want) {
-			t.Errorf("peer.go missing contract marker %q", want)
+			t.Errorf("peer*.go missing contract marker %q", want)
 		}
 	}
 	// The peer-request source text must no longer wrap the remote address in
 	// the notification string that feeds the Feishu approval card.
 	if strings.Contains(peer, `%s（%s）发来好狗友申请`) {
-		t.Errorf("peer.go still builds the peer-request text with a raw address wrapper")
+		t.Errorf("peer*.go still builds the peer-request text with a raw address wrapper")
 	}
 
 	cards := read("internal/collie/feishu_cards.go")
