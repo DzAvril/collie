@@ -18,10 +18,10 @@ import (
 //  3. preParkSuperRowsForSwitch reuses cached per-row content-box heights with
 //     0 layout reads, keeps restoreGeometry unparking tight until user scroll or
 //     idle settlement, and clears the height cache on scroller width changes.
-//  4. scheduleUnparkSuperRows backs off during user scroll/touch and unparks all
-//     above-viewport rows in one atomic pass (even under _parkedScrollKeep) so
-//     scrollTop never sawtooths across dozens of frames, while below-viewport
-//     rows drain incrementally with 0 scrollTop writes.
+//  4. scheduleUnparkSuperRows backs off during user scroll/touch and drains
+//     switch/unhydrated/atBottom rows incrementally (1-3 rows/idle, closest to
+//     viewport first) while keeping snapToBottom/anchor pixel-locked so topic
+//     switches never suffer synchronous 40-60 row unpark Long Tasks.
 func TestTopicSwitchJitterContracts(t *testing.T) {
 	t.Parallel()
 
@@ -60,7 +60,8 @@ for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppS
   assert.ok(js.includes("const hCache = sc._collieRowHCache instanceof Map ? sc._collieRowHCache : null;"), label + ": preParkSuperRowsForSwitch reads cached row heights without layout reads");
   assert.ok(js.includes("sc._colliePreParkPending = true;"), label + ": preParkSuperRowsForSwitch keeps tight viewport unpark until scroll or idle settlement");
   assert.ok(js.includes("if (isLayoutGliding() || ScrollController.smoothScrolling || collieScrolling || collieTouchActive)"), label + ": scheduleUnparkSuperRows backs off during active user scroll/touch");
-  assert.ok(js.includes("if (!_parkedAboveSettled && !_parkedThemeDirty && sc && typeof sc.getBoundingClientRect === \"function\")"), label + ": scheduleUnparkSuperRows settles above-viewport rows atomically even under _parkedScrollKeep");
+  assert.ok(js.includes("commitParkedList(sc, kids, (k0 + k1) >> 1, true, true);"), label + ": preParkSuperRowsForSwitch marks switch rows for incremental drain");
+  assert.ok(js.includes("if (_parkedScrollKeep || hasUnhydrated || atBottom) _parkedAboveSettled = true;"), label + ": scheduleUnparkSuperRows skips atomic above merge for switch/unhydrated/atBottom rows");
   assert.ok(js.includes("if (widthChanged && sc._collieRowHCache instanceof Map) sc._collieRowHCache.clear();"), label + ": invalidates row height cache when scroller width changes");
   assert.ok(js.includes("const changed = syncVisibleRichLayoutInSuperThread(box, scroller, preferTail, targetNodes);"), label + ": scheduleVisibleRichLayoutInSuperThread pins scroll when deferred rich layout changes height");
 }
@@ -368,7 +369,7 @@ function countReversals(writes) {
   return rev;
 }
 
-// ── Case A: Bottom switch -> tight pre-park + single atomic above-viewport unpark (0 reversals) + cached revisit (0 scrollTop delta!) ──
+// ── Case A: Bottom switch -> tight pre-park + incremental bottom-up unpark (1 row/idle, pinned to bottom) + cached revisit (0 scrollTop writes!) ──
 buildRows();
 rowLayoutReads = 0;
 T.resetUnparkBatches();
@@ -384,17 +385,17 @@ T.ScrollController.restoreGeometry(scroller, { atBottom: true });
 T.ScrollController.restoreGeometry(scroller, { atBottom: true });
 assert.equal(T.getParkedCount(), initialParked, "Frame 0/1 restoreGeometry keeps offscreen rows parked under tight buffer");
 
-// Advance past 450ms idle delay: ALL above-viewport rows must settle in ONE single atomic batch with 0 reversals!
+// Advance past 450ms idle delay: rows drain incrementally (1-3 rows/idle, never a 30+ row Long Task!) while staying pinned to bottom!
 stWrites = [];
 T.resetUnparkBatches();
-stepTimers(650);
+stepTimers(1800);
 assert.equal(T.getParkedCount(), 0, "all parked rows drained cleanly");
-assert.equal(T.getUnparkBatches().length, 1, "all above-viewport rows unparked in ONE atomic batch (got " + JSON.stringify(T.getUnparkBatches()) + ")");
-assert.equal(countReversals(stWrites), 0, "0 scrollTop reversals during cold above-viewport settle");
-assert.ok(stWrites.length <= 1, "at most 1 atomic scrollTop settle write, got " + stWrites.length);
+const coldBatches = T.getUnparkBatches();
+assert.ok(coldBatches.length >= 10 && Math.max(...coldBatches) <= 3, "pre-parked unhydrated rows drain incrementally (<=3 rows/batch, got " + JSON.stringify(coldBatches) + ")");
+assert.equal(Math.round(scroller.scrollTop), Math.round(computeScrollHeight() - scroller.clientHeight), "stays pinned exactly at bottom throughout incremental unpark");
 assert.ok(scroller._collieRowHCache instanceof Map && scroller._collieRowHCache.size >= 30, "populated row height cache for subsequent switches");
 
-// Re-switch back to same view at same width: cached heights give 0 layout reads AND 0 scrollTop writes on settle!
+// Re-switch back to same view at same width: cached heights give 0 layout reads AND 0 scrollTop writes across the entire incremental settle!
 buildRows();
 rowLayoutReads = 0;
 assert.equal(T.preParkSuperRowsForSwitch(superThread, scroller, { forceBottom: true, atBottom: true }, null), true, "re-switch pre-parks with cached heights");
@@ -402,12 +403,14 @@ assert.equal(rowLayoutReads, 0, "re-switch preParkSuperRowsForSwitch still perfo
 T.ScrollController.restoreGeometry(scroller, { atBottom: true });
 stWrites = [];
 T.resetUnparkBatches();
-stepTimers(650);
+stepTimers(1800);
 assert.equal(T.getParkedCount(), 0, "re-switch parked rows drained");
+const revisitBatches = T.getUnparkBatches();
+assert.ok(revisitBatches.length >= 10 && Math.max(...revisitBatches) <= 3, "revisit drains incrementally without Long Task: " + JSON.stringify(revisitBatches));
 assert.equal(stWrites.length, 0, "cached row heights produce 0 scrollTop writes on revisit settle (got " + JSON.stringify(stWrites) + ")");
 assert.equal(countReversals(stWrites), 0, "0 reversals on revisit");
 
-// ── Case B: Mid-scroll anchor restore -> atomic above-viewport unpark + incremental below-viewport drain with 0 scrollTop writes ──
+// ── Case B: Mid-scroll anchor restore -> incremental unpark around anchor with 0px anchor drift ──
 scroller._collieRowHCache.clear();
 buildRows();
 const anchorRow = superThread.children[20]; // e21
@@ -417,13 +420,11 @@ T.ScrollController.restoreGeometry(scroller, { atBottom: false, anchorId: "e21",
 const anchorTopBefore = anchorRow.getBoundingClientRect().top;
 stWrites = [];
 T.resetUnparkBatches();
-stepTimers(1200);
+stepTimers(1800);
 assert.equal(T.getParkedCount(), 0, "all above and below parked rows drained");
 const batches = T.getUnparkBatches();
-assert.ok(batches.length >= 2 && batches[0] >= 15, "first batch unparks all above-viewport rows atomically, remaining batches drain below incrementally: " + JSON.stringify(batches));
-assert.equal(countReversals(stWrites), 0, "0 scrollTop reversals across above+below drain");
-assert.ok(stWrites.length <= 1, "below-viewport incremental unparks produce 0 scrollTop writes (total writes=" + stWrites.length + ")");
-assert.ok(Math.abs(anchorRow.getBoundingClientRect().top - anchorTopBefore) <= 1, "anchor row stays pixel-locked across atomic above + incremental below unpark");
+assert.ok(batches.length >= 10 && Math.max(...batches) <= 3, "mid-scroll switch rows drain incrementally (<=3 rows/batch): " + JSON.stringify(batches));
+assert.ok(Math.abs(anchorRow.getBoundingClientRect().top - anchorTopBefore) <= 1, "anchor row stays pixel-locked across incremental unpark");
 
 // ── Case C: User scroll/touch backoff prevents scheduleUnparkSuperRows from fighting active user scroll ──
 buildRows();
@@ -433,7 +434,7 @@ T.setCollieScrolling(true);
 stepTimers(700);
 assert.ok(T.getParkedCount() > 0, "scheduleUnparkSuperRows backs off while collieScrolling is true");
 T.setCollieScrolling(false);
-stepTimers(500);
+stepTimers(1800);
 assert.equal(T.getParkedCount(), 0, "scheduleUnparkSuperRows resumes and drains once user scroll ends");
 
 // ── Case D: scheduleVisibleRichLayoutInSuperThread re-pins scroll in same rAF when height changes ──

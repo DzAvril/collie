@@ -378,7 +378,7 @@
     }
   }
   function scheduleScrollParkedUnpark(sc) {
-    if (_parkedScrollKeep && _parkedSuperRows.length) {
+    if (_parkedScrollKeep && _parkedSuperRows.length && !_parkedSuperTimer) {
       scheduleUnparkSuperRows(sc || _parkedSuperScroller || viewScroller("collie"));
     }
   }
@@ -419,7 +419,7 @@
     sc.addEventListener?.("scroll", _parkedSuperOnScroll, { passive: true });
     sc.addEventListener?.("wheel", _parkedSuperOnScroll, { passive: true });
   }
-  function commitParkedList(sc, kids, midIdx, keepScroll) {
+  function commitParkedList(sc, kids, midIdx, keepScroll, skipAtomicAbove) {
     const list = [];
     for (let i = 0; i < kids.length; i++) {
       const el = kids[i];
@@ -427,7 +427,7 @@
     }
     list.sort((a, b) => a.d - b.d);
     _parkedSuperRows = list.map((x) => x.el);
-    _parkedAboveSettled = false;
+    _parkedAboveSettled = !!skipAtomicAbove;
     if (_parkedSuperRows.length) {
       if (keepScroll) _parkedScrollKeep = true;
       bindParkedSuperScroll(sc);
@@ -475,7 +475,7 @@
     _parkedSuperGen++; cancelParkedSuperTimer();
     _parkedThemeDirty = false; _parkedAtScrollTop = -1; _unparkTightBufOnce = true; _parkedHydrateFn = hydrateFn || null;
     sc._colliePreParkPending = true;
-    commitParkedList(sc, kids, (k0 + k1) >> 1, true);
+    commitParkedList(sc, kids, (k0 + k1) >> 1, true, true);
     scheduleUnparkSuperRows(sc, { delayMs: 450 });
     return true;
   }
@@ -572,7 +572,7 @@
       }
     }
     _parkedAtScrollTop = curSt;
-    return commitParkedList(sc, kids, (visStart + visEnd) >> 1, keepDuringScroll);
+    return commitParkedList(sc, kids, (visStart + visEnd) >> 1, keepDuringScroll, keepDuringScroll);
   }
   function scheduleUnparkSuperRows(sc, opts = null) {
     if (!_parkedSuperRows.length) {
@@ -598,9 +598,18 @@
         return;
       }
       if (sc) sc._colliePreParkPending = false;
-      // Unpark all rows above or intersecting the viewport in one atomic pass so visible
-      // content & scrollbars never suffer multi-frame sawtooth jitter, while strictly
-      // below-viewport rows still drain incrementally.
+      // Avoid merging unhydrated/switch/atBottom rows into one giant synchronous batch:
+      // drain 1-3 rows/idle closest-to-viewport first while unparkSuperRowBatch keeps
+      // snapToBottom/anchor pixel-locked. Only mid-thread width-changing glides settle
+      // already-hydrated above-viewport rows atomically in one pass.
+      if (!_parkedAboveSettled && !_parkedThemeDirty) {
+        const hasUnhydrated = _parkedSuperRows.some((el) => el && el.isConnected !== false && el.classList?.contains?.("is-layout-parked") && el._collieRichHydrated === false);
+        const atBottom = !!sc && !anchorWin && ScrollController.isStickyBottom() && (
+          ScrollController.readingPosition?.atBottom
+          || (!ScrollController.readingPosition && isCollieNearBottom(sc))
+        );
+        if (_parkedScrollKeep || hasUnhydrated || atBottom) _parkedAboveSettled = true;
+      }
       let chunk = null;
       if (!_parkedAboveSettled && !_parkedThemeDirty && sc && typeof sc.getBoundingClientRect === "function") {
         const sr = sc.getBoundingClientRect();
@@ -621,7 +630,7 @@
           }
         }
       }
-      if (!chunk && _parkedSuperRows[0] && !_parkedSuperRows[0]._collieRichHydrated) chunk = _parkedSuperRows.splice(0, 1);
+      if (!chunk && _parkedSuperRows[0] && _parkedSuperRows[0]._collieRichHydrated === false) chunk = _parkedSuperRows.splice(0, 2);
       if (!chunk) chunk = _parkedThemeDirty ? _parkedSuperRows.splice(0, 1) : _parkedSuperRows.splice(0, 3);
       if (chunk.length) unparkSuperRowBatch(sc, chunk);
       if (_parkedSuperRows.length) {
@@ -630,6 +639,7 @@
         _parkedScrollKeep = false;
         _parkedThemeDirty = false;
         _parkedAboveSettled = false;
+        _parkedHydrateFn = null;
         unbindParkedSuperScroll();
         if (typeof flushSuperJumpAfterThemeOrUnpark === "function") flushSuperJumpAfterThemeOrUnpark();
       }

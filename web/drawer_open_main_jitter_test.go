@@ -430,7 +430,7 @@ assert.equal(T.getParkedCount(), 0, "all below-viewport rows eventually unparked
 assert.ok(belowTicks >= 6, "below-viewport rows drained incrementally across multiple idle ticks");
 assert.equal(scrollWriteLog.length, 1, "0 extra scrollTop writes across entire below-viewport drain");
 
-// ── Case 2: At-bottom drawer open stays pinned to bottom in 1 atomic pass ──
+// ── Case 2: At-bottom drawer open drains incrementally (<= 3 rows/idle) while staying pinned to bottom ──
 narrowed = false;
 scroller._scrollTop = computeScrollHeight() - scroller.clientHeight;
 T.ScrollController.setBottomStick(true);
@@ -440,10 +440,17 @@ assert.ok(countAboveParked() >= 50, "most rows above viewport are parked at bott
 narrowed = true;
 scrollWriteLog = [];
 T.scheduleUnparkSuperRows(scroller);
-assert.equal(runOneIdleTick(), true);
-assert.equal(T.getParkedCount(), 0, "all above-viewport rows unpark atomically at bottom");
-assert.equal(scrollWriteLog.length, 1, "single snapToBottom write at bottom");
-assert.equal(Math.abs(scroller.scrollTop - (computeScrollHeight() - scroller.clientHeight)), 0, "remains pinned exactly at bottom");
+let atBottomTicks = 0;
+while (T.getParkedCount() > 0 && atBottomTicks < 80) {
+  const prevParked = T.getParkedCount();
+  assert.equal(runOneIdleTick(), true);
+  atBottomTicks++;
+  const nextParked = T.getParkedCount();
+  assert.ok(prevParked - nextParked <= 3, "at-bottom unpark remains bounded at <= 3 rows per idle tick");
+  assert.equal(Math.abs(scroller.scrollTop - (computeScrollHeight() - scroller.clientHeight)), 0, "remains pinned exactly at bottom on tick " + atBottomTicks);
+}
+assert.equal(T.getParkedCount(), 0, "all above-viewport rows eventually unparked at bottom");
+assert.ok(atBottomTicks >= 15, "at-bottom above rows drained incrementally without Long Task: ticks=" + atBottomTicks);
 assert.equal(T.ScrollController.readingPosition.atBottom, true, "keeps readingPosition.atBottom = true");
 
 // ── Case 3: Theme-switch unpark still drains incrementally (<= 3 per tick) ──

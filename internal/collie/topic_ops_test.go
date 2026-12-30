@@ -774,3 +774,65 @@ func TestTopicOrganizeThreadRootResolvesColdChainAndWorkersAtomically(t *testing
 		t.Fatalf("worker/timer topic not updated: worker=%q timer=%q", sp.st.Workers["chain-agent"].Topic, sp.st.Timers[0].Topic)
 	}
 }
+
+func TestSuperTopicListETag304(t *testing.T) {
+	t.Parallel()
+	env := newTopicPinTestEnv(t)
+	sp := env.sp
+	now := time.Now().UTC().Truncate(time.Second)
+	sp.st.Entries = append(sp.st.Entries, &Entry{
+		ID: "e1", Role: "user", Thread: mainThread, Topic: "Alpha", Text: "Topic ETag check", At: now,
+	})
+	sp.st.Seq = 2
+	sp.markDirtyLocked()
+	if err := sp.flushErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	callWithETag := func(path, inm string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer test-tok")
+		if inm != "" {
+			req.Header.Set("If-None-Match", inm)
+		}
+		rec := httptest.NewRecorder()
+		env.mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, path := range []string{topicListPath, topicListPath + "?live=1"} {
+		rec1 := callWithETag(path, "")
+		if rec1.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200: %s", path, rec1.Code, rec1.Body)
+		}
+		etag := rec1.Header().Get("ETag")
+		if etag == "" {
+			t.Fatalf("GET %s missing ETag header", path)
+		}
+		if cc := rec1.Header().Get("Cache-Control"); cc != "no-cache" {
+			t.Fatalf("GET %s Cache-Control = %q, want no-cache", path, cc)
+		}
+
+		rec304 := callWithETag(path, etag)
+		if rec304.Code != http.StatusNotModified {
+			t.Fatalf("GET %s with If-None-Match=%s = %d, want 304", path, etag, rec304.Code)
+		}
+		if rec304.Body.Len() != 0 {
+			t.Fatalf("GET %s 304 response body len = %d, want 0", path, rec304.Body.Len())
+		}
+	}
+
+	// Mutating topic state changes the ETag and returns 200 with updated JSON.
+	recBefore := callWithETag(topicListPath, "")
+	oldETag := recBefore.Header().Get("ETag")
+	if pinRec := env.call(http.MethodPost, "/api/super/topics/pin", map[string]any{"topic": "Alpha", "pinned": true}); pinRec.Code != http.StatusOK {
+		t.Fatalf("pin Alpha failed: %d %s", pinRec.Code, pinRec.Body)
+	}
+	recAfter := callWithETag(topicListPath, oldETag)
+	if recAfter.Code != http.StatusOK {
+		t.Fatalf("GET %s after mutation with stale ETag = %d, want 200", topicListPath, recAfter.Code)
+	}
+	if newETag := recAfter.Header().Get("ETag"); newETag == "" || newETag == oldETag {
+		t.Fatalf("GET %s ETag did not update after mutation: old=%q new=%q", topicListPath, oldETag, newETag)
+	}
+}

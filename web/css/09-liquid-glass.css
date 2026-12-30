@@ -13,7 +13,7 @@
   --glass-blur: blur(22px) saturate(190%) brightness(0.99);
   --glass-blur-pill: blur(24px) saturate(196%) brightness(1.00);
   --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
-  --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
+  --glass-blur-thick: blur(10px) saturate(160%) brightness(1.00);
   --glass-bg: color-mix(in oklab, var(--fg) 4.2%, color-mix(in oklab, var(--bg) 76%, transparent));
   --glass-bg-pill: color-mix(in oklab, var(--fg) 5.2%, color-mix(in oklab, var(--bg) 72%, transparent));
   --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg) 80%, transparent));
@@ -102,7 +102,7 @@
     --glass-blur: blur(24px) saturate(192%) brightness(1.14);
     --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
     --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
-    --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
+    --glass-blur-thick: blur(12px) saturate(168%) brightness(1.06);
     --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
     --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
     --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
@@ -180,7 +180,7 @@
   --glass-blur: blur(24px) saturate(192%) brightness(1.14);
   --glass-blur-pill: blur(24px) saturate(198%) brightness(1.18);
   --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
-  --glass-blur-thick: blur(32px) saturate(188%) brightness(1.10);
+  --glass-blur-thick: blur(12px) saturate(168%) brightness(1.06);
   --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
   --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg-3) 66%, transparent));
   --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 11%, color-mix(in oklab, var(--bg-3) 78%, transparent));
@@ -783,6 +783,36 @@
     -webkit-backdrop-filter: var(--glass-blur-thick);
     backdrop-filter: var(--glass-blur-thick);
     isolation: isolate;
+  }
+  .notepane.is-hidden,
+  #v-collie:is(.is-collie-gliding, .is-notes-shifting, .is-today-trans) > .notepane,
+  .super-search:where([hidden], [data-closing]) .ss-card,
+  dialog.sheet:where(:not([open]), [data-closing]),
+  :root.is-theme-switching :is(.notepane, .ss-card, dialog.sheet) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .super-search:not([hidden]):not([data-closing]) .ss-card {
+      transition:
+        opacity 220ms var(--glass-ease-in),
+        transform 220ms var(--glass-ease-in),
+        backdrop-filter 0ms linear 200ms allow-discrete,
+        -webkit-backdrop-filter 0ms linear 200ms allow-discrete;
+    }
+    :is(dialog.int-sheet[open]):where(:not([data-closing])) {
+      transition-property: opacity, transform, display, overlay, backdrop-filter, -webkit-backdrop-filter;
+      transition-duration: 220ms, 220ms, 220ms, 220ms, 0ms, 0ms;
+      transition-delay: 0ms, 0ms, 0ms, 0ms, 200ms, 200ms;
+      transition-behavior: allow-discrete;
+    }
+    @starting-style {
+      .super-search:not([hidden]):not([data-closing]) .ss-card,
+      :is(dialog.int-sheet[open]):where(:not([data-closing])) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
+    }
   }
   .pending-list,
   .chp-pop:not(.is-sheet-inline),
