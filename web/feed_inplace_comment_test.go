@@ -584,7 +584,9 @@ function mkEntry(id, role, text, extra = {}) {
   }, extra);
 }
 
-const COMMENT_PATH = "M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z";
+const COMMENT_PATH = "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z";
+const REPLY_PATH = "M20 20v-7a4 4 0 0 0-4-4H4";
+const REPLY_POINTS = "9 14 4 9 9 4";
 function cssBlock(sel) {
   const s = cssSrc.indexOf("\n" + sel + " {");
   assert.ok(s >= 0, "CSS block exists: " + sel);
@@ -616,7 +618,10 @@ function readAt(E, id, pad = 40) {
   // ─── 0. Static contracts: 1px bubble icon, borderless input, short placeholder, mobile/dark refinements ───
   {
     assert.ok(appSrc.includes("const ICON_COMMENT ="), "ICON_COMMENT single-bubble line icon defined");
-    assert.ok(appSrc.includes(COMMENT_PATH), "comment icon uses the 1px single speech-bubble path");
+    assert.ok(appSrc.includes(COMMENT_PATH), "comment icon uses clean integer-grid hollow speech-bubble path");
+    assert.equal(appSrc.includes("M8 8.4h8.5M8 12h5.5"), false, "inner horizontal lines removed from comment bubble");
+    assert.ok(appSrc.includes("const ICON_REPLY ="), "ICON_REPLY bent reply arrow line icon defined");
+    assert.ok(appSrc.includes(REPLY_POINTS) && appSrc.includes(REPLY_PATH), "reply icon uses clean integer-grid bent arrow");
     assert.equal(appSrc.includes("M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1"), false, "legacy double-quote glyph is gone");
     assert.equal(appSrc.includes("ri-hint"), false, "no long keyboard hint bar under the comment input");
     const baseInline = cssBlock(".reply-inline");
@@ -702,9 +707,20 @@ function readAt(E, id, pad = 40) {
 
     const reBtn = msg4.querySelector('.msg-acts > .re-btn[data-re="e4"]');
     assert.ok(reBtn, "ordinary Collie card renders the comment button");
-    assert.equal(reBtn.querySelector("svg path")?.getAttribute("d"), COMMENT_PATH, "comment button draws the 1px bubble");
+    assert.ok(reBtn.querySelector("svg")?.classList?.contains("ic-comment"), "comment button uses ic-comment class");
+    assert.equal(reBtn.querySelector("svg path")?.getAttribute("d"), COMMENT_PATH, "comment button draws the clean hollow bubble");
+    assert.equal(reBtn.querySelectorAll("svg path").length, 1, "comment bubble has no inner horizontal lines");
     assert.equal(reBtn.getAttribute("title"), "评论", "comment button title");
+    assert.equal(reBtn.getAttribute("aria-expanded"), "false", "comment button exposes aria-expanded when inline commentable");
     assert.equal(E.T.isBottomMost("e4"), false, "e4 is not the bottom-most row");
+
+    const mineReBtn = E.superThread.querySelector('.mine .msg-acts > .re-btn[data-re="e3"]');
+    assert.ok(mineReBtn, "user message renders the reply button");
+    assert.ok(mineReBtn.querySelector("svg")?.classList?.contains("ic-reply"), "user message button uses ic-reply arrow");
+    assert.equal(mineReBtn.querySelector("svg polyline")?.getAttribute("points"), REPLY_POINTS, "user message reply arrow polyline");
+    assert.equal(mineReBtn.querySelector("svg path")?.getAttribute("d"), REPLY_PATH, "user message reply arrow path");
+    assert.equal(mineReBtn.getAttribute("title"), "回复", "user message button title");
+    assert.equal(mineReBtn.getAttribute("aria-expanded"), null, "user message reply button has no aria-expanded");
 
     // The fake geometry has no real position for #super-jump: pin it just above the composer like the real pill.
     E.superJump.getBoundingClientRect = () => ({ top: 320, bottom: 348, left: 250, right: 350, width: 100, height: 28 });
@@ -788,7 +804,11 @@ function readAt(E, id, pad = 40) {
     E.flushRAF();
     assert.equal(E.T.isBottomMost("e12"), true, "e12 is the bottom-most visible row");
     const msg12 = E.superThread.querySelector('.msg.assistant[data-id="e12"]');
-    E.clickOn(msg12.querySelector('.re-btn[data-re="e12"]'));
+    const re12 = msg12.querySelector('.re-btn[data-re="e12"]');
+    assert.ok(re12.querySelector("svg")?.classList?.contains("ic-reply"), "bottom-most card uses ic-reply arrow since clicking quotes");
+    assert.equal(re12.getAttribute("title"), "回复", "bottom-most card button title is 回复");
+    assert.equal(re12.getAttribute("aria-expanded"), null, "bottom-most card reply button has no aria-expanded");
+    E.clickOn(re12);
     E.flushRAF();
     assert.equal(E.T.getInline().openId, "", "bottom-most card never opens an in-place input");
     assert.equal(msg12.querySelector("form.reply-inline"), null, "no inline form under the bottom-most card");

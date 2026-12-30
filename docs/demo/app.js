@@ -25502,12 +25502,15 @@
       copyBtn.setAttribute?.("title", copyLbl);
       copyBtn.setAttribute?.("aria-label", copyLbl);
     }
-    const reLbl = tx("collie.comment", "评论");
-    if (reBtn.getAttribute?.("title") !== reLbl) {
-      reBtn.setAttribute?.("title", reLbl);
-      reBtn.setAttribute?.("aria-label", reLbl);
+    if (typeof applyCommentBtnState === "function") {
+      applyCommentBtnState(reBtn, item.cmt || null);
+    } else {
+      const reLbl = tx("collie.comment", "评论");
+      if (reBtn.getAttribute?.("title") !== reLbl) {
+        reBtn.setAttribute?.("title", reLbl);
+        reBtn.setAttribute?.("aria-label", reLbl);
+      }
     }
-    if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
     const moreLbl = tx("common.more", "更多");
     if (moreBtn.getAttribute?.("title") !== moreLbl) {
       moreBtn.setAttribute?.("title", moreLbl);
@@ -31047,7 +31050,8 @@
     const cmtOpen = cmtAllowed && !narrow() && openInlineDecisionId === e.id;
     const cmtHasDraft = cmtAllowed && !cmtOpen && !!(getInlineDraft(e.id).trim() || getInlineFiles(e.id).length);
     const cmt = cmtAllowed ? { open: cmtOpen, hasDraft: cmtHasDraft } : null;
-    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
+    const cmtBottomMost = cmtAllowed && !cmtOpen && typeof isBottomMostFeedEntry === "function" && isBottomMostFeedEntry(e.id);
+    const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtBottomMost ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
     const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, (topicCont || topicPill || hideTopicTitle) ? { topicCont, topicPill, hideTopicTitle } : null);
@@ -52876,24 +52880,46 @@
     hideChatUndoBar();
     return commitChatDeleteItem(item, { keepalive: !!opts.keepalive });
   }
-  // 1px rounded speech-bubble line icon with subtle text lines (same 24 viewBox / stroke as sibling icons).
-  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"/><path d="M8 8.4h8.5M8 12h5.5"/></svg>`;
+  // Clean integer-grid hollow rounded speech-bubble line icon (same 24 viewBox / stroke as sibling icons).
+  const ICON_COMMENT = `<svg class="ic-comment" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  // Clean integer-grid bent reply arrow line icon for quote-reply actions (↩ style).
+  const ICON_REPLY = `<svg class="ic-reply" viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
+  const canUseCommentIcon = (id, cmt, isMine = false) => {
+    if (isMine || !cmt) return false;
+    if (typeof narrow === "function" && narrow()) return false;
+    if (cmt.open) return true;
+    if (typeof isBottomMostFeedEntry === "function" && id && isBottomMostFeedEntry(id)) return false;
+    return true;
+  };
   const commentActBtn = (id, cmt = null, isMine = false) => {
-    const open = !isMine && !!cmt?.open;
-    const draft = !isMine && !open && !!cmt?.hasDraft;
-    const lbl = esc(isMine ? tx("collie.reply", "回复") : tx("collie.comment"));
-    const expAttr = isMine ? "" : ` aria-expanded="${open ? "true" : "false"}"`;
-    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}"${expAttr} title="${lbl}" aria-label="${lbl}">${ICON_COMMENT}</button>`;
+    const canInline = canUseCommentIcon(id, cmt, isMine);
+    const open = canInline && !!cmt.open;
+    const draft = canInline && !open && !!cmt.hasDraft;
+    const lbl = esc(canInline ? tx("collie.comment") : tx("collie.reply", "回复"));
+    const expAttr = canInline ? ` aria-expanded="${open ? "true" : "false"}"` : "";
+    const icon = canInline ? ICON_COMMENT : ICON_REPLY;
+    return `<button type="button" class="re-btn${open ? " is-active" : ""}${draft ? " has-draft" : ""}" data-re="${esc(id)}"${expAttr} title="${lbl}" aria-label="${lbl}">${icon}</button>`;
   };
   function applyCommentBtnState(btn, cmt = null) {
     if (!btn) return;
-    const open = !!cmt?.open;
-    const draft = !open && !!cmt?.hasDraft;
+    const id = btn.dataset?.re || btn.getAttribute?.("data-re") || "";
+    const canInline = canUseCommentIcon(id, cmt, false);
+    const open = canInline && !!cmt.open;
+    const draft = canInline && !open && !!cmt.hasDraft;
     btn.classList?.toggle?.("is-active", open);
     btn.classList?.toggle?.("has-draft", draft);
-    const exp = open ? "true" : "false";
-    if (btn.getAttribute?.("aria-expanded") !== exp) btn.setAttribute?.("aria-expanded", exp);
-    const lbl = tx("collie.comment");
+    if (canInline) {
+      const exp = open ? "true" : "false";
+      if (btn.getAttribute?.("aria-expanded") !== exp) btn.setAttribute?.("aria-expanded", exp);
+    } else if (btn.hasAttribute?.("aria-expanded")) {
+      btn.removeAttribute?.("aria-expanded");
+    }
+    const wantCls = canInline ? "ic-comment" : "ic-reply";
+    const curSvg = btn.querySelector?.("svg");
+    if (!curSvg || !curSvg.classList?.contains?.(wantCls)) {
+      btn.innerHTML = canInline ? ICON_COMMENT : ICON_REPLY;
+    }
+    const lbl = canInline ? tx("collie.comment") : tx("collie.reply", "回复");
     if (btn.getAttribute?.("title") !== lbl) {
       btn.setAttribute?.("title", lbl);
       btn.setAttribute?.("aria-label", lbl);

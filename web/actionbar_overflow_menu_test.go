@@ -48,7 +48,9 @@ assert.equal(htmlSrc.includes('popover="auto" role="menu"'), true, "#msg-more-me
 assert.equal(i18nSrc.includes('"collie.reply": "回复"') && i18nSrc.includes('"collie.reply": "Reply"'), true, "i18n defines zh/en collie.reply label");
 assert.equal(/\bICON_TOPIC\b/.test(appSrc), false, "unused ICON_TOPIC constant removed from app.js");
 assert.equal(appSrc.includes("focusActBtn"), false, "retired focusActBtn removed from app.js");
-assert.equal(appSrc.includes("M8 8.4h8.5M8 12h5.5"), true, "ICON_COMMENT uses crisp 2-line speech-bubble detail");
+assert.equal(appSrc.includes("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"), true, "ICON_COMMENT uses clean integer-grid hollow speech bubble");
+assert.equal(appSrc.includes("M8 8.4h8.5M8 12h5.5"), false, "ICON_COMMENT removes inner horizontal lines");
+assert.equal(appSrc.includes('<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'), true, "ICON_REPLY uses clean integer-grid bent reply arrow");
 assert.equal(cssSrc.includes(".msg-acts button.focus-btn"), false, "retired .focus-btn CSS removed");
 assert.equal(cssSrc.includes(".msg-acts button.msg-more-btn svg { fill: currentColor; stroke: none; }"), true, "··· trigger SVG renders crisp filled dots");
 assert.equal(cssSrc.includes('.msg-acts button.msg-more-btn[aria-expanded="true"]'), true, "CSS styles expanded ··· trigger");
@@ -89,13 +91,19 @@ assert.equal(cssSrc.includes(".tsb-more-item.is-danger:is(:hover, :focus-visible
     renderGroundingHintBtnHtml: (e) => "<button type=\"button\" class=\"grounding-btn\" data-grounding-verify=\"" + e.id + "\"></button>",
   };
   sandbox.globalThis = sandbox;
-  const F = vm.runInNewContext(moreSrc + "\n" + actsSrc + "\n;({ canDeleteChatEntry, msgMoreActBtn, ICON_COMMENT, msgActs, mineActs });", sandbox);
+  const F = vm.runInNewContext(moreSrc + "\n" + actsSrc + "\n;({ canDeleteChatEntry, msgMoreActBtn, ICON_COMMENT, ICON_REPLY, msgActs, mineActs });", sandbox);
 
-  assert.equal(F.ICON_COMMENT.includes("M20.5 14.5a2 2 0 0 1-2 2h-10L4 20.5v-15a2 2 0 0 1 2-2h12.5a2 2 0 0 1 2 2z"), true, "comment icon preserves clean rounded speech bubble contour");
-  assert.equal(F.ICON_COMMENT.includes("M8 8.4h8.5M8 12h5.5"), true, "comment icon adds two crisp horizontal text lines");
+  assert.equal(F.ICON_COMMENT.includes("M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"), true, "comment icon uses clean integer-grid hollow speech bubble contour");
+  assert.equal(F.ICON_COMMENT.includes("M8 8.4h8.5M8 12h5.5"), false, "comment icon removes inner horizontal text lines");
+  assert.equal(F.ICON_REPLY.includes('<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'), true, "reply icon uses clean integer-grid bent arrow");
 
   // 2a) Collie default 5-key + ··· order: clap · downvote [dv-note] | copy · pin · comment · ··· · timestamp
   const cHtml = F.msgActs({ id: "e10", role: "collie", text: "你好" }, 1765105200000, false, "e1", 0, null, false, false, false, null);
+  assert.equal(cHtml.includes("ic-reply"), true, "Collie msgActs without inline comment support (cmt=null) uses ICON_REPLY");
+  assert.equal(cHtml.includes('title="回复" aria-label="回复"'), true, "Collie msgActs without inline comment uses 回复 label");
+  const cInlineHtml = F.msgActs({ id: "e10", role: "collie", text: "你好" }, 1765105200000, false, "e1", 0, null, false, false, false, { open: false, hasDraft: false });
+  assert.equal(cInlineHtml.includes("ic-comment"), true, "Collie msgActs with inline comment support uses ICON_COMMENT");
+  assert.equal(cInlineHtml.includes('title="评论" aria-label="评论"'), true, "Collie msgActs with inline comment uses 评论 label");
   assert.equal(cHtml.includes("focus-btn"), false, "Collie msgActs must NOT render .focus-btn");
   assert.equal(cHtml.includes("share-btn"), false, "Collie msgActs must NOT render inline .share-btn");
   assert.equal(cHtml.includes("delete-chat-btn"), false, "Collie msgActs must NOT render inline .delete-chat-btn");
@@ -120,6 +128,7 @@ assert.equal(cssSrc.includes(".tsb-more-item.is-danger:is(:hover, :focus-visible
   assert.equal(uHtml.includes("delete-chat-btn"), false, "human mineActs must NOT render inline .delete-chat-btn");
   assert.equal(uHtml.includes("share-btn"), false, "human mineActs must NOT render .share-btn");
   assert.equal(uHtml.includes('title="回复" aria-label="回复"'), true, "human reply button uses 回复 label");
+  assert.equal(uHtml.includes("ic-reply"), true, "human reply button uses ICON_REPLY arrow");
   assert.equal(uHtml.includes('aria-expanded="false"'), true, "only ··· trigger carries aria-expanded=false on human row");
   const uTokens = ['class="t"', 'class="copy-btn"', 'class="pin-btn"', 'class="re-btn"', 'class="msg-more-btn"'];
   prevIdx = -1;

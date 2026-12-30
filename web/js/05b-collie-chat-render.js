@@ -730,12 +730,15 @@
       copyBtn.setAttribute?.("title", copyLbl);
       copyBtn.setAttribute?.("aria-label", copyLbl);
     }
-    const reLbl = tx("collie.comment", "评论");
-    if (reBtn.getAttribute?.("title") !== reLbl) {
-      reBtn.setAttribute?.("title", reLbl);
-      reBtn.setAttribute?.("aria-label", reLbl);
+    if (typeof applyCommentBtnState === "function") {
+      applyCommentBtnState(reBtn, item.cmt || null);
+    } else {
+      const reLbl = tx("collie.comment", "评论");
+      if (reBtn.getAttribute?.("title") !== reLbl) {
+        reBtn.setAttribute?.("title", reLbl);
+        reBtn.setAttribute?.("aria-label", reLbl);
+      }
     }
-    if (typeof applyCommentBtnState === "function") applyCommentBtnState(reBtn, item.cmt || null);
     const moreLbl = tx("common.more", "更多");
     if (moreBtn.getAttribute?.("title") !== moreLbl) {
       moreBtn.setAttribute?.("title", moreLbl);
