@@ -151,7 +151,7 @@ func TestTopbarPinnedTopicsContractsAndRuntime(t *testing.T) {
 			".tc-head-acts {",
 			"#v-collie .d-head-acts > .tc-head-acts { order: -1; }",
 			"@media (min-width: 761px) and (hover: hover) and (pointer: fine)",
-			"#v-collie .d-head-acts > .tc-head-acts { display: none; }",
+			"#v-collie:not(.is-topic-needs-acts) .d-head-acts > .tc-head-acts { display: none; }",
 			"--fade-size: 12px;",
 			"padding-inline-end: 4px;",
 			".tsb-more-btn {",

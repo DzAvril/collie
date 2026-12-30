@@ -5766,7 +5766,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   #v-collie .d-head-acts > .tc-head-acts { order: -1; }
 }
 @media (min-width: 761px) and (hover: hover) and (pointer: fine) {
-  #v-collie .d-head-acts > .tc-head-acts { display: none; }
+  #v-collie:not(.is-topic-needs-acts) .d-head-acts > .tc-head-acts { display: none; }
 }
 @media (min-width: 761px) {
   @container collie-top (inline-size >= 540px) {
