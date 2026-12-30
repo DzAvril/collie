@@ -1503,6 +1503,9 @@ func (sp *Super) postQuotaSwitchRecoveryCard(
 	sp.settleRunningTimerTriggersLocked(blocked, timerRunStatusFailed, firstLine(rawErr), now)
 	sp.routerTurnTriggers = nil
 	sp.routerTurnDeliverAfter = nil
+	sp.routerAskedAt = time.Time{}
+	sp.routerAskedChat = false
+	sp.stopChannelTyping()
 	sp.clearActiveTurnCheckpointLocked()
 	sp.routerErr = classifyRouterError(curKind, rawErr, 0)
 

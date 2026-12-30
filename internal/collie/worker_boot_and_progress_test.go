@@ -2379,3 +2379,263 @@ func TestStatePromotesActiveBootingWorkerOutOfShells(t *testing.T) {
 		t.Fatalf("ended worker pane w4:p1 must remain in Shells, got agents=%+v shells=%+v", agents, shells)
 	}
 }
+
+func TestBackgroundWorkerHardQuota402NonDestructiveAndDebounce(t *testing.T) {
+	t.Parallel()
+
+	t.Run("screenHasIdlePromptIgnoringBg preserves screenLooksIdle semantics", func(t *testing.T) {
+		t.Parallel()
+		bgIdle := strings.Join([]string{
+			"● Monitoring job in background.",
+			"❯ ",
+			"  1 shell · ↓ to manage · ? for shortcuts",
+		}, "\n")
+		if !hasBackground(bgIdle) {
+			t.Fatal("expected hasBackground=true")
+		}
+		if screenLooksIdle(bgIdle) {
+			t.Fatal("screenLooksIdle must remain false when background tasks exist")
+		}
+		if !screenHasIdlePromptIgnoringBg(bgIdle) {
+			t.Fatal("screenHasIdlePromptIgnoringBg must be true on idle prompt with background footer")
+		}
+
+		bgActive := strings.Join([]string{
+			"✻ Working… (esc to interrupt)",
+			"  1 monitor · ↓ to manage",
+		}, "\n")
+		if screenHasIdlePromptIgnoringBg(bgActive) {
+			t.Fatal("screenHasIdlePromptIgnoringBg must be false while actively working")
+		}
+	})
+
+	t.Run("worker with 1 shell and 1 monitor hitting 402 marks error(quota) and never closes workspace", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		screen402Bg := strings.Join([]string{
+			"● Started background build monitor.",
+			`⎿  API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
+			"Retrying… attempt 2/5",
+			"❯ ",
+			"  bypass permissions on (shift+tab to cycle) · 1 shell · 1 monitor · ↓ to manage",
+		}, "\n")
+		_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+			{name: "wk-bg-402", paneID: "w1:p1", wsID: "w1", kind: "claude", status: "working", cwd: "/tmp", screen: screen402Bg},
+		})
+		t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+		now := t0
+		sp.nowFn = func() time.Time { return now }
+		sp.st.Workers["wk-bg-402"] = &Worker{
+			Name: "wk-bg-402", Kind: "claude", Cwd: "/tmp", Task: "watch build",
+			Thread: mainThread, PaneID: "w1:p1", WorkspaceID: "w1",
+			CreatedBy: routerName, CreatedAt: t0.Add(-2 * time.Minute), Status: workerStatusWorking,
+		}
+		live := map[string]liveAgent{
+			"wk-bg-402": {Name: "wk-bg-402", Pane: "w1:p1", Kind: "claude", Status: "working", TerminalTitle: "⠋ Working"},
+		}
+		obs := sp.testWorkerObservation(sp.st.Workers["wk-bg-402"])
+
+		// Tick 1 (t0): staged for 2.5s double-tick confirmation.
+		sp.watchWorker(ctx, obs, live["wk-bg-402"], 12*time.Minute, now)
+		sp.mu.Lock()
+		if sp.st.Workers["wk-bg-402"].Status != workerStatusWorking {
+			sp.mu.Unlock()
+			t.Fatalf("must wait 2.5s before transitioning, got %q", sp.st.Workers["wk-bg-402"].Status)
+		}
+		sp.mu.Unlock()
+
+		// Tick 2 (t0 + 3s): confirms non-destructively -> error(quota) + router trigger + ZERO workspace.close.
+		now = t0.Add(3 * time.Second)
+		sp.watchWorker(ctx, obs, live["wk-bg-402"], 12*time.Minute, now)
+
+		sp.mu.Lock()
+		w := sp.st.Workers["wk-bg-402"]
+		status, ended, lastErr := w.Status, w.Ended, w.LastError
+		_, hasStaleMark := sp.workerStaleWorking[w.Name]
+		var quotaTrig *Trigger
+		for _, tr := range sp.st.Triggers {
+			if tr != nil && tr.Source == "worker" && tr.From == w.Name && tr.Meta != nil && tr.Meta["quota_exhausted"] == "true" {
+				quotaTrig = tr
+			}
+		}
+		sp.mu.Unlock()
+
+		if status != workerStatusError || ended || !isQuotaExhaustedError(lastErr) {
+			t.Fatalf("worker state = (status=%q ended=%v lastErr=%q), want error/false/quota", status, ended, lastErr)
+		}
+		if !hasStaleMark {
+			t.Fatal("expected workerStaleWorking mark to preserve non-destructive error state")
+		}
+		if quotaTrig == nil || quotaTrig.Meta["error_kind"] != "quota_exhausted" {
+			t.Fatalf("expected quota_exhausted router wake trigger, got %+v", quotaTrig)
+		}
+		if closed := mock.closedWorkspaces(); len(closed) != 0 {
+			t.Fatalf("background worker 402 MUST NOT call workspace.close, closed=%v", closed)
+		}
+	})
+
+	t.Run("background worker ignores tool output 402 and non-quota 503 while honoring transcript m.Error=true", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		srv, sp, _ := newWorkerErrTestEnv(t, nil)
+		w := &Worker{Name: "wk-bg-fp", Kind: "claude", Cwd: t.TempDir(), PaneID: "w2:p1", Session: "33333333-3333-3333-3333-333333333333"}
+
+		negScreens := []struct {
+			name   string
+			screen string
+		}{
+			{
+				name: "bash tool output 402",
+				screen: strings.Join([]string{
+					"⏺ Bash(curl -i https://api.example.com/v1)",
+					"  ⎿  HTTP/1.1 402 Payment Required",
+					`     {"error":"Budget exhausted"}`,
+					"❯ ",
+					"  1 shell · ↓ to manage",
+				}, "\n"),
+			},
+			{
+				name: "tree output 402",
+				screen: strings.Join([]string{
+					"│ HTTP 402 Payment Required",
+					"❯ ",
+					"  1 monitor · ↓ to manage",
+				}, "\n"),
+			},
+			{
+				name: "git diff 402",
+				screen: strings.Join([]string{
+					"+ API Error: 402 Budget exhausted",
+					"❯ ",
+					"  1 shell · ↓ to manage",
+				}, "\n"),
+			},
+			{
+				name: "transient 503 with background shell",
+				screen: strings.Join([]string{
+					"⎿  API Error: 503 Service Unavailable",
+					"❯ ",
+					"  1 shell · ↓ to manage",
+				}, "\n"),
+			},
+		}
+		for _, tc := range negScreens {
+			if info, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, w, tc.screen, "", nil); ok {
+				t.Errorf("%s: unexpected detection %+v", tc.name, info)
+			}
+		}
+
+		// Non-error assistant prose in transcript quoting 402 must NOT trigger when hasBackground=true.
+		claudeRoot := filepath.Join(srv.home, ".claude")
+		now := time.Now().UTC()
+		writeClaudeSession(t, claudeRoot, claudeProjectSlug(w.Cwd), w.Session+".jsonl", []map[string]any{
+			{
+				"type":              "assistant",
+				"timestamp":         now.Format(time.RFC3339Nano),
+				"isApiErrorMessage": false,
+				"message": map[string]any{
+					"id":      "m-prose",
+					"content": []map[string]any{{"type": "text", "text": "API Error: 402 Payment Required was reproduced in mock."}},
+				},
+			},
+		}, now)
+		cleanBgScreen := "❯ \n  1 monitor · ↓ to manage\n"
+		if info, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, w, cleanBgScreen, "", nil); ok {
+			t.Fatalf("non-error transcript prose must not trigger with background monitor, got %+v", info)
+		}
+
+		// Structured transcript m.Error=true (isApiErrorMessage=true) with 402 DOES trigger cleanly.
+		w2 := &Worker{Name: "wk-bg-tx", Kind: "claude", Cwd: t.TempDir(), PaneID: "w2:p2", Session: "44444444-4444-4444-4444-444444444444"}
+		writeClaudeSession(t, claudeRoot, claudeProjectSlug(w2.Cwd), w2.Session+".jsonl", []map[string]any{
+			{
+				"type":              "assistant",
+				"timestamp":         now.Format(time.RFC3339Nano),
+				"isApiErrorMessage": true,
+				"message": map[string]any{
+					"id":      "m-err-402",
+					"content": []map[string]any{{"type": "text", "text": "API Error: 402 Budget exhausted"}},
+				},
+			},
+		}, now)
+		info, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, w2, cleanBgScreen, "", nil)
+		if !ok || info.Retryable || !isQuotaExhaustedError(info.Message) {
+			t.Fatalf("transcript m.Error=true 402 fallback = (%+v, %v), want non-retryable quota error", info, ok)
+		}
+	})
+
+	t.Run("reconcileStaleWorkingWorker debounces 1 monitor pulses and prevents error-working-error spam", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		pulseScreen := strings.Join([]string{
+			"✻ Working… (esc to interrupt)",
+			"  1 monitor · ↓ to manage",
+		}, "\n")
+		idle402Screen := strings.Join([]string{
+			"⎿  API Error: 402 Budget exhausted",
+			"❯ ",
+			"  1 monitor · ↓ to manage",
+		}, "\n")
+
+		_, sp, mock := newWorkerErrTestEnv(t, []workerErrMockPane{
+			{name: "wk-debounce", paneID: "w3:p1", wsID: "w3", kind: "claude", status: "working", cwd: "/tmp", screen: pulseScreen},
+		})
+		t0 := time.Date(2026, 12, 30, 12, 10, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return t0 }
+		w := &Worker{
+			Name: "wk-debounce", Kind: "claude", Cwd: "/tmp", Task: "monitor",
+			Thread: mainThread, PaneID: "w3:p1", WorkspaceID: "w3",
+			CreatedBy: routerName, CreatedAt: t0.Add(-5 * time.Minute),
+			Status: workerStatusError, LastError: "API Error: 402 Budget exhausted",
+		}
+		sp.st.Workers[w.Name] = w
+		sp.initWorkerRetryMapsLocked()
+		sp.workerStaleWorking[w.Name] = workerStaleWorkingMark{
+			paneID:  "w3:p1",
+			since:   t0.Add(-10 * time.Second),
+			lastErr: w.LastError,
+		}
+		runCheck := func(at time.Time) {
+			sp.mu.Lock()
+			ck := tickStaleWorkingCheck{
+				worker:   sp.observeWorkerLocked(w),
+				a:        liveAgent{Name: w.Name, Pane: "w3:p1", Kind: "claude", Status: "working"},
+				mark:     sp.workerStaleWorking[w.Name],
+				retryGen: sp.workerRetryGen[w.Name],
+			}
+			sp.mu.Unlock()
+			sp.reconcileStaleWorkingWorker(ctx, ck, false, at)
+		}
+
+		// Brief monitor pulses at t0 and t0+2s (<6s) must stay in error.
+		runCheck(t0)
+		runCheck(t0.Add(2 * time.Second))
+		sp.mu.Lock()
+		if w.Status != workerStatusError || sp.workerStaleWorking[w.Name].activeSince.IsZero() {
+			sp.mu.Unlock()
+			t.Fatalf("transient pulse must stay error with activeSince armed: status=%q mark=%+v", w.Status, sp.workerStaleWorking[w.Name])
+		}
+		sp.mu.Unlock()
+
+		// Bounce back to idle 402 at t0+3s resets activeSince without ever flapping to working.
+		mock.setPane(w.Name, "working", idle402Screen)
+		runCheck(t0.Add(3 * time.Second))
+		sp.mu.Lock()
+		if w.Status != workerStatusError || !sp.workerStaleWorking[w.Name].activeSince.IsZero() {
+			sp.mu.Unlock()
+			t.Fatalf("bounce back to 402 must stay error and reset activeSince: status=%q mark=%+v", w.Status, sp.workerStaleWorking[w.Name])
+		}
+		sp.mu.Unlock()
+
+		// Sustained real work (>=6s continuous active) resumes cleanly to working.
+		mock.setPane(w.Name, "working", pulseScreen)
+		runCheck(t0.Add(10 * time.Second))
+		runCheck(t0.Add(17 * time.Second))
+		sp.mu.Lock()
+		finalStatus := w.Status
+		_, stillStale := sp.workerStaleWorking[w.Name]
+		sp.mu.Unlock()
+		if finalStatus != workerStatusWorking || stillStale {
+			t.Fatalf("sustained active work should resume working and clear stale mark: status=%q stale=%v", finalStatus, stillStale)
+		}
+	})
+}

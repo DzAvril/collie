@@ -867,6 +867,14 @@ func quotaErrorMatchesActivePool(
 		}
 	}
 
+	// Explicit HTTP 402 / budget exhaustion is an account/billing rejection on
+	// the active request itself, never an ambiguous cross-pool banner from a
+	// different quota bucket, so never let a cached healthy pool percentage
+	// veto it into futile backoff retries.
+	if isHardBudgetOr402Error(msg) {
+		return true
+	}
+
 	// A generic quota error is ambiguous if a fresh snapshot already identifies
 	// a different exhausted pool and the active binding still has headroom.
 	if active != nil && active.effectivePct >= quotaCrossPoolHealthyFloor && isQuotaAgentFresh(qSnap, ag, now) {

@@ -1153,29 +1153,50 @@ func (sp *Super) restartRouterOverlapped(ctx context.Context, oldPane string, si
 	return nil
 }
 
+func isWorkerErrorTrigger(t *Trigger) bool {
+	if t == nil || t.Source != "worker" {
+		return false
+	}
+	if t.Meta != nil {
+		kind := t.Meta[triggerMetaKind]
+		if kind == workerTriggerError || kind == workerTriggerStartFailure || t.Meta["quota_exhausted"] == "true" || t.Meta["error_kind"] != "" {
+			return true
+		}
+	}
+	return len(t.Meta) == 0 && strings.Contains(t.Text, "stopped on an error")
+}
+
 func (sp *Super) resetRouterForRestartLocked() {
 	blocked := slices.Clone(sp.routerBlockedTriggersLocked())
 	blockedSet := make(map[string]bool, len(blocked))
 	for _, bid := range blocked {
 		blockedSet[bid] = true
 	}
+	interruptedAsked := sp.routerAskedAt
+	interruptedDA := cloneDeliverAfter(sp.routerTurnDeliverAfter)
+	hadTurnReply := !interruptedAsked.IsZero() && sp.hasCollieReplySinceLocked(interruptedAsked)
 	var interruptedIDs []string
+	var requeueWorkerErrIDs []string
 	if !sp.routerAskedAt.IsZero() || sp.routerRetrying || len(sp.routerPendingAck) > 0 {
 		for _, id := range sp.routerTurnTriggers {
 			if id != "" && !blockedSet[id] {
 				interruptedIDs = append(interruptedIDs, id)
+				if !hadTurnReply && sp.st != nil && !sp.isRouterTriggerHandledLocked(id) && isWorkerErrorTrigger(sp.st.trigger(id)) {
+					requeueWorkerErrIDs = append(requeueWorkerErrIDs, id)
+				}
 			}
 		}
 		for _, ack := range sp.routerPendingAck {
 			for _, id := range ack.TriggerIDs {
 				if id != "" && !blockedSet[id] {
 					interruptedIDs = append(interruptedIDs, id)
+					if sp.st != nil && !sp.isRouterTriggerHandledLocked(id) && isWorkerErrorTrigger(sp.st.trigger(id)) {
+						requeueWorkerErrIDs = append(requeueWorkerErrIDs, id)
+					}
 				}
 			}
 		}
 	}
-	interruptedAsked := sp.routerAskedAt
-	interruptedDA := cloneDeliverAfter(sp.routerTurnDeliverAfter)
 	sp.resetRouterTurnStateLocked()
 	sp.resetRouterBaselineLocked(true)
 	sp.routerLaunchAt = time.Time{}
@@ -1185,6 +1206,9 @@ func (sp *Super) resetRouterForRestartLocked() {
 	if len(blocked) > 0 {
 		sp.requeueTriggersForRouterLocked(blocked)
 		sp.clearBlockedTriggersLocked()
+	}
+	if len(requeueWorkerErrIDs) > 0 {
+		sp.requeueTriggersForRouterLocked(requeueWorkerErrIDs)
 	}
 	if len(interruptedIDs) > 0 {
 		now := sp.now()
@@ -1468,7 +1492,7 @@ const agentHardNonQuotaErrPattern = `\bapi error:\s*\d{3}\b|^` + routerErrChrome
 // agentQuotaErrPattern matches explicit quota, credit, and rate-limit
 // exhaustion banners while avoiding bare status nouns ("weekly limit",
 // "usage limit", "credit balance") without exhaustion predicates.
-const agentQuotaErrPattern = `quota\s+(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
+const agentQuotaErrPattern = `quota\s+(?:reached|exceeded|exhausted)|quota\s+limit\s+(?:reached|exceeded|exhausted|hit)|exceeded\s+your(?:\s+[\w-]+){0,3}\s+quota|\binsufficient[_\s-]+quota\b|(?:usage|spending|billing|daily|weekly|monthly|5[\s-]*hour)\s+limit\s+(?:reached|exceeded|exhausted|hit)|limit\s+reached|(?:hit|reached)\s+your(?:\s+[\w-]+){0,3}\s+limit|rate.?limit(?:ed|\s*(?:reached|exceeded)|_error)\b|credit\s+balance(?:\s+is)?\s+(?:too\s+low|exhausted|depleted|insufficient|empty|zero|0)\b|insufficient\s+(?:balance|credits?)|out\s+of\s+credits?|` + hardBudgetOr402Pattern + `|额度已?(?:用完|耗尽|满|不足|达到上限)|配额(?:不足|已?用完|已?耗尽|已?满)|余额不足`
 
 // Match non-quota diagnostics at the start of the line after TUI chrome.
 var agentHardNonQuotaErrRe = regexp.MustCompile(`(?i)^(?:` + agentHardNonQuotaErrPattern + `)`)
@@ -1488,7 +1512,7 @@ var agentWarnRe = regexp.MustCompile(`(?i)^` + routerErrChromePrefix + `⚠(?:[\
 // still be caught even when prefixed by "⚠ Warning" (e.g. "⚠ Warning: API Error: 529 overloaded"
 // or a "└ unexpected status 429 ..." continuation), while preventing broad prose
 // in agentFatalErrRe from overriding non-fatal warnings.
-var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|\b402\s+payment\s+required\b)`)
+var agentWarnHardAPIErrRe = regexp.MustCompile(`(?i)(?:\bapi error:\s*\d{3}\b|^` + routerErrChromePrefix + `(?:⚠|■)?\s*api error\s*[:：]|unexpected status\s+\d{3}\b|rpc error\s+-32000\b|\bresource_exhausted\b|` + hardBudgetOr402Pattern + `)`)
 
 // routerThinkingLineRe matches CLI thinking/reasoning chrome lines that must
 // never be read as fatal agent errors even when discussing quotas or limits.
@@ -1832,17 +1856,49 @@ func transcriptTailCleanAfterUser(msgs []*Message, lastUserIdx int) bool {
 	return true
 }
 
+// transcriptTurnAPIError inspects the latest foreground turn after lastUserIdx
+// and returns the structured error message when the turn ended on an explicit
+// m.Error=true assistant error entry without a subsequent clean assistant reply.
+func transcriptTurnAPIError(msgs []*Message, lastUserIdx int) string {
+	if lastUserIdx < 0 || len(msgs)-1 <= lastUserIdx {
+		return ""
+	}
+	for i := len(msgs) - 1; i > lastUserIdx; i-- {
+		m := msgs[i]
+		if m == nil || m.background || m.Kind == "thought" {
+			continue
+		}
+		if m.Kind != "assistant" {
+			continue
+		}
+		if m.Error {
+			txt := strings.TrimSpace(firstNonEmpty(m.Text, m.Output))
+			if strings.TrimSpace(trimWorkerErrorLine(txt)) != "" {
+				return clip(oneLine(txt), 240)
+			}
+			continue
+		}
+		if m.Phase != "interim" {
+			st := strings.ToLower(strings.TrimSpace(m.Status))
+			if (st == "" || st == "done") && strings.TrimSpace(m.Text) != "" && !routerTranscriptAssistantLooksError(m.Text) {
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
 // inspectRouterLocalTranscriptTurn evaluates the router's local structured
 // JSONL transcript for the current turn, returning whether the turn ended
-// cleanly with a normal non-error assistant reply, and — if the turn ended on
-// a safety-classifier / content-filter refusal — the sanitized refusal reason.
-func (sp *Super) inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) (clean bool, refusalErr string) {
+// cleanly with a normal non-error assistant reply, any safety-classifier /
+// content-filter refusal reason, and any structured m.Error=true API error.
+func (sp *Super) inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) (clean bool, refusalErr string, apiErr string) {
 	if sp == nil || sp.s == nil || !isHubLocalPane(pane) {
-		return false, ""
+		return false, "", ""
 	}
 	msgs, userCount, _, ok := sp.loadRouterTranscriptDetailed(sp.s, kind, sess, pane, routerDir)
 	if !ok || len(msgs) == 0 {
-		return false, ""
+		return false, "", ""
 	}
 	lastUserIdx := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -1852,18 +1908,21 @@ func (sp *Super) inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir st
 		}
 	}
 	if lastUserIdx < 0 {
-		return false, ""
+		return false, "", ""
 	}
 	turnMatched := (preUserCnt > 0 && userCount > preUserCnt) ||
 		(len(turnTriggers) > 0 && userMsgMatchesAnyTrigger(msgs[lastUserIdx].Text, turnTriggers)) ||
 		(msgs[lastUserIdx].StartedAt > 0 && !asked.IsZero() && msgs[lastUserIdx].StartedAt >= asked.Add(-5*time.Second).UnixMilli())
 	if !turnMatched {
-		return false, ""
+		return false, "", ""
 	}
 	if refusal := transcriptTurnRefusalError(msgs, lastUserIdx); refusal != "" {
-		return false, refusal
+		return false, refusal, ""
 	}
-	return transcriptTailCleanAfterUser(msgs, lastUserIdx), ""
+	if txErr := transcriptTurnAPIError(msgs, lastUserIdx); txErr != "" {
+		return false, "", txErr
+	}
+	return transcriptTailCleanAfterUser(msgs, lastUserIdx), "", ""
 }
 
 // routerTurnCleanInLocalTranscript reports whether the router's local
@@ -1873,8 +1932,8 @@ func (sp *Super) inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir st
 // (missing/remote transcript, turn not recorded, or missing/abnormal tail),
 // routerSettled falls back to PTY inspection.
 func (sp *Super) routerTurnCleanInLocalTranscript(kind, sess, pane, routerDir string, preUserCnt int, turnTriggers []string, asked time.Time) bool {
-	clean, refusalErr := sp.inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir, preUserCnt, turnTriggers, asked)
-	return clean && refusalErr == ""
+	clean, refusalErr, apiErr := sp.inspectRouterLocalTranscriptTurn(kind, sess, pane, routerDir, preUserCnt, turnTriggers, asked)
+	return clean && refusalErr == "" && apiErr == ""
 }
 
 // routerSettled runs once after the router finishes a turn that we prompted.
@@ -1978,11 +2037,22 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		msg        string
 		refusalErr string
 	)
-	turnClean, txRefusal := sp.inspectRouterLocalTranscriptTurn(effKind, turnSession, pane, routerDir, preUserCnt, turnTriggers, asked)
+	turnClean, txRefusal, txAPIErr := sp.inspectRouterLocalTranscriptTurn(effKind, turnSession, pane, routerDir, preUserCnt, turnTriggers, asked)
 	if txRefusal != "" {
 		refusalErr = txRefusal
 	} else if !turnClean {
 		wall, hasWall, msg = sp.inspectRouterScreen(ctx, pane, rr.Text)
+		if !hasWall && txAPIErr != "" {
+			if msg == "" {
+				if w, ok := detectCLIAuthWallEx(txAPIErr, cliAuthDetectOptions{}); ok {
+					wall, hasWall = w, true
+				} else {
+					msg = txAPIErr
+				}
+			} else if !isQuotaExhaustedError(msg) && isQuotaExhaustedError(txAPIErr) {
+				msg = txAPIErr
+			}
+		}
 		if !hasWall && msg != "" {
 			if isWorkerContentBlockedError(msg) {
 				refusalErr = sanitizeContentBlockReason(msg)
@@ -2088,12 +2158,10 @@ func (sp *Super) routerSettled(ctx context.Context, pane string) {
 		if isNetErr {
 			sp.routerNeedsNetRebuild = true
 		}
-		if (isRegion || isNetErr) && len(sp.routerTurnTriggers) > 0 {
+		if len(sp.routerTurnTriggers) > 0 {
 			sp.recordBlockedTriggersLocked(sp.routerTurnTriggers)
 		}
-		if classifiedErr != nil && classifiedErr.Code == "auth" && len(sp.routerTurnTriggers) > 0 {
-			sp.recordBlockedTriggersLocked(sp.routerTurnTriggers)
-		} else if len(unansweredIDs) > 0 {
+		if (classifiedErr == nil || classifiedErr.Code != "auth") && len(unansweredIDs) > 0 {
 			missReason := "error"
 			if isRegion {
 				missReason = "region"
@@ -2215,6 +2283,7 @@ var (
 		`unexpected status\s*(?:400|401|403|404|422)\b|` +
 		`(?:http(?:\s+error)?\s+|status(?:\s+code)?[\s:=]+)(?:400|401|403|404|422)\b|` +
 		`\b(?:401\s+unauthorized|403\s+forbidden)\b|` +
+		hardBudgetOr402Pattern + `|` +
 		`invalid api key|no api key|missing api key|api key is invalid|credentials or api key are invalid|` +
 		`(?:please\s+)?(?:run|type|use)\s+/login\b|login\s+(?:reached\s+its\s+time\s+limit|timed?\s*out|expired|failed|required)\b|run ['"]?(?:claude\s+auth\s+login|codex\s+login|(?:cursor-)?agent\s+login)['"]?|cursor login|` +
 		`not logged in|not signed in|not authenticated|authentication (?:required|failed|timed?\s*out)|` +

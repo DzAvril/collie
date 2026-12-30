@@ -756,6 +756,9 @@ func (sp *Super) reconcileRouterHandoverAndDuplicates(ctx context.Context, live 
 			}
 			sp.mu.Lock()
 			if sp.handover != nil && sp.handover.matchesPaneOrSession(hCopy.pane, hCopy.kind, hCopy.session) {
+				if len(sp.handover.unsettledTriggers) > 0 {
+					sp.requeueTriggersForRouterLocked(sp.handover.unsettledTriggers)
+				}
 				sp.setRouterKVLocked(activeHandoverKVKey, "")
 				sp.handover = nil
 			}
@@ -1551,6 +1554,23 @@ func (sp *Super) reconcileWorkerErrorOrRetryingLocked(w *Worker, a liveAgent, pr
 			})
 			return
 		}
+		if prev == workerStatusError && isQuotaExhaustedError(w.LastError) && a.Pane != "" && sp.s != nil && sp.s.herdr != nil {
+			sp.initWorkerRetryMapsLocked()
+			mark := workerStaleWorkingMark{
+				paneID:     a.Pane,
+				since:      now,
+				lastErr:    w.LastError,
+				bgDebounce: true,
+			}
+			sp.workerStaleWorking[w.Name] = mark
+			plan.staleWorkingChecks = append(plan.staleWorkingChecks, tickStaleWorkingCheck{
+				worker:   sp.observeWorkerLocked(w),
+				a:        a,
+				mark:     mark,
+				retryGen: sp.workerRetryGen[w.Name],
+			})
+			return
+		}
 		sp.resumeWorkerFromLiveLocked(w, workerStatusWorking, now, plan)
 	case "blocked":
 		if prev == workerStatusError && isQuotaExhaustedError(w.LastError) {
@@ -1970,6 +1990,8 @@ func (sp *Super) runWorkerTickIO(ctx context.Context, live map[string]liveAgent,
 	}
 }
 
+const workerStaleQuotaBgActiveConfirm = 6 * time.Second
+
 // reconcileStaleWorkingWorker performs lock-free screen verification in Phase 3
 // for an error/retrying worker whose herdr pane still reports "working".
 func (sp *Super) reconcileStaleWorkingWorker(ctx context.Context, ck tickStaleWorkingCheck, paused bool, now time.Time) {
@@ -1996,7 +2018,34 @@ func (sp *Super) reconcileStaleWorkingWorker(ctx context.Context, ck tickStaleWo
 		return
 	}
 	screen := res.Text
+	hasBg := hasBackground(screen)
 	if screenLooksActivelyWorking(screen) {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		cur := currentLocked()
+		if cur == nil {
+			return
+		}
+		// Debounce brief background-monitor wake pulses on an error(quota)
+		// worker with active background tasks so a monitor -> 402 bounce
+		// cannot flap error -> working -> error and spam router alerts.
+		if cur.Status == workerStatusError && isQuotaExhaustedError(cur.LastError) && hasBg {
+			mark := sp.workerStaleWorking[cur.Name]
+			if mark.activeSince.IsZero() {
+				mark.activeSince = now
+				sp.workerStaleWorking[cur.Name] = mark
+				return
+			}
+			if now.Sub(mark.activeSince) < workerStaleQuotaBgActiveConfirm {
+				return
+			}
+		}
+		if sp.transitionWorkerLiveLocked(cur, workerStatusWorking, workerTransitionStaleWorkingActive, "", now) {
+			sp.changedLocked()
+		}
+		return
+	}
+	if ck.mark.bgDebounce && !hasBg {
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
 		cur := currentLocked()
@@ -2007,6 +2056,15 @@ func (sp *Super) reconcileStaleWorkingWorker(ctx context.Context, ck tickStaleWo
 			sp.changedLocked()
 		}
 		return
+	}
+	if !ck.mark.activeSince.IsZero() {
+		sp.mu.Lock()
+		if cur := currentLocked(); cur != nil {
+			mark := sp.workerStaleWorking[cur.Name]
+			mark.activeSince = time.Time{}
+			sp.workerStaleWorking[cur.Name] = mark
+		}
+		sp.mu.Unlock()
 	}
 	if ck.worker.status != "retrying" {
 		return

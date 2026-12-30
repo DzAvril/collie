@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -528,6 +529,290 @@ func TestHandoverBackgroundQueueStarvation(t *testing.T) {
 		spCool.checkHandoverAt(context.Background(), liveCool, true, nowCool)
 		if spCool.handover != nil || mockCool.promptCount() != 0 {
 			t.Fatalf("within 5m launch cooldown must not trigger handover (handover=%+v prompts=%d)", spCool.handover, mockCool.promptCount())
+		}
+	})
+}
+
+func TestAbnormalHandoverRequeuesUnsettledTriggersAndPreservesColdExtract(t *testing.T) {
+	t.Run("empty handover requeues unsettled worker error trigger verbatim and preserves cold extract", func(t *testing.T) {
+		isolateHistory(t)
+		now := time.Date(2026, 12, 30, 11, 0, 0, 0, time.UTC)
+		srv, sp, mock, _ := newQuotaFallbackTestEnv(t, "❯ \n")
+		mock.panes[0].kind = "claude"
+		sp.nowFn = func() time.Time { return now }
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+
+		sp.mu.Lock()
+		w := &Worker{Name: "wk-fail", Thread: mainThread, Kind: "claude", Status: workerStatusError}
+		sp.st.Workers[w.Name] = w
+		tErr := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-fail stopped on an error: quota limit reached", "", "", w.Name,
+			workerQuotaTriggerMeta(w, w.Kind, "API Error: 402 Budget exhausted", quotaResetHint{}, "turn"))
+		tErr.Status = "delivered"
+		tErr.Targets = nil
+		sp.routerTurnTriggers = []string{tErr.ID}
+		sp.routerAskedAt = now.Add(-2 * time.Second)
+		sp.recordCanonicalRouterLaunchLocked("w1:p1", "claude", "sess-ho-empty", now.Add(-10*time.Minute))
+		beforeTrigCount := len(sp.st.Triggers)
+		sp.mu.Unlock()
+
+		if _, err := sp.RequestHandover(context.Background()); err != nil {
+			t.Fatalf("RequestHandover: %v", err)
+		}
+
+		// RequestHandover must defer settlement while routerAskedAt was non-zero, and persist UnsettledTriggers.
+		sp.mu.Lock()
+		if sp.isRouterTriggerHandledLocked(tErr.ID) {
+			sp.mu.Unlock()
+			t.Fatal("RequestHandover must not blindly mark unsettled trigger handled")
+		}
+		if sp.handover == nil || !slices.Equal(sp.handover.unsettledTriggers, []string{tErr.ID}) {
+			sp.mu.Unlock()
+			t.Fatalf("handover.unsettledTriggers = %+v, want [%s]", sp.handover, tErr.ID)
+		}
+		sp.mu.Unlock()
+
+		marker, ok := sp.loadActiveHandover()
+		if !ok || !slices.Equal(marker.UnsettledTriggers, []string{tErr.ID}) {
+			t.Fatalf("activeHandoverMarker.UnsettledTriggers = (%v, %+v), want [%s]", ok, marker.UnsettledTriggers, tErr.ID)
+		}
+
+		// Empty handover (handoffBytes == 0) -> requeue verbatim, preserve cold-switch extract, no synthetic system wake trigger.
+		sp.finishHandover(context.Background(), sp.handover)
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		gotStatus := tErr.Status
+		gotTargets := slices.Clone(tErr.Targets)
+		afterTrigCount := len(sp.st.Triggers)
+		prevUnflushed := sp.routerPrevUnflushed
+		var hoEntry *Entry
+		for i := len(sp.st.Entries) - 1; i >= 0; i-- {
+			if sp.st.Entries[i].Role == "event" && strings.Contains(sp.st.Entries[i].Text, "冷切尾摘录") {
+				hoEntry = sp.st.Entries[i]
+				break
+			}
+		}
+		sp.mu.Unlock()
+
+		if gotStatus != "queued" || !slices.Contains(gotTargets, routerName) {
+			t.Fatalf("abnormal empty handover must requeue unsettled trigger: status=%q targets=%v", gotStatus, gotTargets)
+		}
+		if afterTrigCount != beforeTrigCount {
+			t.Fatalf("must not synthesize extra wake triggers: before=%d after=%d", beforeTrigCount, afterTrigCount)
+		}
+		if prevUnflushed == nil {
+			t.Fatal("abnormal handover must preserve routerPrevUnflushed cold-switch extract")
+		}
+		if hoEntry == nil || !strings.Contains(hoEntry.Text, "重新排队") && !strings.Contains(hoEntry.Text, "放回队列") {
+			t.Fatalf("expected clear abnormal handover notice mentioning requeue, got %+v", hoEntry)
+		}
+		_ = srv
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("terminal-error handover requeues unsettled triggers even when handoff file exists", func(t *testing.T) {
+		isolateHistory(t)
+		now := time.Date(2026, 12, 30, 11, 5, 0, 0, time.UTC)
+		srv, sp, mock, _ := newQuotaFallbackTestEnv(t, "❯ \n")
+		mock.panes[0].kind = "claude"
+		sp.nowFn = func() time.Time { return now }
+		sp.st.Settings.RouterKind = "claude"
+
+		sessID := "22222222-2222-2222-2222-222222222222"
+		routerDir := sp.routerDir()
+		if err := os.MkdirAll(routerDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		claudeRoot := filepath.Join(srv.home, ".claude")
+		writeClaudeSession(t, claudeRoot, claudeProjectSlug(routerDir), sessID+".jsonl", []map[string]any{
+			{
+				"type":      "user",
+				"timestamp": now.Add(-10 * time.Second).Format(time.RFC3339Nano),
+				"cwd":       routerDir,
+				"sessionId": sessID,
+				"message":   map[string]any{"role": "user", "content": "prior turn"},
+			},
+		}, now)
+
+		sp.mu.Lock()
+		w := &Worker{Name: "wk-err-ho", Thread: mainThread, Kind: "claude", Status: workerStatusError}
+		sp.st.Workers[w.Name] = w
+		tErr := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-err-ho failed", "", "", w.Name,
+			workerTriggerMeta(w, workerTriggerError, "boom"))
+		tErr.Status = "delivered"
+		tErr.Targets = nil
+		sp.routerTurnTriggers = []string{tErr.ID}
+		sp.routerAskedAt = now.Add(-1 * time.Second)
+		sp.recordCanonicalRouterLaunchLocked("w1:p1", "claude", sessID, now.Add(-10*time.Minute))
+		sp.mu.Unlock()
+
+		if _, err := sp.RequestHandover(context.Background()); err != nil {
+			t.Fatalf("RequestHandover: %v", err)
+		}
+		sp.mu.Lock()
+		if sp.handover != nil && sp.handover.session == "" {
+			sp.handover.session = sessID
+		}
+		sp.mu.Unlock()
+		// Seed a disk handoff.md AND append a terminal API 402 error to the handover turn transcript.
+		if err := os.MkdirAll(sp.memDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sp.memDir(), handoffRelPath), []byte("## Open\n- partial note\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		writeClaudeSession(t, claudeRoot, claudeProjectSlug(routerDir), sessID+".jsonl", []map[string]any{
+			{
+				"type":      "user",
+				"timestamp": now.Add(-10 * time.Second).Format(time.RFC3339Nano),
+				"cwd":       routerDir,
+				"sessionId": sessID,
+				"message":   map[string]any{"role": "user", "content": "prior turn"},
+			},
+			{
+				"type":      "user",
+				"timestamp": now.Add(1 * time.Second).Format(time.RFC3339Nano),
+				"cwd":       routerDir,
+				"sessionId": sessID,
+				"message":   map[string]any{"role": "user", "content": handoverPromptHeader + " 80% full"},
+			},
+			{
+				"type":              "assistant",
+				"timestamp":         now.Add(2 * time.Second).Format(time.RFC3339Nano),
+				"isApiErrorMessage": true,
+				"message": map[string]any{
+					"id":      "ho-err",
+					"content": []map[string]any{{"type": "text", "text": "API Error: 402 Budget exhausted"}},
+				},
+			},
+		}, now.Add(2*time.Second))
+
+		sp.finishHandover(context.Background(), sp.handover)
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		gotStatus := tErr.Status
+		prevUnflushed := sp.routerPrevUnflushed
+		sp.mu.Unlock()
+		if gotStatus != "queued" {
+			t.Fatalf("terminal-error handover must requeue unsettled trigger, got status=%q", gotStatus)
+		}
+		if prevUnflushed == nil {
+			t.Fatal("terminal-error handover must preserve routerPrevUnflushed")
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("normal handover marks unsettled triggers handled and never replays them", func(t *testing.T) {
+		isolateHistory(t)
+		now := time.Date(2026, 12, 30, 11, 10, 0, 0, time.UTC)
+		_, sp, mock, _ := newQuotaFallbackTestEnv(t, "❯ \n")
+		mock.panes[0].kind = "claude"
+		sp.nowFn = func() time.Time { return now }
+		sp.st.Settings.RouterKind = "claude"
+
+		sp.mu.Lock()
+		w := &Worker{Name: "wk-ok-ho", Thread: mainThread, Kind: "claude", Status: workerStatusError}
+		sp.st.Workers[w.Name] = w
+		tErr := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-ok-ho error", "", "", w.Name,
+			workerTriggerMeta(w, workerTriggerError, "err"))
+		tErr.Status = "delivered"
+		tErr.Targets = nil
+		sp.routerTurnTriggers = []string{tErr.ID}
+		sp.routerAskedAt = now.Add(-1 * time.Second)
+		sp.mu.Unlock()
+
+		if _, err := sp.RequestHandover(context.Background()); err != nil {
+			t.Fatalf("RequestHandover: %v", err)
+		}
+		if err := os.MkdirAll(sp.memDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sp.memDir(), handoffRelPath), []byte("## Decided\n- Handled alert cleanly.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		sp.finishHandover(context.Background(), sp.handover)
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		handled := sp.isRouterTriggerHandledLocked(tErr.ID)
+		gotStatus := tErr.Status
+		requeued := sp.requeueTriggersForRouterLocked([]string{tErr.ID})
+		prevUnflushed := sp.routerPrevUnflushed
+		sp.mu.Unlock()
+
+		if !handled || gotStatus != "delivered" || requeued != 0 {
+			t.Fatalf("normal handover must mark handled and never replay: handled=%v status=%q requeued=%d", handled, gotStatus, requeued)
+		}
+		if prevUnflushed != nil {
+			t.Fatalf("normal handover must clear routerPrevUnflushed, got %+v", prevUnflushed)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+
+	t.Run("error-terminated routerSettled records routerBlockedTriggers and resetRouterForRestartLocked requeues interrupted worker error trigger", func(t *testing.T) {
+		screenErr := "reply with collie reply if needed.\nAPI Error: 400 invalid_request_error: bad input\n❯ \n"
+		_, sp, _, _ := newQuotaFallbackTestEnv(t, screenErr)
+		now := time.Date(2026, 12, 30, 11, 20, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return now }
+
+		// 1) Error-terminated routerSettled records trigger into routerBlockedTriggers even for generic permanent errors.
+		sp.mu.Lock()
+		w := &Worker{Name: "wk-blk", Thread: mainThread, Kind: "claude", Status: workerStatusError}
+		sp.st.Workers[w.Name] = w
+		tBlk := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-blk error", "", "", w.Name,
+			workerTriggerMeta(w, workerTriggerError, "err"))
+		tBlk.Status = "delivered"
+		tBlk.Targets = nil
+		sp.routerTurnTriggers = []string{tBlk.ID}
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+
+		sp.mu.Lock()
+		blocked := slices.Clone(sp.routerBlockedTriggersLocked())
+		sp.clearBlockedTriggersLocked()
+		sp.mu.Unlock()
+		if !slices.Contains(blocked, tBlk.ID) {
+			t.Fatalf("error-terminated turn must record trigger in routerBlockedTriggers: got %v, want %s", blocked, tBlk.ID)
+		}
+
+		// 2) resetRouterForRestartLocked requeues unsettled interrupted worker error triggers, not ordinary worker done triggers.
+		sp.mu.Lock()
+		tIntrErr := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-blk quota error", "", "", w.Name,
+			workerQuotaTriggerMeta(w, w.Kind, "API Error: 402 Budget exhausted", quotaResetHint{}, "turn"))
+		tIntrErr.Status = "delivered"
+		tIntrErr.Targets = nil
+		tIntrPlainErr := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-blk plain error", "", "", w.Name,
+			workerTriggerMeta(w, workerTriggerError, "boom"))
+		tIntrPlainErr.Status = "delivered"
+		tIntrPlainErr.Targets = nil
+		tIntrDone := sp.ingestLocked("worker", mainThread, w.Name, "worker wk-blk finished", "", "", w.Name,
+			workerTriggerMeta(w, workerTriggerTurn, "ok"))
+		tIntrDone.Status = "delivered"
+		tIntrDone.Targets = nil
+		sp.routerTurnTriggers = []string{tIntrErr.ID, tIntrPlainErr.ID, tIntrDone.ID}
+		sp.routerAskedAt = now.Add(-2 * time.Second)
+
+		sp.resetRouterForRestartLocked()
+		errStatus := tIntrErr.Status
+		errTargets := slices.Clone(tIntrErr.Targets)
+		plainErrStatus := tIntrPlainErr.Status
+		plainErrTargets := slices.Clone(tIntrPlainErr.Targets)
+		doneStatus := tIntrDone.Status
+		sp.mu.Unlock()
+
+		if errStatus != "queued" || !slices.Contains(errTargets, routerName) {
+			t.Fatalf("interrupted worker quota error trigger must be requeued on restart: status=%q targets=%v", errStatus, errTargets)
+		}
+		if plainErrStatus != "queued" || !slices.Contains(plainErrTargets, routerName) {
+			t.Fatalf("interrupted worker plain error trigger must be requeued on restart: status=%q targets=%v", plainErrStatus, plainErrTargets)
+		}
+		if doneStatus != "delivered" {
+			t.Fatalf("ordinary interrupted worker turn trigger should not be requeued: status=%q", doneStatus)
 		}
 	})
 }

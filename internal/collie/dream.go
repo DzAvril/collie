@@ -144,14 +144,16 @@ func screenLooksActivelyWorking(screen string) bool {
 	return !screenAsks(screen)
 }
 
-// screenLooksIdle reports whether a pane's screen positively shows an idle
-// prompt or shortcut footer with no dialog, no active working cue, no
-// background-task footer, and no bare shell prompt.
-func screenLooksIdle(screen string) bool {
+// screenHasIdlePromptIgnoringBg reports whether a pane's screen positively
+// displays an idle prompt or shortcut footer with no dialog, no active working
+// cue, and no bare shell prompt, intentionally ignoring background-task footers
+// (e.g. "1 shell" / "1 monitor") so non-destructive diagnostics can still detect
+// an idle prompt while background tasks stay alive.
+func screenHasIdlePromptIgnoringBg(screen string) bool {
 	if strings.TrimSpace(screen) == "" {
 		return false
 	}
-	if screenAsks(screen) || screenLooksActivelyWorking(screen) || hasBackground(screen) || screenLooksLikeBareShell(screen) {
+	if screenAsks(screen) || screenLooksActivelyWorking(screen) || screenLooksLikeBareShell(screen) {
 		return false
 	}
 	for _, l := range bottomNonEmptyLines(screen, 8) {
@@ -160,6 +162,16 @@ func screenLooksIdle(screen string) bool {
 		}
 	}
 	return false
+}
+
+// screenLooksIdle reports whether a pane's screen positively shows an idle
+// prompt or shortcut footer with no dialog, no active working cue, no
+// background-task footer, and no bare shell prompt.
+func screenLooksIdle(screen string) bool {
+	if hasBackground(screen) {
+		return false
+	}
+	return screenHasIdlePromptIgnoringBg(screen)
 }
 
 // screenLooksCodexReady reports whether a detection screen positively displays

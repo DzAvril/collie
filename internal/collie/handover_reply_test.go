@@ -59,6 +59,12 @@ func TestFinishHandoverLinksHistory(t *testing.T) {
 		},
 	}
 	srv.sup = sp
+	if err := os.MkdirAll(sp.memDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sp.memDir(), handoffRelPath), []byte("## Decided\n- Keep history linked.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	sp.finishHandover(context.Background(), sp.handover)
 	if sp.handover != nil || sp.routerUsage.Pct() != 0 {

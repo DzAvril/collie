@@ -364,13 +364,15 @@ func (sp *Super) watchWorkerAt(ctx context.Context, obs workerObservation, a liv
 			return
 		}
 		tail := workerActiveDiagnosticTail(workerScreenLines(lines, boundary, start))
-		if msg, ok := workerHardQuotaLine(tail); ok {
-			// Hard quota exhaustion cannot be fixed by the CLI's built-in retries;
-			// abort early so the Router can switch to a backup engine.
-			if sp.confirmWorkerAuthWall(obs, a.Pane, cliAuthWall{Rule: workerHardQuotaRule, Reason: msg}, now) {
-				sp.failWorkerHardQuota(obs, msg)
+		if !hasBackground(res.Text) {
+			if msg, ok := workerHardQuotaLine(tail); ok {
+				// Hard quota exhaustion cannot be fixed by the CLI's built-in retries;
+				// abort early so the Router can switch to a backup engine.
+				if sp.confirmWorkerAuthWall(obs, a.Pane, cliAuthWall{Rule: workerHardQuotaRule, Reason: msg}, now) {
+					sp.failWorkerHardQuota(obs, msg)
+				}
+				return
 			}
-			return
 		}
 		if errInfo, ok := sp.detectWorkerStaleAPIErrorWithLines(ctx, &snapshot, res.Text, a.TerminalTitle, tail); ok {
 			if sp.confirmWorkerAuthWall(obs, a.Pane, cliAuthWall{Rule: workerStaleAPIErrorRule, Reason: errInfo.Message}, now) {
@@ -1411,10 +1413,31 @@ func (sp *Super) watchRouter(ctx context.Context, live map[string]liveAgent, sta
 		}
 		return
 	}
-	sp.clearAuthWallPending(routerName)
 	if handled, _ := sp.handleRouterRefusalFallbackDialog(ctx, a.Pane, res.Text, opts, now); handled {
+		sp.clearAuthWallPending(routerName)
 		return
 	}
+	if !screenLooksActivelyWorking(res.Text) && !screenAsks(res.Text) && !sp.handingOver() && !sp.dreaming() {
+		if _, hasWall, qmsg := inspectRouterScreenWithOptions(res.Text, opts); !hasWall && qmsg != "" {
+			if exhausted, reset := classifyRouterQuotaError(qmsg); exhausted {
+				sp.mu.Lock()
+				curKind, curModel := sp.activeRouterTargetLocked()
+				alreadyQuotaIdle := sp.routerErr != nil && sp.routerErr.Code == "quota" && sp.routerAskedAt.IsZero()
+				sp.mu.Unlock()
+				if alreadyQuotaIdle {
+					return
+				}
+				if sp.confirmRouterQuotaErrorMatchesActivePool(curKind, curModel, qmsg) {
+					if sp.confirmAuthWall(routerName, a.Pane, cliAuthWall{Rule: workerHardQuotaRule, Reason: qmsg}, now) {
+						sp.verifyInstructionsGuard(true)
+						sp.handleRouterQuotaExhausted(ctx, a.Pane, qmsg, reset)
+					}
+					return
+				}
+			}
+		}
+	}
+	sp.clearAuthWallPending(routerName)
 	h := progressHash(res.Text)
 	txStamp, hasTx := sp.routerBoundTranscriptStamp(a, turnSession)
 	sp.mu.Lock()

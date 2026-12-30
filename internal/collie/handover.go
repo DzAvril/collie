@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -470,41 +471,44 @@ func (sp *Super) observeRouterBaselineLocked(sess, pane string, used int, ended 
 const activeHandoverKVKey = "active_handover"
 
 type activeHandoverMarker struct {
-	At             time.Time `json:"at"`
-	Kind           string    `json:"kind,omitempty"`
-	Session        string    `json:"session,omitempty"`
-	Pane           string    `json:"pane,omitempty"`
-	Pct            int       `json:"pct,omitempty"`
-	Worked         bool      `json:"worked,omitempty"`
-	PreUserCnt     int       `json:"pre_user_cnt,omitempty"`
-	PreHandoffHash string    `json:"pre_handoff_hash,omitempty"`
-	Silent         bool      `json:"silent,omitempty"`
+	At                time.Time `json:"at"`
+	Kind              string    `json:"kind,omitempty"`
+	Session           string    `json:"session,omitempty"`
+	Pane              string    `json:"pane,omitempty"`
+	Pct               int       `json:"pct,omitempty"`
+	Worked            bool      `json:"worked,omitempty"`
+	PreUserCnt        int       `json:"pre_user_cnt,omitempty"`
+	PreHandoffHash    string    `json:"pre_handoff_hash,omitempty"`
+	Silent            bool      `json:"silent,omitempty"`
+	UnsettledTriggers []string  `json:"unsettled_triggers,omitempty"`
 }
 
 func (m activeHandoverMarker) toHandover() *handover {
 	return &handover{
-		at:             m.At,
-		kind:           m.Kind,
-		session:        m.Session,
-		pane:           m.Pane,
-		pct:            m.Pct,
-		worked:         m.Worked,
-		preUserCnt:     m.PreUserCnt,
-		preHandoffHash: strings.TrimSpace(m.PreHandoffHash),
-		silent:         m.Silent,
+		at:                m.At,
+		kind:              m.Kind,
+		session:           m.Session,
+		pane:              m.Pane,
+		pct:               m.Pct,
+		worked:            m.Worked,
+		preUserCnt:        m.PreUserCnt,
+		preHandoffHash:    strings.TrimSpace(m.PreHandoffHash),
+		silent:            m.Silent,
+		unsettledTriggers: slices.Clone(m.UnsettledTriggers),
 	}
 }
 
 type handover struct {
-	at             time.Time
-	kind           string
-	session        string
-	pane           string
-	pct            int
-	worked         bool // the router picked up the flush prompt
-	preUserCnt     int  // transcript user message count captured before sending handover prompt
-	preHandoffHash string
-	silent         bool // true for silent soft-watermark idle pre-rotation
+	at                time.Time
+	kind              string
+	session           string
+	pane              string
+	pct               int
+	worked            bool // the router picked up the flush prompt
+	preUserCnt        int  // transcript user message count captured before sending handover prompt
+	preHandoffHash    string
+	silent            bool     // true for silent soft-watermark idle pre-rotation
+	unsettledTriggers []string // prior-turn triggers still unsettled when RequestHandover began
 }
 
 func (sp *Super) setActiveHandover(h *handover) {
@@ -512,15 +516,16 @@ func (sp *Super) setActiveHandover(h *handover) {
 		return
 	}
 	m := activeHandoverMarker{
-		At:             h.at,
-		Kind:           h.kind,
-		Session:        strings.TrimSpace(h.session),
-		Pane:           strings.TrimSpace(h.pane),
-		Pct:            h.pct,
-		Worked:         h.worked,
-		PreUserCnt:     h.preUserCnt,
-		PreHandoffHash: strings.TrimSpace(h.preHandoffHash),
-		Silent:         h.silent,
+		At:                h.at,
+		Kind:              h.kind,
+		Session:           strings.TrimSpace(h.session),
+		Pane:              strings.TrimSpace(h.pane),
+		Pct:               h.pct,
+		Worked:            h.worked,
+		PreUserCnt:        h.preUserCnt,
+		PreHandoffHash:    strings.TrimSpace(h.preHandoffHash),
+		Silent:            h.silent,
+		UnsettledTriggers: slices.Clone(h.unsettledTriggers),
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -1834,13 +1839,17 @@ func (sp *Super) RequestHandover(ctx context.Context) (int, error) {
 	defer release()
 	hNew := &handover{at: sp.now(), kind: kind, session: sess, pane: a.Pane, pct: u.Pct(), preUserCnt: preUserCnt, preHandoffHash: preHandoffHash}
 	sp.mu.Lock()
-	sp.handover = hNew
-	// The old router was verified idle and has accepted handover: mark its
-	// already-delivered turn triggers handled and clear active turn state so
-	// finishHandover -> RestartRouter never re-queues or re-delivers them.
 	if len(sp.routerTurnTriggers) > 0 {
-		sp.markRouterTriggersHandledLocked(sp.routerTurnTriggers, sp.now())
+		if !sp.routerAskedAt.IsZero() {
+			// The prior turn has not settled yet: defer trigger settlement to
+			// finishHandover so a healthy handover marks them handled while an
+			// abnormal/empty handover re-queues them verbatim without swallowing alerts.
+			hNew.unsettledTriggers = slices.Clone(sp.routerTurnTriggers)
+		} else {
+			sp.markRouterTriggersHandledLocked(sp.routerTurnTriggers, sp.now())
+		}
 	}
+	sp.handover = hNew
 	sp.clearRouterActiveTurnLocked()
 	sp.clearActiveTurnCheckpointLocked()
 	sp.addSilentEntryLocked("event", mainThread, fmt.Sprintf("Collie 的上下文用了 %d%%，正在把要记住的事写进记忆，马上换一个新会话", u.Pct()), "", "info")
@@ -1904,8 +1913,24 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	var ts handoverTranscriptState
+	if h != nil {
+		ts = sp.inspectHandoverLocalTranscript(h, h.kind, h.session, h.pane)
+	}
+	terminalErr := ts.hasTerminalErr
 	sp.refreshTasksIndex()
 	handoffBytes := sp.finalizeHandoffFile(h, now)
+	if !terminalErr && handoffBytes == 0 && h != nil && h.pane != "" && sp.s != nil && sp.s.herdr != nil {
+		rctx, rcancel := context.WithTimeout(ctx, 3*time.Second)
+		if rr, err := sp.s.herdr.Read(rctx, h.pane, "recent_unwrapped", "text", 40); err == nil {
+			_, hasWall, screenErr := sp.inspectRouterScreen(rctx, h.pane, rr.Text)
+			if hasWall || screenErr != "" {
+				terminalErr = true
+			}
+		}
+		rcancel()
+	}
+	abnormal := handoffBytes == 0 || terminalErr
 	sp.snapshotMemoryHistoryAsync("handover: post")
 	audit := sp.auditMemoryBudget()
 	log.Printf("handover memory audit: %s", audit.dreamStatsLine())
@@ -1913,33 +1938,94 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	var histRef string
 	var oldPane string
 	var prevSess string
+	var unsettled []string
 	silent := false
 	if h != nil {
 		oldPane = h.pane
 		prevSess = strings.TrimSpace(h.session)
 		silent = h.silent
-		if h.session != "" && sp.s != nil {
-			title := "Collie · 交接前的会话（" + h.at.Format("01-02 15:04") + "）"
-			if silent {
-				title = "Collie · 空闲预切前的会话（" + h.at.Format("01-02 15:04") + "）"
-			}
+		unsettled = slices.Clone(h.unsettledTriggers)
+	}
+	stamp := now
+	if h != nil && !h.at.IsZero() {
+		stamp = h.at
+	}
+	if abnormal {
+		coldTitle := "Collie · 异常交接冷切前的会话（" + stamp.Format("01-02 15:04") + "）"
+		histRef = sp.archiveRouterSessionBeforeSwitch(ctx, coldTitle)
+		if histRef == "" && h != nil && prevSess != "" && sp.s != nil {
 			e := &Ended{
-				Kind: h.kind, Cwd: sp.routerDir(), Name: routerName, Session: h.session, Ended: now,
-				Title: title,
+				Kind:      h.kind,
+				Cwd:       sp.routerDir(),
+				Name:      routerName,
+				Session:   prevSess,
+				Reason:    routerUnflushedReasonQuotaSwitch,
+				Unflushed: true,
+				Ended:     now,
+				Title:     coldTitle,
 			}
 			sp.s.remember(e)
 			if e.ID != "" {
 				histRef = "h:" + e.ID
 			}
+			trPath, trFormat := "", ""
+			if h.kind != "" {
+				trPath, trFormat = sp.s.findTranscript(normalizeRouterLiveKind(h.kind), "id", prevSess, oldPane, sp.routerDir())
+			}
+			sp.mu.Lock()
+			sp.routerPrevUnflushed = &routerUnflushedPrev{
+				Reason:     routerUnflushedReasonQuotaSwitch,
+				Kind:       normalizeRouterLiveKind(h.kind),
+				Session:    prevSess,
+				Format:     trFormat,
+				HistoryRef: histRef,
+				Transcript: trPath,
+			}
+			sp.setLastHandoverSessionLocked("")
+			sp.mu.Unlock()
+		}
+	} else if h != nil && prevSess != "" && sp.s != nil {
+		title := "Collie · 交接前的会话（" + stamp.Format("01-02 15:04") + "）"
+		if silent {
+			title = "Collie · 空闲预切前的会话（" + stamp.Format("01-02 15:04") + "）"
+		}
+		e := &Ended{
+			Kind: h.kind, Cwd: sp.routerDir(), Name: routerName, Session: prevSess, Ended: now,
+			Title: title,
+		}
+		sp.s.remember(e)
+		if e.ID != "" {
+			histRef = "h:" + e.ID
 		}
 	}
+
+	requeued := 0
+	sp.mu.Lock()
+	if abnormal {
+		if len(unsettled) > 0 {
+			requeued = sp.requeueTriggersForRouterLocked(unsettled)
+		}
+	} else if len(unsettled) > 0 {
+		sp.markRouterTriggersHandledLocked(unsettled, now)
+	}
 	msg := "Collie 换了一个新会话，记忆已交接，点此翻看之前的对话"
+	if abnormal {
+		switch {
+		case terminalErr && requeued > 0:
+			msg = fmt.Sprintf("Collie 交接期间遇到异常，已直接切至新会话、保留冷切尾摘录，并将 %d 条未消化消息放回队列重投，点此翻看之前的对话", requeued)
+		case terminalErr:
+			msg = "Collie 交接期间遇到异常，已直接切至新会话并保留冷切尾摘录，点此翻看之前的对话"
+		case requeued > 0:
+			msg = fmt.Sprintf("Collie 交接未产出摘要，已切至新会话、保留冷切尾摘录，并将 %d 条未消化消息放回队列重投，点此翻看之前的对话", requeued)
+		default:
+			msg = "Collie 交接未产出摘要，已切至新会话并保留冷切尾摘录，点此翻看之前的对话"
+		}
+	}
 	if audit.HasViolations() {
 		if warn := audit.handoverWarningZH(); warn != "" {
 			msg += "（" + warn + "）"
 		}
 	}
-	sp.mu.Lock()
 	if sp.hasReadyPendingUpdateLocked() {
 		sp.resetRouterForRestartLocked()
 		sp.mu.Unlock()
@@ -1956,11 +2042,13 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	}
 	sp.setRouterKVLocked(activeHandoverKVKey, "")
 	sp.handover = nil
-	sp.setLastHandoverSessionLocked(prevSess)
 	sp.routerUsage = ctxUsage{}
-	sp.routerPrevUnflushed = nil
+	if !abnormal {
+		sp.setLastHandoverSessionLocked(prevSess)
+		sp.routerPrevUnflushed = nil
+	}
 	sp.resetRouterBaselineLocked(true)
-	if !silent {
+	if !silent || (abnormal && (terminalErr || requeued > 0)) {
 		sp.addSilentEntryLocked("event", mainThread, msg, histRef, "info")
 	}
 	sp.notifyPendingUpdateWakeLocked()
@@ -1968,6 +2056,7 @@ func (sp *Super) finishHandover(ctx context.Context, h *handover) {
 	sp.flush()
 	sp.wakeRouterLoop()
 	if h != nil && !h.at.IsZero() {
-		log.Printf("handover_perf: elapsed_ms=%d silent=%v handoff_bytes=%d session=%s", now.Sub(h.at).Milliseconds(), silent, handoffBytes, prevSess)
+		log.Printf("handover_perf: elapsed_ms=%d silent=%v abnormal=%v terminal_err=%v requeued=%d handoff_bytes=%d session=%s",
+			now.Sub(h.at).Milliseconds(), silent, abnormal, terminalErr, requeued, handoffBytes, prevSess)
 	}
 }

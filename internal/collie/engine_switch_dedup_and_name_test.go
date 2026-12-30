@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -176,19 +177,35 @@ func TestEngineSwitchAndHandoverWorkerNotificationDedup(t *testing.T) {
 
 		sp.mu.Lock()
 		turnLen := len(sp.routerTurnTriggers)
-		handled := sp.isRouterTriggerHandledLocked(tRecent.ID)
-		requeued := sp.requeueTriggersForRouterLocked([]string{tRecent.ID})
+		staged := slices.Clone(sp.handover.unsettledTriggers)
+		handledBeforeFinish := sp.isRouterTriggerHandledLocked(tRecent.ID)
 		tQueuedDuringHandover := sp.ingestWorkerTurnLocked(&Worker{Name: "wk-4", Thread: mainThread}, "New.")
 		sp.mu.Unlock()
 
-		if turnLen != 0 || !handled || requeued != 0 {
-			t.Fatalf("after RequestHandover: turnLen=%d handled=%v requeued=%d, want 0/true/0", turnLen, handled, requeued)
+		if turnLen != 0 || handledBeforeFinish || len(staged) != 1 || staged[0] != tRecent.ID {
+			t.Fatalf("after RequestHandover: turnLen=%d handled=%v staged=%v, want 0/false/[%s]", turnLen, handledBeforeFinish, staged, tRecent.ID)
 		}
 		// deliverWithLive during active handover must skip delivery so old router never gets double-fed.
 		beforePrompts := len(prompts())
 		sp.deliverWithLive(ctx, routerName, []*Trigger{tQueuedDuringHandover}, &liveAgent{Name: routerName, Pane: "r1:p1", Kind: "claude", Status: "idle"}, false)
 		if got := len(prompts()); got != beforePrompts {
 			t.Fatalf("deliverWithLive delivered %d prompt(s) during active handover, want 0", got-beforePrompts)
+		}
+
+		// Once a normal handover completes with non-empty handoff.md, staged triggers settle as handled and cannot requeue.
+		if err := os.MkdirAll(sp.memDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sp.memDir(), handoffRelPath), []byte("## Decided\n- Normal flush completed.\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sp.finishHandover(ctx, sp.handover)
+		sp.mu.Lock()
+		handledAfterFinish := sp.isRouterTriggerHandledLocked(tRecent.ID)
+		requeued := sp.requeueTriggersForRouterLocked([]string{tRecent.ID})
+		sp.mu.Unlock()
+		if !handledAfterFinish || requeued != 0 {
+			t.Fatalf("after normal finishHandover: handled=%v requeued=%d, want true/0", handledAfterFinish, requeued)
 		}
 	})
 

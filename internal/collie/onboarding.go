@@ -345,7 +345,7 @@ func classifyRouterErrorCode(detail string) string {
 		"enoent", "not installed", "isn't installed", "is not installed",
 		"没装", "未安装", "没有安装", "找不到命令", "无法找到该命令"):
 		return "not_installed"
-	case isQuotaExhaustedError(detail):
+	case isHardBudgetOr402Error(detail) || isQuotaExhaustedError(detail):
 		return "quota"
 	case isRegionRestrictedError(detail):
 		return "region"

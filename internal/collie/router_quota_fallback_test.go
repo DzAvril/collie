@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -1898,6 +1899,388 @@ func TestQuotaSwitchOtherEngineMultiPoolHealthyRetention(t *testing.T) {
 		)
 		if len(optsAllZero) != 0 {
 			t.Fatalf("engine with ALL sub-pools at 0%% must be excluded, got %+v", optsAllZero)
+		}
+	})
+}
+
+func TestHardBudgetAnd402ClassificationPositiveNegativeAndToolOutput(t *testing.T) {
+	t.Parallel()
+
+	positives := []string{
+		`API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`,
+		`API Error: 402 Payment Required`,
+		`unexpected status 402 Payment Required`,
+		`HTTP 402: Payment required`,
+		`status_code: 402`,
+		`Error: Budget exhausted`,
+		`Your monthly budget has been exhausted`,
+		`Error: budget_exceeded (0% remaining)`,
+		`out of budget; please top up billing`,
+		`insufficient_budget`,
+		`当前预算已耗尽，请切换模型`,
+		`请求失败：预算不足`,
+	}
+	for _, msg := range positives {
+		if !isHardBudgetOr402Error(msg) {
+			t.Errorf("isHardBudgetOr402Error(%q) = false, want true", msg)
+		}
+		if !isQuotaExhaustedError(msg) {
+			t.Errorf("isQuotaExhaustedError(%q) = false, want true", msg)
+		}
+		if exhausted, _ := classifyRouterQuotaError(msg); !exhausted {
+			t.Errorf("classifyRouterQuotaError(%q) exhausted=false, want true", msg)
+		}
+		if code := classifyRouterErrorCode(msg); code != "quota" {
+			t.Errorf("classifyRouterErrorCode(%q) = %q, want quota", msg, code)
+		}
+		if cls := classifyRouterTurnError(msg); cls != routerErrPermanent {
+			t.Errorf("classifyRouterTurnError(%q) = %v, want routerErrPermanent", msg, cls)
+		}
+		if werr := classifyWorkerAPIError(msg); werr.Retryable {
+			t.Errorf("classifyWorkerAPIError(%q) Retryable=true, want false", msg)
+		}
+	}
+
+	negatives := []string{
+		`Checked PR #402 and port 4020`,
+		`Line 402: return nil`,
+		`Response took 402ms`,
+		`Up-front memory budget is 24 KB`,
+		`Prompt budget limit is 512 B`,
+		`Budget is not exhausted (67% remaining)`,
+		`Haven't exceeded your monthly budget`,
+		`API Error: 503 Service Unavailable`,
+		`HTTP 429 Too Many Requests, retry-after: 15`,
+	}
+	for _, msg := range negatives {
+		if isHardBudgetOr402Error(msg) {
+			t.Errorf("isHardBudgetOr402Error(%q) = true, want false", msg)
+		}
+		if isQuotaExhaustedError(msg) {
+			t.Errorf("isQuotaExhaustedError(%q) = true, want false", msg)
+		}
+	}
+
+	// Tool output / diff / normal prose containing literal "402" must never false-positive.
+	toolScreen := strings.Join([]string{
+		"reply with collie reply if needed.",
+		"⏺ Bash(curl -i https://api.example.com/pay)",
+		"  ⎿  HTTP/1.1 402 Payment Required",
+		`     {"error":"Budget exhausted"}`,
+		"❯ ",
+	}, "\n")
+	if got := routerScreenError(toolScreen); got != "" {
+		t.Fatalf("routerScreenError false-positive on tool output 402: %q", got)
+	}
+	if got := agentStopLine(toolScreen, ""); got != "" {
+		t.Fatalf("agentStopLine false-positive on tool output 402: %q", got)
+	}
+
+	diffScreen := strings.Join([]string{
+		"reply with collie reply if needed.",
+		"+ API Error: 402 Payment Required",
+		"│ HTTP 402 Budget exhausted",
+		"❯ ",
+	}, "\n")
+	if got := routerScreenError(diffScreen); got != "" {
+		t.Fatalf("routerScreenError false-positive on diff/tree 402: %q", got)
+	}
+	if got := agentStopLine(diffScreen, ""); got != "" {
+		t.Fatalf("agentStopLine false-positive on diff/tree 402: %q", got)
+	}
+	if got := workerSummaryError("The mock server returned 402 Payment Required in our test."); got != "" {
+		t.Fatalf("workerSummaryError false-positive on prose 402: %q", got)
+	}
+}
+
+func TestRouter402SkipsCrossPoolVetoAndTriggersRecovery(t *testing.T) {
+	now := time.Now()
+	qSnap := QuotaSnapshot{
+		UpdatedAt: now.UTC().Format(time.RFC3339),
+		Agents: []AgentQuota{
+			{
+				Kind:   "agy",
+				Status: "ok",
+				Pools: []QuotaPool{
+					{Group: "Gemini", Models: []string{"gemini-4-neon-medium"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 80}}},
+					{Group: "Claude / GPT", Models: []string{"claude-opus-4-6-thinking"}, Windows: []QuotaWindow{{ID: "5h", RemainingPct: 0}}},
+				},
+			},
+		},
+	}
+
+	// Generic quota error is still vetoed when active pool has >=20% headroom and a sibling pool is 0%.
+	if quotaErrorMatchesActivePool(qSnap, true, "antigravity", "gemini-4-neon-medium", "Error: usage limit reached", now) {
+		t.Fatal("generic quota error should still be vetoed by cross-pool headroom guard")
+	}
+	// Explicit HTTP 402 / budget exhausted skips the cross-pool headroom veto.
+	msg402 := `API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`
+	if !quotaErrorMatchesActivePool(qSnap, true, "antigravity", "gemini-4-neon-medium", msg402, now) {
+		t.Fatal("explicit HTTP 402 / budget exhausted must skip cross-pool headroom veto")
+	}
+
+	t.Run("routerSettled 402 without fallback posts recovery card with 0 retries despite healthy snapshot", func(t *testing.T) {
+		screen402 := "reply with collie reply if needed.\n⎿  " + msg402 + "\n❯ \n"
+		srv, sp, _, _ := newQuotaFallbackTestEnv(t, screen402)
+		seedTestQuotaSnapshot(srv, sp.dir, qSnap, now)
+
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "antigravity"
+		sp.st.Settings.RouterModel = "gemini-4-neon-medium"
+		sp.st.Settings.RouterFallbackKind = ""
+		sp.st.Settings.RouterFallbackModel = ""
+		trig := sp.ingestLocked("chat", mainThread, "you", "继续排查", "", "", "e-402-card")
+		trig.Status = "delivered"
+		trig.Targets = nil
+		sp.routerTurnTriggers = []string{trig.ID}
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+
+		sp.mu.Lock()
+		retries := sp.routerRetries
+		rErr := sp.routerErr
+		blocked := append([]string(nil), sp.routerBlockedTriggersLocked()...)
+		var card *Entry
+		for _, e := range sp.st.Entries {
+			if e.Role == "collie" && e.Tone == "quota-switch" {
+				card = e
+			}
+		}
+		sp.mu.Unlock()
+
+		if retries != 0 || rErr == nil || rErr.Code != "quota" {
+			t.Fatalf("402 router state: retries=%d err=%+v, want 0/quota", retries, rErr)
+		}
+		if len(blocked) != 1 || blocked[0] != trig.ID {
+			t.Fatalf("blocked = %v, want [%s]", blocked, trig.ID)
+		}
+		if card == nil || len(card.SwitchOptions) == 0 {
+			t.Fatalf("expected one-click quota-switch recovery card, got %+v", card)
+		}
+	})
+
+	t.Run("routerSettled 402 with configured fallback auto-switches once and requeues trigger", func(t *testing.T) {
+		screen402 := "reply with collie reply if needed.\n⎿  " + msg402 + "\n❯ \n"
+		srv, sp, _, _ := newQuotaFallbackTestEnv(t, screen402)
+		seedTestQuotaSnapshot(srv, sp.dir, qSnap, now)
+
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "antigravity"
+		sp.st.Settings.RouterModel = "gemini-4-neon-medium"
+		sp.st.Settings.RouterFallbackKind = "codex"
+		sp.st.Settings.RouterFallbackModel = "gpt-5.4"
+		trig := sp.ingestLocked("chat", mainThread, "you", "执行发布前核查", "", "", "e-402-auto")
+		trig.Status = "delivered"
+		trig.Targets = nil
+		sp.routerTurnTriggers = []string{trig.ID}
+		sp.routerAskedAt = time.Now().Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		sp.routerSettled(context.Background(), "w1:p1")
+		waitRouterLaunchSettled(t, sp)
+
+		sp.mu.Lock()
+		eff := sp.effectiveRouterSettingsLocked()
+		fb := sp.routerFallbackLocked().clone()
+		status := trig.Status
+		targets := append([]string(nil), trig.Targets...)
+		sp.mu.Unlock()
+
+		if eff.RouterKind != "codex" || eff.RouterModel != "gpt-5.4" {
+			t.Fatalf("effective router = %s/%s, want codex/gpt-5.4", eff.RouterKind, eff.RouterModel)
+		}
+		if fb == nil || !fb.Active || !fb.AutoSwitchUsed {
+			t.Fatalf("fallback state = %+v, want active & auto_switch_used", fb)
+		}
+		if status != "queued" || len(targets) == 0 || targets[0] != routerName {
+			t.Fatalf("trigger not requeued for fallback router: status=%q targets=%v", status, targets)
+		}
+		waitRouterFilesSettled(t, sp.dir)
+	})
+}
+
+func TestRouter402TranscriptOnlyAndWatchRouterWorkingFastCheck(t *testing.T) {
+	t.Run("transcript-only m.Error=true 402 triggers recovery card when PTY misses error", func(t *testing.T) {
+		// Clean idle PTY screen without the 402 banner.
+		srv, sp, mock, _ := newQuotaFallbackTestEnv(t, "❯ \n")
+		mock.setPane(routerName, "idle", "❯ \n")
+		mock.panes[0].kind = "claude"
+
+		sessID := "11111111-1111-1111-1111-111111111111"
+		routerDir := sp.routerDir()
+		if err := os.MkdirAll(routerDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.RouterFallbackKind = ""
+		trig := sp.ingestLocked("chat", mainThread, "you", "检查任务状态", "", "", "e-tx-402")
+		trig.Status = "delivered"
+		trig.Targets = nil
+		sp.routerTurnTriggers = []string{trig.ID}
+		sp.routerTurnSession = sessID
+		sp.routerAskedAt = now.Add(-10 * time.Second)
+		sp.mu.Unlock()
+
+		claudeRoot := filepath.Join(srv.home, ".claude")
+		writeClaudeSession(t, claudeRoot, claudeProjectSlug(routerDir), sessID+".jsonl", []map[string]any{
+			{
+				"type":      "user",
+				"timestamp": now.Add(-9 * time.Second).Format(time.RFC3339Nano),
+				"cwd":       routerDir,
+				"sessionId": sessID,
+				"message":   map[string]any{"role": "user", "content": "[collie] #" + trig.ID + " 检查任务状态"},
+			},
+			{
+				"type":              "assistant",
+				"timestamp":         now.Add(-8 * time.Second).Format(time.RFC3339Nano),
+				"isApiErrorMessage": true,
+				"message": map[string]any{
+					"id":          "msg-402",
+					"stop_reason": "end_turn",
+					"content": []map[string]any{
+						{"type": "text", "text": `API Error: 402 {"type":"error","error":{"type":"budget_error","message":"Budget exhausted"}}`},
+					},
+				},
+			},
+		}, now)
+
+		sp.routerSettled(context.Background(), "w1:p1")
+
+		sp.mu.Lock()
+		rErr := sp.routerErr
+		handled := sp.isRouterTriggerHandledLocked(trig.ID)
+		blocked := append([]string(nil), sp.routerBlockedTriggersLocked()...)
+		var card *Entry
+		for _, e := range sp.st.Entries {
+			if e.Role == "collie" && e.Tone == "quota-switch" {
+				card = e
+			}
+		}
+		sp.mu.Unlock()
+
+		if handled {
+			t.Fatal("transcript-only 402 turn must NOT be marked handled as a quiet turn")
+		}
+		if rErr == nil || rErr.Code != "quota" {
+			t.Fatalf("routerErr = %+v, want code=quota", rErr)
+		}
+		if len(blocked) != 1 || blocked[0] != trig.ID {
+			t.Fatalf("blocked = %v, want [%s]", blocked, trig.ID)
+		}
+		if card == nil || len(card.SwitchOptions) == 0 {
+			t.Fatalf("expected quota-switch recovery card from transcript-only 402, got %+v", card)
+		}
+	})
+
+	t.Run("transcript error followed by clean assistant reply does not false-trigger", func(t *testing.T) {
+		msgs := []*Message{
+			{Kind: "user", Text: "[collie] #t1 hi"},
+			{Kind: "assistant", Text: "API Error: 402 Budget exhausted", Error: true},
+			{Kind: "assistant", Text: "Recovered and completed the task.", Status: "done"},
+		}
+		if got := transcriptTurnAPIError(msgs, 0); got != "" {
+			t.Fatalf("transcriptTurnAPIError after clean recovery = %q, want empty", got)
+		}
+	})
+
+	t.Run("watchRouter working-state 402 fast check confirms in 2.5s without waiting StallMinutes", func(t *testing.T) {
+		screen402 := "reply with collie reply if needed.\n⎿  API Error: 402 Payment Required (Budget exhausted)\n❯ \n"
+		_, sp, mock, _ := newQuotaFallbackTestEnv(t, screen402)
+		mock.setPane(routerName, "working", screen402)
+
+		t0 := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		now := t0
+		sp.nowFn = func() time.Time { return now }
+		sp.mu.Lock()
+		sp.st.Settings.RouterKind = "claude"
+		sp.st.Settings.RouterModel = "opus"
+		sp.st.Settings.StallMinutes = 12
+		trig := sp.ingestLocked("chat", mainThread, "you", "继续", "", "", "e-watch-402")
+		trig.Status = "delivered"
+		trig.Targets = nil
+		sp.routerTurnTriggers = []string{trig.ID}
+		sp.routerAskedAt = t0.Add(-5 * time.Second)
+		sp.mu.Unlock()
+
+		live := map[string]liveAgent{
+			routerName: {Name: routerName, Pane: "w1:p1", Kind: "claude", Status: "working", TerminalTitle: "⠋ Working"},
+		}
+
+		// Tick 1 (t0): candidate staged, must not fire on single tick.
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, now)
+		sp.mu.Lock()
+		if sp.routerErr != nil {
+			sp.mu.Unlock()
+			t.Fatalf("watchRouter fired on first tick before 2.5s confirmation: %+v", sp.routerErr)
+		}
+		sp.mu.Unlock()
+
+		// Tick 2 (t0 + 1s < 2.5s): still waiting for confirmation.
+		now = t0.Add(1 * time.Second)
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, now)
+		sp.mu.Lock()
+		if sp.routerErr != nil {
+			sp.mu.Unlock()
+			t.Fatalf("watchRouter fired too early at +1s: %+v", sp.routerErr)
+		}
+		sp.mu.Unlock()
+
+		// Tick 3 (t0 + 3s >= 2.5s): confirms and posts recovery card immediately.
+		now = t0.Add(3 * time.Second)
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, now)
+
+		sp.mu.Lock()
+		rErr := sp.routerErr
+		cardCount := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "collie" && e.Tone == "quota-switch" {
+				cardCount++
+			}
+		}
+		sp.mu.Unlock()
+		if rErr == nil || rErr.Code != "quota" || cardCount != 1 {
+			t.Fatalf("after 2.5s confirm: err=%+v cardCount=%d, want code=quota cardCount=1", rErr, cardCount)
+		}
+
+		// Tick 4 (t0 + 5m): alreadyQuotaIdle prevents duplicate card spam or stall nudge.
+		now = t0.Add(5 * time.Minute)
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, now)
+		sp.mu.Lock()
+		cardCountAfter := 0
+		for _, e := range sp.st.Entries {
+			if e.Role == "collie" && e.Tone == "quota-switch" {
+				cardCountAfter++
+			}
+		}
+		sp.mu.Unlock()
+		if cardCountAfter != 1 {
+			t.Fatalf("watchRouter re-posted duplicate recovery card: count=%d", cardCountAfter)
+		}
+	})
+
+	t.Run("watchRouter skips fast check when screenLooksActivelyWorking is true", func(t *testing.T) {
+		activeScreen := "reply with collie reply if needed.\n⎿  API Error: 402 Budget exhausted\n✻ Thinking… (esc to interrupt)\n"
+		_, sp, mock, _ := newQuotaFallbackTestEnv(t, activeScreen)
+		mock.setPane(routerName, "working", activeScreen)
+
+		t0 := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		sp.nowFn = func() time.Time { return t0 }
+		live := map[string]liveAgent{
+			routerName: {Name: routerName, Pane: "w1:p1", Kind: "claude", Status: "working"},
+		}
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, t0)
+		sp.watchRouter(context.Background(), live, 12*time.Minute, false, t0.Add(4*time.Second))
+
+		sp.mu.Lock()
+		rErr := sp.routerErr
+		sp.mu.Unlock()
+		if rErr != nil {
+			t.Fatalf("watchRouter must not fire while screenLooksActivelyWorking=true, got %+v", rErr)
 		}
 	})
 }
