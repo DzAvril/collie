@@ -752,13 +752,14 @@ html.is-idle .np-skel-bar { animation: none; }
     position: relative;
   }
   #v-collie.has-notes:not(.notes-left) .topic-crumb {
-    --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));
+    --tc-air-l: max(var(--tc-l), 236px);
+    --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-air-l) + 80px - 50cqi)));
     grid-area: 1 / 1 / 2 / -1;
     position: absolute;
     left: 50%;
     top: 50%;
     transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);
-    max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
+    max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-air-l))));
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,
@@ -824,8 +825,11 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .app #v-collie.has-notes.notes-left #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
   .app #v-collie.has-notes.notes-left .topic-crumb {
-    --tc-s: calc(var(--notes-dock-w) / 2);
-    max-width: min(100%, var(--col), max(160px, calc(100cqi - 2 * var(--tc-s) - 2 * var(--tc-r))));
+    --tc-s: 0px;
+    grid-area: 1 / 2;
+    justify-self: center;
+    transform: translateX(var(--tc-glide-x, 0px));
+    max-width: min(100%, var(--col));
   }
   .app #v-collie.has-notes.notes-left > .collie-top > .router-pending-bar {
     transform: translateX(calc(var(--notes-dock-w) / 2));
