@@ -33334,64 +33334,64 @@ html.is-composer-focus #super-thread .tl-spin::after {
 
 :root {
   --in-oklab: ;
-  --glass-blur: blur(32px) saturate(202%) brightness(1.05);
-  --glass-blur-pill: blur(34px) saturate(210%) brightness(1.07);
-  --glass-blur-bar: blur(34px) saturate(204%) brightness(1.06);
-  --glass-blur-thick: blur(30px) saturate(188%) brightness(1.02);
-  --glass-bg: color-mix(in oklab, var(--bg) 71%, transparent);
-  --glass-bg-pill: color-mix(in oklab, var(--bg) 80%, transparent);
-  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 89%, transparent);
-  --glass-bg-bar: color-mix(in oklab, var(--bg) 86%, transparent);
-  --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 91%, transparent);
-  --glass-bg-lens: color-mix(in oklab, var(--bg) 82%, transparent);
-  --glass-bg-menu: color-mix(in oklab, var(--bg) 80%, transparent);
-  --glass-bg-thick: color-mix(in oklab, var(--bg) 90%, transparent);
-  --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 56%, transparent);
-  --glass-thumb-bg: color-mix(in oklab, var(--bg) 96%, transparent);
-  --glass-rim: color-mix(in oklab, var(--fg) 5.5%, transparent);
-  --glass-rim-strong: color-mix(in oklab, var(--fg) 8.5%, transparent);
-  --glass-rim-focus: color-mix(in oklab, var(--fg) 9.5%, transparent);
-  --glass-focus-ring: color-mix(in oklab, var(--fg) 3.5%, transparent);
+  --glass-blur: blur(22px) saturate(190%) brightness(0.99);
+  --glass-blur-pill: blur(24px) saturate(196%) brightness(1.00);
+  --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
+  --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
+  --glass-bg: color-mix(in oklab, var(--bg) 60%, transparent);
+  --glass-bg-pill: color-mix(in oklab, var(--bg) 68%, transparent);
+  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 79%, transparent);
+  --glass-bg-bar: color-mix(in oklab, var(--bg) 76%, transparent);
+  --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 84%, transparent);
+  --glass-bg-lens: color-mix(in oklab, var(--bg) 72%, transparent);
+  --glass-bg-menu: color-mix(in oklab, var(--bg) 74%, transparent);
+  --glass-bg-thick: color-mix(in oklab, var(--bg) 86%, transparent);
+  --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 52%, transparent);
+  --glass-thumb-bg: color-mix(in oklab, var(--bg) 92%, transparent);
+  --glass-rim: color-mix(in oklab, var(--fg) 9%, transparent);
+  --glass-rim-strong: color-mix(in oklab, var(--fg) 13%, transparent);
+  --glass-rim-focus: color-mix(in oklab, var(--fg) 16%, transparent);
+  --glass-focus-ring: color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-ink-soft: color-mix(in oklab, var(--fg) 82%, transparent);
   --glass-ink-sub: color-mix(in oklab, var(--fg) 68%, transparent);
   --glass-row-hover: color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-row-active: color-mix(in oklab, var(--fg) 8.5%, transparent);
-  --glass-sheen: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .74) 0%, rgba(255, 255, 255, .20) 24%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .20) 100%);
-  --glass-sheen-hover: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .88) 0%, rgba(255, 255, 255, .28) 28%, rgba(255, 255, 255, .02) 60%, rgba(255, 255, 255, .24) 100%);
-  --glass-sheen-thick: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .56) 0%, rgba(255, 255, 255, .12) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .12) 100%);
+  --glass-sheen: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .48) 0%, rgba(255, 255, 255, .13) 24%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .14) 100%);
+  --glass-sheen-hover: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .62) 0%, rgba(255, 255, 255, .18) 28%, rgba(255, 255, 255, .01) 60%, rgba(255, 255, 255, .18) 100%);
+  --glass-sheen-thick: linear-gradient(170deg var(--in-oklab), rgba(255, 255, 255, .40) 0%, rgba(255, 255, 255, .09) 22%, rgba(255, 255, 255, 0) 56%, rgba(255, 255, 255, .10) 100%);
   --glass-shadow:
-    inset 0 1.25px 0 rgba(255, 255, 255, .98),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .64),
-    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 3.5%, transparent),
-    0 1px 2px color-mix(in oklab, var(--fg) 4.5%, transparent),
-    0 10px 28px -4px color-mix(in oklab, var(--fg) 8%, transparent),
-    0 24px 52px -14px color-mix(in oklab, var(--fg) 7%, transparent);
+    inset 0 1.25px 0 rgba(255, 255, 255, .92),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .52),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+    0 1px 2.5px color-mix(in oklab, var(--fg) 7.5%, transparent),
+    0 10px 28px -4px color-mix(in oklab, var(--fg) 9%, transparent),
+    0 24px 52px -14px color-mix(in oklab, var(--fg) 7.5%, transparent);
   --glass-shadow-pill:
-    inset 0 1.25px 0 rgba(255, 255, 255, .98),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .68),
-    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 4%, transparent),
-    0 1px 2.5px color-mix(in oklab, var(--fg) 5%, transparent),
-    0 6px 20px -2px color-mix(in oklab, var(--fg) 7.5%, transparent),
-    0 16px 34px -10px color-mix(in oklab, var(--fg) 5.5%, transparent);
+    inset 0 1.25px 0 rgba(255, 255, 255, .94),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .56),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 9%, transparent),
+    0 1px 3px color-mix(in oklab, var(--fg) 7.5%, transparent),
+    0 6px 20px -2px color-mix(in oklab, var(--fg) 8.5%, transparent),
+    0 16px 34px -10px color-mix(in oklab, var(--fg) 6%, transparent);
   --glass-shadow-hover:
-    inset 0 1.25px 0 rgba(255, 255, 255, 1),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .80),
-    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 4.5%, transparent),
-    0 2px 5px color-mix(in oklab, var(--fg) 6%, transparent),
-    0 12px 32px -4px color-mix(in oklab, var(--fg) 10%, transparent),
-    0 26px 54px -14px color-mix(in oklab, var(--fg) 7.5%, transparent);
+    inset 0 1.25px 0 rgba(255, 255, 255, .98),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .66),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 9.5%, transparent),
+    0 2px 5px color-mix(in oklab, var(--fg) 8.5%, transparent),
+    0 12px 32px -4px color-mix(in oklab, var(--fg) 10.5%, transparent),
+    0 26px 54px -14px color-mix(in oklab, var(--fg) 8%, transparent);
   --glass-shadow-thick:
-    inset 0 1px 0 rgba(255, 255, 255, .94),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .48),
-    inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 3.5%, transparent),
-    0 2px 6px color-mix(in oklab, var(--fg) 4.5%, transparent),
-    0 16px 40px -6px color-mix(in oklab, var(--fg) 10%, transparent),
-    0 32px 64px -16px color-mix(in oklab, var(--fg) 8%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, .90),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .44),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+    0 2px 6px color-mix(in oklab, var(--fg) 7.5%, transparent),
+    0 16px 40px -6px color-mix(in oklab, var(--fg) 10.5%, transparent),
+    0 32px 64px -16px color-mix(in oklab, var(--fg) 8.5%, transparent);
   --glass-thumb-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 4.5%, transparent),
-    0 1px 3px color-mix(in oklab, var(--fg) 8%, transparent),
-    0 4px 12px -2px color-mix(in oklab, var(--fg) 6%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, .98),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+    0 1px 3px color-mix(in oklab, var(--fg) 9%, transparent),
+    0 4px 12px -2px color-mix(in oklab, var(--fg) 6.5%, transparent);
   --glass-side-bg: linear-gradient(180deg var(--in-oklab), color-mix(in oklab, var(--bg-2) 64%, var(--bg)) 0%, color-mix(in oklab, var(--bg-2) 44%, var(--bg)) 100%);
   --glass-side-edge: color-mix(in oklab, var(--fg) 5.5%, transparent);
   --glass-side-sep: color-mix(in oklab, var(--fg) 5%, transparent);
@@ -33701,8 +33701,8 @@ html.is-composer-focus #super-thread .tl-spin::after {
       background: var(--glass-sheen-hover), var(--glass-thumb-bg);
       box-shadow:
         inset 0 1px 0 color-mix(in oklab, #fff 92%, transparent),
-        inset 0 -0.5px 0 color-mix(in oklab, var(--fg) 5%, transparent),
-        inset 0 0 0 0.5px color-mix(in oklab, var(--fg) 6%, transparent);
+        inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+        inset 0 0 0 0.5px color-mix(in oklab, var(--fg) 8.5%, transparent);
       color: var(--fg);
     }
     :root[data-theme="dark"] #v-collie .d-head > .topic-crumb :is(.tc-thumb, .tc-seg-item.is-selected) {
