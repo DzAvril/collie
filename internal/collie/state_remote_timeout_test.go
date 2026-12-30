@@ -285,10 +285,18 @@ func TestGetStateReadsFreshBroadcasterCacheAndInvalidatesOnMutation(t *testing.T
 	ch, unsub := bc.subscribe(srv)
 	defer unsub()
 
-	// Wait for the initial broadcaster snapshot to populate stateJSON.
+	// Wait for the initial broadcaster snapshot to populate stateJSON, and drain
+	// any background local title-cache refresh spawned during refreshFull so its
+	// herdr RPCs cannot race with the 0-RPC cache-hit assertion below.
+	localTitlesLoading := func() bool {
+		titles.Lock()
+		defer titles.Unlock()
+		c := titles.by[""]
+		return c != nil && c.loading
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if snap := bc.snapshot(); snap.hasState && snap.stateCacheValid {
+		if snap := bc.snapshot(); snap.hasState && snap.stateCacheValid && !localTitlesLoading() {
 			break
 		}
 		if time.Now().After(deadline) {
