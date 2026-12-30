@@ -52232,6 +52232,335 @@
     return runLazyViewerAction("openWideFile", args, { guarded: true, channel: "file" });
   }
   function openSandboxedHtmlRemote(path, win) { return runLazyViewerAction("openSandboxedHtmlRemote", [path, win]); }
+
+  // ───────────────────────────── topic-scoped file drawer tabs
+  const _FILE_TABS_MAX_TOPICS = 24;
+  const _FILE_TABS_MAX_PER_TOPIC = 8;
+  const _topicFileTabs = new Map();
+  const _fileTabTouchSeq = new WeakMap();
+  let _fileTabSeqTick = 0;
+
+  function _normFileTabScope(scope) {
+    const s = String(scope || "").trim();
+    return s || "main";
+  }
+  function _fileTabKey(machine, path) {
+    return `${String(machine || "")}:${String(path || "").trim()}`;
+  }
+  function _touchFileTabSlot(scope, create = false) {
+    const key = _normFileTabScope(scope);
+    let slot = _topicFileTabs.get(key);
+    if (!slot) {
+      if (!create) return null;
+      slot = { tabs: [], activeKey: "", open: false };
+      _topicFileTabs.set(key, slot);
+      while (_topicFileTabs.size > _FILE_TABS_MAX_TOPICS) {
+        const oldest = _topicFileTabs.keys().next().value;
+        if (oldest === undefined || oldest === key) break;
+        _topicFileTabs.delete(oldest);
+      }
+      return slot;
+    }
+    _topicFileTabs.delete(key);
+    _topicFileTabs.set(key, slot);
+    return slot;
+  }
+  function _isDesktopFileDrawer() {
+    return !!getViewportSnap().desktopDrawer;
+  }
+  function _isFilePaneOpenNow() {
+    const appEl = $("#app");
+    const fvEl = $("#file-view");
+    return !!(appEl?.classList?.contains?.("has-file") || (fvEl && !fvEl.hidden));
+  }
+  function _fvCurMatchesTab(tab) {
+    if (!fvCur || !tab) return false;
+    const p = String(fvCur.path || fvCur.reqPath || "").trim();
+    const rp = String(fvCur.reqPath || fvCur.path || "").trim();
+    const m = String(fvCur.machine || "");
+    if (!p || m !== tab.machine) return false;
+    return tab.key === _fileTabKey(m, p) || tab.path === p || tab.reqPath === rp || tab.path === rp || tab.reqPath === p;
+  }
+  function _captureCurIntoSlot(scope) {
+    if (!fvCur) return;
+    const slot = _topicFileTabs.get(_normFileTabScope(scope));
+    if (!slot || !slot.tabs.length) return;
+    const tab = slot.tabs.find((t) => _fvCurMatchesTab(t));
+    if (!tab) return;
+    const body = $("#fv-body");
+    if (body) {
+      tab.scrollTop = Math.max(0, Math.round(Number(body.scrollTop) || 0));
+      tab.scrollLeft = Math.max(0, Math.round(Number(body.scrollLeft) || 0));
+    }
+    tab.csvMode = fvCur.isCsv ? (fvCur.viewMode || "table") : "";
+    tab.csvPage = fvCur.isCsv ? Math.max(0, Number(fvCur.csvPage) || 0) : 0;
+  }
+  function _renderFileTabs(scope = FileDrawerTabs.currentScope()) {
+    const bar = $("#fv-tabs");
+    if (!bar) return;
+    const s = _normFileTabScope(scope);
+    const slot = _topicFileTabs.get(s);
+    const tabs = slot?.tabs || [];
+    if (tabs.length < 2) {
+      bar.hidden = true;
+      if (bar.innerHTML) bar.innerHTML = "";
+      return;
+    }
+    bar.setAttribute("aria-label", tx("file.tabsAria", "当前话题打开的文件"));
+    const nameCounts = new Map();
+    for (const t of tabs) nameCounts.set(t.name, (nameCounts.get(t.name) || 0) + 1);
+    const activeKey = slot.activeKey || tabs[0].key;
+    const html = tabs.map((t) => {
+      const isActive = t.key === activeKey;
+      const dup = (nameCounts.get(t.name) || 0) > 1;
+      const dir = dup ? (dirnameLocalPath(t.path || t.reqPath).split("/").filter(Boolean).pop() || "") : "";
+      const tip = t.machine ? `${t.machine} · ${t.path || t.reqPath}` : (t.path || t.reqPath);
+      const closeAria = tx("file.closeTab", "关闭标签页 {name}", { name: t.name });
+      const dirHtml = dir ? `<span class="fv-tab-dir">${esc(dir)}</span>` : "";
+      return `<div class="fv-tab-item${isActive ? " is-active" : ""}" data-fv-tab-item="${esc(t.key)}"><button type="button" class="fv-tab" role="tab" aria-selected="${isActive ? "true" : "false"}" tabindex="${isActive ? "0" : "-1"}" data-fv-tab="${esc(t.key)}" title="${esc(tip)}"><span class="fv-tab-name">${esc(t.name)}</span>${dirHtml}</button><button type="button" class="fv-tab-x" tabindex="-1" data-fv-tab-close="${esc(t.key)}" aria-label="${esc(closeAria)}" title="${esc(closeAria)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button></div>`;
+    }).join("");
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+    bar.hidden = false;
+    const activeBtn = bar.querySelector?.('.fv-tab[aria-selected="true"]');
+    if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+      try { activeBtn.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
+      catch { try { activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
+    }
+  }
+  const FileDrawerTabs = {
+    currentScope() {
+      return _normFileTabScope(activeThreadRoot);
+    },
+    captureCurrent(scope = this.currentScope()) {
+      _captureCurIntoSlot(scope);
+    },
+    recordOpen(scope, cur) {
+      if (!cur) return null;
+      const path = String(cur.path || cur.reqPath || "").trim();
+      const reqPath = String(cur.reqPath || cur.path || "").trim();
+      if (!path) return null;
+      const s = _normFileTabScope(scope);
+      const machine = String(cur.machine || "");
+      const key = _fileTabKey(machine, path);
+      const name = cleanAttachName(path) || baseFileName(path);
+      const slot = _touchFileTabSlot(s, true);
+      if (slot.activeKey && slot.activeKey !== key) {
+        _captureCurIntoSlot(s);
+      }
+      let tab = slot.tabs.find((t) =>
+        t.key === key || (t.machine === machine && (t.path === path || t.reqPath === reqPath || t.path === reqPath || t.reqPath === path))
+      );
+      if (tab) {
+        tab.key = key;
+        tab.path = path;
+        tab.reqPath = reqPath;
+        tab.name = name;
+        if (cur.isCsv) {
+          tab.csvMode = cur.viewMode || tab.csvMode || "table";
+          tab.csvPage = Math.max(0, Number(cur.csvPage) || 0);
+        }
+      } else {
+        while (slot.tabs.length >= _FILE_TABS_MAX_PER_TOPIC) {
+          let evictIdx = -1;
+          let minSeq = Infinity;
+          for (let i = 0; i < slot.tabs.length; i++) {
+            if (slot.tabs[i].key === slot.activeKey && slot.tabs.length > 1) continue;
+            const seqVal = _fileTabTouchSeq.get(slot.tabs[i]) || 0;
+            if (seqVal < minSeq) { minSeq = seqVal; evictIdx = i; }
+          }
+          if (evictIdx < 0) evictIdx = 0;
+          slot.tabs.splice(evictIdx, 1);
+        }
+        tab = {
+          key,
+          path,
+          reqPath,
+          machine,
+          name,
+          scrollTop: 0,
+          scrollLeft: 0,
+          csvMode: cur.isCsv ? (cur.viewMode || "table") : "",
+          csvPage: cur.isCsv ? Math.max(0, Number(cur.csvPage) || 0) : 0,
+        };
+        slot.tabs.push(tab);
+      }
+      _fileTabTouchSeq.set(tab, ++_fileTabSeqTick);
+      slot.activeKey = tab.key;
+      slot.open = true;
+      if (s === this.currentScope()) _renderFileTabs(s);
+      return tab;
+    },
+    activateTab(scope, key, opts = {}) {
+      const s = _normFileTabScope(scope);
+      const slot = _touchFileTabSlot(s, false);
+      if (!slot || !slot.tabs.length) return false;
+      const tab = slot.tabs.find((t) => t.key === key);
+      if (!tab) return false;
+      const prevActive = slot.activeKey;
+      _captureCurIntoSlot(s);
+      _fileTabTouchSeq.set(tab, ++_fileTabSeqTick);
+      slot.activeKey = tab.key;
+      slot.open = true;
+      if (s === this.currentScope()) _renderFileTabs(s);
+      if (!opts.immediate && prevActive === tab.key && s === this.currentScope() && _isFilePaneOpenNow() && _fvCurMatchesTab(tab)) {
+        return true;
+      }
+      openFile(tab.reqPath || tab.path, {
+        machine: tab.machine || "",
+        restoreScrollTop: tab.scrollTop || 0,
+        restoreScrollLeft: tab.scrollLeft || 0,
+        restoreCsvMode: tab.csvMode || "",
+        restoreCsvPage: tab.csvPage || 0,
+        fromTabSwitch: true,
+        preserveReturnStack: true,
+        ...(opts.immediate ? { immediate: true } : null),
+      });
+      return true;
+    },
+    closeTab(scope, key) {
+      const s = _normFileTabScope(scope);
+      const slot = _touchFileTabSlot(s, false);
+      if (!slot || !slot.tabs.length) return false;
+      const idx = slot.tabs.findIndex((t) => t.key === key);
+      if (idx < 0) return false;
+      const wasActive = slot.activeKey === key;
+      slot.tabs.splice(idx, 1);
+      if (!slot.tabs.length) {
+        slot.activeKey = "";
+        slot.open = false;
+        if (s === this.currentScope()) {
+          _renderFileTabs(s);
+          if (_isFilePaneOpenNow()) closeFilePane({ dismissAll: true });
+        }
+        return true;
+      }
+      if (wasActive) {
+        const nextTab = slot.tabs[Math.min(idx, slot.tabs.length - 1)];
+        slot.activeKey = nextTab.key;
+        _fileTabTouchSeq.set(nextTab, ++_fileTabSeqTick);
+        if (s === this.currentScope()) {
+          _renderFileTabs(s);
+          if (_isFilePaneOpenNow()) {
+            openFile(nextTab.reqPath || nextTab.path, {
+              machine: nextTab.machine || "",
+              restoreScrollTop: nextTab.scrollTop || 0,
+              restoreScrollLeft: nextTab.scrollLeft || 0,
+              restoreCsvMode: nextTab.csvMode || "",
+              restoreCsvPage: nextTab.csvPage || 0,
+              fromTabSwitch: true,
+              preserveReturnStack: true,
+            });
+          }
+        }
+      } else if (s === this.currentScope()) {
+        _renderFileTabs(s);
+      }
+      return true;
+    },
+    onPaneClosed(scope, opts = {}) {
+      const s = _normFileTabScope(scope);
+      _captureCurIntoSlot(s);
+      if (opts?.preserveTabs) return;
+      const slot = _topicFileTabs.get(s);
+      if (!slot) return;
+      slot.open = false;
+      if (s === this.currentScope()) _renderFileTabs(s);
+    },
+    onTopicChanged(prevScope, nextScope, opts = {}) {
+      const prevKey = _normFileTabScope(prevScope);
+      const nextKey = _normFileTabScope(nextScope);
+      _captureCurIntoSlot(prevKey);
+      if (prevKey === nextKey && !opts?.hideOnly) {
+        _renderFileTabs(nextKey);
+        return;
+      }
+      const nextSlot = opts?.hideOnly ? null : _touchFileTabSlot(nextKey, false);
+      if (!_isDesktopFileDrawer()) {
+        if (_isFilePaneOpenNow()) _renderFileTabs(nextKey);
+        return;
+      }
+      if ((view === "collie" || view === null) && nextSlot && nextSlot.open && nextSlot.activeKey) {
+        const activeTab = nextSlot.tabs.find((t) => t.key === nextSlot.activeKey) || nextSlot.tabs[0];
+        if (activeTab) {
+          nextSlot.activeKey = activeTab.key;
+          _fileTabTouchSeq.set(activeTab, ++_fileTabSeqTick);
+          _renderFileTabs(nextKey);
+          openFile(activeTab.reqPath || activeTab.path, {
+            machine: activeTab.machine || "",
+            restoreScrollTop: activeTab.scrollTop || 0,
+            restoreScrollLeft: activeTab.scrollLeft || 0,
+            restoreCsvMode: activeTab.csvMode || "",
+            restoreCsvPage: activeTab.csvPage || 0,
+            fromTabSwitch: true,
+            preserveReturnStack: true,
+            immediate: true,
+          });
+          return;
+        }
+      }
+      if (_isFilePaneOpenNow()) {
+        closeFilePane({ immediate: true, switching: true, preserveTabs: true });
+        if (view === "collie" && typeof syncActiveFileMarks === "function") {
+          syncActiveFileMarks($("#super-thread"), "");
+        }
+      }
+      _renderFileTabs(nextKey);
+    },
+    render(scope = this.currentScope()) {
+      _renderFileTabs(scope);
+    },
+  };
+  const _fvTabsEl = $("#fv-tabs");
+  _fvTabsEl?.addEventListener("click", (e) => {
+    const closeBtn = e.target?.closest?.("[data-fv-tab-close]");
+    if (closeBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = closeBtn.dataset?.fvTabClose || "";
+      if (key) FileDrawerTabs.closeTab(FileDrawerTabs.currentScope(), key);
+      return;
+    }
+    const tabBtn = e.target?.closest?.("[data-fv-tab]");
+    if (tabBtn) {
+      e.preventDefault();
+      const key = tabBtn.dataset?.fvTab || "";
+      if (key) FileDrawerTabs.activateTab(FileDrawerTabs.currentScope(), key);
+    }
+  });
+  _fvTabsEl?.addEventListener("auxclick", (e) => {
+    if (e.button !== 1) return;
+    const item = e.target?.closest?.("[data-fv-tab-item]");
+    const key = item?.dataset?.fvTabItem || "";
+    if (!key) return;
+    e.preventDefault();
+    FileDrawerTabs.closeTab(FileDrawerTabs.currentScope(), key);
+  });
+  _fvTabsEl?.addEventListener("keydown", (e) => {
+    const curBtn = e.target?.closest?.("[data-fv-tab]");
+    if (!curBtn) return;
+    const tabs = [...(_fvTabsEl.querySelectorAll?.("[data-fv-tab]") || [])];
+    const idx = tabs.indexOf(curBtn);
+    if (idx < 0) return;
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabs.length - 1;
+    else if (e.key === "Delete" || e.key === "Backspace") {
+      const key = curBtn.dataset?.fvTab || "";
+      if (!key) return;
+      e.preventDefault();
+      FileDrawerTabs.closeTab(FileDrawerTabs.currentScope(), key);
+      return;
+    } else return;
+    e.preventDefault();
+    for (let i = 0; i < tabs.length; i++) tabs[i].tabIndex = i === nextIdx ? 0 : -1;
+    tabs[nextIdx]?.focus?.();
+    if (typeof tabs[nextIdx]?.scrollIntoView === "function") {
+      try { tabs[nextIdx].scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" }); }
+      catch { try { tabs[nextIdx].scrollIntoView({ block: "nearest", inline: "nearest" }); } catch {} }
+    }
+  });
   // Inline image token thumbnails -> lightbox.
   const IMG_TOKEN = /\[image:(~\/\.collie\/images\/[0-9a-f]+\.(?:png|jpe?g|gif|webp|svg))\]\n?/gi;
   const thumbs = new Map();    // path -> object URL, kept so redraws don't refetch
@@ -57682,10 +58011,14 @@
     const hadFile = !!appEl?.classList?.contains("has-file");
     const wasOpen = hadFile || (!!pane && !pane.hidden);
     const switching = !!opts.switching;
+    const preserveTabs = !!opts.preserveTabs;
     const desktopMode = isDesktopDrawerViewport();
     const dismissAll = !!opts.dismissAll;
     if (!opts.immediate && !switching && !hadFile && pane && !pane.hidden && (pane.classList?.contains("is-closing") || pane.classList?.contains("is-sheet-closing"))) {
       return;
+    }
+    if (!preserveTabs && typeof FileDrawerTabs !== "undefined") {
+      FileDrawerTabs.onPaneClosed(FileDrawerTabs.currentScope(), { explicit: !switching });
     }
     const hadFileNav = fileNavStack.length > 0;
     fileNavStack = [];
@@ -64059,6 +64392,7 @@
       else renderCollieThreadsMenu(info);
     }
     if (opts.focusInput && shouldAutoFocusInput()) focusNS($("#super-input"));
+    if (typeof FileDrawerTabs !== "undefined") FileDrawerTabs.onTopicChanged(departingRoot || "main", canonRoot || "main");
   }
   function commitStagedTopic(staged, focusMsgId, anchorFallback, fallbackTopic, opts, prev) {
     if (prev && prev !== staged.topic.root_id) tsLRUSaveActive();
@@ -64232,6 +64566,7 @@
         else renderCollieThreadsMenu();
       }
     }
+    if (typeof FileDrawerTabs !== "undefined") FileDrawerTabs.onTopicChanged(fromTarget.rootId || "main", "main", opts.forToday ? { hideOnly: true } : undefined);
   }
   function openThreadDrawer(rootId, focusMsgId = "", anchorId = "", opts = {}) { return enterTopicFilter(rootId, focusMsgId, anchorId, opts); }
   function closeThreadDrawer(opts = {}) { return exitTopicFilter(opts); }
@@ -80072,7 +80407,7 @@
   function buildAppViewerHost() {
     return {
       fn: {
-        $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, HL_MAX_BYTES, HL_MAX_LINES,
+        $, CSV_MAX_PARSE_ROWS, CSV_PAGE_SIZE, FILE_COPY_MAX, FILE_DL_MAX, FileDrawerTabs, HL_MAX_BYTES, HL_MAX_LINES,
         HTML_EXT, HTML_SANDBOX_ATTR, IMG_EXT, MD_EXT, VIDEO_EXT, applyThumbSrc,
         authFetch, baseFileName, bindVideoSource, buildFileOpenCandidates,
         buildSandboxedCardSrcdoc, cleanAttachName, clearFileGalleryImgFailed, clearThumbRetry,
@@ -80220,6 +80555,7 @@
     try { renderExt(); } catch {}
     try { renderNotebook(); } catch {}
     try { syncDrawerBackButtons(); } catch {}
+    try { FileDrawerTabs.render?.(); } catch {}
     if (activeWorkerKey) try { syncWorkerDrawerMeta({ skipThreadRedraw: true }); } catch {}
     try {
       if (window.__collieQuota?.onLangChange) window.__collieQuota.onLangChange();

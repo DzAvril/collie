@@ -638,6 +638,137 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
 .fv-widen[aria-pressed="true"] { color: var(--fg); }
 
 /* File preview specific controls & content */
+.fv-tabs {
+  --fade-size: 16px;
+  --fade-dir: right;
+  --fade-start-pos: 0;
+  --fade-end-pos: 100%;
+  display: flex; align-items: stretch; gap: 2px;
+  height: 34px; padding: 0 12px 0 9px;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--fade-size);
+  scroll-snap-type: inline proximity;
+  -webkit-overflow-scrolling: touch;
+}
+@supports not (scrollbar-width: none) {
+  .fv-tabs::-webkit-scrollbar { display: none; }
+}
+@supports (animation-timeline: scroll(self inline)) and (mask-composite: subtract) and (mask-clip: no-clip) {
+  .fv-tabs {
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: strip-fade-start linear both, strip-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+  .fv-tabs:dir(rtl) {
+    --fade-dir: left;
+    --fade-start-pos: 100%;
+    --fade-end-pos: 0;
+  }
+}
+.fv-tab-item {
+  position: relative;
+  display: inline-flex; align-items: center; flex: none;
+  min-width: 0; max-width: 196px; height: 34px;
+  color: var(--fg-2);
+  scroll-snap-align: start;
+  transition: color 120ms ease;
+}
+.fv-tab-item::before {
+  content: "";
+  position: absolute; inset: 4px 0;
+  border-radius: 6px;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color 120ms ease;
+}
+.fv-tab-item.is-active,
+.fv-tab-item:has(> .fv-tab[aria-selected="true"]) {
+  color: var(--fg);
+}
+.fv-tab-item.is-active::before,
+.fv-tab-item:has(> .fv-tab[aria-selected="true"])::before {
+  background: var(--st-tint-strong);
+}
+.fv-tab-item.is-active::after,
+.fv-tab-item:has(> .fv-tab[aria-selected="true"])::after {
+  content: "";
+  position: absolute; inset: auto 9px 0;
+  border-block-end: 1.5px solid var(--fg);
+  border-radius: 1px;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .fv-tab-item:not(.is-active):hover { color: var(--fg); }
+  .fv-tab-item:not(.is-active):hover::before { background: var(--st-tint); }
+}
+.fv-tab {
+  position: relative; z-index: 1;
+  display: inline-flex; align-items: center; gap: 4px;
+  min-width: 0; height: 26px; padding: 0 2px 0 9px;
+  border: 0; border-radius: 6px 0 0 6px;
+  background: transparent; color: inherit;
+  font: 500 12px/1 var(--sans); letter-spacing: -.01em;
+  white-space: nowrap; cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.fv-tab:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--fg) 54%, transparent);
+  outline-offset: -1.5px;
+  border-radius: 6px;
+}
+.fv-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-tab-dir {
+  flex: none; max-width: 64px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; font-weight: 400; color: var(--fg-3);
+}
+.fv-tab-x {
+  position: relative; z-index: 1;
+  display: inline-grid; place-items: center; flex: none;
+  width: 18px; height: 18px; margin-inline: 2px 4px; padding: 0;
+  border: 0; border-radius: 4px;
+  background: transparent; color: var(--fg-3);
+  cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.fv-tab-x svg {
+  width: 11px; height: 11px;
+  fill: none; stroke: currentColor; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.fv-tab-item.is-active .fv-tab-x,
+.fv-tab-item:has(> .fv-tab[aria-selected="true"]) .fv-tab-x,
+.fv-tab-item:hover .fv-tab-x,
+.fv-tab-item:focus-within .fv-tab-x { opacity: .76; }
+.fv-tab-x:hover,
+.fv-tab-x:focus-visible { opacity: 1; background: var(--st-tint-strong); color: var(--fg); }
+.fv-tab-x:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--fg) 54%, transparent);
+  outline-offset: -1.5px;
+}
+@media (hover: none), (pointer: coarse) {
+  .fv-tab-x { opacity: .72; width: 24px; height: 24px; margin-inline: 0 3px; }
+}
+@media (max-width: 760px) {
+  .fv-tabs { padding: 0 max(10px, env(safe-area-inset-right, 0px)) 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fv-tab-item, .fv-tab-item::before, .fv-tab-x { transition: none; }
+}
+@media (forced-colors: active) {
+  .fv-tab-item.is-active::after,
+  .fv-tab-item:has(> .fv-tab[aria-selected="true"])::after { border-block-end-color: Highlight; }
+  .fv-tab:focus-visible, .fv-tab-x:focus-visible { outline-color: Highlight; }
+}
 .fv-mode-seg { height: 28px; padding: 2px; border-radius: 7px; margin-right: 4px; }
 .fv-mode-seg button { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 5px; }
 .fv-sandbox-tag {
