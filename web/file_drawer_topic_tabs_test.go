@@ -2,7 +2,6 @@ package web
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -77,11 +76,6 @@ func TestFileDrawerTopicTabsContractsAndBehavior(t *testing.T) {
 	}
 
 	// ── 2) Runtime Node VM tests against REAL AppJS() + AppViewerJS() ────────
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not available in PATH")
-	}
-
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")
 	viewerJSPath := filepath.Join(tmpDir, "app-viewer.js")
@@ -734,8 +728,7 @@ function createHarness(viewportWidth = 1440) {
 });
 `
 
-	cmd := exec.Command(nodeBin, "-e", script, appJSPath, viewerJSPath, "i18n.js", "cache.js")
-	out, err := cmd.CombinedOutput()
+	out, err := runNodeScript(t, "", script, appJSPath, viewerJSPath, "i18n.js", "cache.js")
 	if err != nil {
 		t.Fatalf("file drawer topic tabs runtime test failed: %v\n%s", err, string(out))
 	}
