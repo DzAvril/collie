@@ -40,6 +40,9 @@ assert.ok(appCss.includes(".msg-report-workers") && appCss.includes(".msg-report
 assert.ok(/\.msg-report-worker\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;/m.test(appCss), "source worker shortcut is frameless");
 assert.ok(appCss.includes("a.msg-report-worker:focus-visible"), "explicit focus-visible indicator defined");
 assert.ok(appCss.includes(".msg-report-workers + :is(.decision-wrap, .reply-opts)"), "spacing above decision options defined");
+assert.ok(/\.msg-report-worker\s+\.mrw-ico\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px;[^}]*stroke-width:\s*1\.65;[^}]*stroke-linecap:\s*round;[^}]*stroke-linejoin:\s*round;/m.test(appCss), "frameless 12px thin checkmark icon uses round caps and theme tokens");
+assert.ok(appSrc.includes('<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>'), "report worker shortcut uses open frameless checkmark path");
+assert.equal(appSrc.includes('<rect x="3" y="2.25" width="10" height="11.5"'), false, "boxed document icon removed from report worker shortcut");
 
 // Verify renderWdEndedFallback resets scrollTop to 0 when rendering full original report.
 assert.ok(workerSrc.includes('if (typeof wdThreadEl._restore !== "number") wdThreadEl.scrollTop = 0;'), "ended worker fallback resets scrollTop to top of full report");

@@ -1335,7 +1335,7 @@
 
   function renderReportWorkersHtml(refs) {
     if (!refs?.length) return "";
-    const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.25" width="10" height="11.5" rx="1.8"/><path d="M5.5 6h5M5.5 8.75h5M5.5 11.25h3.2"/></svg>';
+    const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>';
     const chev = '<svg class="dl-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25"/></svg>';
     const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${chev}</a>`).join("");
     return `<div class="msg-report-workers" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${items}</div>`;
