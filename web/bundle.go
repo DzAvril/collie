@@ -116,6 +116,13 @@ var AppViewerJSFiles = []string{
 var AppCSSFiles = []string{
 	"css/00-tokens-layout.css",
 	"css/01-conversation-composer.css",
+	"css/01a-msg-actions-reactions.css",
+	"css/01b-selection-bubbles-sys.css",
+	"css/01c-approval-keybar.css",
+	"css/01c2-composer-pending-cite.css",
+	"css/01c3-undo-grounding-plugins.css",
+	"css/01g-topic-switcher.css",
+	"css/01h-today-view.css",
 	"css/01d-mobile-nav.css",
 	"css/01e-mobile-drawer.css",
 	"css/01f-mobile-worker-switch.css",

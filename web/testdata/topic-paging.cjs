@@ -250,7 +250,8 @@ function runStaticGuardTests() {
   const rootDir = path.join(__dirname, "..", "..");
   const topicJs = fs.readFileSync(path.join(rootDir, "web/js/17a-notebook-threads.js"), "utf8");
   const renderJs = fs.readFileSync(path.join(rootDir, "web/js/06-super-render.js"), "utf8");
-  const convCss = fs.readFileSync(path.join(rootDir, "web/css/01-conversation-composer.css"), "utf8");
+  const { readWebAppCSS } = require(path.join(rootDir, "scripts", "web-bundle.cjs"));
+  const convCss = readWebAppCSS(rootDir);
   const drawerCss = fs.readFileSync(path.join(rootDir, "web/css/02-drawers-files-lightbox.css"), "utf8");
   const i18nJs = fs.readFileSync(path.join(rootDir, "web/i18n.js"), "utf8");
   const demoCss = fs.readFileSync(path.join(rootDir, "docs/demo/app.css"), "utf8");
@@ -277,7 +278,7 @@ function runStaticGuardTests() {
   const forbidden = /\b(bytedance|bytecloud|bytetree|dorado|lark-cli|smart-fabric|worksys)\b/i;
   for (const [label, src] of [
     ["17a-notebook-threads.js", topicJs],
-    ["01-conversation-composer.css", convCss],
+    ["app.css", convCss],
     ["topic-paging.cjs", fs.readFileSync(__filename, "utf8").replace(/const forbidden = .*;/, "")],
   ]) {
     assert.equal(forbidden.test(src), false, `${label} must contain zero intranet terms`);
