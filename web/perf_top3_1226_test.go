@@ -67,6 +67,10 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 		{"docs/demo/app.css", string(demoCSSBytes)},
 	} {
 		for _, want := range []string{
+			"#v-collie:not(.has-notes) .topic-crumb {",
+			"--tc-col-inset: 56px;",
+			"--tc-air-l: 216px;",
+			"max-width: min(100%, calc(var(--col) - var(--tc-col-inset)), max(160px, calc(100cqi - 2 * var(--tc-air-l))));",
 			"#v-collie.has-notes:not(.notes-left) .topic-crumb {",
 			"--tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));",
 			"grid-area: 1 / 1 / 2 / -1;",
