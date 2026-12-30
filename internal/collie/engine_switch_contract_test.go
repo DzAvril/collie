@@ -28,7 +28,7 @@ const demoApp = bundle.readDemoAllAppJS();
 const demoI18nSrc = fs.readFileSync("docs/demo/i18n.js", "utf8");
 const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
 const engGo = fs.readFileSync("internal/collie/engine_switch.go", "utf8");
-const apiGo = fs.readFileSync("internal/collie/superapi.go", "utf8");
+const apiGo = fs.readFileSync("internal/collie/superapi.go", "utf8") + "\n" + fs.readFileSync("internal/collie/superapi_router.go", "utf8");
 const srvGo = fs.readFileSync("internal/collie/server.go", "utf8");
 
 const WARN_ZH = "切换引擎将交接并重启新会话（记忆自动保留）";
