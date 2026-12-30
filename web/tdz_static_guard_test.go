@@ -1799,7 +1799,8 @@ var knownAuditedBootCallLateSymbols = map[string]map[string]bool{
 // Policy:
 //   - Direct top-level eager forward references: 0 allowed (always fail).
 //   - New cross-file forward references not listed here: forbidden (fail).
-//   - Removing entries over time as modules are cleaned up: encouraged.
+//   - Stale entries that no longer exist in AppJSFiles: forbidden (fail) so
+//     the baseline stays tight and never accumulates dead entries.
 var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/00-core-api-pickers.js -> js/01-auth-state-notify.js : localState":                  true,
 	"js/00-core-api-pickers.js -> js/01-auth-state-notify.js : state":                       true,
@@ -1811,9 +1812,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/00-core-api-pickers.js -> js/04d-collie-chat-paging.js : older":                     true,
 	"js/00-core-api-pickers.js -> js/04d-collie-chat-paging.js : olderMore":                 true,
 	"js/00-core-api-pickers.js -> js/05b-collie-chat-render.js : superBodyKey":              true,
-	"js/00-core-api-pickers.js -> js/07b-integrations.js : intModal":                        true,
-	"js/00-core-api-pickers.js -> js/07b-integrations.js : intModalDraft":                   true,
-	"js/00-core-api-pickers.js -> js/07b-integrations.js : intModalKind":                    true,
 	"js/00-core-api-pickers.js -> js/11c-devices-updates.js : updateFlow":                   true,
 	"js/01-auth-state-notify.js -> js/02-sidebar-routing.js : booted":                       true,
 	"js/01-auth-state-notify.js -> js/02-sidebar-routing.js : isCollieOwned":                true,
@@ -1821,7 +1819,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/01-auth-state-notify.js -> js/04-collie-chat.js : activeThreadRoot":                 true,
 	"js/01-auth-state-notify.js -> js/04-collie-chat.js : isHiddenSuperEntry":               true,
 	"js/01-auth-state-notify.js -> js/04-collie-chat.js : isSubstantiveUnread":              true,
-	"js/01-auth-state-notify.js -> js/04b-collie-chat-receipts.js : setInlineDraft":         true,
 	"js/01-auth-state-notify.js -> js/04d-collie-chat-paging.js : ANCHOR_WIN_MAX":           true,
 	"js/01-auth-state-notify.js -> js/04d-collie-chat-paging.js : ANCHOR_WIN_TRIM_TARGET":   true,
 	"js/01-auth-state-notify.js -> js/04d-collie-chat-paging.js : anchorWin":                true,
@@ -1835,17 +1832,11 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/01-auth-state-notify.js -> js/07a-automation.js : autoTab":                          true,
 	"js/01-auth-state-notify.js -> js/07a-automation.js : autoTimer":                        true,
 	"js/01-auth-state-notify.js -> js/07a-automation.js : intPayload":                       true,
-	"js/01-auth-state-notify.js -> js/07b-integrations.js : intModal":                       true,
-	"js/01-auth-state-notify.js -> js/07b-integrations.js : intModalDraft":                  true,
-	"js/01-auth-state-notify.js -> js/07b-integrations.js : intModalKind":                   true,
 	"js/01-auth-state-notify.js -> js/11a-ext-history.js : extTimer":                        true,
 	"js/01-auth-state-notify.js -> js/11b-prefs-ui.js : prefs":                              true,
 	"js/01-auth-state-notify.js -> js/11c-devices-updates.js : devTimer":                    true,
 	"js/01-auth-state-notify.js -> js/12-agent-view.js : stream":                            true,
 	"js/01-auth-state-notify.js -> js/16-notebook.js : thPopList":                           true,
-	"js/01-auth-state-notify.js -> js/17-thread-drawer.js : tdDrawer":                       true,
-	"js/01-auth-state-notify.js -> js/18-worker-drawer.js : wdStream":                       true,
-	"js/01-auth-state-notify.js -> js/20c-user-render-composer.js : plainLine":              true,
 	"js/02-sidebar-routing.js -> js/03-collie-header.js : chpOpen":                          true,
 	"js/02-sidebar-routing.js -> js/04-collie-chat.js : activeThreadAnchor":                 true,
 	"js/02-sidebar-routing.js -> js/04-collie-chat.js : activeThreadRoot":                   true,
@@ -1862,7 +1853,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/02-sidebar-routing.js -> js/05a-collie-search.js : superSearchOpen":                 true,
 	"js/02-sidebar-routing.js -> js/05b-collie-chat-render.js : superAsksGen":               true,
 	"js/02-sidebar-routing.js -> js/05b-collie-chat-render.js : superBodyKey":               true,
-	"js/02-sidebar-routing.js -> js/05c-collie-chat-motion.js : isDesktopThreadSideBySide":  true,
 	"js/02-sidebar-routing.js -> js/06-collie-asks-compose.js : isSuperComposerEmpty":       true,
 	"js/02-sidebar-routing.js -> js/06-collie-asks-compose.js : replyTo":                    true,
 	"js/02-sidebar-routing.js -> js/06-collie-asks-compose.js : setReply":                   true,
@@ -1887,11 +1877,8 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/03-collie-header.js -> js/05a-collie-search.js : closeSuperSearchFn":                true,
 	"js/03-collie-header.js -> js/05a-collie-search.js : superSearchOpen":                   true,
 	"js/03-collie-header.js -> js/06-collie-onboarding.js : onb":                            true,
-	"js/03-collie-header.js -> js/07a-automation.js : autoCache":                            true,
 	"js/03-collie-header.js -> js/11c-devices-updates.js : updateFlow":                      true,
 	"js/03-collie-header.js -> js/11c-devices-updates.js : versionInfo":                     true,
-	"js/04-collie-chat.js -> js/04c-collie-chat-threads.js : WORKER_TOPIC_PREFIX_RE":        true,
-	"js/04-collie-chat.js -> js/17-thread-drawer.js : escRegex":                             true,
 	"js/04b-collie-chat-receipts.js -> js/04d-collie-chat-paging.js : dismissedLocal":       true,
 	"js/04b-collie-chat-receipts.js -> js/04d-collie-chat-paging.js : pickedReplyOpts":      true,
 	"js/04b-collie-chat-receipts.js -> js/06-collie-asks-compose.js : replyTo":              true,
@@ -1909,15 +1896,8 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/04b-collie-chat-receipts.js -> js/14c-thumbs-gallery-acts.js : thumbs":              true,
 	"js/04b-collie-chat-receipts.js -> js/19-markdown-visuals.js : ICON_RV_DRAWER":          true,
 	"js/04b-collie-chat-receipts.js -> js/19-markdown-visuals.js : ICON_RV_NEWWIN":          true,
-	"js/04b-collie-chat-receipts.js -> js/20c-user-render-composer.js : plainLine":          true,
-	"js/04b-collie-chat-receipts.js -> js/20a-input-upload.js : shortFileName":              true,
-	"js/04c-collie-chat-threads.js -> js/04d-collie-chat-paging.js : dismissedLocal":        true,
 	"js/04c-collie-chat-threads.js -> js/11a-ext-history.js : hist":                         true,
-	"js/04c-collie-chat-threads.js -> js/17-thread-drawer.js : THREAD_IGNORED_WORKERS":      true,
-	"js/04c-collie-chat-threads.js -> js/17-thread-drawer.js : escRegex":                    true,
-	"js/04c-collie-chat-threads.js -> js/20c-user-render-composer.js : plainLine":           true,
 	"js/04d-collie-chat-paging.js -> js/05a-collie-search.js : superSearchOpen":             true,
-	"js/05a-collie-search.js -> js/20e-viewport-kb-flip.js : isTabletTouchLockEligible":     true,
 	"js/05a-collie-search.js -> js/20e-viewport-kb-flip.js : lastBaseH":                     true,
 	"js/05b-collie-chat-render.js -> js/14c-thumbs-gallery-acts.js : pinActBtn":             true,
 	"js/06-collie-asks-compose.js -> js/11a-ext-history.js : ext":                           true,
@@ -1925,19 +1905,8 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/06-collie-asks-compose.js -> js/11a-ext-history.js : hist":                          true,
 	"js/06-collie-asks-compose.js -> js/11b-prefs-ui.js : prefs":                            true,
 	"js/06-collie-asks-compose.js -> js/15a-drawer-layout-metrics.js : activeWorkerKey":     true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : fileChipSeq":                  true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : fileErrHint":                  true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : guessMime":                    true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : isImageFile":                  true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : isSyntheticClipImg":           true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : isUnpreviewableImage":         true,
-	"js/06-collie-asks-compose.js -> js/20c-user-render-composer.js : plainLine":            true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : shortFileName":                true,
-	"js/06-collie-asks-compose.js -> js/20a-input-upload.js : swapExtForMime":               true,
-	"js/06-collie-onboarding.js -> js/07a-automation.js : autoCache":                        true,
 	"js/06-collie-onboarding.js -> js/07a-automation.js : autoTab":                          true,
 	"js/06-collie-onboarding.js -> js/07a-automation.js : intPayload":                       true,
-	"js/06-collie-onboarding.js -> js/10-inbox-timers-settings.js : recommendedBase":        true,
 	"js/06-collie-onboarding.js -> js/11c-devices-updates.js : devAddr":                     true,
 	"js/06-collie-onboarding.js -> js/11c-devices-updates.js : devPayload":                  true,
 	"js/06-collie-onboarding.js -> js/11c-devices-updates.js : pairing":                     true,
@@ -1948,45 +1917,18 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/06-super-render.js -> js/14b-file-fetch-state.js : fvCur":                           true,
 	"js/06-super-render.js -> js/14c-thumbs-gallery-acts.js : mineActs":                     true,
 	"js/06-super-render.js -> js/14c-thumbs-gallery-acts.js : msgActs":                      true,
-	"js/06-super-render.js -> js/17-thread-drawer.js : tdDraftRoot":                         true,
-	"js/06-super-render.js -> js/20c-user-render-composer.js : plainLine":                   true,
 	"js/06-super-scroll.js -> js/14c-thumbs-gallery-acts.js : thumbDims":                    true,
 	"js/06-super-scroll.js -> js/15a-drawer-layout-metrics.js : isLayoutGliding":            true,
-	"js/06-super-scroll.js -> js/16-notebook.js : thPopList":                                true,
-	"js/06a-pending-queue.js -> js/20c-user-render-composer.js : plainLine":                 true,
-	"js/07a-automation.js -> js/09-memory.js : memData":                                     true,
-	"js/07a-automation.js -> js/09-memory.js : memDoneState":                                true,
-	"js/07a-automation.js -> js/09-memory.js : memEditing":                                  true,
-	"js/07a-automation.js -> js/09-memory.js : memFileCache":                                true,
-	"js/07a-automation.js -> js/09-memory.js : memPreSearchOpen":                            true,
-	"js/07a-automation.js -> js/09-memory.js : memQuery":                                    true,
-	"js/07a-automation.js -> js/09-memory.js : memSearchRemote":                             true,
-	"js/07a-automation.js -> js/10-inbox-timers-settings.js : ENGINE_OVERRIDE_ROWS":         true,
-	"js/07a-automation.js -> js/10-inbox-timers-settings.js : recommendedBase":              true,
-	"js/07a-automation.js -> js/10-inbox-timers-settings.js : recommendedFoldOpen":          true,
-	"js/07b-integrations.js -> js/11a-ext-history.js : ago":                                 true,
-	"js/08-peers.js -> js/11a-ext-history.js : ago":                                         true,
-	"js/09-memory.js -> js/10-inbox-timers-settings.js : pad2":                              true,
 	"js/11a-ext-history.js -> js/12b-agent-chat-stream.js : nearBottom":                     true,
 	"js/11a-ext-history.js -> js/12b-agent-chat-stream.js : stick":                          true,
 	"js/11a-ext-history.js -> js/12b-agent-chat-stream.js : threadMsgs":                     true,
-	"js/11a-ext-history.js -> js/18-worker-drawer.js : wdThreadEl":                          true,
-	"js/11b-prefs-ui.js -> js/12-agent-view.js : mode":                                      true,
 	"js/12-agent-view.js -> js/15a-drawer-layout-metrics.js : activeWorkerKey":              true,
-	"js/12-agent-view.js -> js/18-worker-drawer.js : wdTerm":                                true,
 	"js/12b-agent-chat-stream.js -> js/13-worker-timeline.js : lastLive":                    true,
 	"js/12b-agent-chat-stream.js -> js/15a-drawer-layout-metrics.js : wdPaneId":             true,
 	"js/12c-agent-thread-render.js -> js/15a-drawer-layout-metrics.js : activeWorkerKey":    true,
-	"js/12c-agent-thread-render.js -> js/20e-viewport-kb-flip.js : lastVH":                  true,
-	"js/12c-agent-thread-render.js -> js/20c-user-render-composer.js : linkUserFiles":       true,
-	"js/12c-agent-thread-render.js -> js/20e-viewport-kb-flip.js : setVHProp":               true,
 	"js/13-worker-timeline.js -> js/15a-drawer-layout-metrics.js : activeWorkerKey":         true,
 	"js/13-worker-timeline.js -> js/15a-drawer-layout-metrics.js : isDesktopDrawerViewport": true,
 	"js/13-worker-timeline.js -> js/15a-drawer-layout-metrics.js : wdPaneId":                true,
-	"js/13-worker-timeline.js -> js/18-worker-drawer.js : isWdSlidePending":                 true,
-	"js/13-worker-timeline.js -> js/18-worker-drawer.js : wdLastLive":                       true,
-	"js/13-worker-timeline.js -> js/20a-input-upload.js : sendKeys":                         true,
-	"js/13-worker-timeline.js -> js/20a-input-upload.js : sendText":                         true,
 	"js/14b-file-fetch-state.js -> js/15a-drawer-layout-metrics.js : wdPaneId":              true,
 	"js/14b-file-fetch-state.js -> js/15a-drawer-layout-metrics.js : wdWorkerName":          true,
 	"js/14c-thumbs-gallery-acts.js -> js/14e-lightbox-stub.js : lbTabProtected":             true,
@@ -2008,12 +1950,6 @@ var knownCrossFileLexicalForwardRefs = map[string]bool{
 	"js/15d-file-pane-drag.js -> js/15e-sidebar-dock-shell.js : sideOverlayOpen":            true,
 	"js/15d-file-pane-drag.js -> js/20e-viewport-kb-flip.js : rootVHSyncTimer":              true,
 	"js/15e-sidebar-dock-shell.js -> js/16-notebook.js : _collieShiftCur":                   true,
-	"js/16-notebook.js -> js/17-thread-drawer.js : tdDrawer":                                true,
-	"js/16-notebook.js -> js/18-worker-drawer.js : wdDrawer":                                true,
-	"js/17-thread-drawer.js -> js/20c-user-render-composer.js : plainLine":                  true,
-	"js/17-thread-drawer.js -> js/20e-viewport-kb-flip.js : rootVHSyncTimer":                true,
-	"js/18-worker-drawer.js -> js/19-markdown-visuals.js : mdCache":                         true,
-	"js/18-worker-drawer.js -> js/20e-viewport-kb-flip.js : rootVHSyncTimer":                true,
 }
 
 func TestAppJSStaticTDZGuard(t *testing.T) {
@@ -2105,7 +2041,8 @@ func TestAppJSStaticTDZGuard(t *testing.T) {
 				len(unexpected), strings.Join(unexpected, "\n  - "))
 		}
 
-		// Report shrink opportunities so cleanup refactors can tighten the baseline.
+		// Enforce zero stale entries so the baseline stays tight and never
+		// hides newly introduced ref regressions behind dead whitelist keys.
 		var unusedKeys []string
 		for key := range knownCrossFileLexicalForwardRefs {
 			if _, ok := found[key]; !ok {
@@ -2114,7 +2051,7 @@ func TestAppJSStaticTDZGuard(t *testing.T) {
 		}
 		if len(unusedKeys) > 0 {
 			sort.Strings(unusedKeys)
-			t.Logf("TDZ baseline shrinkable: %d previously-known cross-file forward ref(s) are no longer present:\n  - %s", len(unusedKeys), strings.Join(unusedKeys, "\n  - "))
+			t.Fatalf("found %d stale entry/entries in knownCrossFileLexicalForwardRefs (remove them from web/tdz_static_guard_test.go):\n  - %s", len(unusedKeys), strings.Join(unusedKeys, "\n  - "))
 		}
 	})
 }
