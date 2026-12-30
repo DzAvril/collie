@@ -2242,37 +2242,106 @@ func resolveACPLocalPath(raw, cwd, home, collieHome string) string {
 	return ""
 }
 
-func buildPromptImageBlocks(text, cwd, home, collieHome string) []map[string]any {
+type skippedPromptImage struct {
+	Path   string
+	Reason string
+}
+
+const (
+	promptImageSkipCount      = "exceeds max inline image count (8)"
+	promptImageSkipSingleSize = "exceeds single-image size limit (4 MiB)"
+	promptImageSkipTotalSize  = "exceeds total inline image size limit (10 MiB)"
+)
+
+func sniffPromptImageMIME(path string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	head, err := io.ReadAll(io.LimitReader(f, 512))
+	if err != nil || len(head) == 0 {
+		return "", false
+	}
+	mimeType := http.DetectContentType(head)
+	return mimeType, acpSupportedImageMIME[mimeType]
+}
+
+func formatSkippedPromptImagesNotice(skipped []skippedPromptImage) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[Note: the following referenced images were not inlined due to prompt limits; inspect them on demand with file/image tools if needed:")
+	for _, item := range skipped {
+		fmt.Fprintf(&b, "\n- %s (%s)", item.Path, item.Reason)
+	}
+	b.WriteByte(']')
+	return b.String()
+}
+
+func appendPromptTextNotice(text, notice string) string {
+	if notice == "" {
+		return text
+	}
+	if strings.TrimSpace(text) == "" {
+		return notice
+	}
+	return strings.TrimRight(text, "\n") + "\n\n" + notice
+}
+
+func buildPromptImageBlocks(text, cwd, home, collieHome string) ([]map[string]any, []skippedPromptImage) {
 	paths := extractACPPromptImagePaths(text)
 	if len(paths) == 0 {
-		return nil
+		return nil, nil
 	}
 	var images []map[string]any
+	var skipped []skippedPromptImage
 	seenResolved := map[string]bool{}
 	totalBytes := 0
 	added := 0
 	for _, raw := range paths {
-		if added >= acpMaxPromptImages {
-			break
-		}
 		resolved := resolveACPLocalPath(raw, cwd, home, collieHome)
 		if resolved == "" || seenResolved[resolved] {
 			continue
 		}
 		seenResolved[resolved] = true
 		fi, err := os.Stat(resolved)
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 || fi.Size() > acpMaxPromptImageBytes {
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 {
+			continue
+		}
+		if added >= acpMaxPromptImages {
+			if _, ok := sniffPromptImageMIME(resolved); ok {
+				skipped = append(skipped, skippedPromptImage{Path: resolved, Reason: promptImageSkipCount})
+			}
+			continue
+		}
+		if fi.Size() > acpMaxPromptImageBytes {
+			if _, ok := sniffPromptImageMIME(resolved); ok {
+				skipped = append(skipped, skippedPromptImage{Path: resolved, Reason: promptImageSkipSingleSize})
+			}
 			continue
 		}
 		if int64(totalBytes)+fi.Size() > acpMaxPromptImageTotalBytes {
+			if _, ok := sniffPromptImageMIME(resolved); ok {
+				skipped = append(skipped, skippedPromptImage{Path: resolved, Reason: promptImageSkipTotalSize})
+			}
 			continue
 		}
 		data, err := os.ReadFile(resolved)
-		if err != nil || len(data) == 0 || len(data) > acpMaxPromptImageBytes || totalBytes+len(data) > acpMaxPromptImageTotalBytes {
+		if err != nil || len(data) == 0 {
 			continue
 		}
 		mimeType := http.DetectContentType(data)
 		if !acpSupportedImageMIME[mimeType] {
+			continue
+		}
+		if len(data) > acpMaxPromptImageBytes {
+			skipped = append(skipped, skippedPromptImage{Path: resolved, Reason: promptImageSkipSingleSize})
+			continue
+		}
+		if totalBytes+len(data) > acpMaxPromptImageTotalBytes {
+			skipped = append(skipped, skippedPromptImage{Path: resolved, Reason: promptImageSkipTotalSize})
 			continue
 		}
 		totalBytes += len(data)
@@ -2283,7 +2352,7 @@ func buildPromptImageBlocks(text, cwd, home, collieHome string) []map[string]any
 			"data":     base64.StdEncoding.EncodeToString(data),
 		})
 	}
-	return images
+	return images, skipped
 }
 
 func buildACPPromptBlocks(text, cwd, home, collieHome string, supportsImage bool) []map[string]any {
@@ -2293,7 +2362,11 @@ func buildACPPromptBlocks(text, cwd, home, collieHome string, supportsImage bool
 	if !supportsImage {
 		return blocks
 	}
-	return append(blocks, buildPromptImageBlocks(text, cwd, home, collieHome)...)
+	images, skipped := buildPromptImageBlocks(text, cwd, home, collieHome)
+	if notice := formatSkippedPromptImagesNotice(skipped); notice != "" {
+		blocks[0]["text"] = appendPromptTextNotice(text, notice)
+	}
+	return append(blocks, images...)
 }
 
 func (b *acpBridge) buildPromptBlocks(text string) []map[string]any {

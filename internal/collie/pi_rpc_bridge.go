@@ -1264,8 +1264,9 @@ func (b *piRPCBridge) executePrompt(ctx context.Context, text string) {
 	b.printf("\n\x1b[1m> %s\x1b[0m\n", clip(oneLine(text), bridgePromptPreviewBytes))
 	b.reportAgent("working", "Thinking…")
 
-	params := map[string]any{"message": text}
-	if imgs := b.buildPromptImages(text); len(imgs) > 0 {
+	msgText, imgs := b.buildPromptPayload(text)
+	params := map[string]any{"message": msgText}
+	if len(imgs) > 0 {
 		params["images"] = imgs
 	}
 	_, err := b.callRPC(ctx, "prompt", params)
@@ -1462,9 +1463,13 @@ func (b *piRPCBridge) writePaneMeta() {
 	})
 }
 
-func (b *piRPCBridge) buildPromptImages(text string) []map[string]any {
+func (b *piRPCBridge) buildPromptPayload(text string) (string, []map[string]any) {
 	home, _ := os.UserHomeDir()
-	return buildPromptImageBlocks(text, b.cfg.Cwd, home, b.cfg.CollieHome)
+	imgs, skipped := buildPromptImageBlocks(text, b.cfg.Cwd, home, b.cfg.CollieHome)
+	if notice := formatSkippedPromptImagesNotice(skipped); notice != "" {
+		text = appendPromptTextNotice(text, notice)
+	}
+	return text, imgs
 }
 
 func (b *piRPCBridge) reportAgent(state, msg string) {
