@@ -337,17 +337,23 @@
       <header class="d-head">
         <button type="button" class="icon-btn back" data-i18n-aria="common.back" data-i18n-title="common.back" aria-label="返回" title="返回"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
         <button type="button" class="icon-btn tsb-mob-back" id="tsb-mob-back" data-i18n-aria="topic.exitFilterAria" data-i18n-title="topic.exitFilterAria" aria-label="返回全部对话" title="返回全部对话" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button>
-        <button type="button" class="icon-btn mob-drawer-btn" id="mob-drawer-btn" data-i18n-aria="side.mobDrawerOpenAria" data-i18n-title="side.mobDrawerOpenAria" aria-label="打开工作区抽屉" title="打开工作区抽屉" aria-expanded="false" aria-controls="side-full" hidden>
-          <span class="mob-dog-ring-wrap" id="mob-dog-ring-wrap" aria-hidden="true">
-            <svg class="mob-dog-ring" viewBox="0 0 40 40" aria-hidden="true">
-              <circle class="mob-dog-ring-track" cx="20" cy="20" r="19"></circle>
-              <circle class="mob-dog-ring-fill" id="mob-dog-ring-fill" cx="20" cy="20" r="19" stroke-dasharray="119.38" stroke-dashoffset="119.38"></circle>
-            </svg>
-            <span class="mob-dog-av" id="mob-collie-ico"><svg class="collie-mark" aria-hidden="true"><use href="#collie-mark"/></svg></span>
-          </span>
-          <span class="mob-drawer-dot" id="mob-drawer-dot" aria-hidden="true" hidden></span>
-          <span class="mob-drawer-cnt" id="mob-drawer-cnt" aria-hidden="true" hidden></span>
-        </button>
+        <div class="mob-left-island" id="mob-left-island" hidden>
+          <button type="button" class="icon-btn mob-drawer-btn" id="mob-drawer-btn" data-i18n-aria="side.mobDrawerOpenAria" data-i18n-title="side.mobDrawerOpenAria" aria-label="打开工作区抽屉" title="打开工作区抽屉" aria-expanded="false" aria-controls="side-full" hidden>
+            <span class="mob-dog-ring-wrap" id="mob-dog-ring-wrap" aria-hidden="true">
+              <svg class="mob-dog-ring" viewBox="0 0 40 40" aria-hidden="true">
+                <circle class="mob-dog-ring-track" cx="20" cy="20" r="19"></circle>
+                <circle class="mob-dog-ring-fill" id="mob-dog-ring-fill" cx="20" cy="20" r="19" stroke-dasharray="119.38" stroke-dashoffset="119.38"></circle>
+              </svg>
+              <span class="mob-dog-av" id="mob-collie-ico"><svg class="collie-mark" aria-hidden="true"><use href="#collie-mark"/></svg></span>
+            </span>
+            <span class="mob-drawer-dot" id="mob-drawer-dot" aria-hidden="true" hidden></span>
+          </button>
+          <span class="mob-left-sep" id="mob-left-sep" aria-hidden="true" hidden></span>
+          <button type="button" class="mob-live-btn" id="mob-live-btn" aria-expanded="false" aria-controls="mob-wk-switch-pop" data-i18n-aria="worker.switchLiveAria" aria-label="查看进行中的子任务" hidden>
+            <span class="mob-live-dot" id="mob-live-dot" aria-hidden="true"></span>
+            <span class="mob-drawer-cnt" id="mob-drawer-cnt" aria-hidden="true" hidden></span>
+          </button>
+        </div>
         <div class="d-title chp-title">
           <button type="button" class="hdr-btn chp-two-line" id="collie-head-btn" popovertarget="collie-head-pop" aria-haspopup="dialog" aria-expanded="false" aria-controls="collie-head-pop" data-i18n-aria="collie.head.popAria" data-i18n-title="collie.head.popTitle" title="切换模型、引擎与查看上下文" aria-label="Collie 模型与上下文">
             <span class="chp-top">
@@ -957,9 +963,14 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
             <span class="sd-back-label" id="wd-return-label" data-i18n="drawer.returnNotes">小本本</span>
           </button>
-          <div class="sd-title-wrap">
+          <div class="sd-title-wrap" id="wd-title-wrap">
             <div class="sd-title-row">
               <h2 class="sd-title" id="wd-title" data-i18n="worker.defaultTitle">进行中任务</h2>
+              <button type="button" class="wd-switch-pill" id="wd-switch-pill" aria-expanded="false" aria-controls="mob-wk-switch-pop" data-i18n-aria="worker.switchInDrawerAria" aria-label="切换并行子任务" hidden>
+                <span class="wd-switch-idx" id="wd-switch-idx"></span>
+                <span class="wd-switch-dot" id="wd-switch-dot" aria-hidden="true" hidden></span>
+                <svg class="wd-switch-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 6.2 8 10l3.8-3.8"/></svg>
+              </button>
             </div>
             <div class="sd-meta wd-meta">
               <span class="status" id="wd-status"></span>
@@ -1095,6 +1106,7 @@
     </div>
   </aside>
 </div>
+<div class="mob-wk-pop" id="mob-wk-switch-pop" popover="auto" role="region" data-i18n-aria="worker.switchMainTitle" aria-label="进行中的子任务"></div>
 
 <!-- ───────────── centered command search palette (Cmd/Ctrl+K) ───────────── -->
 <search class="super-search" id="super-search" hidden role="dialog" aria-modal="true" data-i18n-aria="search.aria" aria-label="搜索和 Collie 的对话">

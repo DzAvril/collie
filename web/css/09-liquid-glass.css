@@ -310,7 +310,7 @@
     pointer-events: none;
   }
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head { background: transparent; }
-  #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head > :is(.d-title, .topic-crumb, .d-head-acts, .icon-btn, .mob-seg-tabs),
+  #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > .d-head > :is(.d-title, .topic-crumb, .d-head-acts, .icon-btn, .mob-left-island, .mob-seg-tabs),
   #v-collie:where(:not(.has-peer-req-bar)) > .collie-top > :is(.peer-req-bar, .topic-merge-hint, .tsb-more-pop, .tc-ctx-pop, .msg-more-pop, .tsb-rename-err) {
     pointer-events: auto;
   }
@@ -525,7 +525,7 @@
 
   /* ── 3) Tier 1: Mobile 3-Island Microlens Specular Polish ── */
   @media (max-width: 760px) {
-    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > :is(.mob-drawer-btn, .mob-seg-tabs, .d-head-acts),
+    #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > :is(.mob-left-island, .mob-seg-tabs, .d-head-acts),
     #v-collie.is-topic-filtered .topic-crumb .tc-pin-item.is-selected {
       background: var(--glass-sheen), var(--glass-bg-pill);
       border-color: var(--glass-rim);
@@ -538,12 +538,12 @@
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) {
       color: var(--glass-ink-soft);
     }
-    #v-collie.is-mob-home-bar .d-head > .mob-drawer-btn:is(:focus-visible, [aria-expanded="true"]) {
+    #v-collie.is-mob-home-bar .d-head > .mob-left-island.is-pop-open {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
     }
-    #v-collie.is-mob-home-bar :is(.mob-seg-thumb, .mob-seg-tab[aria-selected="true"]),
+    #v-collie.is-mob-home-bar :is(.mob-seg-thumb, .mob-seg-tab[aria-selected="true"], .mob-live-btn[aria-expanded="true"]),
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts #open-notes-btn:where(:active, .on) {
       background: var(--glass-sheen-hover), var(--glass-thumb-bg);
       box-shadow: var(--glass-thumb-shadow);
@@ -552,6 +552,13 @@
     #v-collie.is-mob-home-bar .mob-seg-tabs.is-gliding .mob-seg-tab[aria-selected="true"] {
       background: transparent;
       box-shadow: none;
+    }
+    .mob-wk-pop[popover] {
+      border: 1px solid var(--glass-rim-strong);
+      background: var(--glass-sheen-thick), var(--glass-bg-thick);
+      box-shadow: var(--glass-shadow-thick);
+      -webkit-backdrop-filter: var(--glass-blur-thick);
+      backdrop-filter: var(--glass-blur-thick);
     }
   }
 
@@ -767,6 +774,7 @@
   .ss-card,
   .pending-list,
   .chp-pop:not(.is-sheet-inline),
+  .mob-wk-pop[popover],
   .ma-panel,
   dialog.sheet {
     background: var(--bg);
@@ -810,6 +818,7 @@
   .ss-card,
   .pending-list,
   .chp-pop:not(.is-sheet-inline),
+  .mob-wk-pop[popover],
   .ma-panel,
   dialog.sheet {
     background: Canvas;

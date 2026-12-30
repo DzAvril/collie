@@ -14,7 +14,7 @@ window.__collieRegisterWorker = function(__H) {
     clearMobileSheetOpen, clearPopoverAnchorStyles, clearPreStagedDesktopDrawer, 
     clearSheetDismissMotion, clearSheetWillChange, clearStartupFallback, clearThreadEarlierCache, 
     clearWdContentReveal, clearWdSkelVeil, clearWdSwitchFade, closeCollieMenus, closeDirPick, 
-    closeFilePane, closeLiveSession, closePick, collectTransferFiles, 
+    closeFilePane, closeLiveSession, closeMobileWorkerSwitcher, closePick, collectTransferFiles, 
     computeCollieShiftPx, computeReplyThreads, computeScreenDelta, computeWorkerThreadMap, 
     copyText, curLang, curWdMode, darkMQ, disarmInterrupt, drawThread, drawerDefaultW, 
     drawerDragMaxW, drawerGripWideCut, earlierCursor, effectiveAgentLastError, 
@@ -26,9 +26,9 @@ window.__collieRegisterWorker = function(__H) {
     hasModelCatalog, histName, holdScrimImmediate, hubOf, hydrateRichContent, isActiveWorker, 
     isAgentPendingAskVisible, isAnyRightDrawerOpen, isApiErrorAssistantMsg, 
     isDesktopDrawerViewport, isDirtyHistTitle, isKbFlipActive, isLayoutGliding, isLoginVisible, 
-    isMatureLiveWorker, isOverlaySidebarViewport, isQuotaWorkerState, isWideNotesViewport, isWorker, isWorkerAborted, 
+    isMatureLiveWorker, isMobileWorkerSwitcherOpen, isOverlaySidebarViewport, isQuotaWorkerState, isWideNotesViewport, isWorker, isWorkerAborted, 
     keepThread, keepThreadEarlier, keepThreadPlan, loadHistory, machineName, 
-    mainColWidthChangesForDrawer, markPaneSeen, markProgrammaticScroll, md, mdCache, 
+    mainColWidthChangesForDrawer, markPaneSeen, markProgrammaticScroll, md, mdCache, mobWkPopClosedAt, 
     modelInfoResolved, modelsFor, mountOrPatchAskBox, nearBottom, normModelKind, 
     normTranscriptKind, normalizeAskSilencedStatus, normalizeEffortValue, openES, 
     openSafeExternalUrl, openThreadDrawer, openThreadFromAnywhere, paneOf, paneURL, 
@@ -46,14 +46,16 @@ window.__collieRegisterWorker = function(__H) {
     stopStreamBottomFollow, stopTlLiveTicker, store, submitAskFreeform, syncAppDrawerClasses, 
     syncDrawerBackButtons, syncExpandedPrompts, syncNotebookVisibility, syncQuotaContext, 
     syncRootVHNow, syncScreenOverflowX, syncSideActive, syncStartupStatus, syncStartupTask, 
-    syncSuperAskFromLive, syncTlLiveWhisper, termCursorBlink, termFrameWraps, termTheme, 
-    threadCache, threadMsgs, threadPlanCache, tilde, title, toast, transcriptKey, 
+    syncSuperAskFromLive, syncTlLiveWhisper, syncWorkerDrawerSwitcher, termCursorBlink, termFrameWraps, termTheme, 
+    threadCache, threadMsgs, threadPlanCache, tilde, title, toast, toggleMobileWorkerSwitcher, transcriptKey, 
     triggerArmedInterrupt, triggerWdContentReveal, triggerWdSwitchFade, trimDrawerReturnToKind, tx, 
     typeIntoSpecificPane, unifiedDrawerW, updateTermFrameWraps, viewScroller, wdDrawer, wdModelEl, 
     wdMoreState, wdThreadEl, when, workerHist, workerLabelOf, workerMsgsRawSig,
   } = __H.fn;
   // ───────────────────────────── Collie-dispatched worker live task drawer (3rd mode of unified right drawer)
   const wdScrim = $("#worker-scrim");
+  const wdTitleWrapEl = $("#wd-title-wrap");
+  const wdSwitchPillEl = $("#wd-switch-pill");
   const wdTitleEl = $("#wd-title");
   const wdKindEl = $("#wd-kind");
   const wdMetaKindEl = $("#wd-meta-kind");
@@ -2002,6 +2004,7 @@ window.__collieRegisterWorker = function(__H) {
     wdMoreState.rawCwd = rawCwd;
     syncWdSummaryBar();
     syncWdMoreMenuInfo();
+    syncWorkerDrawerSwitcher?.();
     if (wdGoneEl && !wdGoneEl.hidden) wdGoneEl.hidden = true;
     applyWdModeUI();
     syncWorkerComposerUI();
@@ -3023,6 +3026,7 @@ window.__collieRegisterWorker = function(__H) {
       disarmInterrupt("worker-more");
       closeWdMoreMenu();
       closeWdTopicMenu();
+      closeMobileWorkerSwitcher?.({ immediate: true });
       __S.wdPeekMode = "";
       resetWdModel();
     }
@@ -3200,6 +3204,7 @@ window.__collieRegisterWorker = function(__H) {
     __S.closeTermLinkMenu?.();
     closeWdMoreMenu({ immediate: true });
     closeWdTopicMenu({ immediate: true });
+    closeMobileWorkerSwitcher?.({ immediate: true });
     if (wdModelEl) wdModelEl._key = "";
     __S.wdPeekMode = "";
     const ae = document.activeElement;
@@ -3369,6 +3374,23 @@ window.__collieRegisterWorker = function(__H) {
     }
     wdCloseBtn?.addEventListener("click", () => closeWorkerDrawer({ dismissAll: true }));
     wdScrim?.addEventListener("click", () => closeWorkerDrawer({ dismissAll: true }));
+    wdTitleWrapEl?.addEventListener("click", (e) => {
+      if (!wdTitleWrapEl.classList?.contains?.("is-switchable")) return;
+      if (e.target?.closest?.("a")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleMobileWorkerSwitcher?.({
+        mode: "drawer",
+        triggerEl: wdSwitchPillEl || wdTitleWrapEl,
+        focusFirst: e.detail === 0,
+      });
+    });
+    wdSwitchPillEl?.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown") return;
+      if (!wdTitleWrapEl?.classList?.contains?.("is-switchable")) return;
+      e.preventDefault();
+      toggleMobileWorkerSwitcher?.({ mode: "drawer", triggerEl: wdSwitchPillEl, focusFirst: true });
+    });
     bindDrawerSheetDrag(
       wdDrawer,
       wdScrim,
@@ -3821,6 +3843,11 @@ window.__collieRegisterWorker = function(__H) {
       if (e.key !== "Escape" || e.defaultPrevented || !__S.activeWorkerKey || wdDrawer.hidden) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (__S.superSearchOpen || document.querySelector("dialog[open]") || __S.pickOpen || __S.dirCtx) return;
+      if (isMobileWorkerSwitcherOpen?.()) {
+        e.preventDefault();
+        closeMobileWorkerSwitcher?.({ restoreFocus: true });
+        return;
+      }
       if (isWdTopicMenuOpen()) {
         e.preventDefault();
         closeWdTopicMenu();
@@ -3832,7 +3859,7 @@ window.__collieRegisterWorker = function(__H) {
         closeWdMoreMenu();
         return;
       }
-      if (performance.now() - wdMoreClosedAt < 80 || performance.now() - wdTopicClosedAt < 80) return;
+      if (performance.now() - wdMoreClosedAt < 80 || performance.now() - wdTopicClosedAt < 80 || performance.now() - (mobWkPopClosedAt?.() || 0) < 80) return;
       e.preventDefault();
       if (wdDockWrapEl?.classList?.contains?.("is-todo-open")) {
         const returnFocus = wdTodoSheetEl?.contains?.(document.activeElement);

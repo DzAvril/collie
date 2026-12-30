@@ -89,7 +89,8 @@ func TestMobileTodayHomeAdaptiveLandingAndDrawer(t *testing.T) {
 		label, css := pair[0], pair[1]
 		for _, want := range []string{
 			"#v-collie.is-mob-home-bar .d-head",
-			"#v-collie.is-mob-home-bar .d-head > .mob-drawer-btn",
+			"#v-collie.is-mob-home-bar .d-head > .mob-left-island",
+			"#v-collie.is-mob-home-bar .d-head > .mob-left-island > .mob-drawer-btn",
 			".mob-dog-ring-wrap",
 			".mob-dog-ring-fill",
 			".mob-drawer-btn.is-ctx-warn .mob-dog-ring { opacity: 1; }",

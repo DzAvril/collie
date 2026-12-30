@@ -1,5 +1,7 @@
   // ───────────────────────────── Collie-dispatched worker live task drawer (3rd mode of unified right drawer)
   const wdScrim = $("#worker-scrim");
+  const wdTitleWrapEl = $("#wd-title-wrap");
+  const wdSwitchPillEl = $("#wd-switch-pill");
   const wdTitleEl = $("#wd-title");
   const wdKindEl = $("#wd-kind");
   const wdMetaKindEl = $("#wd-meta-kind");
@@ -1948,6 +1950,7 @@
     wdMoreState.rawCwd = rawCwd;
     syncWdSummaryBar();
     syncWdMoreMenuInfo();
+    syncWorkerDrawerSwitcher?.();
     if (wdGoneEl && !wdGoneEl.hidden) wdGoneEl.hidden = true;
     applyWdModeUI();
     syncWorkerComposerUI();
@@ -2969,6 +2972,7 @@
       disarmInterrupt("worker-more");
       closeWdMoreMenu();
       closeWdTopicMenu();
+      closeMobileWorkerSwitcher?.({ immediate: true });
       __S.wdPeekMode = "";
       resetWdModel();
     }
@@ -3146,6 +3150,7 @@
     __S.closeTermLinkMenu?.();
     closeWdMoreMenu({ immediate: true });
     closeWdTopicMenu({ immediate: true });
+    closeMobileWorkerSwitcher?.({ immediate: true });
     if (wdModelEl) wdModelEl._key = "";
     __S.wdPeekMode = "";
     const ae = document.activeElement;
@@ -3315,6 +3320,23 @@
     }
     wdCloseBtn?.addEventListener("click", () => closeWorkerDrawer({ dismissAll: true }));
     wdScrim?.addEventListener("click", () => closeWorkerDrawer({ dismissAll: true }));
+    wdTitleWrapEl?.addEventListener("click", (e) => {
+      if (!wdTitleWrapEl.classList?.contains?.("is-switchable")) return;
+      if (e.target?.closest?.("a")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleMobileWorkerSwitcher?.({
+        mode: "drawer",
+        triggerEl: wdSwitchPillEl || wdTitleWrapEl,
+        focusFirst: e.detail === 0,
+      });
+    });
+    wdSwitchPillEl?.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown") return;
+      if (!wdTitleWrapEl?.classList?.contains?.("is-switchable")) return;
+      e.preventDefault();
+      toggleMobileWorkerSwitcher?.({ mode: "drawer", triggerEl: wdSwitchPillEl, focusFirst: true });
+    });
     bindDrawerSheetDrag(
       wdDrawer,
       wdScrim,
@@ -3767,6 +3789,11 @@
       if (e.key !== "Escape" || e.defaultPrevented || !__S.activeWorkerKey || wdDrawer.hidden) return;
       if (e.isComposing || e.keyCode === 229) return;
       if (__S.superSearchOpen || document.querySelector("dialog[open]") || __S.pickOpen || __S.dirCtx) return;
+      if (isMobileWorkerSwitcherOpen?.()) {
+        e.preventDefault();
+        closeMobileWorkerSwitcher?.({ restoreFocus: true });
+        return;
+      }
       if (isWdTopicMenuOpen()) {
         e.preventDefault();
         closeWdTopicMenu();
@@ -3778,7 +3805,7 @@
         closeWdMoreMenu();
         return;
       }
-      if (performance.now() - wdMoreClosedAt < 80 || performance.now() - wdTopicClosedAt < 80) return;
+      if (performance.now() - wdMoreClosedAt < 80 || performance.now() - wdTopicClosedAt < 80 || performance.now() - (mobWkPopClosedAt?.() || 0) < 80) return;
       e.preventDefault();
       if (wdDockWrapEl?.classList?.contains?.("is-todo-open")) {
         const returnFocus = wdTodoSheetEl?.contains?.(document.activeElement);

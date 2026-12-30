@@ -10,7 +10,7 @@
   function closeAllColliePopovers() {
     closeCollieMenus();
     if (superSearchOpen) closeSuperSearchFn?.(false);
-    closeCollieHeadPop();
+    closeCollieHeadPop(); closeMobileWorkerSwitcher?.({ immediate: true });
   }
   const SEARCH_TASK_COLLAPSED_N = 3, SEARCH_TOPIC_COLLAPSED_N = 3, SEARCH_OVERVIEW_MINE_N = 5;
   let searchQuery = "", searchHits = [], searchTotal = 0, searchHasMore = false, searchIdx = -1;

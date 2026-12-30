@@ -26,32 +26,50 @@
       || ((rSt === "working" || rSt === "waiting") && (r.health === "stuck" || r.health === "slow"));
     const rThinking = !!r.handover || rSt === "working" || rSt === "waiting" || rSt === "starting" || rSt === "dreaming";
     let hasAlert = intErr > 0 || peerPending > 0 || (Number(sup?.queued) || 0) > 0 || rWarn;
+    let taskWarnCount = 0;
+    const seenPanes = new Set();
+    const seenNames = new Set();
     const agents = Array.isArray(state?.agents) ? state.agents : [];
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
       if (!a || a.ended || a.name === ROUTER) continue;
+      if (a.pane_id) seenPanes.add(a.pane_id);
+      if (a.name) seenNames.add(a.name);
       const st = typeof effectiveAgentStatus === "function" ? effectiveAgentStatus(a) : String(a.status || "");
-      if (st === "blocked" || st === "error") hasAlert = true;
-    }
-    if (!hasAlert) {
-      let filter = null;
-      const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
-      for (let i = 0; i < extList.length; i++) {
-        const e = extList[i];
-        if (!e || !e.live || e.status !== "blocked") continue;
-        if (!filter && typeof buildCollieSessionFilter === "function") filter = buildCollieSessionFilter();
-        if (filter && filter.isCollieExternal(e)) continue;
+      if (st === "blocked" || st === "error") {
         hasAlert = true;
-        break;
+        if (st === "blocked" || !a.seen) taskWarnCount++;
       }
     }
+    const workers = Array.isArray(sup?.workers) ? sup.workers : [];
+    for (let i = 0; i < workers.length; i++) {
+      const w = workers[i];
+      if (!w || w.ended || w.name === ROUTER) continue;
+      if ((w.pane_id && seenPanes.has(w.pane_id)) || (w.name && seenNames.has(w.name))) continue;
+      const wst = typeof workerStatus === "function" ? workerStatus(w) : String(w.status || "");
+      if (wst === "blocked" || wst === "error") {
+        hasAlert = true;
+        taskWarnCount++;
+      }
+    }
+    let filter = null;
+    const extList = typeof getExtSessions === "function" ? getExtSessions() : [];
+    for (let i = 0; i < extList.length; i++) {
+      const e = extList[i];
+      if (!e || !e.live || e.status !== "blocked") continue;
+      if (!filter && typeof buildCollieSessionFilter === "function") filter = buildCollieSessionFilter();
+      if (filter && filter.isCollieExternal(e)) continue;
+      hasAlert = true;
+      taskWarnCount++;
+    }
     const runningCount = typeof countLiveBusyTasks === "function" ? countLiveBusyTasks() : 0;
+    const liveTaskCount = runningCount + taskWarnCount;
     let dotKind = "idle";
     if (hasAlert) dotKind = "warn";
-    else if (runningCount > 0) dotKind = "ok";
+    else if (liveTaskCount > 0) dotKind = "ok";
     else if (rThinking) dotKind = "thinking";
     else if (r.alive && !sup?.paused) dotKind = "ok";
-    return { dotKind, runningCount, hasAlert };
+    return { dotKind, runningCount: liveTaskCount, liveTaskCount, taskWarnCount, hasAlert };
   }
 
   function stopMobSegThumbGlide() {
@@ -147,6 +165,7 @@
     if (_mobHomeBarWired) return;
     _mobHomeBarWired = true;
     const drawerBtn = $("#mob-drawer-btn");
+    const liveBtn = $("#mob-live-btn");
     const segEl = $("#mob-home-seg");
     const tabToday = $("#mob-seg-today");
     const tabChat = $("#mob-seg-chat");
@@ -155,12 +174,24 @@
     drawerBtn?.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      if (typeof closeMobileWorkerSwitcher === "function") closeMobileWorkerSwitcher({ immediate: true });
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen) {
         if (typeof popTopMobileOverlay === "function") popTopMobileOverlay({ restoreFocus: true });
         else if (typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(false, { restoreFocus: true });
       } else if (typeof setMobileDrawerOpen === "function") {
         setMobileDrawerOpen(true, { focusBack: ev.detail === 0 });
       }
+    });
+
+    liveBtn?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (typeof handleMobileLiveTriggerClick === "function") handleMobileLiveTriggerClick(ev);
+    });
+    liveBtn?.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowDown") return;
+      ev.preventDefault();
+      if (typeof handleMobileLiveTriggerClick === "function") handleMobileLiveTriggerClick({ detail: 0 });
     });
 
     backBtn?.addEventListener("click", (ev) => {
@@ -179,6 +210,7 @@
     if (typeof wireMobViewEdgeSwipe === "function") wireMobViewEdgeSwipe();
 
     const activateSeg = (which) => {
+      if (typeof closeMobileWorkerSwitcher === "function") closeMobileWorkerSwitcher({ immediate: true });
       if (typeof cancelMobileDrawerFocusRestore === "function") cancelMobileDrawerFocusRestore();
       captureMobSegGeomForNextSync();
       if (which === "today") {
@@ -234,8 +266,12 @@
     const routerOverride = isOpts ? (arg.router || null) : arg;
     wireMobileHomeTopbarEvents();
     const colEl = $("#v-collie");
+    const leftIsland = $("#mob-left-island");
     const drawerBtn = $("#mob-drawer-btn");
     const drawerDot = $("#mob-drawer-dot");
+    const leftSep = $("#mob-left-sep");
+    const liveBtn = $("#mob-live-btn");
+    const liveDot = $("#mob-live-dot");
     const drawerCnt = $("#mob-drawer-cnt");
     const segEl = $("#mob-home-seg");
     const thumbEl = $("#mob-seg-thumb");
@@ -248,9 +284,10 @@
     const isToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
     const isTopic = typeof hasActiveTopicFilter === "function" ? hasActiveTopicFilter() : false;
     const showHomeBar = narrow() && view === "collie" && !isTopic && !topbarGated && mobHomeHasTodayView();
-    const drawerState = showHomeBar ? computeMobileDrawerState(routerOverride) : { dotKind: "", runningCount: 0, hasAlert: false };
+    const drawerState = showHomeBar ? computeMobileDrawerState(routerOverride) : { dotKind: "", runningCount: 0, taskWarnCount: 0, hasAlert: false };
     const drawerDotKind = drawerState.dotKind;
     const drawerRunN = drawerState.runningCount;
+    const drawerTaskWarn = (drawerState.taskWarnCount || 0) > 0;
 
     // Abnormal-only indicators on center segmented capsule: calm when healthy.
     let todayDotKind = "";
@@ -270,9 +307,10 @@
 
     const lang = curLang();
     const isOpen = typeof mobDrawerOpen !== "undefined" && !!mobDrawerOpen;
-    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${isOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotWarn ? 1 : 0}|${lang}`;
+    const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${isOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerTaskWarn ? 1 : 0}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotWarn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) {
       if (opts?.immediate) stopMobSegThumbGlide();
+      if (typeof refreshMobileWorkerSwitcherIfOpen === "function") refreshMobileWorkerSwitcherIfOpen();
       return;
     }
     _mobHomeBarSig = sig;
@@ -306,9 +344,14 @@
     }
 
     colEl?.classList?.toggle?.("is-mob-home-bar", showHomeBar);
+    const hasLiveSplit = showHomeBar && drawerRunN > 0;
+    if (leftIsland) {
+      if (leftIsland.hidden !== !showHomeBar) leftIsland.hidden = !showHomeBar;
+      leftIsland.classList?.toggle?.("has-live", hasLiveSplit);
+    }
     if (drawerBtn) {
       if (drawerBtn.hidden !== !showHomeBar) drawerBtn.hidden = !showHomeBar;
-      drawerBtn.classList?.toggle?.("has-cnt", showHomeBar && drawerRunN > 0);
+      drawerBtn.classList?.toggle?.("has-cnt", hasLiveSplit);
       const expStr = isOpen ? "true" : "false";
       if (drawerBtn.getAttribute?.("aria-expanded") !== expStr) drawerBtn.setAttribute("aria-expanded", expStr);
       if (showHomeBar) {
@@ -325,13 +368,34 @@
       if (drawerDot.hidden !== ddHid) drawerDot.hidden = ddHid;
       if (drawerDot.className !== ddCls) drawerDot.className = ddCls;
     }
+    if (leftSep && leftSep.hidden !== !hasLiveSplit) leftSep.hidden = !hasLiveSplit;
+    if (liveBtn) {
+      if (liveBtn.hidden !== !hasLiveSplit) liveBtn.hidden = !hasLiveSplit;
+      liveBtn.classList?.toggle?.("has-warn", hasLiveSplit && drawerTaskWarn);
+      if (hasLiveSplit) {
+        const liveLbl = drawerRunN === 1
+          ? tx("worker.switchLiveDirectAria", "打开进行中的子任务")
+          : `${tx("worker.switchLiveAria", "查看进行中的子任务")} (${drawerRunN})`;
+        if (liveBtn.title !== liveLbl) liveBtn.title = liveLbl;
+        if (liveBtn.getAttribute?.("aria-label") !== liveLbl) liveBtn.setAttribute("aria-label", liveLbl);
+      }
+    }
+    if (liveDot) {
+      const ldCls = `mob-live-dot${drawerTaskWarn ? " is-warn" : " is-running"}`;
+      if (liveDot.className !== ldCls) liveDot.className = ldCls;
+    }
     if (drawerCnt) {
-      const dcHid = !showHomeBar || !(drawerRunN > 0);
+      const dcHid = !hasLiveSplit;
       const dcTxt = drawerRunN > 0 ? String(drawerRunN) : "";
-      const dcCls = `mob-drawer-cnt${drawerState.hasAlert ? " is-warn" : ""}`;
+      const dcCls = `mob-drawer-cnt${drawerTaskWarn ? " is-warn" : ""}`;
       if (drawerCnt.hidden !== dcHid) drawerCnt.hidden = dcHid;
       if (drawerCnt.textContent !== dcTxt) drawerCnt.textContent = dcTxt;
       if (drawerCnt.className !== dcCls) drawerCnt.className = dcCls;
+    }
+    if (!hasLiveSplit && typeof closeMobileWorkerSwitcher === "function" && typeof isMobileWorkerSwitcherOpen === "function" && isMobileWorkerSwitcherOpen() && typeof getMobileWorkerSwitcherMode === "function" && getMobileWorkerSwitcherMode() === "main") {
+      closeMobileWorkerSwitcher({ immediate: true });
+    } else if (typeof refreshMobileWorkerSwitcherIfOpen === "function") {
+      refreshMobileWorkerSwitcherIfOpen();
     }
     if (segEl && segEl.hidden !== !showHomeBar) segEl.hidden = !showHomeBar;
     if (showHomeBar && tabToday && tabChat) {

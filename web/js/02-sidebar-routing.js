@@ -963,6 +963,7 @@
     if (typeof renderHubSwitcher === "function") renderHubSwitcher();
     syncSideActive({ skipBadge: true });
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
+    if (typeof syncWorkerDrawerSwitcher === "function") syncWorkerDrawerSwitcher();
     if (typeof renderTodayNeeds === "function") renderTodayNeeds();
   }
 

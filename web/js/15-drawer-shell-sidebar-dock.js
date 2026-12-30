@@ -3552,7 +3552,7 @@
       }
     }
     const wdDr = $("#worker-drawer");
-    const stalePops = wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu")] : [];
+    const stalePops = wdDr?.hidden ? [$("#wd-more-menu"), $("#wd-topic-menu"), $("#mob-wk-switch-pop")] : [];
     for (const wdPop of stalePops) {
       if (wdPop && (wdPop.matches?.(":popover-open") || wdPop.classList?.contains("is-open"))) {
         try {
@@ -4119,7 +4119,7 @@
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && (sideOverlayOpen || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) && !e.isComposing && e.keyCode !== 229) {
-      const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
+      const pop = [$("#collie-head-pop"), $("#hub-switch-pop"), $("#side-plugins-pop"), $("#quota-popover"), $("#wd-more-menu"), $("#wd-topic-menu"), $("#mob-wk-switch-pop"), $("#tsb-more-menu"), $("#tc-ctx-menu"), $("#msg-more-menu")].some((el) => { try { return el?.matches?.(":popover-open") || el?.classList?.contains?.("is-open") || el?.classList?.contains?.("chp-fallback-open"); } catch { return false; } });
       if (superSearchOpen || document.querySelector("dialog[open]") || pickOpen || dirCtx || (typeof chpOpen !== "undefined" && chpOpen) || pop) return;
       e.preventDefault(); e.stopImmediatePropagation?.();
       if (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen && typeof popTopMobileOverlay === "function") {
