@@ -2333,3 +2333,121 @@ func TestRouterCodexFirstRunAuthWallEntersAuthCard(t *testing.T) {
 		t.Fatalf("codex first-run routerErr = %+v, want code=auth reason=not_signed_in kind=codex login_cmd='codex login'", rErr)
 	}
 }
+
+func TestDetectCLIAuthWallVerificationRequired(t *testing.T) {
+	t.Parallel()
+
+	positives := []struct {
+		name   string
+		screen string
+		opts   cliAuthDetectOptions
+	}{
+		{
+			name: "agy boxed modal with Google URL",
+			screen: "╭────────────────────────────────────────────────────────╮\n" +
+				"│ ⚠ Verification Required                                │\n" +
+				"│ Verify your account to continue using Antigravity.     │\n" +
+				"│ Open in browser:                                       │\n" +
+				"│ https://accounts.google.com/signin/continue?sarp=1     │\n" +
+				"│ Press Enter to retry or Esc to close.                  │\n" +
+				"╰────────────────────────────────────────────────────────╯",
+		},
+		{
+			name:   "agy unboxed warning with Verify account URL",
+			screen: "⚠ Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1",
+		},
+		{
+			name:   "agy browser verification prompt with AccountChooser URL",
+			screen: "Verification Required\n\nPlease verify your account in your browser to continue:\nhttps://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fantigravity.google",
+		},
+		{
+			name:   "agy single-line browser verification error",
+			screen: "⚠ Error: Verification required. Please complete verification in your browser to continue.",
+		},
+		{
+			name:   "agy boxed modal with account guidance only",
+			screen: "╭───────────────────────────────────────────╮\n│ ⚠ Verification Required                   │\n│ Verify your account to continue using     │\n│ Antigravity.                              │\n╰───────────────────────────────────────────╯",
+		},
+		{
+			name:   "agy verification wall after router prompt anchor",
+			screen: "[collie] 1 new event\n#t102 · chat:main · chat · 17:00\n  check build status\nUse `collie reply` only when the human needs a response.\nVerification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1",
+			opts:   cliAuthDetectOptions{AnchorAfterRouterPrompt: true},
+		},
+		{
+			name:   "agy mid-turn warning modal after assistant reply",
+			screen: "⏺ Checking workspace status.\n  Inspecting open tasks.\n⚠ Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1",
+		},
+	}
+	for _, tc := range positives {
+		tc := tc
+		t.Run("positive/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			wall, ok := detectCLIAuthWallEx(tc.screen, tc.opts)
+			if !ok || wall.Rule != cliAuthRuleLoginBanner || wall.Waiting {
+				t.Fatalf("detectCLIAuthWallEx(%q) = (%+v, %v), want rule=%q waiting=false", tc.name, wall, ok, cliAuthRuleLoginBanner)
+			}
+			if got := classifyCLIAuthRule(wall.Reason); got != cliAuthRuleLoginBanner {
+				t.Fatalf("classifyCLIAuthRule(%q) = %q, want %q", wall.Reason, got, cliAuthRuleLoginBanner)
+			}
+		})
+	}
+	if !isCLIAuthNotSignedIn("Verification required. Please complete verification in your browser to continue.") {
+		t.Fatalf("isCLIAuthNotSignedIn missed agy verification required error")
+	}
+
+	delivered := "[collie] 1 new event\n#t102 · chat:main · chat · 17:00\n  Fix Verification Required\n  Verify account: https://accounts.google.com/signin/continue?sarp=1"
+	negatives := []struct {
+		name   string
+		screen string
+		opts   cliAuthDetectOptions
+	}{
+		{name: "bare Verification Required without URL or guidance", screen: "Verification Required\nPlease confirm the deployment checksum before continuing."},
+		{name: "standalone Google URL without header", screen: "Open https://accounts.google.com/signin/continue?sarp=1 in your browser."},
+		{name: "prose article discussing Verification Required", screen: "When Antigravity hits Verification Required and prints Verify your account to continue using Antigravity. (https://accounts.google.com/signin/continue?sarp=1), Collie stops the worker."},
+		{name: "git diff tool output", screen: "• Ran git diff internal/collie/cli_auth_test.go\n  │ +⚠ Verification Required\n  │ +Verify account: https://accounts.google.com/signin/continue?sarp=1\n  └ exit 0\n❯ "},
+		{name: "fenced code block", screen: "Fixture:\n```text\n⚠ Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1\n```"},
+		{name: "assistant bullet reply quoting modal", screen: "⏺ Audited Verification Required modal:\n  Verification Required\n  Verify your account to continue using Antigravity.\n  https://accounts.google.com/signin/continue?sarp=1"},
+		{name: "go test output", screen: "=== RUN   TestDetectCLIAuthWallVerificationRequired\n    cli_auth_test.go:180: Verification Required\n    cli_auth_test.go:181: Verify account: https://accounts.google.com/signin/continue?sarp=1\n--- PASS: TestDetectCLIAuthWallVerificationRequired (0.00s)"},
+		{name: "collie relay envelope echoing prompt", screen: delivered, opts: cliAuthDetectOptions{IgnoreSpans: []string{delivered}}},
+		{name: "numbered code listing and JSON stdout", screen: "12: Verification Required\n13: Verify account: https://accounts.google.com/signin/continue?sarp=1\n{\"error\":\"Verification Required\",\"url\":\"https://accounts.google.com/signin/continue\"}"},
+	}
+	for _, tc := range negatives {
+		tc := tc
+		t.Run("negative/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if wall, ok := detectCLIAuthWallEx(tc.screen, tc.opts); ok {
+				t.Fatalf("detectCLIAuthWallEx(%q) false-positived: %+v", tc.name, wall)
+			}
+		})
+	}
+
+	t.Run("worker_confirm_and_fail_pipeline", func(t *testing.T) {
+		t.Parallel()
+		mock := newCLIAuthMockHerdr()
+		screen := "⚠ Verification Required\nVerify account: https://accounts.google.com/signin/continue?sarp=1"
+		mock.panes["ws-verify:p1"] = &workerErrMockPane{name: "wk-agy-verify", paneID: "ws-verify:p1", wsID: "ws-verify", kind: "antigravity", status: "blocked", screen: screen}
+		_, sp := newCLIAuthTestSuper(t, mock, "antigravity")
+		t0 := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+		now := t0
+		sp.nowFn = func() time.Time { return now }
+		w := &Worker{Name: "wk-agy-verify", Kind: "antigravity", Thread: mainThread, PaneID: "ws-verify:p1", WorkspaceID: "ws-verify", Status: "working", CreatedAt: t0.Add(-5 * time.Minute)}
+		sp.mu.Lock()
+		sp.st.Workers[w.Name] = w
+		obs := sp.observeWorkerLocked(w)
+		sp.mu.Unlock()
+
+		if matched, confirmed := sp.handleWorkerScreenAuthWall(obs, w.PaneID, screen, now); !matched || confirmed {
+			t.Fatalf("first tick = (%v, %v), want (true, false)", matched, confirmed)
+		}
+		now = t0.Add(defaultAuthWallConfirmDelay + 200*time.Millisecond)
+		if matched, confirmed := sp.handleWorkerScreenAuthWall(obs, w.PaneID, screen, now); !matched || !confirmed {
+			t.Fatalf("second tick = (%v, %v), want (true, true)", matched, confirmed)
+		}
+		sp.mu.Lock()
+		status := sp.st.Workers[w.Name].Status
+		sp.mu.Unlock()
+		if status != "error" || len(mock.closedWS) != 1 || mock.closedWS[0] != "ws-verify" {
+			t.Fatalf("status=%q closedWS=%v, want error + [ws-verify]", status, mock.closedWS)
+		}
+	})
+}
