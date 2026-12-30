@@ -77,7 +77,7 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 			"grid-area: 1 / 1 / 2 / -1;",
 			"transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);",
 			"max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-air-l))));",
-			".app #v-collie.has-notes.notes-left .topic-crumb {",
+			".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left .topic-crumb {",
 		} {
 			if !strings.Contains(pair.src, want) {
 				t.Fatalf("%s missing topbar safety rule %q", pair.label, want)
