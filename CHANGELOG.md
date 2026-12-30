@@ -4,6 +4,69 @@ All notable changes to Collie are documented in this file. Each release includes
 
 ---
 
+## v0.5.3 (2026-12-31)
+
+### Highlights
+
+- **Refined Frosted-Glass Surfaces, Smoother Transitions & Lower Recalc Cost (`web/css/*`, `web/js/*`, `docs/demo/`)**:
+  - Harmonized light and dark surfaces across the topbar, Notebook card, pending bar, and composer with crisp contrast and full `prefers-reduced-transparency` / `prefers-reduced-motion` fallbacks.
+  - Added subtle directional slide transitions between Main Chat, Today, and Topics aligned with topbar pill order, switched offscreen chat row restoration to incremental idle unparking (closest-to-viewport first with pixel-locked scroll anchors), registered non-inheriting `--tf-base-x`, lightened Tier-2 glass blur with transition-time blur suspension, and narrowed `.has-notes` / gliding CSS selectors to direct-child paths.
+- **Persistent Topbar Topic Switcher (4 Pinned + 1 Recent Slot), Left-Notebook Mutex & Pixel-Aligned Topbar (`web/css/{01d-mobile-nav.css,05-notebook-sidecard.css,09-liquid-glass.css}`, `web/js/{15-drawer-shell-sidebar-dock.js,16-notebook.js}`, `docs/demo/`)**:
+  - Keeps the most recently opened unpinned topic (and overflow pinned topics beyond the 4-pin cap) accessible in a dedicated right-hand slot; unpinning the active topic stages it in place while horizontal mouse-wheel scrolling keeps Main/Today anchors pinned.
+  - Enforced a hard CSS + state mutex between left-docked Notebook and an expanded desktop sidebar (eliminating any 4-column overlap or JS/DOM drift), upgraded left-docked Notebook enter/exit to pure GPU `transform`/`opacity` motion (`240ms` enter / `170ms` smooth exit), aligned the left topbar capsule flush with left-docked Notebook (`leftNotesDiff = 0px`), centered the topic switcher capsule directly over the main column/composer (`diffCX = 0px`) across `1440`/`1920` layouts, prevented narrow-drawer topbar capsule overlap, and refined mobile Today tab unread dot spacing.
+- **Parallel Worker Switcher, Source-Report Shortcuts & Reply-Quote Allowlist (`internal/collie/{super.go,super_quotes.go}`, `web/js/*`, `docs/demo/`)**:
+  - Added a live worker counter pill on the mobile topbar (in both Main and Topic views) and a shared worker switcher in the drawer header across desktop and mobile (grouped into *This topic* / *Other topics* inside a topic), plus direct source-worker report shortcuts under main-chat summary replies (`report_workers`).
+  - Enforced a strict user-visible allowlist for reply quote previews on both Hub and Web (including legacy persisted entries), preventing internal `watchdog / system / timer` control-plane text from leaking into reply headers.
+- **Hardened ACP/Codex Harness, CLI Hot-Restart Reconnect, `/api/super/topics` ETag & Community PRs `#76`–`#79` (`internal/collie/*`, `web/*`)**:
+  - Added bounded ACP v1 `session/cancel` JSON-RPC lifecycle notifications with strict wire-order guards on transport errors, idle interrupts, and teardown; graceful Ctrl-C teardown for errored ACP workers; pluginized `detect_as:codex` stop resolution; transparent CLI target reconnect across brief Hub hot restarts (3.5 s exponential backoff while preserving non-replay safety for mutating writes); CLI ergonomic aliases (`queue ls`, multi-ID `queue cancel`, `show --source scrollback`, `list -n`); and cross-restart Codex `--done` wake deduplication with strict `write_stdin` cleanup exemption and `env` flag recognition.
+  - Unified HTTP 402 / budget-exhaustion recovery with background-task debounce, safe cold-switch handover recovery with trigger re-queueing, sharded nightly memory maintenance index, atomic in-place warm `spawn --resume` Hub metadata updates, and strong `ETag` / `304 Not Modified` caching on `GET /api/super/topics`.
+  - Merged 4 community PRs: `@DzAvril` (`#76`: active Antigravity subagent counter & tray detection), `@lanthree` (`#77`: smart Markdown list editing and multi-level list rendering; `#78`: pending composer image thumbnail lightbox preview), and `@HayesYu` (`#79`: Antigravity account Verification Required wall detection and router auth routing).
+
+### UI & Experience
+
+- Keeps global Notebook sections (Todos, Plans, Files, Timers) visible in Topic view with current-topic items prioritized first; restores historical/closed topics in Notebook, collapsible topic worker lists, and desktop context-menu reopen/rename actions.
+- Unifies desktop side-drawer styling, preserves 3-column layout on quote jumps, hides redundant desktop Settings back buttons, refines exhausted-quota indicators into hairline corner badges, centers capsule top notification banners, clarifies read-only worker ask cards, and distinguishes comment vs. quote-reply icons.
+- Smart Markdown list editing and multi-level list rendering in the composer (PR `#77`), plus lightbox preview when clicking pending image thumbnails before sending (PR `#78`).
+
+### Performance, Stability & Fixes
+
+- Incremental idle unparking of offscreen chat rows, lighter Tier-2 glass blur with transition-time blur suspension, scoped direct-child `.has-notes` / gliding CSS selectors, and `ETag` / `304 Not Modified` caching on `GET /api/super/topics`.
+- Blocks Feishu read-only feedback group replies to bot/app messages and recovers missing sender metadata after restarts.
+- Propagates peer/circle auto-send guards consistently, returns `404` for unknown peer IDs, and preserves `auto_approve_send` across backup export/import.
+- Filters settled 1–2 message unnamed Q&As out of the Notebook topic list (keeping them in main chat and search) and aligns historical root IDs across windows.
+- Eliminates unread-jump scroll jitter during concurrent arrivals, topic-switch height jumps, and topbar status pill clipping during sidebar collapse/expand.
+- Suppresses duplicate wakes from zero-tool post-done background notifications and cross-restart Codex `--done` transcripts, detects active Antigravity subagents in footer/tray rows (PR `#76`), and detects Antigravity account Verification Required walls to prevent silent hangs (PR `#79`).
+
+### Client / API Changes
+
+- **Topics Conditional Caching (`GET /api/super/topics`) — additive, backward compatible**:
+  - `GET /api/super/topics` (default and `?live=1`) now returns a strong `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches.
+- **Source Worker Shortcuts (`POST /api/super/reply`, `Entry`, `collie reply`) — additive, backward compatible**:
+  - `POST /api/super/reply` accepts repeatable `workers: []string` (`collie reply --worker ...`); `Entry` adds optional `report_workers: []WorkerRef`.
+- **In-Place Warm Resume Metadata (`POST /api/super/spawn`) — additive, backward compatible**:
+  - Warm-resuming an online idle worker via `POST /api/super/spawn` applies Hub metadata (`label`, `topic`, `origin`, `oneshot`, `no_turn_end_wake`, `subscribe`) atomically in place without restarting the worker and returns the updated fields.
+- **CLI Ergonomics & Hot-Restart Reconnect — additive, backward compatible**:
+  - Adds transparent Hub target re-read and reconnect within a 3.5 s backoff window across brief Hub restarts (preserving non-replay safety for mutating writes after connection), `collie queue ls` alias, multi-ID `collie queue cancel <id>...`, `collie show --source scrollback` (maps to `recent-unwrapped`), `collie list -n` shorthand for `--limit`, and trailing `-h`/`--help` flag reordering on queue subcommands.
+- **Peer Backups — additive, backward compatible**:
+  - Peer backup bundles preserve optional `auto_approve_send: bool`.
+- **Breaking changes**: None.
+
+### Community Contributors
+
+Thanks to everyone who contributed PRs to `v0.5.3`:
+- `@DzAvril` — PR `#76`
+- `@lanthree` — PR `#77`, `#78`
+- `@HayesYu` — PR `#79`
+
+### 中文更新说明
+
+- **毛玻璃视觉层次、渐进恢复与顺滑切屏**：统一浅/深色模式下顶栏、小本本、待处理条与输入框表面质感，支持系统「减少透明度 / 减少动态效果」无障碍降级；主对话、今日与话题间新增方向滑动过渡；长对话离屏行改为按距离视口由近及远分批渐进恢复，收紧二级毛玻璃模糊与 `.has-notes` 直接子代选择器；`GET /api/super/topics` 支持 `ETag` 与条件请求 `304 Not Modified`。
+- **顶栏「4 置顶 + 1 最近」话题位、左置小本本纯 GPU 动效与精确对齐**：顶栏最右侧保留最近打开的未置顶/超出上限置顶话题；强制约束宽屏左置小本本与展开态左侧栏硬互斥，左置小本本进出场升级为纯 GPU 淡入微缩动效（`240ms` 进场 / `170ms` 平滑退场，零闪灭右跳）；1440/1920 全组合下顶栏左胶囊与左置小本本左缘齐平、中间话题胶囊严格对齐正文与输入框水平中轴；优化手机端「今日」未读红点间距。
+- **多端并行子任务切换器、原版汇报直达与回复引用白名单**：手机端顶栏新增独立在跑任务数药丸，桌面与手机端抽屉标题栏支持一键切换并行子任务；主对话汇总下方直挂来源子任务快捷入口；前后端统一实施回复引用预览白名单，彻底杜绝 `watchdog / system / timer` 等内部控制面原文泄露（同步兜底历史条目）。
+- **ACP/Codex 闭环、CLI 热重启重连与社区 PR 合入**：ACP 新增有界 `session/cancel` 线序防竞态取消闭环；CLI 支持 Hub 短暂热重启退避重连及 `queue ls` / 多 ID `queue cancel` / `show --source scrollback` / `list -n`；Codex 跨重启 `--done` 去重；统一 HTTP 402 恢复、安全交接兜底、分片夜间记忆整理与空闲子任务原地更新元数据；合入社区 PR `#76`（`@DzAvril`）、`#77/#78`（`@lanthree`）与 `#79`（`@HayesYu`）。
+
+---
+
 ## v0.5.2 (2026-12-29)
 
 ### Highlights
