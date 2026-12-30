@@ -198,6 +198,8 @@
 .ri-file-chip img {
   width: 24px; height: 24px; object-fit: cover; border-radius: 5px; flex: none;
 }
+.ri-file-chip img[data-inline-file-preview] { cursor: zoom-in; transition: filter .12s ease; }
+.ri-file-chip img[data-inline-file-preview]:hover { filter: brightness(.95); }
 .ri-file-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

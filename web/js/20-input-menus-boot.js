@@ -1281,6 +1281,22 @@
       try { f.thumb = URL.createObjectURL(f.blob); } catch { f.thumb = ""; }
     }
   }
+  function openPendingImagePreview(files, clickedIdx) {
+    if (!Array.isArray(files) || typeof openLightbox !== "function") return false;
+    const target = files[clickedIdx];
+    if (!target || target.removed || !target.isImage || !target.thumb || target.thumbFailed) return false;
+    const items = [];
+    let activeIdx = -1;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      if (!f || f.removed || !f.isImage || !f.thumb || f.thumbFailed) continue;
+      if (i === clickedIdx) activeIdx = items.length;
+      items.push({ url: f.thumb, title: f.name || "", alt: f.name || "" });
+    }
+    if (!items.length || activeIdx < 0) return false;
+    openLightbox(items, activeIdx);
+    return true;
+  }
   async function uploadAttachmentEntry(f, cfg) {
     if (!f || f.removed || !f.blob) return;
     f.uploading = true;
@@ -1620,7 +1636,8 @@
         const cls = f.err ? "err" : busy ? (isProc ? "busy is-proc" : "busy") : "";
         const tip = uploadTipOf(f);
         const status = uploadLabelOf(f);
-        const media = (f.thumb && !f.thumbFailed)
+        const canPreview = !!(f.isImage && f.thumb && !f.thumbFailed);
+        const media = canPreview
           ? `<img class="fi-thumb" src="${f.thumb}" alt="" data-fi="${i}">`
           : iconFor(f);
         const retryBtn = (f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
@@ -1642,7 +1659,8 @@
         } else {
           f._paintKey = "";
         }
-        return `<span class="file${cls ? " " + cls : ""}" data-fid="${esc(f.id)}" title="${esc(tip)}">${media}<span class="fn">${esc(f.name)}</span><span class="fs">${esc(status)}</span>${retryBtn}<button type="button" class="rm" data-rm="${i}" title="${esc(rmTitle)}" aria-label="${esc(rmAria)}">×</button>${progHtml}</span>`;
+        const previewAttr = canPreview ? ` data-fi-preview="${i}"` : "";
+        return `<span class="file${cls ? " " + cls : ""}" data-fid="${esc(f.id)}"${previewAttr} title="${esc(tip)}">${media}<span class="fn">${esc(f.name)}</span><span class="fs">${esc(status)}</span>${retryBtn}<button type="button" class="rm" data-rm="${i}" title="${esc(rmTitle)}" aria-label="${esc(rmAria)}">×</button>${progHtml}</span>`;
       }).join("");
       opts.onChange?.(form._files);
     };
@@ -1754,16 +1772,23 @@
         return;
       }
       const rmBtn = e.target.closest?.("[data-rm]");
-      if (!rmBtn) return;
-      const [f] = form._files.splice(+rmBtn.dataset.rm, 1);
-      if (f) {
-        f.removed = true;
-        try { f._cancelRead?.(); } catch {}
-        try { f.abort?.abort(); } catch {}
-        if (f.thumb) { try { URL.revokeObjectURL(f.thumb); } catch {} f.thumb = ""; }
-        f.blob = null;
+      if (rmBtn) {
+        const [f] = form._files.splice(+rmBtn.dataset.rm, 1);
+        if (f) {
+          f.removed = true;
+          try { f._cancelRead?.(); } catch {}
+          try { f.abort?.abort(); } catch {}
+          if (f.thumb) { try { URL.revokeObjectURL(f.thumb); } catch {} f.thumb = ""; }
+          f.blob = null;
+        }
+        draw();
+        return;
       }
-      draw();
+      const previewEl = e.target.closest?.("[data-fi-preview]");
+      if (previewEl) {
+        e.preventDefault();
+        openPendingImagePreview(form._files, +previewEl.dataset.fiPreview);
+      }
     });
     const ta = opts.input || $("textarea", form);
     const handlePaste = (e) => {

@@ -1723,7 +1723,7 @@ window.__collieRegisterViewer = function(__H) {
       return;
     }
 
-    const isSvg = /\.svg(?:$|[?#])/i.test(item.path || item.url || "");
+    const isSvg = /\.svg(?:$|[?#])/i.test(item.path || item.url || "") || /\.svg(?:$|[?#])/i.test(item.title || "");
     lbImg.classList.toggle("is-svg", isSvg);
     lbImg.alt = item.alt || name;
 

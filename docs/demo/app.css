@@ -7140,6 +7140,10 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 }
 .file > img, .file > svg.fi-ico { width: 26px; height: 26px; border-radius: 6px; object-fit: cover; flex: none; }
 .file > img { background: var(--bg-3); display: block; }
+.file[data-fi-preview] { cursor: zoom-in; transition: border-color .12s, background .12s; }
+.file[data-fi-preview]:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--fg) 4%, var(--bg-2)); }
+.file[data-fi-preview] > img.fi-thumb { cursor: zoom-in; transition: transform .12s ease; }
+.file[data-fi-preview]:hover > img.fi-thumb { transform: scale(1.04); }
 .file > svg.fi-ico { padding: 4.5px; fill: none; stroke: currentColor; stroke-width: 1.65; background: var(--bg-3); color: var(--fg-2); }
 .file .fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .file .fs { color: var(--fg-3); flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; }
@@ -7197,7 +7201,8 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
   .file .fi-prog.is-proc .fi-prog-fill { animation: fi-prog-proc 1.3s ease-in-out infinite; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .file button.retry, .file .fi-prog-fill { transition: none; }
+  .file button.retry, .file .fi-prog-fill, .file[data-fi-preview], .file[data-fi-preview] > img.fi-thumb { transition: none; }
+  .file[data-fi-preview]:hover > img.fi-thumb { transform: none; }
   .file .fi-prog.is-indet .fi-prog-fill { transform: scaleX(.35); opacity: .6; }
   .file .fi-prog.is-proc .fi-prog-fill { transform: scaleX(1); opacity: .85; }
 }
@@ -22696,6 +22701,8 @@ html.is-idle .np-skel-bar { animation: none; }
 .ri-file-chip img {
   width: 24px; height: 24px; object-fit: cover; border-radius: 5px; flex: none;
 }
+.ri-file-chip img[data-inline-file-preview] { cursor: zoom-in; transition: filter .12s ease; }
+.ri-file-chip img[data-inline-file-preview]:hover { filter: brightness(.95); }
 .ri-file-name {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
