@@ -10,9 +10,9 @@ func TestComposerPendingImagePreview(t *testing.T) {
 	t.Parallel()
 
 	// 1. Static CSS & lightbox guard checks.
-	css01, err := rawFS.ReadFile("css/01-conversation-composer.css")
+	css01c2, err := rawFS.ReadFile("css/01c2-composer-pending-cite.css")
 	if err != nil {
-		t.Fatalf("read css/01-conversation-composer.css: %v", err)
+		t.Fatalf("read css/01c2-composer-pending-cite.css: %v", err)
 	}
 	for _, want := range []string{
 		".file[data-fi-preview] { cursor: zoom-in;",
@@ -21,8 +21,8 @@ func TestComposerPendingImagePreview(t *testing.T) {
 		".file[data-fi-preview]:hover > img.fi-thumb { transform: scale(1.04); }",
 		".file[data-fi-preview]:hover > img.fi-thumb { transform: none; }",
 	} {
-		if !strings.Contains(string(css01), want) {
-			t.Errorf("css/01-conversation-composer.css missing %q", want)
+		if !strings.Contains(string(css01c2), want) {
+			t.Errorf("css/01c2-composer-pending-cite.css missing %q", want)
 		}
 	}
 

@@ -8,11 +8,7 @@ import (
 )
 
 func TestHistTopicReopenStaticContracts(t *testing.T) {
-	cssRaw, err := os.ReadFile(filepath.Join("css", "01-conversation-composer.css"))
-	if err != nil {
-		t.Fatalf("read 01-conversation-composer.css: %v", err)
-	}
-	css := string(cssRaw)
+	css := string(AppCSS())
 	wantCSS := "@media (min-width: 761px) and (hover: hover) and (pointer: fine) {\n  #v-collie .d-head-acts > .tc-head-acts { display: none; }\n}"
 	if !strings.Contains(css, wantCSS) {
 		t.Fatalf("desktop topbar topic actions CSS missing %q", wantCSS)

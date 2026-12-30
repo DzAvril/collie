@@ -1,0 +1,530 @@
+/* Single-line 5-second undo bar for main-chat message deletion (opacity-only,
+   monochrome light/dark tokens, 1px hairline border, zero desktop shadow). */
+.chat-undo-bar {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left, 0px), var(--comp-pl, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px), var(--comp-pr, 0px));
+  bottom: calc(100% + 8px);
+  z-index: var(--z-sel-quote);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  max-width: min(var(--col), calc(100% - 24px));
+  margin-inline: auto;
+  box-sizing: border-box;
+  min-block-size: 38px;
+  padding: 5px 6px 5px 13px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 150ms ease, visibility 0ms linear 150ms;
+}
+.chat-undo-bar.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 150ms ease, visibility 0ms linear 0ms;
+}
+.chat-undo-bar .cub-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-undo-bar .cub-undo {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 500 12.5px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: opacity 120ms ease;
+}
+.chat-undo-bar .cub-undo:hover { opacity: .88; }
+.chat-undo-bar .cub-undo:active { opacity: .76; }
+.chat-undo-bar .cub-undo:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+:root[data-theme="dark"] .chat-undo-bar {
+  background: var(--bg-2);
+  border-color: var(--line-2);
+  color: var(--fg);
+  box-shadow: none;
+}
+:root[data-theme="dark"] .chat-undo-bar .cub-undo {
+  background: var(--fg);
+  color: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .chat-undo-bar {
+    background: var(--bg-2);
+    border-color: var(--line-2);
+    color: var(--fg);
+    box-shadow: none;
+  }
+  :root:not([data-theme="light"]) .chat-undo-bar .cub-undo {
+    background: var(--fg);
+    color: var(--bg);
+  }
+}
+@media (max-width: 760px) {
+  .chat-undo-bar {
+    max-width: calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+}
+@media (pointer: coarse) {
+  .chat-undo-bar { min-block-size: 42px; }
+  .chat-undo-bar .cub-undo { min-block-size: 32px; padding: 0 13px; }
+  .chat-undo-bar .cub-undo::after { content: ""; position: absolute; inset: -6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-undo-bar, .chat-undo-bar .cub-undo { transition: none; }
+}
+@media (forced-colors: active) {
+  .chat-undo-bar {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .chat-undo-bar .cub-undo {
+    border: 1px solid ButtonBorder;
+    background: ButtonFace;
+    color: ButtonText;
+  }
+  .chat-undo-bar .cub-undo:focus-visible { outline-color: Highlight; }
+}
+
+/* Grounding Hint: restrained neutral source note for unverified Collie replies with
+   in-place 3s double-tap confirmation (no popover, no modal, zero layout reflow).
+   Sits at .msg-acts left edge (0px shift) on regular messages, in .grounding-meta
+   tightly above decision buttons/receipts. */
+.grounding-meta {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  margin: 5px 0 6px;
+  line-height: 1;
+}
+.msg.assistant > :has(+ .grounding-meta) {
+  margin-bottom: 0;
+}
+.msg-workers + .grounding-meta,
+.msg-report-workers + .grounding-meta {
+  margin-top: 4px;
+}
+.grounding-meta + :is(.decision-wrap, .reply-opts, .reply-receipt, .reply-receipt-wrap) {
+  margin-top: 0;
+}
+.msg-acts button.grounding-btn,
+.grounding-meta > button.grounding-btn {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3.5px;
+  width: auto;
+  min-inline-size: 0;
+  height: 20px;
+  min-block-size: 20px;
+  padding: 0 4px 0 6px;
+  margin: 0 3px 0 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px transparent;
+  font: 450 11px/1 var(--sans);
+  letter-spacing: -.005em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: opacity 150ms ease;
+  transition-property: opacity, background-color, color, box-shadow;
+}
+.grounding-meta > button.grounding-btn {
+  margin: 0 0 0 -4px;
+  padding: 0 4px;
+}
+.msg-acts button.grounding-btn .gr-ico,
+.grounding-meta > button.grounding-btn .gr-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.msg-acts button.grounding-btn .gr-ico svg,
+.grounding-meta > button.grounding-btn .gr-ico svg {
+  width: 11.5px;
+  height: 11.5px;
+  display: block;
+}
+.msg-acts button.grounding-btn.is-warn,
+.grounding-meta > button.grounding-btn.is-warn {
+  color: var(--fg-3);
+  opacity: .86;
+  background: transparent;
+}
+.msg-acts button.grounding-btn.is-warn:is(:hover, :focus-visible),
+.grounding-meta > button.grounding-btn.is-warn:is(:hover, :focus-visible) {
+  color: var(--fg-2);
+  opacity: 1;
+  background: transparent;
+}
+.msg-acts button.grounding-btn.is-warn:active,
+.grounding-meta > button.grounding-btn.is-warn:active {
+  color: var(--fg-2);
+  opacity: .72;
+  background: transparent;
+}
+.msg-acts button.grounding-btn.is-confirming,
+.grounding-meta > button.grounding-btn.is-confirming {
+  color: var(--collie-attn, var(--attn));
+  opacity: 1;
+  background: var(--attn-soft);
+  box-shadow: inset 0 0 0 1px var(--attn-line);
+  font-weight: 500;
+}
+.msg-acts button.grounding-btn.is-confirming:is(:hover, :focus-visible),
+.grounding-meta > button.grounding-btn.is-confirming:is(:hover, :focus-visible) {
+  color: var(--collie-attn, var(--attn));
+  opacity: 1;
+  background: color-mix(in oklab, var(--collie-attn, var(--attn)) 16%, var(--collie-bg, var(--bg)));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--collie-attn, var(--attn)) 52%, var(--collie-line-2, var(--line-2)));
+}
+.msg-acts button.grounding-btn.is-confirming:active,
+.grounding-meta > button.grounding-btn.is-confirming:active {
+  color: var(--collie-attn, var(--attn));
+  opacity: .82;
+  background: color-mix(in oklab, var(--collie-attn, var(--attn)) 18%, var(--collie-bg, var(--bg)));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--collie-attn, var(--attn)) 58%, var(--collie-line-2, var(--line-2)));
+}
+.msg-acts button.grounding-btn.is-verifying,
+.grounding-meta > button.grounding-btn.is-verifying {
+  color: var(--fg-3);
+  opacity: .72;
+  background: transparent;
+  cursor: default;
+}
+.msg-acts button.grounding-btn.is-verified-req,
+.grounding-meta > button.grounding-btn.is-verified-req {
+  color: var(--fg-3);
+  opacity: .66;
+  background: transparent;
+  cursor: default;
+}
+.msg-acts button.grounding-btn:disabled:is(:hover, :active),
+.grounding-meta > button.grounding-btn:disabled:is(:hover, :active) {
+  background: transparent;
+  color: var(--fg-3);
+}
+.msg-acts button.grounding-btn:focus-visible,
+.grounding-meta > button.grounding-btn:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--fg) 42%, transparent);
+  outline-offset: 2px;
+}
+#v-collie .say.has-grounding .msg-acts,
+#v-collie .say.has-grounding.has-copy-open.has-co-check .msg-acts {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
+}
+#v-collie .say.has-grounding:hover .msg-acts,
+#v-collie .say.has-grounding .msg.show-time .msg-acts,
+#v-collie .say.has-grounding .msg-acts:focus-within {
+  pointer-events: auto;
+}
+#v-collie .say.has-grounding .msg-acts > :not(.dv-note-btn) {
+  opacity: 0;
+  pointer-events: none;
+}
+#v-collie .say.has-grounding .msg-acts > .grounding-btn.is-warn {
+  opacity: .86;
+  pointer-events: auto;
+}
+#v-collie .say.has-grounding .msg-acts > .grounding-btn.is-confirming {
+  opacity: 1;
+  pointer-events: auto;
+}
+#v-collie .say.has-grounding .msg-acts > .grounding-btn.is-verifying {
+  opacity: .72;
+  pointer-events: auto;
+}
+#v-collie .say.has-grounding .msg-acts > .grounding-btn.is-verified-req {
+  opacity: .66;
+  pointer-events: auto;
+}
+#v-collie .say.has-grounding .msg-acts > .grounding-btn.is-warn:is(:hover, :focus-visible),
+#v-collie .say.has-grounding.has-claps .msg-acts > .clap-btn,
+#v-collie .say.has-grounding.has-downvote .msg-acts > .downvote-btn,
+#v-collie .say.has-grounding.has-copy-open .msg-acts > .copy-open-btn,
+#v-collie .say.has-grounding:hover .msg-acts > :not(.dv-note-btn):not(.grounding-btn),
+#v-collie .say.has-grounding .msg.show-time .msg-acts > :not(.dv-note-btn):not(.grounding-btn),
+#v-collie .say.has-grounding .msg-acts:has(:focus-visible) > :not(.dv-note-btn):not(.grounding-btn) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  #v-collie .say:is(:not(.has-copy-open), .has-co-check) .msg-acts button.grounding-btn {
+    display: inline-flex;
+    width: auto;
+    min-inline-size: 0;
+    height: 20px;
+    min-block-size: 20px;
+    padding: 0 4px 0 6px;
+  }
+  #v-collie .say:is(:not(.has-copy-open), .has-co-check) .msg-acts button.grounding-btn svg {
+    width: 11.5px;
+    height: 11.5px;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: none;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time):not(:has(> .reply-inline.is-comment)) .msg-acts:not(:has(:focus-visible)) > :not(.dv-note-btn) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .grounding-btn.is-warn {
+    opacity: .86;
+    pointer-events: auto;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .grounding-btn.is-confirming {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .grounding-btn.is-verifying {
+    opacity: .72;
+    pointer-events: auto;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .grounding-btn.is-verified-req {
+    opacity: .66;
+    pointer-events: auto;
+  }
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding.has-claps:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .clap-btn,
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding.has-downvote:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .downvote-btn,
+  #v-collie .viewer.chatbg.is-scrolling .say.has-grounding.has-copy-open:hover .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) > .copy-open-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (pointer: coarse) {
+  .msg-acts button.grounding-btn,
+  .grounding-meta > button.grounding-btn {
+    display: inline-flex;
+    width: auto;
+    min-inline-size: 0;
+    height: 22px;
+    min-block-size: 22px;
+    font-size: 11.5px;
+  }
+  .msg-acts button.grounding-btn {
+    padding: 0 5px 0 6px;
+  }
+  .grounding-meta > button.grounding-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px -2px;
+  }
+  .msg-acts button.grounding-btn svg,
+  .grounding-meta > button.grounding-btn svg {
+    width: 12px;
+    height: 12px;
+  }
+}
+@media (hover: none) {
+  #v-collie .say.has-grounding { z-index: 2; }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)),
+  #v-collie .say.has-grounding.has-copy-open.has-co-check .msg:not(.show-time) .msg-acts:not(:has(:focus-visible)) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: none;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts:where(:not(:has(:focus-visible))) > :not(.dv-note-btn) {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts > .grounding-btn.is-warn {
+    opacity: .86;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts > .grounding-btn.is-confirming {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts > .grounding-btn.is-verifying {
+    opacity: .72;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg:not(.show-time) .msg-acts > .grounding-btn.is-verified-req {
+    opacity: .66;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding.has-claps .msg:not(.show-time) .msg-acts > .clap-btn,
+  #v-collie .say.has-grounding.has-downvote .msg:not(.show-time) .msg-acts > .downvote-btn,
+  #v-collie .say.has-grounding.has-copy-open .msg:not(.show-time) .msg-acts > .copy-open-btn {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg.show-time .msg-acts > :not(.dv-note-btn):not(.grounding-btn),
+  #v-collie .say.has-grounding .msg-acts:has(:focus-visible) > :not(.dv-note-btn):not(.grounding-btn) {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  #v-collie .say.has-grounding .msg.show-time .msg-acts > .act-sep:not(.grounding-btn),
+  #v-collie .say.has-grounding .msg-acts:has(:focus-visible) > .act-sep:not(.grounding-btn) {
+    opacity: .72;
+    pointer-events: none;
+  }
+  #v-collie .say.has-grounding .msg.show-time .msg-acts > .t:not(.grounding-btn),
+  #v-collie .say.has-grounding .msg-acts:has(:focus-visible) > .t:not(.grounding-btn) {
+    opacity: .82;
+  }
+  #v-collie .say.has-grounding .msg.show-time .msg-acts > .grounding-btn,
+  #v-collie .say.has-grounding .msg-acts:has(:focus-visible) > .grounding-btn {
+    visibility: visible;
+    pointer-events: auto;
+    transform: none;
+  }
+  .msg-acts button.grounding-btn:not(.is-confirming):is(:hover, :active, :focus-visible) {
+    background: transparent;
+  }
+}
+@media (max-width: 440px) {
+  #v-collie .say .msg-acts button.grounding-btn,
+  #v-collie .say:is(:not(.has-copy-open), .has-co-check) .msg-acts button.grounding-btn {
+    padding: 0 3px 0 4px;
+    margin: 0 1px 0 0;
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-acts button.grounding-btn,
+  .grounding-meta > button.grounding-btn {
+    transition: color 150ms ease, background-color 150ms ease;
+  }
+}
+@media (forced-colors: active) {
+  .grounding-btn { color: ButtonText; opacity: 1; }
+  .grounding-btn.is-warn { color: ButtonText; }
+  .grounding-btn.is-confirming {
+    color: HighlightText;
+    background: Highlight;
+    box-shadow: none;
+  }
+  .grounding-btn.is-confirming:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .grounding-btn.is-verifying,
+  .grounding-btn.is-verified-req { color: GrayText; }
+  .grounding-btn:focus-visible { outline-color: Highlight; }
+}
+
+/* Local plugin message actions share the native hover and tap affordance. */
+#v-collie .mine > .msg-acts:has(> .ma-slot) { max-width: calc(100% + 6px); }
+.ma-slot {
+  display: flex; flex: 0 1 auto; min-width: 25px; gap: 2px;
+  overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.ma-slot:has(.ma-button + .ma-button) span { display: none; }
+#v-collie :is(.say, .mine) .msg-acts button.ma-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: none; width: auto; min-width: 24px; padding: 0 5px; gap: 5px;
+  font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ma-button span:empty { display: none; }
+.ma-slot button.ma-button:focus-visible { outline-offset: -2px; }
+#v-collie .msg-acts:has(.ma-button[aria-expanded="true"]),
+#v-collie .msg-acts > .ma-slot:has(.ma-button[aria-expanded="true"]) { opacity: 1; visibility: visible; pointer-events: auto; }
+#v-collie .msg-acts button.ma-button[aria-expanded="true"] { color: var(--fg); background: var(--st-tint-strong); }
+.ma-panel {
+  position: fixed; z-index: var(--z-popover-fallback);
+  display: flex; flex-direction: column; overflow: hidden;
+  width: 372px; max-width: calc(100vw - 24px); box-shadow: var(--pin-list-shadow);
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line-2); border-radius: 16px;
+  font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+  transform-origin: top center;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ma-panel {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition: opacity 180ms var(--glass-ease-in), transform 180ms var(--glass-ease-in);
+    @starting-style {
+      opacity: 0;
+      transform: translate3d(0, -5px, 0) scale(.982);
+    }
+  }
+}
+.ma-panel header, .ma-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ma-panel header { padding: 12px 12px 10px 18px; }
+.ma-panel header button {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px;
+  border: 0; border-radius: 8px; background: none; color: var(--fg-2);
+  font-size: 21px; line-height: 1; cursor: pointer;
+}
+.ma-panel header button:hover { background: var(--st-tint); color: var(--fg); }
+.ma-panel :is(h3, h4, p) { margin: 0; }
+.ma-panel h3 { font-size: 15px; font-weight: 600; }
+.ma-panel h4 { color: var(--fg); font-size: 13px; font-weight: 600; }
+.ma-body {
+  padding: 0 18px 16px; overflow-y: auto; overscroll-behavior: contain;
+  color: var(--fg-2); font-variant-numeric: tabular-nums;
+}
+.ma-body:focus-visible { outline: 1px solid var(--fg-3); outline-offset: -3px; }
+.ma-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px 14px; background: var(--bg-2); border-radius: 11px; }
+.ma-metric { display: grid; gap: 2px; font-size: 12px; }
+.ma-metric strong { font-size: 19px; font-weight: 600; color: var(--fg); letter-spacing: -.02em; }
+.ma-group { padding-top: 12px; }
+.ma-group > summary { cursor: pointer; }
+.ma-group > summary h4 { display: inline; }
+.ma-group > summary p { padding-left: 16px; }
+.ma-group + .ma-group, .ma-body .ma-note:not(:first-child) { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.ma-row { margin-top: 6px; align-items: baseline; }
+.ma-row strong { font-weight: 500; text-align: right; color: var(--fg); }
+.ma-panel p { font-size: 12px; line-height: 1.5; }
+.ma-group p { margin-top: 3px; }
+@media (max-width: 760px) {
+  #v-collie .msg-acts:has(> .ma-slot) { gap: 2px; }
+  #v-collie .mine .ma-slot button::after { inset-inline: 0; }
+  #v-collie .msg-acts .ma-button span { display: none; }
+}
+
