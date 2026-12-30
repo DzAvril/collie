@@ -464,7 +464,7 @@ T.setSup({
 });
 T.renderSuper({ force: true });
 
-// Check e2 (single worker shortcut)
+// Check e2 (single worker shortcut: icon + label + chevron only, no "原版回复" visible text)
 const msg2 = superThread.querySelector('.msg.assistant[data-id="e2"]');
 assert.ok(msg2, "e2 rendered");
 const rw2 = msg2.querySelectorAll(".msg-report-workers > a.msg-report-worker");
@@ -472,12 +472,15 @@ assert.equal(rw2.length, 1, "e2 has 1 source worker shortcut");
 assert.equal(rw2[0].dataset.openWorker, "wk-perf");
 assert.equal(rw2[0].getAttribute("href"), "#/w/wk-perf");
 assert.equal(rw2[0].querySelector(".mrw-label").textContent, "接口压测");
-assert.equal(rw2[0].querySelector(".mrw-hint").textContent, "原版回复");
+assert.equal(rw2[0].querySelector(".mrw-hint"), null, "single shortcut omits verbose hint text");
+assert.equal(rw2[0].textContent.trim(), "接口压测", "visible text is strictly the worker label");
+assert.equal(rw2[0].getAttribute("aria-label"), "查看 接口压测 的原版回复", "aria-label keeps semantic description");
 
-// Check e3 (multi-worker summary + coexists cleanly above decision options)
+// Check e3 (multi-worker summary: side-by-side icons + labels without leading kicker, above decision options)
 const msg3 = superThread.querySelector('.msg.assistant[data-id="e3"]');
-const rwWrap3 = msg3.querySelector(".msg-report-workers.is-multi");
+const rwWrap3 = msg3.querySelector(".msg-report-workers");
 assert.ok(rwWrap3, "e3 renders multi-worker container");
+assert.equal(rwWrap3.querySelector(".mrw-kicker"), null, "multi-worker container omits leading kicker text");
 const rw3 = rwWrap3.querySelectorAll("a.msg-report-worker");
 assert.equal(rw3.length, 2, "e3 has 2 source worker shortcuts");
 assert.equal(rw3[0].dataset.openWorker, "wk-perf");
@@ -488,12 +491,9 @@ const idxDec3 = kids3.findIndex((c) => c.classList.contains("decision-wrap") || 
 const idxActs3 = kids3.findIndex((c) => c.classList.contains("msg-acts"));
 assert.ok(idxRw3 > 0 && idxDec3 > idxRw3 && idxActs3 > idxDec3, "DOM order: prose -> .msg-report-workers -> decision -> .msg-acts");
 
-// Check e4 (legacy re.worker fallback)
+// Check e4 (frontend consumes canonical report_workers only; legacy re.worker normalization happens on backend)
 const msg4 = superThread.querySelector('.msg.assistant[data-id="e4"]');
-const rw4 = msg4.querySelectorAll(".msg-report-workers > a.msg-report-worker");
-assert.equal(rw4.length, 1, "legacy e4 falls back to re.worker");
-assert.equal(rw4[0].dataset.openWorker, "wk-legacy");
-assert.equal(rw4[0].querySelector(".mrw-label").textContent, "历史巡检");
+assert.equal(msg4.querySelector(".msg-report-workers"), null, "frontend consumes canonical report_workers only (no dual-field fallback)");
 
 // Check e5 (non-worker reply has zero extra elements)
 const msg5 = superThread.querySelector('.msg.assistant[data-id="e5"]');
@@ -529,12 +529,14 @@ const msg2After = superThread.querySelector('.msg.assistant[data-id="e2"]');
 assert.equal(msg2After.querySelector("p"), pBefore, "in-place report worker patch does not rebuild prose <p>");
 assert.equal(msg2After.querySelector(".msg-report-worker .mrw-label").textContent, "压测终版");
 
-// Check English i18n
+// Check English i18n: visible label stays bare worker name while aria-label/title localize cleanly
 T.setLang("en");
 T.renderSuper({ force: true });
-assert.equal(superThread.querySelector('.msg.assistant[data-id="e2"] .mrw-hint').textContent, "Original reply");
+const enLink = superThread.querySelector('.msg.assistant[data-id="e2"] a.msg-report-worker');
+assert.equal(enLink.textContent.trim(), "压测终版");
+assert.equal(enLink.getAttribute("aria-label"), "Open original reply from 压测终版");
 
-console.log("OK: source worker report shortcuts verified (single, multi, legacy fallback, plain-zero, click-to-drawer, in-place patch, ZH+EN)");
+console.log("OK: trimmed source worker report shortcuts verified (bare icon+label+chev, single/multi, canonical report_workers only, plain-zero, click-to-drawer, in-place patch, ZH+EN)");
 `
 
 	out, err := runNodeScript(t, ".", script, appJSPath, appCSSPath, workerJSPath)

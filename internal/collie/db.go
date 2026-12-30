@@ -1150,6 +1150,7 @@ func hydrateEntryRow(data string, colSourceLabel, colSourceURL string, colSource
 		v.Topic = cleanTopic(v.Topic)
 	}
 	normalizeEntryFeedback(v)
+	normalizeEntryReportWorkers(v)
 	return v, true
 }
 

@@ -106,8 +106,11 @@ func TestReplyReportWorkersAttributionAndPersistence(t *testing.T) {
 		t.Fatalf("multi --worker parse err=%v warn=%q", err, warnMulti)
 	}
 	ws, _ := bodyMulti["workers"].([]string)
-	if len(ws) != 2 || ws[0] != "wk-perf" || ws[1] != "wk-notes" || bodyMulti["worker"] != "wk-perf" {
+	if len(ws) != 2 || ws[0] != "wk-perf" || ws[1] != "wk-notes" {
 		t.Fatalf("multi --worker deduplication/order wrong: %+v", bodyMulti)
+	}
+	if _, dupSingle := bodyMulti["worker"]; dupSingle {
+		t.Fatalf("multi --worker must not duplicate single worker key: %+v", bodyMulti)
 	}
 
 	// 3) Multi-worker HTTP reply preserves both workers in order and leaves Re nil when --re omitted.
@@ -183,7 +186,34 @@ func TestReplyReportWorkersAttributionAndPersistence(t *testing.T) {
 		t.Fatalf("reloaded multi ReportWorkers = %+v", got)
 	}
 
-	// 9) GET /api/super returns ReportWorkers on serialized entries.
+	// 9) Legacy DB row with only re.worker (no report_workers in JSON) is normalized
+	//    on read (hydrateEntryRow / loadState) and on API clone (/api/super) with zero migration.
+	legacyJSON := `{"id":"e900","role":"collie","thread":"chat:main","text":"历史只带 re.worker 的旧记录","at":"2026-12-30T04:00:00Z","re":{"entry":"e1","worker":"wk-perf","worker_id":"w_perf_1","who":"你","text":"old"}}`
+	if _, err := db.Exec(`INSERT INTO entries(id, n, at, thread, data, topic) VALUES('e900', 900, ?, 'chat:main', ?, '发布准备')`, now.Unix(), legacyJSON); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	reloadedLegacy, err := loadState(db, dir)
+	if err != nil {
+		t.Fatalf("reload legacy state: %v", err)
+	}
+	var gotLegacy *Entry
+	for _, e := range reloadedLegacy.Entries {
+		if e != nil && e.ID == "e900" {
+			gotLegacy = e
+			break
+		}
+	}
+	if gotLegacy == nil || len(gotLegacy.ReportWorkers) != 1 || gotLegacy.ReportWorkers[0].Name != "wk-perf" || gotLegacy.ReportWorkers[0].WorkerID != "w_perf_1" {
+		t.Fatalf("legacy row read normalization = %+v, want ReportWorkers=[wk-perf/w_perf_1]", gotLegacy)
+	}
+	sp.mu.Lock()
+	sp.st.Entries = append(sp.st.Entries, &Entry{
+		ID: "e901", Role: "collie", Thread: mainThread, Text: "内存态旧对象", At: now,
+		Re: &Quote{Entry: uAsk.ID, Worker: "wk-notes", WorkerID: "w_notes_2", Who: "你", Text: "old"},
+	})
+	sp.mu.Unlock()
+
+	// 10) GET /api/super returns canonical ReportWorkers on both new and normalized legacy entries.
 	recSuper := httptest.NewRecorder()
 	reqSuper := httptest.NewRequest(http.MethodGet, "/api/super", nil)
 	reqSuper.Header.Set("Authorization", "Bearer test-tok")
@@ -195,14 +225,22 @@ func TestReplyReportWorkersAttributionAndPersistence(t *testing.T) {
 	if err := json.Unmarshal(recSuper.Body.Bytes(), &view); err != nil {
 		t.Fatalf("decode /api/super: %v", err)
 	}
-	var foundMulti *Entry
+	var foundMulti, foundLegacyMem *Entry
 	for _, e := range view.Entries {
-		if e != nil && e.ID == eMulti.ID {
+		if e == nil {
+			continue
+		}
+		if e.ID == eMulti.ID {
 			foundMulti = e
-			break
+		}
+		if e.ID == "e901" {
+			foundLegacyMem = e
 		}
 	}
 	if foundMulti == nil || len(foundMulti.ReportWorkers) != 2 {
 		t.Fatalf("/api/super missing ReportWorkers on %s: %+v", eMulti.ID, foundMulti)
+	}
+	if foundLegacyMem == nil || len(foundLegacyMem.ReportWorkers) != 1 || foundLegacyMem.ReportWorkers[0].Name != "wk-notes" || foundLegacyMem.ReportWorkers[0].WorkerID != "w_notes_2" {
+		t.Fatalf("/api/super missing normalized ReportWorkers on legacy memory entry e901: %+v", foundLegacyMem)
 	}
 }

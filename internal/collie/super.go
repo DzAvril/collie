@@ -1004,6 +1004,7 @@ func cloneEntry(e *Entry) *Entry {
 	}
 	ec.Files = slices.Clone(e.Files)
 	ec.ReportWorkers = slices.Clone(e.ReportWorkers)
+	normalizeEntryReportWorkers(&ec)
 	ec.Reactions = cloneEntryReactions(e.Reactions)
 	ec.Grounding = cloneEntryGrounding(e.Grounding)
 	ec.feishuOriginChain = nil
@@ -2087,6 +2088,23 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 }
 
 const maxReplyReportWorkers = 8
+
+// normalizeEntryReportWorkers folds legacy Re.Worker provenance into canonical
+// ReportWorkers on read/clone so frontend consumers rely on ReportWorkers alone
+// with zero DB migration.
+func normalizeEntryReportWorkers(e *Entry) {
+	if e == nil || e.Role != "collie" || len(e.ReportWorkers) > 0 || e.Re == nil {
+		return
+	}
+	name := strings.TrimSpace(e.Re.Worker)
+	if name == "" || name == routerName {
+		return
+	}
+	e.ReportWorkers = []WorkerRef{{
+		Name:     name,
+		WorkerID: strings.TrimSpace(e.Re.WorkerID),
+	}}
+}
 
 func cleanWorkerNameList(raw []string) []string {
 	if len(raw) == 0 {

@@ -1313,14 +1313,10 @@
   }
 
   function resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers) {
-    if (!e || e.role !== "collie") return [];
-    const src = Array.isArray(e.report_workers) && e.report_workers.length
-      ? e.report_workers
-      : (e.re?.worker ? [{ name: e.re.worker }] : null);
-    if (!src) return [];
+    if (!e || e.role !== "collie" || !Array.isArray(e.report_workers) || !e.report_workers.length) return [];
     const skip = new Set((attachedWorkers || []).map((w) => String(w?.ref || "").trim()).filter(Boolean));
     const out = [];
-    for (const it of src) {
+    for (const it of e.report_workers) {
       const name = String(typeof it === "string" ? it : it?.name || "").trim();
       if (!name || name === ROUTER || name.startsWith("h:") || isPeerRef(name) || /[:/]/.test(name) || skip.has(name)) continue;
       skip.add(name);
@@ -1339,13 +1335,10 @@
 
   function renderReportWorkersHtml(refs) {
     if (!refs?.length) return "";
-    const origLbl = tx("reportRef.viewOriginal", "原版回复");
-    const multi = refs.length > 1;
     const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.25" width="10" height="11.5" rx="1.8"/><path d="M5.5 6h5M5.5 8.75h5M5.5 11.25h3.2"/></svg>';
     const chev = '<svg class="dl-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25"/></svg>';
-    const hint = multi ? "" : `<span class="mrw-sep" aria-hidden="true">·</span><span class="mrw-hint">${esc(origLbl)}</span>`;
-    const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${hint}${chev}</a>`).join("");
-    return `<div class="msg-report-workers${multi ? " is-multi" : ""}" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${multi ? `<span class="mrw-kicker" aria-hidden="true">${esc(origLbl)}</span>` : ""}${items}</div>`;
+    const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${chev}</a>`).join("");
+    return `<div class="msg-report-workers" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${items}</div>`;
   }
 
   function latestSpawnKeyByRef(entries) {

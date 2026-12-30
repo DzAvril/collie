@@ -963,12 +963,13 @@ a.msg-worker-row:focus-visible {
 /* Source worker report shortcut (frameless monochrome footnote below Collie summary) */
 .msg-report-workers {
   margin-top: 8px;
+  margin-left: -7px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  gap: 2px 4px;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% + 7px);
 }
 .msg-workers + .msg-report-workers {
   margin-top: 3px;
@@ -982,21 +983,12 @@ a.msg-worker-row:focus-visible {
 .msg-report-workers + :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts) {
   margin-top: 8px;
 }
-.msg-report-workers .mrw-kicker {
-  flex: none;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-3);
-  margin-right: 2px;
-  user-select: none;
-}
 .msg-report-worker {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: calc(100% + 14px);
+  max-width: 100%;
   min-width: 0;
-  margin-inline: -7px;
   padding: 3.5px 7px;
   border: 0;
   border-radius: 7px;
@@ -1012,11 +1004,6 @@ a.msg-worker-row:focus-visible {
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition: background-color 140ms ease, color 140ms ease;
-}
-.msg-report-workers.is-multi .msg-report-worker {
-  margin-inline: 0;
-  max-width: 100%;
-  padding: 3px 6px;
 }
 .msg.assistant a.msg-report-worker {
   color: var(--fg-3);
@@ -1041,16 +1028,6 @@ a.msg-worker-row:focus-visible {
   color: var(--fg-2);
   font-weight: 500;
   transition: color 140ms ease;
-}
-.msg-report-worker .mrw-sep {
-  flex: none;
-  color: var(--fg-3);
-  opacity: .62;
-}
-.msg-report-worker .mrw-hint {
-  flex: none;
-  font-size: 12px;
-  color: var(--fg-3);
 }
 @media (hover: hover) {
   a.msg-report-worker:hover {
@@ -1085,9 +1062,6 @@ a.msg-report-worker:focus-visible {
 @media (max-width: 760px), (pointer: coarse) {
   .msg-report-worker {
     min-block-size: 29px;
-    padding: 4px 7px;
-  }
-  .msg-report-workers.is-multi .msg-report-worker {
     padding: 4px 7px;
   }
 }

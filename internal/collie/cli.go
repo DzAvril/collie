@@ -533,8 +533,9 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	}
 	body := map[string]any{"text": t, "thread": *thread, "re": *re}
 	if wList := cleanWorkerNameList(workers); len(wList) > 0 {
-		body["worker"] = wList[0]
-		if len(wList) > 1 {
+		if len(wList) == 1 {
+			body["worker"] = wList[0]
+		} else {
 			body["workers"] = wList
 		}
 	}
