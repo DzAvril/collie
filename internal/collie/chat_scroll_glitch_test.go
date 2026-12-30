@@ -192,10 +192,10 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + ": resting >=1001px #v-collie scroller/thread must not permanently promote scroll-position or 3D transform layers",
   );
   assert.ok(
-    dockedBlock.includes("#v-collie.is-collie-gliding .thread")
-      && dockedBlock.includes("#v-collie.is-collie-gliding .working-row")
-      && dockedBlock.includes("#v-collie.is-collie-gliding .composer"),
-    name + ": #v-collie .thread/.working-row/.composer transform promotion must be scoped transiently to .is-collie-gliding",
+    dockedBlock.includes("#v-collie.is-collie-gliding > .viewer.chatbg > #super-thread")
+      && dockedBlock.includes("#v-collie.is-collie-gliding > .viewer.chatbg > #super-working")
+      && dockedBlock.includes("#v-collie.is-collie-gliding > #super-composer"),
+    name + ": #v-collie #super-thread/#super-working/#super-composer transform promotion must be scoped transiently to .is-collie-gliding",
   );
 
   // Wide desktop Notes keeps integer-snapped --notes-shift and 2D translateX at rest for thread, working-row, and composer.
@@ -205,8 +205,8 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + ": --notes-shift must snap to integer CSS pixels when round() is supported",
   );
   assert.ok(
-    src.includes("#v-collie.has-notes:not(.is-collie-gliding) .thread,\n  #v-collie.has-notes:not(.is-collie-gliding) .working-row,\n  #v-collie.has-notes:not(.is-collie-gliding) .composer {\n    transform: translateX(var(--notes-shift));\n  }"),
-    name + ": resting wide-notes .thread/.working-row/.composer must all use 2D translateX to avoid permanent 3D composited layers",
+    src.includes("#v-collie.has-notes:not(.is-collie-gliding) > .viewer.chatbg > :is(#super-thread, #super-working),\n  #v-collie.has-notes:not(.is-collie-gliding) > #super-composer,\n  #v-collie.has-notes:not(.notes-left):not(.is-collie-gliding) > .collie-top > .router-pending-bar {\n    transform: translateX(var(--notes-shift));\n  }"),
+    name + ": resting wide-notes #super-thread/#super-working/#super-composer must all use 2D translateX to avoid permanent 3D composited layers",
   );
 
   // Main-thread scrollbar-color transition must never run on long scrollers.

@@ -34,8 +34,8 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + " must not rely on inherited --side-w from :root",
   );
   assert.ok(
-    src.includes("#v-collie :is(#super-thread, #super-working, #super-composer, #today-pane)")
-      && src.includes(".app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer)"),
+    src.includes("#v-collie > .viewer.chatbg > :is(#super-thread, #super-working),\n  #v-collie > :is(#super-composer, #today-pane)")
+      && src.includes(".app.side-collapsed:not(.is-side-closing) #v-collie > .viewer.chatbg > :is(#super-thread, #super-working),\n  .app.side-collapsed:not(.is-side-closing) #v-collie > :is(#super-composer, #today-pane)"),
     name + " must scope non-inheriting --notes-shift variables directly to #super-thread/#super-working/#super-composer/#today-pane",
   );
   assert.ok(

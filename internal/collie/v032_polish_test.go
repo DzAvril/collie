@@ -204,7 +204,7 @@ assert.ok(threadHtml.includes('class="mine has-media"') && threadHtml.includes('
 const textBubbleMatch = threadHtml.match(/<div class="msg user" data-id="e1"[^>]*>([\s\S]*?)<\/div>/);
 assert.ok(textBubbleMatch && textBubbleMatch[1].includes("截图给你看") && !textBubbleMatch[1].includes("mine-media") && !textBubbleMatch[1].includes("thumb"), "text bubble must NOT wrap image thumbnails");
 assert.ok(threadHtml.includes('class="mine is-media-only"') && threadHtml.includes('<div class="msg user is-media-only" data-id="e2"'), "pure image-only message renders without dark text bubble");
-assert.ok(cssSrc.includes("#v-collie.is-collie-gliding .working-row .wk-t { animation-play-state: paused; }"), "gliding state pauses shimmer repaint on .working-row .wk-t");
+assert.ok(cssSrc.includes("#v-collie.is-collie-gliding > .viewer.chatbg > #super-working .wk-t { animation-play-state: paused; }"), "gliding state pauses shimmer repaint on #super-working .wk-t");
 
 console.log("OK: all v0.3.2 polish runtime contracts passed");
 `

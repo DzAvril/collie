@@ -72,10 +72,11 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 			"--tc-air-l: 216px;",
 			"max-width: min(100%, calc(var(--col) - var(--tc-col-inset)), max(160px, calc(100cqi - 2 * var(--tc-air-l))));",
 			"#v-collie.has-notes:not(.notes-left) .topic-crumb {",
-			"--tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));",
+			"--tc-air-l: max(var(--tc-l), 236px);",
+			"--tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-air-l) + 80px - 50cqi)));",
 			"grid-area: 1 / 1 / 2 / -1;",
 			"transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);",
-			"max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));",
+			"max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-air-l))));",
 			".app #v-collie.has-notes.notes-left .topic-crumb {",
 		} {
 			if !strings.Contains(pair.src, want) {
@@ -104,12 +105,13 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 		notesFree := ((tc.vw - tc.sideW) - col) / 2
 		notesShiftAbs := math.Min(140, math.Max(0, notesFree-20))
 		notesShift := -math.Round(notesShiftAbs)
-		tcS := math.Max(notesShift, math.Min(0, tcL+80-0.5*tc.cqi))
-		maxW := math.Min(tc.cqi, math.Min(col, math.Max(160, tc.cqi+2*tcS-2*tcL)))
+		tcAirL := math.Max(tcL, 236.0)
+		tcS := math.Max(notesShift, math.Min(0, tcAirL+80-0.5*tc.cqi))
+		maxW := math.Min(tc.cqi, math.Min(col, math.Max(160, tc.cqi+2*tcS-2*tcAirL)))
 		actualW := math.Min(wideTabContent, maxW)
 		leftEdge := 0.5*tc.cqi + tcS - 0.5*actualW
-		if leftEdge < tcL-0.5 {
-			t.Fatalf("%s: leftEdge=%.1f crossed --tc-l=%.1f (tcS=%.1f maxW=%.1f)", tc.name, leftEdge, tcL, tcS, maxW)
+		if leftEdge < tcAirL-0.5 {
+			t.Fatalf("%s: leftEdge=%.1f crossed --tc-air-l=%.1f (tcS=%.1f maxW=%.1f)", tc.name, leftEdge, tcAirL, tcS, maxW)
 		}
 		if leftEdge-headBtnRightInTop <= 0 {
 			t.Fatalf("%s: overlapped #collie-head-btn (gap=%.1f)", tc.name, leftEdge-headBtnRightInTop)

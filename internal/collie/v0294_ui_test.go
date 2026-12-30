@@ -21,8 +21,8 @@ const appSrc = bundle.readWebAppJS();
 // 1) Static HTML & CSS contracts for v0.2.94
 // 1a) #super-working aligns identically with #super-thread in wide notebook mode and mobile
 assert.ok(
-  cssSrc.includes("#v-collie.has-notes.is-collie-gliding .thread,\n  #v-collie.has-notes.is-collie-gliding .working-row")
-    && cssSrc.includes("#v-collie.has-notes:not(.is-collie-gliding) .thread,\n  #v-collie.has-notes:not(.is-collie-gliding) .working-row"),
+  cssSrc.includes("#v-collie.has-notes.is-collie-gliding > .viewer.chatbg > :is(#super-thread, #super-working)")
+    && cssSrc.includes("#v-collie.has-notes:not(.is-collie-gliding) > .viewer.chatbg > :is(#super-thread, #super-working)"),
   "working-row must share exact shift/alignment with .thread under #v-collie.has-notes",
 );
 assert.ok(cssSrc.includes(".working-row { padding: 0 16px 18px; }"), "mobile working-row must match mobile .thread 16px side padding");
