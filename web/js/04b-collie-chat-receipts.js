@@ -916,9 +916,10 @@
     const files = getInlineFiles(id);
     if (!files.length) return "";
     return files.map((f, i) => {
-      const hasThumb = !!(f.isImage && f.thumb);
+      const hasThumb = !!(f.isImage && f.thumb && !f.thumbFailed);
+      const previewAttr = hasThumb ? ` data-inline-file-preview="${i}" data-inline-file-entry="${esc(id)}"` : "";
       const thumb = hasThumb
-        ? `<img src="${esc(f.thumb)}" alt="">`
+        ? `<img src="${esc(f.thumb)}" alt=""${previewAttr}>`
         : `<span class="ri-file-name">${esc(shortFileName(f.name))}</span>`;
       const tip = inlineUploadTipOf(f);
       const st = tip ? ` title="${esc(tip)}"` : "";

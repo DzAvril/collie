@@ -3873,7 +3873,7 @@
       return;
     }
     const rawImg = e.target.closest(".msg img, .mem-body img, .fv-md img, .rv-md img");
-    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, a[href]")) {
+    if (rawImg && !rawImg.closest(".thumb, .md-img-btn, .avatar, a[href], .ri-file-chip")) {
       const u = rawImg.currentSrc || rawImg.getAttribute("src") || "";
       if (u) {
         e.preventDefault();

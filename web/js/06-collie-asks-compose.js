@@ -2151,6 +2151,17 @@
       }
       return true;
     }
+    const previewFileEl = ev.target.closest("[data-inline-file-preview]");
+    if (previewFileEl) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const entryId = previewFileEl.dataset.inlineFileEntry || previewFileEl.closest?.("[data-inline-box]")?.dataset?.inlineBox || "";
+      const idx = +previewFileEl.dataset.inlineFilePreview;
+      if (entryId && Number.isInteger(idx) && idx >= 0) {
+        openPendingImagePreview(getInlineFiles(entryId), idx);
+      }
+      return true;
+    }
     const attachBtn = ev.target.closest("[data-inline-attach]");
     if (attachBtn) {
       ev.preventDefault();
@@ -2536,7 +2547,7 @@
       if (lastInlineFocusMeta && !ev.target?.closest?.("[data-toggle-inline]")) lastInlineFocusMeta = null;
       return;
     }
-    const inlineBtn = ev.target.closest?.("button[data-inline-send], button[data-inline-attach], button[data-inline-quote-clear], button[data-inline-file-rm], button[data-inline-file-retry]");
+    const inlineBtn = ev.target.closest?.("button[data-inline-send], button[data-inline-attach], button[data-inline-quote-clear], button[data-inline-file-rm], button[data-inline-file-retry], [data-inline-file-preview]");
     if (inlineBtn) {
       if (findVisibleMainInlineBox(box) && ($("#v-collie")?.classList?.contains?.("is-inline-focus") || isMainInlineFocused())) {
         holdCollieInlineFocus();
