@@ -62821,7 +62821,7 @@
       }
       used.add(btn);
       const st = item.status || "idle", hasDot = st === "running" || st === "attn", isRecent = !!item.isRecent;
-      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}`);
+      nbSetProp(btn, "className", `tc-seg-item tc-pin-item${item.isSelected ? " is-selected" : ""}${item.isTemp ? " is-temp" : ""}${isRecent ? " is-recent" : ""}${_tcDrag?.started && _tcDrag.item === btn ? " is-dragging" : ""}`);
       Object.assign(btn.dataset, { tcKey: item.key, tcRoot: item.rootId || "", tcTopic: item.topic || "", tcLatest: item.latestId || "", tcStatus: st, tcTitle: item.title || "" });
       if (isRecent) btn.dataset.tcRecent = "1";
       else delete btn.dataset.tcRecent;
@@ -62862,9 +62862,12 @@
       return btn;
     };
     const nodes = items.map(makeBtn);
+    const draggingActive = !!_tcDrag?.started;
     let domMutated = false;
-    for (const ch of [...(tcTrackEl.children || [])]) {
-      if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) { ch.remove?.(); domMutated = true; }
+    if (!draggingActive) {
+      for (const ch of [...(tcTrackEl.children || [])]) {
+        if (ch?.classList?.contains?.("tc-pin-item") && !used.has(ch)) { ch.remove?.(); domMutated = true; }
+      }
     }
     const mvPin = (n, ref) => { if (n.parentNode === tcTrackEl && !(typeof Node !== "undefined" && n instanceof Node)) n.remove?.(); _nbPlace(tcTrackEl, n, ref); };
     const _nextPinSib = (el) => {
@@ -62874,7 +62877,7 @@
     };
     const curPins = [...(tcTrackEl.children || [])].filter((c) => c?.classList?.contains?.("tc-pin-item"));
     let activeRecentSep = hasRecentSepSlot ? tcRecentSep : null;
-    if (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i])) {
+    if (!draggingActive && (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i]))) {
       domMutated = true;
       const renIdx = renamingBtn ? nodes.indexOf(renamingBtn) : -1;
       if (renIdx >= 0 && tsbRenameForm?.parentNode === tcTrackEl) {
@@ -64482,6 +64485,12 @@
   };
   let _tcCtxRightDown = false, _tcCtxPending = null;
   tcTrackEl?.addEventListener?.("scroll", _syncTcTrackFade, { passive: true });
+  tcTrackEl?.addEventListener?.("wheel", (e) => {
+    if (!e || tcTrackEl.scrollWidth <= tcTrackEl.clientWidth + 1) return;
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    tcTrackEl.scrollLeft += e.deltaY;
+    e.preventDefault?.();
+  }, { passive: false });
   window.addEventListener?.("resize", _syncTcTrackFade, { passive: true });
   function canMobileTopicEdgeSwipe() {
     if (!activeThreadRoot) return false;
@@ -64560,14 +64569,25 @@
       d.item.classList?.add?.("is-dragging");
     }
     e.preventDefault();
-    d.item.style.translate = `${Math.round(dx)}px 0`;
+    const trackR = tcTrackEl?.getBoundingClientRect?.() || tsbEl?.getBoundingClientRect?.();
+    const itemR = d.rects[d.origIdx];
+    let clampedDx = dx;
+    if (trackR && itemR) {
+      const minDx = Math.min(0, trackR.left - itemR.left);
+      const maxDx = Math.max(0, trackR.right - itemR.right);
+      clampedDx = Math.max(minDx, Math.min(dx, maxDx));
+    }
+    d.item.style.translate = `${Math.round(clampedDx)}px 0`;
     const rects = d.rects, n = rects.length, di = rects.findIndex((r) => e.clientX < r.left + r.width / 2), dropIdx = di < 0 ? n : di;
     d.targetIdx = dropIdx;
     if (dropIdx === d.origIdx || dropIdx === d.origIdx + 1) { _tcClearDrop(); return; }
     const gx = dropIdx === 0 ? rects[0].left - 5 : dropIdx === n ? rects[n - 1].right + 5 : (rects[dropIdx - 1].right + rects[dropIdx].left) / 2, refR = rects[Math.min(dropIdx, n - 1)];
+    const tsbR = tsbEl?.getBoundingClientRect?.();
+    const ox = tsbR ? tsbR.left + (tsbEl.clientLeft || 0) : 0;
+    const oy = tsbR ? tsbR.top + (tsbEl.clientTop || 0) : 0;
     tsbEl?.setAttribute?.("data-drop", "1");
-    tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx)}px`);
-    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3)}px`);
+    tsbEl?.style?.setProperty?.("--drop-x", `${Math.round(gx - ox)}px`);
+    tsbEl?.style?.setProperty?.("--drop-y", `${Math.round(refR.top + 3 - oy)}px`);
     tsbEl?.style?.setProperty?.("--drop-h", `${Math.max(18, Math.round(refR.height - 6))}px`);
   });
   document.addEventListener("pointerup", (e) => {

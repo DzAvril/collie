@@ -8132,7 +8132,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
   -webkit-tap-highlight-color: transparent;
   transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease, scale 160ms var(--glass-ease-press);
 }
-.tc-pin-item { max-width: 144px; }
+.tc-pin-item { flex: 0 1 auto; min-width: 60px; max-width: 144px; }
 @media (hover: hover) {
   .tc-seg-item:not(.is-selected):hover {
     background: var(--tc-hover-bg);
@@ -8208,6 +8208,7 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 
 /* Restrained visual cue for the single persistent recent-unpinned slot (left hairline separator + subtle clock icon, zero dashed border) */
 .tc-pin-item.is-recent {
+  min-width: 72px;
   padding: 0 10px;
   border: none;
   color: var(--fg-2);
@@ -8256,12 +8257,13 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 
 /* Native pointer drag-to-reorder visuals (desktop mouse only; drop marker via ::before/::after) */
 html.tc-dragging, html.tc-dragging * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
-.tc-pin-item.is-dragging {
-  position: relative; z-index: 5; opacity: .88; pointer-events: none;
+.tc-pin-item.is-dragging,
+#v-collie .d-head > .topic-crumb .tc-seg-item.tc-pin-item.is-dragging {
+  position: relative; z-index: 5; background: var(--bg-2); opacity: 1; pointer-events: none; transition: none;
 }
 .topic-crumb[data-drop]::before,
 .topic-crumb[data-drop]::after {
-  content: ""; position: fixed; pointer-events: none; z-index: var(--z-header-pop);
+  content: ""; position: absolute; pointer-events: none; z-index: var(--z-header-pop);
 }
 .topic-crumb[data-drop]::after {
   left: calc(var(--drop-x, 0px) - 1px);
