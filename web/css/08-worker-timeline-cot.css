@@ -949,11 +949,146 @@ a.msg-worker-row:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   .msg-worker-row,
-  .msg-worker-row .dl-chev {
+  .msg-worker-row .dl-chev,
+  .msg-report-worker,
+  .msg-report-worker .dl-chev {
     transition: none;
   }
-  a.msg-worker-row:hover .dl-chev {
+  a.msg-worker-row:hover .dl-chev,
+  a.msg-report-worker:hover .dl-chev {
     transform: none;
+  }
+}
+
+/* Source worker report shortcut (frameless monochrome footnote below Collie summary) */
+.msg-report-workers {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.msg-workers + .msg-report-workers {
+  margin-top: 3px;
+}
+.msg.assistant > :has(+ .msg-report-workers) {
+  margin-bottom: 0;
+}
+.msg-report-workers + :is(.decision-wrap, .reply-opts) {
+  margin-top: 11px;
+}
+.msg-report-workers + :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts) {
+  margin-top: 8px;
+}
+.msg-report-workers .mrw-kicker {
+  flex: none;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-3);
+  margin-right: 2px;
+  user-select: none;
+}
+.msg-report-worker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% + 14px);
+  min-width: 0;
+  margin-inline: -7px;
+  padding: 3.5px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-3);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.msg-report-workers.is-multi .msg-report-worker {
+  margin-inline: 0;
+  max-width: 100%;
+  padding: 3px 6px;
+}
+.msg.assistant a.msg-report-worker {
+  color: var(--fg-3);
+  text-decoration: none;
+}
+.msg-report-worker .mrw-ico {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .72;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.msg-report-worker .mrw-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-2);
+  font-weight: 500;
+  transition: color 140ms ease;
+}
+.msg-report-worker .mrw-sep {
+  flex: none;
+  color: var(--fg-3);
+  opacity: .62;
+}
+.msg-report-worker .mrw-hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+@media (hover: hover) {
+  a.msg-report-worker:hover {
+    background: color-mix(in srgb, var(--fg) 4.2%, transparent);
+    color: var(--fg);
+  }
+  a.msg-report-worker:hover .mrw-ico {
+    opacity: .92;
+  }
+  a.msg-report-worker:hover .mrw-label {
+    color: var(--fg);
+  }
+  a.msg-report-worker:hover .dl-chev {
+    opacity: .92;
+    color: var(--fg-2);
+    transform: translateX(2px);
+  }
+}
+a.msg-report-worker:active {
+  background: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  color: var(--fg);
+}
+a.msg-report-worker:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--fg) 45%, transparent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  a.msg-report-worker:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .msg-report-worker {
+    min-block-size: 29px;
+    padding: 4px 7px;
+  }
+  .msg-report-workers.is-multi .msg-report-worker {
+    padding: 4px 7px;
   }
 }
 

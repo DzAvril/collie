@@ -45,7 +45,7 @@
     return !!(el?.classList?.contains("decision-wrap") || el?.classList?.contains("reply-opts") || el?.classList?.contains("reply-receipt") || el?.classList?.contains("reply-receipt-wrap"));
   }
   function isFooterRevealBlock(el) {
-    return !!(el?.classList?.contains("inplace-receipts") || el?.classList?.contains("msg-workers"));
+    return !!(el?.classList?.contains("inplace-receipts") || el?.classList?.contains("msg-workers") || el?.classList?.contains("msg-report-workers"));
   }
   function isChromeRevealBlock(el) {
     return !!(el?.classList?.contains("pin-eyebrow") || el?.classList?.contains("pin-ind") || el?.classList?.contains("src-badge") || el?.classList?.contains("re"));
@@ -721,6 +721,8 @@
         if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
         if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
         if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
+        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
+        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
         if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
         if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
         if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
@@ -812,6 +814,8 @@
         if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
         if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
         if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
+        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
+        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
         if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
         if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
         if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
@@ -917,6 +921,8 @@
             if (it.quoteSig !== undefined) fresh._collieQuoteSig = it.quoteSig;
             if (it.workersSig !== undefined) fresh._collieWorkersSig = it.workersSig;
             if (it.attachedWorkers !== undefined) fresh._collieWorkersCount = it.attachedWorkers.length;
+            if (it.reportWorkersSig !== undefined) fresh._collieReportWorkersSig = it.reportWorkersSig;
+            if (it.reportWorkers !== undefined) fresh._collieReportWorkersCount = it.reportWorkers.length;
             if (it.optsHtml !== undefined) fresh._collieOptsHtml = it.optsHtml;
             if (it.optsSig !== undefined) fresh._collieOptsSig = it.optsSig;
             if (it.groundingMetaSig !== undefined) fresh._collieGroundingMetaSig = it.groundingMetaSig;

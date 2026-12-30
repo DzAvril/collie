@@ -472,7 +472,8 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	fs := newCLIFlagSet("reply", helpOut, errOut, replyUsageText)
 	thread := fs.String("thread", mainThread, "thread to reply in")
 	re := fs.String("re", "", "the event (t123) this answers, shown to the human as a quote")
-	worker := fs.String("worker", "", "optional worker name this reply reports on when --re is omitted")
+	var workers flagList
+	fs.Var(&workers, "worker", "source worker name(s) this reply reports on (repeatable; auto-filled when --re points to a worker trigger)")
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this thread")
 	summary := fs.String("summary", "", "optional 1-line progress summary recorded on topic metadata for Today view")
 	var opts flagList
@@ -531,8 +532,11 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 		return nil, "", fmt.Errorf("text is required")
 	}
 	body := map[string]any{"text": t, "thread": *thread, "re": *re}
-	if wn := strings.TrimSpace(*worker); wn != "" {
-		body["worker"] = wn
+	if wList := cleanWorkerNameList(workers); len(wList) > 0 {
+		body["worker"] = wList[0]
+		if len(wList) > 1 {
+			body["workers"] = wList
+		}
 	}
 	if tp != "" {
 		body["topic"] = tp
@@ -3752,7 +3756,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 - Skip ` + "`tasks/`" + ` for one-off jobs via ` + "`list`" + `, plans in ` + "`notes/`" + ` or ` + "`okr.md`" + `. Move to ` + "`tasks/done/`" + ` when done; keep open for sign-off, proposals, cards, or timers.
 
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
-- ` + "`reply [--re ID --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
+- ` + "`reply [--re ID --worker W... --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint a 4-12 char title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `. Rename a drifted topic via ` + "`topic mv --force`" + `, or split lumped items via ` + "`topic set --force --entry --worker`" + `.
   - Updates, done reports, FYIs omit ` + "`--opt`" + `/` + "`--check`" + `; ` + "`--copy-open`" + ` on drafts only. ` + "`--check`" + ` alone for human todos, waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` if none). Drop stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
   - ` + "`--suggest`" + `: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.

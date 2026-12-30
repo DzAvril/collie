@@ -1003,6 +1003,7 @@ func cloneEntry(e *Entry) *Entry {
 		ec.Pick = &pk
 	}
 	ec.Files = slices.Clone(e.Files)
+	ec.ReportWorkers = slices.Clone(e.ReportWorkers)
 	ec.Reactions = cloneEntryReactions(e.Reactions)
 	ec.Grounding = cloneEntryGrounding(e.Grounding)
 	ec.feishuOriginChain = nil
@@ -2085,7 +2086,123 @@ func (sp *Super) postReplyWithRemind(thread, text, reID, worker string, opts []s
 	return sp.postReplyWithRemindAndSummary(thread, text, reID, worker, opts, check, files, src, copyOpen, noCopyOpen, topic, "", supersedes, remindSpec, suggest, scan, scope)
 }
 
+const maxReplyReportWorkers = 8
+
+func cleanWorkerNameList(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		for _, part := range strings.Split(item, ",") {
+			name := strings.TrimSpace(part)
+			if name == "" || name == routerName || seen[name] {
+				continue
+			}
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func mergeWorkerNameInputs(single string, many []string) []string {
+	if strings.TrimSpace(single) == "" && len(many) == 0 {
+		return nil
+	}
+	combined := make([]string, 0, 1+len(many))
+	if s := strings.TrimSpace(single); s != "" {
+		combined = append(combined, s)
+	}
+	combined = append(combined, many...)
+	return cleanWorkerNameList(combined)
+}
+
+func (sp *Super) resolveReplyReportWorkersLocked(re *Quote, reTrig *Trigger, explicitWorkers []string, resolvedWorker string) ([]WorkerRef, []string) {
+	if sp == nil || sp.st == nil {
+		return nil, nil
+	}
+	var out []WorkerRef
+	var unknown []string
+	seen := map[string]bool{}
+	addWorker := func(w *Worker, fallbackName, fallbackID string) {
+		if len(out) >= maxReplyReportWorkers {
+			return
+		}
+		name := ""
+		wid := strings.TrimSpace(fallbackID)
+		label := ""
+		if w != nil {
+			name = strings.TrimSpace(w.Name)
+			if w.ID != "" {
+				wid = w.ID
+			}
+			label = cleanWorkerLabel(w.Label)
+		} else {
+			name = strings.TrimSpace(fallbackName)
+		}
+		if name == "" || name == routerName || seen[name] {
+			return
+		}
+		seen[name] = true
+		if label == name {
+			label = ""
+		}
+		out = append(out, WorkerRef{
+			Name:     name,
+			WorkerID: wid,
+			Label:    label,
+		})
+	}
+	if re != nil && strings.TrimSpace(re.Worker) != "" {
+		wName := strings.TrimSpace(re.Worker)
+		w := sp.workerForIdentityLocked(wName, re.WorkerID, time.Time{})
+		if w == nil && re.WorkerID == "" {
+			w = sp.st.Workers[wName]
+		}
+		if w != nil {
+			addWorker(w, wName, re.WorkerID)
+		} else if re.WorkerID == "" {
+			addWorker(nil, wName, "")
+		}
+	}
+	if reTrig != nil && reTrig.Source == "worker" {
+		if w := sp.workerForTriggerLocked(reTrig); w != nil {
+			addWorker(w, w.Name, w.ID)
+		}
+	}
+	if resolvedWorker != "" {
+		if w := sp.st.Workers[resolvedWorker]; w != nil {
+			addWorker(w, w.Name, w.ID)
+		}
+	}
+	for _, wn := range explicitWorkers {
+		if w := sp.st.Workers[wn]; w != nil {
+			addWorker(w, w.Name, w.ID)
+		} else {
+			unknown = append(unknown, wn)
+		}
+	}
+	if len(out) == 0 {
+		return nil, unknown
+	}
+	return out, unknown
+}
+
 func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, summary string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+	return sp.postReplyWithRemindSummaryAndWorkers(thread, text, reID, mergeWorkerNameInputs(worker, nil), opts, check, files, src, copyOpen, noCopyOpen, topic, summary, supersedes, remindSpec, suggest, scan, scope)
+}
+
+func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string, explicitWorkers []string, opts []string, check bool, files []string, src SourceMeta, copyOpen, noCopyOpen bool, topic string, summary string, supersedes []string, remindSpec string, suggest string, scan *routerReplyGrounding, scope approvalScope) (*Entry, []string, string, string, error) {
+	explicitWorkers = cleanWorkerNameList(explicitWorkers)
+	worker := ""
+	if len(explicitWorkers) == 1 {
+		worker = explicitWorkers[0]
+	}
 	text = strings.TrimSpace(text)
 	rawThread := strings.TrimSpace(thread)
 	peerThreadFallback := strings.HasPrefix(rawThread, "peer:")
@@ -2121,12 +2238,13 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	re, effReID, reWarn := sp.resolveReplyQuoteLocked(reID, tp)
 	var workerWarn, resolvedWorker string
 	if re == nil && strings.TrimSpace(reID) == "" {
-		if wn := strings.TrimSpace(worker); wn != "" {
+		if len(explicitWorkers) == 1 {
+			wn := explicitWorkers[0]
 			re, workerWarn = sp.workerProvenanceQuoteLocked(wn, tp, true)
 			if re != nil {
 				resolvedWorker = wn
 			}
-		} else if !peerThreadFallback {
+		} else if len(explicitWorkers) == 0 && !peerThreadFallback {
 			if sm.URL == "" && normalizeThreadID(thread) == mainThread {
 				re = sp.autoExternalSourceQuoteLocked(now, tp)
 			}
@@ -2139,6 +2257,18 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 				}
 			}
 		}
+	}
+	var preExplicitReTrig *Trigger
+	if reTrigID := strings.TrimPrefix(strings.TrimSpace(effReID), "#"); reTrigID != "" {
+		preExplicitReTrig = sp.findTriggerLocked(reTrigID)
+	}
+	reportWorkers, unknownWorkers := sp.resolveReplyReportWorkersLocked(re, preExplicitReTrig, explicitWorkers, resolvedWorker)
+	if workerWarn == "" && len(unknownWorkers) > 0 {
+		workerWarn = "--worker " + strings.Join(unknownWorkers, ", ") + " is not a worker I know; the reply went out without it"
+	}
+	primaryWorker := firstNonEmpty(worker, resolvedWorker)
+	if primaryWorker == "" && len(reportWorkers) == 1 {
+		primaryWorker = reportWorkers[0].Name
 	}
 	originChain := sp.replyOriginChainLocked(re, effReID, now)
 	if strings.TrimSpace(reID) != "" && effReID != "" && tp != "" {
@@ -2170,7 +2300,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	}
 	var replyChannel string
 	if !peerThreadFallback && peerRef == "" {
-		replyChannel = sp.resolveReplyIMChannelLocked(thread, reID, effReID, firstNonEmpty(strings.TrimSpace(worker), resolvedWorker), turnOrigin, re, now)
+		replyChannel = sp.resolveReplyIMChannelLocked(thread, reID, effReID, primaryWorker, turnOrigin, re, now)
 	}
 	if replyChannel != "" && replyChannel != feishuKind {
 		reFromFeishu = false
@@ -2185,7 +2315,7 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	}
 	e := &Entry{
 		ID: sp.st.nextID("e"), Role: "collie", Thread: thread, Topic: tp, Text: text, At: now,
-		Ref: peerRef, Re: re, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
+		Ref: peerRef, Re: re, ReportWorkers: reportWorkers, Options: opts, Files: fs, Check: check, Suggest: sg, ApprovalAction: scope.label,
 		feishuOriginChain: originChain,
 		replyChannel:      replyChannel,
 	}
@@ -2456,10 +2586,11 @@ func (sp *Super) postReplyWithRemindAndSummary(thread, text, reID, worker string
 	var warnParts []string
 	if reWarn != "" {
 		warnParts = append(warnParts, reWarn)
-	} else if workerWarn != "" {
-		warnParts = append(warnParts, workerWarn)
 	} else if strings.TrimSpace(reID) != "" && re == nil {
 		warnParts = append(warnParts, "--re "+reID+" is not an event or message I know; the reply went out without it")
+	}
+	if workerWarn != "" {
+		warnParts = append(warnParts, workerWarn)
 	}
 	if suggestWarn != "" {
 		warnParts = append(warnParts, suggestWarn)

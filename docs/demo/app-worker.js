@@ -595,6 +595,7 @@ window.__collieRegisterWorker = function(__H) {
       wdThreadEl.innerHTML = html;
       wdThreadEl._renderedWorkerKey = __S.activeWorkerKey || "";
       hydrateRichContent(wdThreadEl);
+      if (typeof wdThreadEl._restore !== "number") wdThreadEl.scrollTop = 0;
     } else if (errTxt) {
       const briefHtml = rawTask ? renderWorkerTaskBriefHtml(rawTask, wdThreadEl, { startupAutoExpand: false }) : "";
       wdThreadEl._hasTaskBriefFold = !!briefHtml;

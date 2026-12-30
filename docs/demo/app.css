@@ -3564,7 +3564,7 @@ html.is-idle .working-row .wk-t {
   #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg-acts {
     height: 23px; padding-top: 3px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 25px; padding-top: 5px;
   }
 }
@@ -4177,7 +4177,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
     height: 24px;
     padding-top: 2px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 25px;
     padding-top: 3px;
   }
@@ -4187,7 +4187,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
     height: 25px;
     padding-top: 3px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 26px;
     padding-top: 4px;
   }
@@ -4256,17 +4256,20 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
 #v-collie .viewer.chatbg.is-scrolling :is(.say, .mine):hover:not(:focus-within):not(:has(.reply-inline.is-comment)) { z-index: auto; }
 #v-collie .viewer.chatbg.is-scrolling :is(.msg-acts, .msg-acts > *, .re, .re-tail, .re-topic-pill) { transition: none !important; }
 #v-collie .viewer.chatbg.is-scrolling .re-topic-dot { transition: none !important; }
-#v-collie .viewer.chatbg.is-scrolling :is(.msg-worker-row, .msg-worker-row .dl-chev, .event.is-dispatch, .event.is-dispatch .dl-chev) { transition: none !important; }
+#v-collie .viewer.chatbg.is-scrolling :is(.msg-worker-row, .msg-worker-row .dl-chev, .msg-report-worker, .msg-report-worker .dl-chev, .event.is-dispatch, .event.is-dispatch .dl-chev) { transition: none !important; }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active),
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active),
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) {
   background: transparent;
   color: var(--fg-3);
 }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active) .dl-label,
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active) .mrw-label,
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) .dl-label {
   color: var(--fg-2);
 }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active) .dl-chev,
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active) .dl-chev,
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) .dl-chev {
   opacity: .56;
   color: var(--fg-3);
@@ -7554,7 +7557,8 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .msg.assistant > :has(+ .grounding-meta) {
   margin-bottom: 0;
 }
-.msg-workers + .grounding-meta {
+.msg-workers + .grounding-meta,
+.msg-report-workers + .grounding-meta {
   margin-top: 4px;
 }
 .grounding-meta + :is(.decision-wrap, .reply-opts, .reply-receipt, .reply-receipt-wrap) {
@@ -13776,7 +13780,7 @@ a:is(.fpath, .url, .worker-link).has-code-link {
   text-decoration: none;
   border-radius: 5px;
 }
-:is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row):focus-visible {
+:is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row, .msg-report-worker):focus-visible {
   outline: 2px solid color-mix(in srgb, var(--fg) 54%, transparent);
   outline-offset: 2px;
   border-radius: 4px;
@@ -14077,7 +14081,7 @@ a:is(.fpath, .url, .worker-link):active > code.code-link {
   :is(.msg, .mem-body, .fv-md, .rv-md) a.worker-link > code.code-link::before {
     border: 2.5px solid LinkText;
   }
-  :is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row):focus-visible {
+  :is(.msg, .mem-body, .fv-md, .rv-md) a:not(.re, .btn, .msg-worker-row, .msg-report-worker):focus-visible {
     outline: 2px solid Highlight;
   }
   :is(.msg, .mem-body, .fv-md, .rv-md) a.fpath > code.code-link .fpath-sep {
@@ -27836,7 +27840,7 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
     .code-block, .md-code, .md-table, .md-table-card, .md-math-block,
     .rv-card, .md-metrics, .md-steps, .thumbs, .md-img-btn, .snap-card, .artifact-chips,
     .file-gallery-wrap, .file-gallery, .md-gallery, .att-video-wrap, .att-video-card, .msg-files,
-    .msg-workers, .grounding-meta, .decision-wrap, .reply-opts, .reply-receipt, .reply-receipt-wrap, .re, .pin-ind, .src-badge,
+    .msg-workers, .msg-report-workers, .grounding-meta, .decision-wrap, .reply-opts, .reply-receipt, .reply-receipt-wrap, .re, .pin-ind, .src-badge,
     .md-callout, details.md-fold, .mem-ins-card
   ) {
     animation-name: cm-fade-in;
@@ -31854,11 +31858,146 @@ a.msg-worker-row:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   .msg-worker-row,
-  .msg-worker-row .dl-chev {
+  .msg-worker-row .dl-chev,
+  .msg-report-worker,
+  .msg-report-worker .dl-chev {
     transition: none;
   }
-  a.msg-worker-row:hover .dl-chev {
+  a.msg-worker-row:hover .dl-chev,
+  a.msg-report-worker:hover .dl-chev {
     transform: none;
+  }
+}
+
+/* Source worker report shortcut (frameless monochrome footnote below Collie summary) */
+.msg-report-workers {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.msg-workers + .msg-report-workers {
+  margin-top: 3px;
+}
+.msg.assistant > :has(+ .msg-report-workers) {
+  margin-bottom: 0;
+}
+.msg-report-workers + :is(.decision-wrap, .reply-opts) {
+  margin-top: 11px;
+}
+.msg-report-workers + :is(.reply-receipt, .reply-receipt-wrap, .inplace-receipts) {
+  margin-top: 8px;
+}
+.msg-report-workers .mrw-kicker {
+  flex: none;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-3);
+  margin-right: 2px;
+  user-select: none;
+}
+.msg-report-worker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% + 14px);
+  min-width: 0;
+  margin-inline: -7px;
+  padding: 3.5px 7px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-3);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.msg-report-workers.is-multi .msg-report-worker {
+  margin-inline: 0;
+  max-width: 100%;
+  padding: 3px 6px;
+}
+.msg.assistant a.msg-report-worker {
+  color: var(--fg-3);
+  text-decoration: none;
+}
+.msg-report-worker .mrw-ico {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .72;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+.msg-report-worker .mrw-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-2);
+  font-weight: 500;
+  transition: color 140ms ease;
+}
+.msg-report-worker .mrw-sep {
+  flex: none;
+  color: var(--fg-3);
+  opacity: .62;
+}
+.msg-report-worker .mrw-hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-3);
+}
+@media (hover: hover) {
+  a.msg-report-worker:hover {
+    background: color-mix(in srgb, var(--fg) 4.2%, transparent);
+    color: var(--fg);
+  }
+  a.msg-report-worker:hover .mrw-ico {
+    opacity: .92;
+  }
+  a.msg-report-worker:hover .mrw-label {
+    color: var(--fg);
+  }
+  a.msg-report-worker:hover .dl-chev {
+    opacity: .92;
+    color: var(--fg-2);
+    transform: translateX(2px);
+  }
+}
+a.msg-report-worker:active {
+  background: color-mix(in srgb, var(--fg) 6.5%, transparent);
+  color: var(--fg);
+}
+a.msg-report-worker:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--fg) 45%, transparent);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  a.msg-report-worker:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .msg-report-worker {
+    min-block-size: 29px;
+    padding: 4px 7px;
+  }
+  .msg-report-workers.is-multi .msg-report-worker {
+    padding: 4px 7px;
   }
 }
 

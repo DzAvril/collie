@@ -318,6 +318,13 @@
         h = fnvHashStr(h, e.re.who || "");
       }
       if (e.worker) h = fnvHashStr(h, e.worker);
+      if (Array.isArray(e.report_workers) && e.report_workers.length) {
+        for (let rwi = 0; rwi < e.report_workers.length; rwi++) {
+          const rw = e.report_workers[rwi];
+          if (!rw) continue;
+          h = fnvHashStr(h, typeof rw === "string" ? rw : `${rw.name || ""}:${rw.label || ""}`);
+        }
+      }
       if (e.from) h = fnvHashStr(h, e.from);
       if (e.action && typeof e.action === "object") {
         h = fnvHashStr(h, e.action.worker || e.action.ref || e.action.target || e.action.name || "");

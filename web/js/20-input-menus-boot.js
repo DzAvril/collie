@@ -5302,7 +5302,7 @@
       ".composer", ".topic-crumb", ".tsb-rename-err", ".topic-slice-status", ".super-search", "dialog",
       ".sel-quote-pop", ".sel-quote-bar",
       ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
-      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
+      ".msg-workers", ".msg-report-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
       ".decision-wrap", ".reply-opts", ".reply-receipt", ".reply-receipt-wrap", ".reply-inline",
       ".inplace-receipts", ".mine-state-bar", ".mine-reply-row", ".silent-ack-slot",
       ".md-code-bar", ".md-code-fold-btn", ".md-float-acts", ".md-table-acts", ".rv-head", ".rv-foot", ".uf-toggle", ".ri-quote",

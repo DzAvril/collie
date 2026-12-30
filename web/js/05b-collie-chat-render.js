@@ -957,6 +957,8 @@
     if (item.quoteSig !== undefined) el._collieQuoteSig = item.quoteSig;
     if (item.workersSig !== undefined) el._collieWorkersSig = item.workersSig;
     if (item.attachedWorkers !== undefined) el._collieWorkersCount = item.attachedWorkers.length;
+    if (item.reportWorkersSig !== undefined) el._collieReportWorkersSig = item.reportWorkersSig;
+    if (item.reportWorkers !== undefined) el._collieReportWorkersCount = item.reportWorkers.length;
     if (item.optsHtml !== undefined) el._collieOptsHtml = item.optsHtml;
     if (item.optsSig !== undefined) el._collieOptsSig = item.optsSig;
     if (item.groundingMetaSig !== undefined) el._collieGroundingMetaSig = item.groundingMetaSig;
@@ -1049,6 +1051,20 @@
     }
     return { layoutChanged: true };
   }
+  function patchMsgReportWorkersInPlace(box, refs, beforeEl) {
+    if (!box) return { layoutChanged: false };
+    const old = box.querySelector?.(":scope > .msg-report-workers") || null;
+    if (!refs?.length) {
+      if (old?.parentNode === box) { box.removeChild(old); return { layoutChanged: true }; }
+      return { layoutChanged: false };
+    }
+    const fresh = parseSuperNode(renderReportWorkersHtml(refs));
+    if (!fresh) return { layoutChanged: false };
+    if (old?.parentNode === box) box.replaceChild(fresh, old);
+    else if (beforeEl?.parentNode === box) box.insertBefore(fresh, beforeEl);
+    else box.appendChild(fresh);
+    return { layoutChanged: true };
+  }
   function promoteCollieNodeInPlace(el, item, onBeforeMutate, onCaptureFlip) {
     const msgEl = el.querySelector?.(".msg.assistant");
     if (!msgEl) return null;
@@ -1063,13 +1079,16 @@
     const workersChanged = item.workersSig !== undefined && el._collieWorkersSig !== item.workersSig;
     const nextWorkersCount = Array.isArray(item.attachedWorkers) ? item.attachedWorkers.length : 0;
     const workersCountChanged = workersChanged && el._collieWorkersCount !== nextWorkersCount;
+    const reportWorkersChanged = item.reportWorkersSig !== undefined && el._collieReportWorkersSig !== item.reportWorkersSig;
+    const nextReportWorkersCount = Array.isArray(item.reportWorkers) ? item.reportWorkers.length : 0;
+    const reportWorkersCountChanged = reportWorkersChanged && el._collieReportWorkersCount !== nextReportWorkersCount;
     const prevGroundingMetaSig = el._collieGroundingMetaSig || "";
     const nextGroundingMetaSig = item.groundingMetaSig || "";
     const groundingMetaChanged = item.groundingMetaSig !== undefined && prevGroundingMetaSig !== nextGroundingMetaSig;
     const groundingMetaPresenceChanged = groundingMetaChanged && (!!prevGroundingMetaSig !== !!nextGroundingMetaSig);
     const mayLayoutMutate = prevPinned !== !!item.pinned || prevCont !== !!item.cont || prevSameTopic !== !!item.sameTopic || prevTopicSwitch !== !!item.topicSwitch || prevHasQuote !== !!item.hasQuote
       || prevHasCopyOpen !== !!item.copyOpenUrl || prevHasCoCheck !== !!item.hasCoCheck
-      || workersCountChanged || groundingMetaPresenceChanged
+      || workersCountChanged || reportWorkersCountChanged || groundingMetaPresenceChanged
       || (item.inPlaceHtml !== undefined && el._collieInPlaceHtml !== item.inPlaceHtml)
       || (item.cmtSig !== undefined && el._collieCmtSig !== item.cmtSig)
       || (item.optsSig !== undefined ? el._collieOptsSig !== item.optsSig : (item.optsHtml !== undefined && el._collieOptsHtml !== item.optsHtml));
@@ -1107,11 +1126,18 @@
     }
     const oldFoot = findCollieFootEl(msgEl);
     if (workersChanged) {
-      const beforeWorkersEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+      const beforeWorkersEl = msgEl.querySelector?.(":scope > .msg-report-workers, :scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
       const wkRes = patchMsgWorkersInPlace(msgEl, item.attachedWorkers, beforeWorkersEl);
       if (wkRes.layoutChanged) layoutChanged = true;
       el._collieWorkersSig = item.workersSig;
       el._collieWorkersCount = nextWorkersCount;
+    }
+    if (reportWorkersChanged) {
+      const beforeRwEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+      const rwRes = patchMsgReportWorkersInPlace(msgEl, item.reportWorkers, beforeRwEl);
+      if (rwRes.layoutChanged) layoutChanged = true;
+      el._collieReportWorkersSig = item.reportWorkersSig;
+      el._collieReportWorkersCount = nextReportWorkersCount;
     }
     if (groundingMetaChanged) {
       const oldMeta = msgEl.querySelector?.(":scope > .grounding-meta");

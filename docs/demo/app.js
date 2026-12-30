@@ -21320,6 +21320,13 @@
         h = fnvHashStr(h, e.re.who || "");
       }
       if (e.worker) h = fnvHashStr(h, e.worker);
+      if (Array.isArray(e.report_workers) && e.report_workers.length) {
+        for (let rwi = 0; rwi < e.report_workers.length; rwi++) {
+          const rw = e.report_workers[rwi];
+          if (!rw) continue;
+          h = fnvHashStr(h, typeof rw === "string" ? rw : `${rw.name || ""}:${rw.label || ""}`);
+        }
+      }
       if (e.from) h = fnvHashStr(h, e.from);
       if (e.action && typeof e.action === "object") {
         h = fnvHashStr(h, e.action.worker || e.action.ref || e.action.target || e.action.name || "");
@@ -25795,6 +25802,8 @@
     if (item.quoteSig !== undefined) el._collieQuoteSig = item.quoteSig;
     if (item.workersSig !== undefined) el._collieWorkersSig = item.workersSig;
     if (item.attachedWorkers !== undefined) el._collieWorkersCount = item.attachedWorkers.length;
+    if (item.reportWorkersSig !== undefined) el._collieReportWorkersSig = item.reportWorkersSig;
+    if (item.reportWorkers !== undefined) el._collieReportWorkersCount = item.reportWorkers.length;
     if (item.optsHtml !== undefined) el._collieOptsHtml = item.optsHtml;
     if (item.optsSig !== undefined) el._collieOptsSig = item.optsSig;
     if (item.groundingMetaSig !== undefined) el._collieGroundingMetaSig = item.groundingMetaSig;
@@ -25887,6 +25896,20 @@
     }
     return { layoutChanged: true };
   }
+  function patchMsgReportWorkersInPlace(box, refs, beforeEl) {
+    if (!box) return { layoutChanged: false };
+    const old = box.querySelector?.(":scope > .msg-report-workers") || null;
+    if (!refs?.length) {
+      if (old?.parentNode === box) { box.removeChild(old); return { layoutChanged: true }; }
+      return { layoutChanged: false };
+    }
+    const fresh = parseSuperNode(renderReportWorkersHtml(refs));
+    if (!fresh) return { layoutChanged: false };
+    if (old?.parentNode === box) box.replaceChild(fresh, old);
+    else if (beforeEl?.parentNode === box) box.insertBefore(fresh, beforeEl);
+    else box.appendChild(fresh);
+    return { layoutChanged: true };
+  }
   function promoteCollieNodeInPlace(el, item, onBeforeMutate, onCaptureFlip) {
     const msgEl = el.querySelector?.(".msg.assistant");
     if (!msgEl) return null;
@@ -25901,13 +25924,16 @@
     const workersChanged = item.workersSig !== undefined && el._collieWorkersSig !== item.workersSig;
     const nextWorkersCount = Array.isArray(item.attachedWorkers) ? item.attachedWorkers.length : 0;
     const workersCountChanged = workersChanged && el._collieWorkersCount !== nextWorkersCount;
+    const reportWorkersChanged = item.reportWorkersSig !== undefined && el._collieReportWorkersSig !== item.reportWorkersSig;
+    const nextReportWorkersCount = Array.isArray(item.reportWorkers) ? item.reportWorkers.length : 0;
+    const reportWorkersCountChanged = reportWorkersChanged && el._collieReportWorkersCount !== nextReportWorkersCount;
     const prevGroundingMetaSig = el._collieGroundingMetaSig || "";
     const nextGroundingMetaSig = item.groundingMetaSig || "";
     const groundingMetaChanged = item.groundingMetaSig !== undefined && prevGroundingMetaSig !== nextGroundingMetaSig;
     const groundingMetaPresenceChanged = groundingMetaChanged && (!!prevGroundingMetaSig !== !!nextGroundingMetaSig);
     const mayLayoutMutate = prevPinned !== !!item.pinned || prevCont !== !!item.cont || prevSameTopic !== !!item.sameTopic || prevTopicSwitch !== !!item.topicSwitch || prevHasQuote !== !!item.hasQuote
       || prevHasCopyOpen !== !!item.copyOpenUrl || prevHasCoCheck !== !!item.hasCoCheck
-      || workersCountChanged || groundingMetaPresenceChanged
+      || workersCountChanged || reportWorkersCountChanged || groundingMetaPresenceChanged
       || (item.inPlaceHtml !== undefined && el._collieInPlaceHtml !== item.inPlaceHtml)
       || (item.cmtSig !== undefined && el._collieCmtSig !== item.cmtSig)
       || (item.optsSig !== undefined ? el._collieOptsSig !== item.optsSig : (item.optsHtml !== undefined && el._collieOptsHtml !== item.optsHtml));
@@ -25945,11 +25971,18 @@
     }
     const oldFoot = findCollieFootEl(msgEl);
     if (workersChanged) {
-      const beforeWorkersEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+      const beforeWorkersEl = msgEl.querySelector?.(":scope > .msg-report-workers, :scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
       const wkRes = patchMsgWorkersInPlace(msgEl, item.attachedWorkers, beforeWorkersEl);
       if (wkRes.layoutChanged) layoutChanged = true;
       el._collieWorkersSig = item.workersSig;
       el._collieWorkersCount = nextWorkersCount;
+    }
+    if (reportWorkersChanged) {
+      const beforeRwEl = msgEl.querySelector?.(":scope > .grounding-meta, :scope > .decision-wrap, :scope > .reply-opts, :scope > .reply-receipt, :scope > .reply-receipt-wrap") || oldFoot;
+      const rwRes = patchMsgReportWorkersInPlace(msgEl, item.reportWorkers, beforeRwEl);
+      if (rwRes.layoutChanged) layoutChanged = true;
+      el._collieReportWorkersSig = item.reportWorkersSig;
+      el._collieReportWorkersCount = nextReportWorkersCount;
     }
     if (groundingMetaChanged) {
       const oldMeta = msgEl.querySelector?.(":scope > .grounding-meta");
@@ -26144,7 +26177,7 @@
     return !!(el?.classList?.contains("decision-wrap") || el?.classList?.contains("reply-opts") || el?.classList?.contains("reply-receipt") || el?.classList?.contains("reply-receipt-wrap"));
   }
   function isFooterRevealBlock(el) {
-    return !!(el?.classList?.contains("inplace-receipts") || el?.classList?.contains("msg-workers"));
+    return !!(el?.classList?.contains("inplace-receipts") || el?.classList?.contains("msg-workers") || el?.classList?.contains("msg-report-workers"));
   }
   function isChromeRevealBlock(el) {
     return !!(el?.classList?.contains("pin-eyebrow") || el?.classList?.contains("pin-ind") || el?.classList?.contains("src-badge") || el?.classList?.contains("re"));
@@ -26820,6 +26853,8 @@
         if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
         if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
         if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
+        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
+        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
         if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
         if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
         if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
@@ -26911,6 +26946,8 @@
         if (it.quoteSig !== undefined) el._collieQuoteSig = it.quoteSig;
         if (it.workersSig !== undefined) el._collieWorkersSig = it.workersSig;
         if (it.attachedWorkers !== undefined) el._collieWorkersCount = it.attachedWorkers.length;
+        if (it.reportWorkersSig !== undefined) el._collieReportWorkersSig = it.reportWorkersSig;
+        if (it.reportWorkers !== undefined) el._collieReportWorkersCount = it.reportWorkers.length;
         if (it.optsHtml !== undefined) el._collieOptsHtml = it.optsHtml;
         if (it.optsSig !== undefined) el._collieOptsSig = it.optsSig;
         if (it.groundingMetaSig !== undefined) el._collieGroundingMetaSig = it.groundingMetaSig;
@@ -27016,6 +27053,8 @@
             if (it.quoteSig !== undefined) fresh._collieQuoteSig = it.quoteSig;
             if (it.workersSig !== undefined) fresh._collieWorkersSig = it.workersSig;
             if (it.attachedWorkers !== undefined) fresh._collieWorkersCount = it.attachedWorkers.length;
+            if (it.reportWorkersSig !== undefined) fresh._collieReportWorkersSig = it.reportWorkersSig;
+            if (it.reportWorkers !== undefined) fresh._collieReportWorkersCount = it.reportWorkers.length;
             if (it.optsHtml !== undefined) fresh._collieOptsHtml = it.optsHtml;
             if (it.optsSig !== undefined) fresh._collieOptsSig = it.optsSig;
             if (it.groundingMetaSig !== undefined) fresh._collieGroundingMetaSig = it.groundingMetaSig;
@@ -30813,6 +30852,42 @@
     return `<div class="msg-workers" role="group" aria-label="${esc(groupLbl)}">${rows}</div>`;
   }
 
+  function resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers) {
+    if (!e || e.role !== "collie") return [];
+    const src = Array.isArray(e.report_workers) && e.report_workers.length
+      ? e.report_workers
+      : (e.re?.worker ? [{ name: e.re.worker }] : null);
+    if (!src) return [];
+    const skip = new Set((attachedWorkers || []).map((w) => String(w?.ref || "").trim()).filter(Boolean));
+    const out = [];
+    for (const it of src) {
+      const name = String(typeof it === "string" ? it : it?.name || "").trim();
+      if (!name || name === ROUTER || name.startsWith("h:") || isPeerRef(name) || /[:/]/.test(name) || skip.has(name)) continue;
+      skip.add(name);
+      const w = workerByNameMap?.get(name) || null;
+      const past = workerHist(name, e.at || 0);
+      const pane = (!w?.ended && !past) ? (paneOf(name) || "") : "";
+      const rp = past || (!pane ? (getHistIndex().byName.get(name)?.[0]?.h || null) : null);
+      const liveA = pane ? find(pane) : null;
+      const label = (w?.label || (typeof it === "object" ? it?.label : "") || rp?.label || (liveA ? agentLabelOf(liveA) : "") || name).trim();
+      const histId = (!pane && rp?.id) ? String(rp.id) : "";
+      const tip = tx("reportRef.openTip", "查看 {name} 的原版回复", { name: label });
+      out.push({ name, label, href: `#/w/${encodeURIComponent(name)}`, paneId: pane, histId, tip, sig: `${name}|${label}|${pane}|${histId}|${curLang()}` });
+    }
+    return out;
+  }
+
+  function renderReportWorkersHtml(refs) {
+    if (!refs?.length) return "";
+    const origLbl = tx("reportRef.viewOriginal", "原版回复");
+    const multi = refs.length > 1;
+    const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.25" width="10" height="11.5" rx="1.8"/><path d="M5.5 6h5M5.5 8.75h5M5.5 11.25h3.2"/></svg>';
+    const chev = '<svg class="dl-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25"/></svg>';
+    const hint = multi ? "" : `<span class="mrw-sep" aria-hidden="true">·</span><span class="mrw-hint">${esc(origLbl)}</span>`;
+    const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${hint}${chev}</a>`).join("");
+    return `<div class="msg-report-workers${multi ? " is-multi" : ""}" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${multi ? `<span class="mrw-kicker" aria-hidden="true">${esc(origLbl)}</span>` : ""}${items}</div>`;
+  }
+
   function latestSpawnKeyByRef(entries) {
     const out = new Map();
     if (!Array.isArray(entries) || !entries.length) return out;
@@ -31099,6 +31174,8 @@
     const renderOpts = () => ((hasDecisionCard && !isSettledReceipt) ? replyOptsMarkup(e, ei, allEntries, actionPendIds, optsArg) : "");
     const attachedWorkers = resolveAttachedWorkerInfos(attachedSpawnsByCollie?.get(eKey), workerByNameMap);
     const workersSig = attachedWorkers.length ? attachedWorkers.map((w) => w.sig).join("\x1f") : "";
+    const reportWorkers = resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers);
+    const reportWorkersSig = reportWorkers.length ? reportWorkers.map((w) => w.sig).join("\x1f") : "";
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, inPlaceByTarget, threadInfo, knownThreadInfo, st.inPlaceCollieReplies, settledReceiptHtml);
     const artifactsSig = entryArtifactsSig(e);
     const claps = effectiveClaps(e.id, e);
@@ -31119,7 +31196,7 @@
     const cmtBottomMost = cmtAllowed && !cmtOpen && typeof isBottomMostFeedEntry === "function" && isBottomMostFeedEntry(e.id);
     const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtBottomMost ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
-    const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
+    const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|rw:${reportWorkersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, (topicCont || topicPill || hideTopicTitle) ? { topicCont, topicPill, hideTopicTitle } : null);
     const renderFoot = () => msgActs(e, at, isPinned, eRoot, claps, actsCopyOpenTarget, downvoted, dvNote, hasGroundingInActs, cmt);
     const item = {
@@ -31132,6 +31209,8 @@
       renderQuote,
       attachedWorkers,
       workersSig,
+      reportWorkers,
+      reportWorkersSig,
       optsSig,
       renderOpts,
       inPlaceHtml,
@@ -31169,10 +31248,11 @@
         const quoteHtml = renderQuote();
         const artifactsHtml = renderEntryArtifacts(e, "");
         const attachedWorkersHtml = renderAttachedWorkersHtml(attachedWorkers);
+        const reportWorkersHtml = renderReportWorkersHtml(reportWorkers);
         const groundingMetaHtml = groundingInMeta ? renderGroundingMetaHtml(e) : "";
         const optsHtml = renderOpts();
         const bodyText = e.tone === "quota-switch" && curLang() === "en" ? locEv(e.text) : e.text;
-        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note")}${artifactsHtml}${attachedWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
+        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note")}${artifactsHtml}${attachedWorkersHtml}${reportWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
       },
     };
     return item;
@@ -53555,7 +53635,7 @@
     if (e.target.closest("#v-collie .msg-acts button")) return;
     if (e.target.closest("#msg-more-menu")) return;
     const m = e.target.closest("#v-collie .msg[data-time], #v-collie .say .msg, #v-collie .mine .msg");
-    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re")) return;
+    if (m && e.target.closest("a, button, summary, details, input, textarea, label, video, .att-video-card, .reply-inline, .thumb, img, .rv-card, .md-table-card, .md-code, .msg-workers, .decision-wrap, .inplace-receipts, .re, .msg-report-workers")) return;
     if (!m && !_msgShowTimeOpen) return;
     const openMsgs = _msgShowTimeOpen ? [...document.querySelectorAll("#v-collie .msg.show-time")] : [];
     if (!m && !openMsgs.length) { _msgShowTimeOpen = false; return; }
@@ -79527,7 +79607,7 @@
       ".composer", ".topic-crumb", ".tsb-rename-err", ".topic-slice-status", ".super-search", "dialog",
       ".sel-quote-pop", ".sel-quote-bar",
       ".msg-acts", ".re", ".re-draft", ".src-badge", ".pin-ind",
-      ".msg-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
+      ".msg-workers", ".msg-report-workers", ".msg-artifacts", ".grounding-meta", ".grounding-btn",
       ".decision-wrap", ".reply-opts", ".reply-receipt", ".reply-receipt-wrap", ".reply-inline",
       ".inplace-receipts", ".mine-state-bar", ".mine-reply-row", ".silent-ack-slot",
       ".md-code-bar", ".md-code-fold-btn", ".md-float-acts", ".md-table-acts", ".rv-head", ".rv-foot", ".uf-toggle", ".ri-quote",

@@ -1345,7 +1345,7 @@
   #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg-acts {
     height: 23px; padding-top: 3px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next], [data-sep-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 25px; padding-top: 5px;
   }
 }
@@ -1958,7 +1958,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
     height: 24px;
     padding-top: 2px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 25px;
     padding-top: 3px;
   }
@@ -1968,7 +1968,7 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
     height: 25px;
     padding-top: 3px;
   }
-  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers) + .msg-acts) > .msg-acts {
+  #v-collie .say:is(:not(.has-copy-open), .has-copy-open.has-co-check):not([data-tight-next]) .msg.assistant:has(> :is(.reply-receipt, .decision-wrap, .reply-opts, .inplace-receipts, pre, .snap-card, .rv-card, .thumbs, .md-gallery, .file-gallery-wrap, .file-videos, .reply-receipt-wrap, .msg-workers, .msg-report-workers) + .msg-acts) > .msg-acts {
     height: 26px;
     padding-top: 4px;
   }
@@ -2037,17 +2037,20 @@ a.src-badge.is-link:focus-visible, .reply-check-co .copy-open-btn:focus-visible,
 #v-collie .viewer.chatbg.is-scrolling :is(.say, .mine):hover:not(:focus-within):not(:has(.reply-inline.is-comment)) { z-index: auto; }
 #v-collie .viewer.chatbg.is-scrolling :is(.msg-acts, .msg-acts > *, .re, .re-tail, .re-topic-pill) { transition: none !important; }
 #v-collie .viewer.chatbg.is-scrolling .re-topic-dot { transition: none !important; }
-#v-collie .viewer.chatbg.is-scrolling :is(.msg-worker-row, .msg-worker-row .dl-chev, .event.is-dispatch, .event.is-dispatch .dl-chev) { transition: none !important; }
+#v-collie .viewer.chatbg.is-scrolling :is(.msg-worker-row, .msg-worker-row .dl-chev, .msg-report-worker, .msg-report-worker .dl-chev, .event.is-dispatch, .event.is-dispatch .dl-chev) { transition: none !important; }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active),
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active),
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) {
   background: transparent;
   color: var(--fg-3);
 }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active) .dl-label,
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active) .mrw-label,
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) .dl-label {
   color: var(--fg-2);
 }
 #v-collie .viewer.chatbg.is-scrolling .msg-worker-row:hover:not(:focus-visible):not(:active) .dl-chev,
+#v-collie .viewer.chatbg.is-scrolling .msg-report-worker:hover:not(:focus-visible):not(:active) .dl-chev,
 #v-collie .viewer.chatbg.is-scrolling .event.is-dispatch:hover:not(:focus-visible):not(:active) .dl-chev {
   opacity: .56;
   color: var(--fg-3);
@@ -5335,7 +5338,8 @@ dialog.chat-delete { box-sizing: border-box; width: min(420px, 92vw); max-height
 .msg.assistant > :has(+ .grounding-meta) {
   margin-bottom: 0;
 }
-.msg-workers + .grounding-meta {
+.msg-workers + .grounding-meta,
+.msg-report-workers + .grounding-meta {
   margin-top: 4px;
 }
 .grounding-meta + :is(.decision-wrap, .reply-opts, .reply-receipt, .reply-receipt-wrap) {

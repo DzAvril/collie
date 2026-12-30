@@ -1312,6 +1312,42 @@
     return `<div class="msg-workers" role="group" aria-label="${esc(groupLbl)}">${rows}</div>`;
   }
 
+  function resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers) {
+    if (!e || e.role !== "collie") return [];
+    const src = Array.isArray(e.report_workers) && e.report_workers.length
+      ? e.report_workers
+      : (e.re?.worker ? [{ name: e.re.worker }] : null);
+    if (!src) return [];
+    const skip = new Set((attachedWorkers || []).map((w) => String(w?.ref || "").trim()).filter(Boolean));
+    const out = [];
+    for (const it of src) {
+      const name = String(typeof it === "string" ? it : it?.name || "").trim();
+      if (!name || name === ROUTER || name.startsWith("h:") || isPeerRef(name) || /[:/]/.test(name) || skip.has(name)) continue;
+      skip.add(name);
+      const w = workerByNameMap?.get(name) || null;
+      const past = workerHist(name, e.at || 0);
+      const pane = (!w?.ended && !past) ? (paneOf(name) || "") : "";
+      const rp = past || (!pane ? (getHistIndex().byName.get(name)?.[0]?.h || null) : null);
+      const liveA = pane ? find(pane) : null;
+      const label = (w?.label || (typeof it === "object" ? it?.label : "") || rp?.label || (liveA ? agentLabelOf(liveA) : "") || name).trim();
+      const histId = (!pane && rp?.id) ? String(rp.id) : "";
+      const tip = tx("reportRef.openTip", "查看 {name} 的原版回复", { name: label });
+      out.push({ name, label, href: `#/w/${encodeURIComponent(name)}`, paneId: pane, histId, tip, sig: `${name}|${label}|${pane}|${histId}|${curLang()}` });
+    }
+    return out;
+  }
+
+  function renderReportWorkersHtml(refs) {
+    if (!refs?.length) return "";
+    const origLbl = tx("reportRef.viewOriginal", "原版回复");
+    const multi = refs.length > 1;
+    const ico = '<svg class="mrw-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="2.25" width="10" height="11.5" rx="1.8"/><path d="M5.5 6h5M5.5 8.75h5M5.5 11.25h3.2"/></svg>';
+    const chev = '<svg class="dl-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25"/></svg>';
+    const hint = multi ? "" : `<span class="mrw-sep" aria-hidden="true">·</span><span class="mrw-hint">${esc(origLbl)}</span>`;
+    const items = refs.map((r) => `<a class="msg-report-worker" href="${r.href}" data-open-worker="${esc(r.name)}"${r.paneId ? ` data-pane-id="${esc(r.paneId)}"` : ""}${r.histId ? ` data-hist-id="${esc(r.histId)}"` : ""} aria-label="${esc(r.tip)}" title="${esc(r.tip)}">${ico}<span class="mrw-label">${esc(r.label)}</span>${hint}${chev}</a>`).join("");
+    return `<div class="msg-report-workers${multi ? " is-multi" : ""}" role="group" aria-label="${esc(tx("reportRef.group", "汇报来源"))}">${multi ? `<span class="mrw-kicker" aria-hidden="true">${esc(origLbl)}</span>` : ""}${items}</div>`;
+  }
+
   function latestSpawnKeyByRef(entries) {
     const out = new Map();
     if (!Array.isArray(entries) || !entries.length) return out;
@@ -1598,6 +1634,8 @@
     const renderOpts = () => ((hasDecisionCard && !isSettledReceipt) ? replyOptsMarkup(e, ei, allEntries, actionPendIds, optsArg) : "");
     const attachedWorkers = resolveAttachedWorkerInfos(attachedSpawnsByCollie?.get(eKey), workerByNameMap);
     const workersSig = attachedWorkers.length ? attachedWorkers.map((w) => w.sig).join("\x1f") : "";
+    const reportWorkers = resolveReportWorkerRefs(e, workerByNameMap, attachedWorkers);
+    const reportWorkersSig = reportWorkers.length ? reportWorkers.map((w) => w.sig).join("\x1f") : "";
     const inPlaceHtml = renderSuperInPlaceReceipts(e, eKey, inPlaceByTarget, threadInfo, knownThreadInfo, st.inPlaceCollieReplies, settledReceiptHtml);
     const artifactsSig = entryArtifactsSig(e);
     const claps = effectiveClaps(e.id, e);
@@ -1618,7 +1656,7 @@
     const cmtBottomMost = cmtAllowed && !cmtOpen && typeof isBottomMostFeedEntry === "function" && isBottomMostFeedEntry(e.id);
     const cmtSig = cmtAllowed ? `${cmtOpen ? 1 : 0}${cmtHasDraft ? 1 : 0}${cmtBottomMost ? 1 : 0}|${cmtOpen ? cmtQuote : ""}|${curLang()}` : "";
     const renderCmt = () => (cmtOpen ? renderInlineCommentFormHtml(e.id) : "");
-    const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
+    const sig = `${msgSig}|q:${qSig}|${curDayStamp}|${cont ? 1 : 0}:${sameTopic ? 1 : 0}:${topicSwitch ? 1 : 0}|wk:${workersSig}|rw:${reportWorkersSig}|${rawOptsSig}|${inPlaceHtml}|cm:${cmtSig}|p:${isPinned ? 1 : 0}|${eRoot}|cl:${claps}|dv:${downvoted ? 1 : 0}:${dvNote ? 1 : 0}|co:${copyOpenUrl}:${copyOpenHandoff ? 1 : 0}:${copyOpenUsed ? 1 : 0}:${hasCoCheck ? 1 : 0}|gr:${groundingSig}:${groundingInMeta ? 1 : 0}|av:${identityProfile.rev}:${peerAvatarVersion}`;
     const renderQuote = () => renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, (topicCont || topicPill || hideTopicTitle) ? { topicCont, topicPill, hideTopicTitle } : null);
     const renderFoot = () => msgActs(e, at, isPinned, eRoot, claps, actsCopyOpenTarget, downvoted, dvNote, hasGroundingInActs, cmt);
     const item = {
@@ -1631,6 +1669,8 @@
       renderQuote,
       attachedWorkers,
       workersSig,
+      reportWorkers,
+      reportWorkersSig,
       optsSig,
       renderOpts,
       inPlaceHtml,
@@ -1668,10 +1708,11 @@
         const quoteHtml = renderQuote();
         const artifactsHtml = renderEntryArtifacts(e, "");
         const attachedWorkersHtml = renderAttachedWorkersHtml(attachedWorkers);
+        const reportWorkersHtml = renderReportWorkersHtml(reportWorkers);
         const groundingMetaHtml = groundingInMeta ? renderGroundingMetaHtml(e) : "";
         const optsHtml = renderOpts();
         const bodyText = e.tone === "quota-switch" && curLang() === "en" ? locEv(e.text) : e.text;
-        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note")}${artifactsHtml}${attachedWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
+        return `<div class="say${cont ? " cont" : ""}${sameTopic ? " is-same-topic" : ""}${topicSwitch ? " is-topic-switch" : ""}${quoteHtml ? " has-quote" : ""}${isPinned ? " is-pinned" : ""}${claps > 0 ? " has-claps" : ""}${downvoted ? " has-downvote" : ""}${copyOpenTarget ? " has-copy-open" : ""}${hasCoCheck ? " has-co-check" : ""}${hasGroundingInActs ? " has-grounding" : ""}"${rootAttr}${item.tightNext ? ' data-tight-next="1"' : ""}${item.sepNext ? ' data-sep-next="1"' : ""}>${pinBadge}<span class="avatar">${cont ? "" : collieRowAvatarHTML(e)}</span><div class="msg assistant${e.tone === "quota-switch" ? " is-quota-switch" : ""}" data-id="${esc(e.id)}"${at ? ` title="${esc(fullTime(at))}"` : ""}>${srcBadgeHtml}${quoteHtml}${renderCollieBody(bodyText, e.files, e.tone === "peer-note")}${artifactsHtml}${attachedWorkersHtml}${reportWorkersHtml}${groundingMetaHtml}${optsHtml}${renderFoot()}${inPlaceHtml}${renderCmt()}</div></div>`;
       },
     };
     return item;

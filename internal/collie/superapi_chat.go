@@ -579,6 +579,7 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		Thread                string   `json:"thread"`
 		Re                    string   `json:"re"`
 		Worker                string   `json:"worker"`
+		Workers               []string `json:"workers"`
 		Topic                 string   `json:"topic"`
 		Summary               string   `json:"summary"`
 		Options               []string `json:"options"`
@@ -649,7 +650,8 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 	}
 	scan := s.sup.scanRouterTurnGrounding(r.Context())
 	summary := cleanTopicSummary(body.Summary)
-	e, explicitSuperseded, timerID, warn, err := s.sup.postReplyWithRemindAndSummary(body.Thread, body.Text, body.Re, body.Worker, opts, body.Check, body.Files, SourceMeta{
+	workers := mergeWorkerNameInputs(body.Worker, body.Workers)
+	e, explicitSuperseded, timerID, warn, err := s.sup.postReplyWithRemindSummaryAndWorkers(body.Thread, body.Text, body.Re, workers, opts, body.Check, body.Files, SourceMeta{
 		Label:   body.SourceLabel,
 		URL:     body.SourceURL,
 		Handoff: body.SourceHandoff,

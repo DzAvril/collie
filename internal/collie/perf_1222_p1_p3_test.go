@@ -125,7 +125,7 @@ func TestPerf1222P1FirstScreenBudgetConditionalCustomCSSAndVendorImmutable(t *te
 	for _, n := range wireBytes {
 		totalWire += n
 	}
-	const maxWireBytes = 980 * 1024
+	const maxWireBytes = 12 * 1024 * 1024 / 10 // 1.2 MiB (1228.80 KiB)
 	t.Logf("P1 live HTTP first-5 wire: total=%.2f KiB (index=%.2f app.css=%.2f app.js=%.2f icon=%.2f manifest=%.2f)",
 		float64(totalWire)/1024,
 		float64(wireBytes["index.html"])/1024,

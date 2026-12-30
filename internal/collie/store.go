@@ -287,6 +287,13 @@ type EntryGrounding struct {
 	Evidence []GroundingEvidence `json:"evidence,omitempty"`
 }
 
+// WorkerRef identifies a background worker whose work or report a reply summarizes.
+type WorkerRef struct {
+	Name     string `json:"name"`
+	WorkerID string `json:"worker_id,omitempty"`
+	Label    string `json:"label,omitempty"`
+}
+
 // Entry is one line of the human-facing super-agent conversation.
 type Entry struct {
 	// TurnOrigin links an unquoted reply to one unambiguous source without rendering a quote.
@@ -302,6 +309,10 @@ type Entry struct {
 	// What a reply is about, when Collie said (collie reply --re): copied at
 	// the time, so it still reads right after the original is trimmed away.
 	Re *Quote `json:"re,omitempty"`
+	// Source worker(s) whose report(s) this Collie reply summarizes, enabling
+	// a direct shortcut in the UI to open the worker drawer and read the full
+	// original formatted reply.
+	ReportWorkers []WorkerRef `json:"report_workers,omitempty"`
 	// Quick-reply choices Collie offered with its question; tapped to answer.
 	Options []string `json:"options,omitempty"`
 	// Optional structured one-click router switch targets paired 1:1 with Options
