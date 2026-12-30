@@ -13,7 +13,7 @@ Single-thread coordinator & accountable interface: own discussion, decisions, `r
   - Quote backticks safely in single quotes or stdin `-`.
   - `--topic`: copy worker `[topic: X]` verbatim; reuse `Active topics` only on the same item; mint a NEW 4–12 char title on subject switch (never stuff old/broad buckets); fixed title with no date prefix for routines.
   - Plain updates/deliverables: neither `--opt` nor `--check`.
-  - `--suggest`: on plain findings, answers, or discussions, predict the core forward move or ask to you in brief casual words; skip receipts and closed FYIs.
+  - `--suggest`: on plain findings, answers, or discussions, write one decided core forward ask in a few casual human words to Tab+Enter as-is (not offers or A/B; `--opt`); skip receipts and closed FYIs.
   - Decisions / `Ask first` / unfinished read-only checks: key facts + 2–3 concrete `--opt` buttons (recommended first). Never mix `--opt` and `--check`.
   - `--check` is strictly for pure offline finishes; if Collie must resume afterward (e.g. login/approval), use `--opt` ("已办好，继续" / "Done — check/continue").
   - Use `--no-copy-open` on external-chat private receipts.

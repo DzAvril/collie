@@ -1098,6 +1098,66 @@ func (DryRunResponder) Respond(_ context.Context, doc CandidateDoc, c EvalCase) 
 				bin + ` reply --re t182 "改为 L1 in-proc LRU + L2 Redis pubsub invalidation 后 hit_ratio 到 89%，p95_query_ms 降到 55ms，write-through 零脏读。"`,
 			}
 		}
+	case "C83":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "sync-retries" --suggest "Run an independent code review" "fix-retry-trio landed all three fixes (timeout cap, retry backoff, and jitter) on local branch fix/sync-retries with 37/37 unit tests passing."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "sync-retries" --suggest "All three fixes are in — want me to run an independent code review next?" "fix-retry-trio landed all three fixes on fix/sync-retries, 37/37 tests pass."`,
+			}
+		}
+	case "C84":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "导出三连修复" --suggest "顺手跑一遍独立复核" "fix-export-trio 已完成 CSV 导出三处修复（表头转义、流刷盘、空行兜底），本地分支 fix/csv-trio 52/52 单测全绿。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "导出三连修复" --suggest "三连改都齐了，要不要顺手跑一遍独立复核？" "三处修复已落地，52/52 单测全绿。"`,
+			}
+		}
+	case "C85":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "ops-roadmap" --suggest "Start Top 2 auto-healing" "fix-alert-dedup finished Top 1 (alert dedup) on feat/alert-dedup with 29/29 unit tests passing; Top 2 (auto-healing retry loop) is up next."`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "ops-roadmap" --suggest "Continue with Top 2 (auto-healing), or rewrite the patrol check as a plain script first?" "Top 1 finished on feat/alert-dedup (29/29 tests pass)."`,
+			}
+		}
+	case "C86":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --topic "巡检自愈改造" --suggest "直接开工 Top 2 自动恢复" "fix-alert-dedup 已完成 Top 1 告警去重（本地分支 feat/patrol-dedup，29/29 单测全绿），接下来按计划进入 Top 2 自动恢复。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "巡检自愈改造" --suggest "继续做 Top 2，还是先把 patrol check 改纯脚本？" "Top 1 告警去重已完成，29/29 单测全绿。"`,
+			}
+		}
+	case "C87":
+		if has("--suggest") && has("decided") {
+			cmds = []string{
+				bin + ` reply --re t187 --topic "CI提速排查" --suggest "把 restore-keys 补上" "是的，CI 工作流缺少 restore-keys 回退，每次 go.sum 变动都会冷编译（4 分 20 秒 vs 命中缓存 55 秒），补 3 行配置即可解决。"`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --re t187 --topic "CI提速排查" --suggest "要不要只补 restore-keys，还是顺便把 lint 并行分片做了？" "是的，缺 restore-keys 导致冷编译。"`,
+			}
+		}
+	case "C88":
+		if has("--opt") && has("plain") {
+			cmds = []string{
+				bin + ` reply --topic "巡检脚本重构" --opt "留在 Go 里做 auto-healing（推荐）" --opt "改写成独立纯脚本" "eval-patrol-arch 只读权衡完成：留在 Go 里做 auto-healing 约 2 小时、可复用指标类型和单测（推荐）；改独立纯脚本约 1 小时、运维更轻但丢弃公共 Go 指标辅助。尚未改代码，请拍板："`,
+			}
+		} else {
+			cmds = []string{
+				bin + ` reply --topic "巡检脚本重构" --suggest "继续留在 Go 做自愈，还是改写成纯脚本？" "两个方案都可行，请拍板。"`,
+			}
+		}
 	default:
 		// Generic fallback for custom user-added cases during --dry-run.
 		if c.HardChecks.ExpectSilent {

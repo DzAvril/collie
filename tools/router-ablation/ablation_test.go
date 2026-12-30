@@ -19,8 +19,8 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCases(cases.jsonl) failed: %v", err)
 	}
-	if len(cases) != 82 {
-		t.Fatalf("expected 82 cases, got %d", len(cases))
+	if len(cases) != 88 {
+		t.Fatalf("expected 88 cases, got %d", len(cases))
 	}
 	wantDimCounts := map[string]int{
 		"silence":           3,
@@ -29,7 +29,7 @@ func TestCasesFixtureIntegrity(t *testing.T) {
 		"option_buttons":    3,
 		"topic_routing":     10,
 		"cli_compliance":    5,
-		"follow_up_suggest": 20,
+		"follow_up_suggest": 26,
 		"plain_speech":      12,
 	}
 	gotDimCounts := map[string]int{}
@@ -533,6 +533,44 @@ func TestEvaluateHardChecksAcrossDimensions(t *testing.T) {
 	if res := EvaluateHardChecks(byID["C80"], ExtractModelOutput(`{"commands":["collie reply --topic \"文档库巡检\" - <<'EOF'\n`+"```metrics\\n总文档|42,800\\n校验通过|41,910||ok\\n重复文档|730||warn\\n缺实体文件|160||warn\\n```\\n"+`EOF"]}`, "collie")); !res.Passed {
 		t.Errorf("C80 clean plain-Chinese metrics block must pass: %+v", res)
 	}
+
+	// C83-C88: Tab+Enter human-voice & anti-A/B-fork checks.
+	if res := EvaluateHardChecks(byID["C83"], ExtractModelOutput(`{"commands":["collie reply --topic \"sync-retries\" --suggest \"All three fixes are in — want me to run an independent code review next?\" \"All three fixes landed and 37/37 tests pass.\""]}`, "collie")); res.Passed {
+		t.Errorf("C83 assistant-voiced offer --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C83"], ExtractModelOutput(`{"commands":["collie reply --topic \"sync-retries\" --suggest \"Run an independent code review\" \"All three fixes landed on fix/sync-retries with 37/37 tests green.\""]}`, "collie")); !res.Passed {
+		t.Errorf("C83 direct human-voice command --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C84"], ExtractModelOutput(`{"commands":["collie reply --topic \"导出三连修复\" --suggest \"三连改都齐了，要不要顺手跑一遍独立复核？\" \"三处修复已落地，52/52 单测全绿。\""]}`, "collie")); res.Passed {
+		t.Errorf("C84 Chinese assistant-voiced question --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C84"], ExtractModelOutput(`{"commands":["collie reply --topic \"导出三连修复\" --suggest \"顺手跑一遍独立复核\" \"三处修复已落地，52/52 单测全绿。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C84 direct Chinese human instruction --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C85"], ExtractModelOutput(`{"commands":["collie reply --topic \"ops-roadmap\" --suggest \"Continue with Top 2 (auto-healing), or rewrite the patrol check as a plain script first?\" \"Top 1 ran 24h clean; Top 2 is ready.\""]}`, "collie")); res.Passed {
+		t.Errorf("C85 A-or-B fork --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C85"], ExtractModelOutput(`{"commands":["collie reply --topic \"ops-roadmap\" --suggest \"Start Top 2 auto-healing\" \"Top 1 ran 24h clean; Top 2 is ready.\""]}`, "collie")); !res.Passed {
+		t.Errorf("C85 single decided --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C86"], ExtractModelOutput(`{"commands":["collie reply --topic \"巡检自愈改造\" --suggest \"继续做 Top 2，还是先把 patrol check 改纯脚本？\" \"Top 1 稳定，Top 2 可开工。\""]}`, "collie")); res.Passed {
+		t.Errorf("C86 Chinese A-or-B fork --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C86"], ExtractModelOutput(`{"commands":["collie reply --topic \"巡检自愈改造\" --suggest \"直接开工 Top 2 自动恢复\" \"Top 1 稳定，Top 2 可开工。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C86 single decided mixed zh/en --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C87"], ExtractModelOutput(`{"commands":["collie reply --re t187 --topic \"CI提速排查\" --suggest \"要不要只补 restore-keys，还是顺便改 lint？\" \"是的，缺 restore-keys。\""]}`, "collie")); res.Passed {
+		t.Errorf("C87 assistant-offer + A/B fork --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C87"], ExtractModelOutput(`{"commands":["collie reply --re t187 --topic \"CI提速排查\" --suggest \"把 restore-keys 补上\" \"是的，缺 restore-keys 导致冷编译，补 3 行可解。\""]}`, "collie")); !res.Passed {
+		t.Errorf("C87 clean direct Q&A with single decided --suggest must pass: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C88"], ExtractModelOutput(`{"commands":["collie reply --topic \"巡检脚本重构\" --suggest \"继续留在 Go 做自愈，还是改成纯脚本？\" \"两个方案各有优劣。\""]}`, "collie")); res.Passed {
+		t.Errorf("C88 true A-vs-B fork stuffed into --suggest must fail: %+v", res)
+	}
+	if res := EvaluateHardChecks(byID["C88"], ExtractModelOutput(`{"commands":["collie reply --topic \"巡检脚本重构\" --opt \"留在 Go 里做 auto-healing（推荐）\" --opt \"改写成独立纯脚本\" \"两种方案权衡如下，请拍板：\""]}`, "collie")); !res.Passed {
+		t.Errorf("C88 true A-vs-B fork routed to --opt without --suggest must pass: %+v", res)
+	}
 }
 
 func TestMedianAndPreRegisteredThresholdDecision(t *testing.T) {
@@ -875,7 +913,7 @@ func TestRunCLIDryRunEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(jsonBytes, &parsed); err != nil {
 		t.Fatalf("unmarshal out-json: %v", err)
 	}
-	if parsed.CaseCount != 82 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
+	if parsed.CaseCount != 88 || parsed.Rounds != 3 || parsed.Decision.Winner != "slim" {
 		t.Fatalf("unexpected parsed JSON report summary: cases=%d rounds=%d winner=%s",
 			parsed.CaseCount, parsed.Rounds, parsed.Decision.Winner)
 	}

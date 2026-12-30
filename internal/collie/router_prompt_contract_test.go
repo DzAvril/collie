@@ -290,7 +290,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`--check`",
 		"`--opt`",
 		"`--suggest`",
-		"`--suggest`: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.",
+		"`--suggest`: on plain results, findings, answers, or discussions, write one decided core forward ask in a few casual human words to Tab+Enter as-is (not offers or A/B; `--opt`); skip receipts and closed FYIs.",
 		"Put the `--opt` you would genuinely execute if delegated first",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
@@ -372,7 +372,8 @@ func TestSSOTReplyHelpAndBlockedRuntimeHooksContract(t *testing.T) {
 		"--approve-opt <label|1-based-index>",
 		"--confirm=TOKEN",
 		`--suggest "short human reply"`,
-		"written in the human's voice to you",
+		"written in the human's voice to Tab+Enter verbatim",
+		"not an assistant offer or A-or-B fork",
 		"inline suggestion below an unreplied message",
 	} {
 		if !strings.Contains(help, want) {
