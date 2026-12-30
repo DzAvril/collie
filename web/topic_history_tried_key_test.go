@@ -33,7 +33,7 @@ function extractFn(src, sig) {
 }
 
 const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
-const lbSrc = fs.readFileSync("js/14-files-lightbox.js", "utf8");
+const lbSrc = fs.readFileSync("js/14c-thumbs-gallery-acts.js", "utf8");
 
 const fns = [
   extractFn(nbSrc, "function clearPendingTopicSwitch("),

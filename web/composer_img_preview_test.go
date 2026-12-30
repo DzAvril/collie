@@ -40,12 +40,12 @@ func TestComposerPendingImagePreview(t *testing.T) {
 		}
 	}
 
-	js14, err := rawFS.ReadFile("js/14-files-lightbox.js")
+	js14, err := rawFS.ReadFile("js/14e-lightbox-stub.js")
 	if err != nil {
-		t.Fatalf("read js/14-files-lightbox.js: %v", err)
+		t.Fatalf("read js/14e-lightbox-stub.js: %v", err)
 	}
 	if !strings.Contains(string(js14), `!rawImg.closest(".thumb, .md-img-btn, .avatar, a[href], .ri-file-chip")`) {
-		t.Errorf("js/14-files-lightbox.js must exclude .ri-file-chip from .msg img fallback")
+		t.Errorf("js/14e-lightbox-stub.js must exclude .ri-file-chip from .msg img fallback")
 	}
 
 	js14p, err := rawFS.ReadFile("js/14p-file-lightbox.js")

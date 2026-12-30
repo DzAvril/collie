@@ -39,7 +39,7 @@ function extractOptFn(src, sig) {
 }
 
 const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
-const lbSrc = fs.readFileSync("js/14-files-lightbox.js", "utf8");
+const lbSrc = fs.readFileSync("js/14c-thumbs-gallery-acts.js", "utf8");
 const thSrc = fs.readFileSync("js/04c-collie-chat-threads.js", "utf8");
 const chSrc = fs.readFileSync("js/04-collie-chat.js", "utf8");
 const pgSrc = fs.readFileSync("js/04d-collie-chat-paging.js", "utf8");

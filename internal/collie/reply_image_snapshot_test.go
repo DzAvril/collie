@@ -332,7 +332,7 @@ const path = require("path");
 const assert = require("assert/strict");
 
 const receiptsSrc = fs.readFileSync(path.join(process.argv[1], "web/js/04b-collie-chat-receipts.js"), "utf8");
-const lightboxSrc = fs.readFileSync(path.join(process.argv[1], "web/js/14-files-lightbox.js"), "utf8");
+const lightboxSrc = fs.readFileSync(path.join(process.argv[1], "web/js/14b-file-fetch-state.js"), "utf8");
 
 const imgExtMatch = lightboxSrc.match(/const IMG_EXT = (\/[^;]+;)/);
 assert.ok(imgExtMatch, "IMG_EXT regex found");
