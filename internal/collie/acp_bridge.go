@@ -150,37 +150,40 @@ type acpBridge struct {
 	requestWG  sync.WaitGroup
 	loopWG     sync.WaitGroup
 
-	childDone     chan struct{}
-	childErr      error
-	caps          acpAgentCapabilities
-	sessionOpened bool
-	maxFrameBytes int           // optional test override (0 = acpMaxFrameBytes)
-	cancelTimeout time.Duration // optional test override (0 = defaultBridgeCancelTimeout)
-	cancelWD      bridgeCancelWatchdog
+	childDone           chan struct{}
+	childErr            error
+	caps                acpAgentCapabilities
+	sessionOpened       bool
+	maxFrameBytes       int           // optional test override (0 = acpMaxFrameBytes)
+	cancelTimeout       time.Duration // optional test override (0 = defaultBridgeCancelTimeout)
+	cancelNotifyTimeout time.Duration // optional test override (0 = defaultACPCancelNotifyTimeout)
+	cancelWD            bridgeCancelWatchdog
 
-	stateMu         sync.Mutex
-	sessionID       string
-	sessionTitle    string
-	logPath         string
-	logFile         *os.File
-	modelLabel      string
-	effortLabel     string
-	replaying       bool
-	skipReplayLog   bool
-	working         bool
-	streamedText    bool
-	turnHadOutput   bool
-	turnUsageSeen   bool
-	turnSeq         int64
-	msgSeq          int64
-	curMsgID        string
-	thoughtSeq      int64
-	curThoughtID    string
-	curThoughtRawID string
-	activePerm      *acpPermRequest
-	toolTitles      map[string]string
-	toolInputs      map[string]string
-	lastCtrlC       time.Time
+	stateMu            sync.Mutex
+	sessionID          string
+	unsettledSessionID string // sessionID with a started prompt not yet closed by a normal stopReason
+	unsettledTurnSeq   int64
+	sessionTitle       string
+	logPath            string
+	logFile            *os.File
+	modelLabel         string
+	effortLabel        string
+	replaying          bool
+	skipReplayLog      bool
+	working            bool
+	streamedText       bool
+	turnHadOutput      bool
+	turnUsageSeen      bool
+	turnSeq            int64
+	msgSeq             int64
+	curMsgID           string
+	thoughtSeq         int64
+	curThoughtID       string
+	curThoughtRawID    string
+	activePerm         *acpPermRequest
+	toolTitles         map[string]string
+	toolInputs         map[string]string
+	lastCtrlC          time.Time
 
 	promptQueue chan string
 	permReply   chan string
@@ -605,11 +608,92 @@ func (b *acpBridge) printBanner() {
 	}
 }
 
+const defaultACPCancelNotifyTimeout = 500 * time.Millisecond
+
+func (b *acpBridge) cancelNotifyTimeoutOrDefault() time.Duration {
+	if b.cancelNotifyTimeout > 0 {
+		return b.cancelNotifyTimeout
+	}
+	return defaultACPCancelNotifyTimeout
+}
+
+func (b *acpBridge) childExited() bool {
+	if b.childDone == nil {
+		return false
+	}
+	select {
+	case <-b.childDone:
+		return true
+	default:
+		return false
+	}
+}
+
+// sendCancelBounded writes a standard ACP v1 session/cancel notification to
+// acpIn without waiting for any JSON-RPC response. Running the write on a
+// bounded goroutine prevents a wedged child pipe from stalling promptLoop or
+// cleanup while preserving strict wire ordering before any queued next prompt.
+func (b *acpBridge) sendCancelBounded(sid string, clearTurnSeq int64, closePipeOnTimeout bool) bool {
+	if sid == "" || b.acpIn == nil || b.childExited() {
+		return false
+	}
+	timeout := b.cancelNotifyTimeoutOrDefault()
+	sent := make(chan struct{})
+	b.requestWG.Add(1)
+	go func() {
+		defer close(sent)
+		defer b.requestWG.Done()
+		if err := b.sendJSONWithTimeout(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/cancel",
+			"params":  map[string]any{"sessionId": sid},
+		}, timeout); err == nil && clearTurnSeq > 0 {
+			b.stateMu.Lock()
+			if b.unsettledTurnSeq == clearTurnSeq {
+				b.unsettledSessionID = ""
+				b.unsettledTurnSeq = 0
+			}
+			b.stateMu.Unlock()
+		}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-sent:
+		return false
+	case <-timer.C:
+		if closePipeOnTimeout {
+			// Closing the pipe releases a blocked write if the child stopped
+			// reading stdin; stopBridgeChildProcess then escalates EOF->SIGTERM->SIGKILL.
+			_ = b.acpIn.Close()
+			<-sent
+			return true
+		}
+		return false
+	}
+}
+
+// cancelUnsettledForCleanup sends a bounded best-effort ACP v1 session/cancel
+// notification before teardown when the last prompt did not finish with a
+// normal stopReason. Returns true if the timeout closed acpIn to unblock write.
+func (b *acpBridge) cancelUnsettledForCleanup(timedOut bool) bool {
+	b.stateMu.Lock()
+	sid := b.unsettledSessionID
+	b.unsettledSessionID = ""
+	b.unsettledTurnSeq = 0
+	b.stateMu.Unlock()
+	if timedOut || sid == "" {
+		return false
+	}
+	return b.sendCancelBounded(sid, 0, true)
+}
+
 func (b *acpBridge) cleanup() {
 	b.cancelWD.disarm()
 	if b.cmd != nil {
 		timedOut := b.cancelWD.expired()
-		if !timedOut && b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
+		pipeClosed := b.cancelUnsettledForCleanup(timedOut)
+		if !pipeClosed && !timedOut && b.sessionOpened && b.caps.SessionCapabilities.Close != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			closed := make(chan struct{})
 			go func() {
@@ -643,6 +727,10 @@ func (b *acpBridge) cleanup() {
 // ---------------------------------------------------------------- ACP JSON-RPC transport
 
 func (b *acpBridge) sendJSON(v any) error {
+	return b.sendJSONWithTimeout(v, 15*time.Second)
+}
+
+func (b *acpBridge) sendJSONWithTimeout(v any, timeout time.Duration) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -652,9 +740,11 @@ func (b *acpBridge) sendJSON(v any) error {
 	if b.acpIn == nil {
 		return io.ErrClosedPipe
 	}
-	if f, ok := b.acpIn.(*os.File); ok {
-		if f.SetWriteDeadline(time.Now().Add(15*time.Second)) == nil {
-			defer f.SetWriteDeadline(time.Time{})
+	if timeout > 0 {
+		if f, ok := b.acpIn.(*os.File); ok {
+			if f.SetWriteDeadline(time.Now().Add(timeout)) == nil {
+				defer f.SetWriteDeadline(time.Time{})
+			}
 		}
 	}
 	_, err = b.acpIn.Write(append(raw, '\n'))
@@ -1636,6 +1726,9 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	b.turnHadOutput = false
 	b.turnUsageSeen = false
 	b.turnSeq++
+	turnSeq := b.turnSeq
+	b.unsettledSessionID = sid
+	b.unsettledTurnSeq = turnSeq
 	clear(b.toolTitles)
 	clear(b.toolInputs)
 	b.curMsgID = ""
@@ -1667,6 +1760,12 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 		}
 	}
 
+	stopReason := ""
+	if err == nil {
+		stopReason = parseACPStopReason(resRaw)
+	}
+	normalStop := err == nil && stopReason != "error" && stopReason != "failed"
+
 	b.cancelWD.disarm()
 	b.stateMu.Lock()
 	hadStream := b.streamedText
@@ -1675,6 +1774,10 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	b.streamedText = false
 	b.turnHadOutput = false
 	b.working = false
+	if normalStop && b.unsettledTurnSeq == turnSeq {
+		b.unsettledSessionID = ""
+		b.unsettledTurnSeq = 0
+	}
 	b.curMsgID = ""
 	b.curThoughtID = ""
 	b.curThoughtRawID = ""
@@ -1698,6 +1801,9 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
+			if sid != "" && !b.childExited() {
+				b.sendCancelBounded(sid, turnSeq, false)
+			}
 			msg := err.Error()
 			b.appendLog(acpLogEntry{Type: "error", Text: msg})
 			b.printf("\x1b[31m⚠ Error: %s\x1b[0m\n", msg)
@@ -1706,7 +1812,7 @@ func (b *acpBridge) executePrompt(ctx context.Context, text string) {
 			b.appendLog(acpLogEntry{Type: "turn_end", Status: "canceled", Error: true})
 		}
 	} else {
-		switch stopReason := parseACPStopReason(resRaw); stopReason {
+		switch stopReason {
 		case "cancelled", "canceled":
 			b.appendLog(acpLogEntry{Type: "turn_end", Status: "canceled", Error: true})
 		case "refusal", "error", "failed":
@@ -1740,11 +1846,26 @@ func (b *acpBridge) armCancelWatchdog(turnSeq int64, cancel context.CancelFunc) 
 	})
 }
 
-func (b *acpBridge) sendCancelAsync(sid string) {
+func (b *acpBridge) sendCancelAsync(sid string, clearTurnSeq int64) {
+	if sid == "" {
+		return
+	}
+	timeout := b.cancelNotifyTimeoutOrDefault()
 	b.requestWG.Add(1)
 	go func() {
 		defer b.requestWG.Done()
-		b.notifyACP("session/cancel", map[string]any{"sessionId": sid})
+		if err := b.sendJSONWithTimeout(map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/cancel",
+			"params":  map[string]any{"sessionId": sid},
+		}, timeout); err == nil && clearTurnSeq > 0 {
+			b.stateMu.Lock()
+			if b.unsettledTurnSeq == clearTurnSeq {
+				b.unsettledSessionID = ""
+				b.unsettledTurnSeq = 0
+			}
+			b.stateMu.Unlock()
+		}
 	}()
 }
 
@@ -1784,6 +1905,8 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 				hasPerm := b.activePerm != nil
 				working := b.working
 				sid := b.sessionID
+				unsettledSID := b.unsettledSessionID
+				unsettledTurn := b.unsettledTurnSeq
 				turnSeq := b.turnSeq
 				b.stateMu.Unlock()
 				if hasPerm {
@@ -1793,8 +1916,11 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 					}
 				} else if working && sid != "" {
 					b.armCancelWatchdog(turnSeq, cancel)
-					b.sendCancelAsync(sid)
+					b.sendCancelAsync(sid, 0)
 				} else if !working {
+					if unsettledSID != "" {
+						b.sendCancelAsync(unsettledSID, unsettledTurn)
+					}
 					b.reportAgent("idle", "")
 				}
 			case "ctrl_c":
@@ -1814,7 +1940,7 @@ func (b *acpBridge) inputLoop(ctx context.Context, cancel context.CancelFunc, re
 				} else if working && time.Since(prev) > 2*time.Second && sid != "" {
 					b.printf("\n\x1b[33m[Interrupting… press Ctrl-C again to exit]\x1b[0m\n")
 					b.armCancelWatchdog(turnSeq, cancel)
-					b.sendCancelAsync(sid)
+					b.sendCancelAsync(sid, 0)
 				} else {
 					cancel()
 					return

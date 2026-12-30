@@ -1063,8 +1063,11 @@ func TestHarness1228WaitingBgDoneNarrowedDedup(t *testing.T) {
 		}
 	})
 
-	// Blocker 4A: !hasTrack fallback respects turnAt and restricts >90s relaxation to workerStatusWaiting only.
-	t.Run("no_tracker_fallback_respects_turnAt_and_limits_90s_relaxation_to_waiting_only", func(t *testing.T) {
+	// Blocker 4A (upgraded for cross-restart non-Claude persisted --done):
+	// !hasTrack fallback respects turnAt, post-report sends, and in-process
+	// post-baseline activity while allowing persisted local --done transcripts
+	// across a Hub restart past the 90s TTL.
+	t.Run("no_tracker_fallback_respects_turnAt_and_cross_restart_persisted_done", func(t *testing.T) {
 		t.Parallel()
 		t0 := time.Date(2026, 12, 28, 13, 40, 0, 0, time.UTC)
 		newNoTrackSuper := func(status, paneID string) (*Super, *Worker) {
@@ -1081,19 +1084,20 @@ func TestHarness1228WaitingBgDoneNarrowedDedup(t *testing.T) {
 			t.Fatal("stale report before turnAt must never be suppressed when !hasTrack")
 		}
 
-		// 2) After Turn 1 settled (dropping tracker), a new non-waiting turn >90s later must NOT be swallowed.
+		// 2) Cross-restart persisted --done suppresses past 90s TTL for both working (e.g. Codex) and waiting when local transcript is clean.
 		sp2, wk2 := newNoTrackSuper(workerStatusWorking, "w1:p1")
-		if sp2.shouldSuppressSettledByReportLocked(wk2, time.Time{}, t0, t0.Add(120*time.Second), true, false, false, false, workerTurnActivity{}) {
-			t.Fatal("non-waiting worker past 90s TTL with !hasTrack must not swallow subsequent turn / empty-turn alert")
+		if !sp2.shouldSuppressSettledByReportLocked(wk2, time.Time{}, t0, t0.Add(120*time.Second), true, false, false, false, workerTurnActivity{}) {
+			t.Fatal("cross-restart working worker past 90s TTL with clean persisted local --done transcript should suppress duplicate wake")
 		}
 
-		// 3) Cross-restart relaxation applies ONLY when settling out of waiting with a clean local transcript.
+		// 3) Cross-restart relaxation also suppresses waiting workers past 90s TTL with clean local --done transcript.
 		sp3, wk3 := newNoTrackSuper(workerStatusWaiting, "w1:p1")
 		if !sp3.shouldSuppressSettledByReportLocked(wk3, time.Time{}, t0, t0.Add(120*time.Second), true, false, false, false, workerTurnActivity{}) {
 			t.Fatal("waiting worker past 90s TTL with clean local --done transcript should suppress hollow wake")
 		}
 
-		// 4) Non-zero post-baseline activity/tools vetoes suppression even when txPostReportWorked is false.
+		// 4) Once Turn 1 settled in-process (active baseline), post-baseline turnAct activity/tools vetoes suppression.
+		sp3.workerBaseline = map[string]workerTurnBaseline{"wk-nt": {lastActivityAt: t0.UnixMilli(), msgCount: 4}}
 		if sp3.shouldSuppressSettledByReportLocked(wk3, time.Time{}, t0, t0.Add(120*time.Second), true, false, false, false, workerTurnActivity{hasActivity: true, tools: 1}) {
 			t.Fatal("post-baseline turnAct activity/tools must veto suppression")
 		}

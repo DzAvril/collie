@@ -2399,6 +2399,45 @@ func (sp *Super) workerReportedSinceLocked(w *Worker, turnAt time.Time, now time
 	return now.Sub(w.ReportAt) <= 90*time.Second
 }
 
+// workerPersistedDoneCrossRestartLocked reports whether a worker without an
+// in-memory report tracker (e.g. across a Hub restart, including non-Claude
+// engines such as Codex that stay in working rather than waiting) is proven
+// already completed by its persisted non-BLOCKED `--done` timestamp plus a
+// clean local transcript with no newer external send or prompt, bypassing the
+// 90s TTL fallback in workerReportedSinceLocked.
+func (sp *Super) workerPersistedDoneCrossRestartLocked(
+	w *Worker,
+	turnAt time.Time,
+	hasTranscript, txPostReportWorked, foundNew bool,
+	turnAct workerTurnActivity,
+) bool {
+	if sp == nil || w == nil || !isHubLocalPane(w.PaneID) || !hasTranscript || txPostReportWorked {
+		return false
+	}
+	if w.ReportAt.IsZero() || w.ReportDoneAt.IsZero() || !w.ReportDoneAt.Equal(w.ReportAt) {
+		return false
+	}
+	if isBlockedWorkerReport(w.LastReport) {
+		return false
+	}
+	if !turnAt.IsZero() && w.ReportAt.Before(turnAt) {
+		return false
+	}
+	if sp.workerTurnAt[w.Name].After(w.ReportAt) {
+		return false
+	}
+	if !sp.workerDoneWithoutPostReportSendLocked(w) {
+		return false
+	}
+	// If an in-process baseline already exists (Turn 1 already settled in this
+	// Hub process), genuine post-baseline output or activity belongs to a newer
+	// turn and must wake the router.
+	if sp.workerBaseline[w.Name].active() && (foundNew || turnAct.hasActivity || turnAct.tools > 0) {
+		return false
+	}
+	return true
+}
+
 // noteWorkerPrompted records an interactive manual prompt to a worker pane
 // (e.g. via Web UI), cancelling any pending automatic retry and clearing a
 // previous error state so the fresh turn runs cleanly.

@@ -751,7 +751,11 @@ func formatStepsSummary(m map[string]any) (string, string) {
 }
 
 func buildToolMessage(name string, raw json.RawMessage) *Message {
-	msg := &Message{Kind: "tool", Name: name}
+	msg := &Message{
+		Kind:             "tool",
+		Name:             name,
+		postReportExempt: strings.EqualFold(strings.TrimSpace(name), "write_stdin") && isExemptWriteStdinRawArgs(raw),
+	}
 	m, plain := parseToolArgs(raw)
 	if tTarget, tDiff, tStat := extractToolDiff(name, m, plain); tDiff != "" || tStat != nil || tTarget != "" {
 		msg.Diff = tDiff

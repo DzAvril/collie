@@ -310,6 +310,7 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 		!prevEnded &&
 		prevStatus != "failed" &&
 		prevStatus != "gone" &&
+		prevStatus != "error" &&
 		!wkCopy.ReportAt.IsZero() &&
 		now.Sub(wkCopy.ReportAt) <= cfg.freshWindow &&
 		now.Sub(wkCopy.ReportAt) >= -5*time.Second &&
@@ -364,7 +365,8 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 		}
 		wkCopy.Session = sess
 	}
-	needInterrupt := wkCopy.PaneID != "" && !prevEnded && prevStatus != "failed" && prevStatus != "gone" && prevStatus != "error"
+	isACPBridge := isBridgeOrACPWorkerKind(s, wkCopy.Kind)
+	needInterrupt := wkCopy.PaneID != "" && !prevEnded && prevStatus != "failed" && prevStatus != "gone" && (prevStatus != "error" || isACPBridge)
 	if drainCtx != nil && needInterrupt {
 		needInterrupt = s.waitForPostReportDrain(drainCtx, &wkCopy, cfg)
 	}
@@ -380,10 +382,15 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 		defer stopCancel()
 	}
 	if needInterrupt && s.herdr != nil {
-		// Esc stops the turn it is on, the way you would before closing it:
-		// Codex's turn lives in a shared daemon and would carry on without
-		// its window.
-		s.herdr.Call(stopCtx, "pane.send_keys", map[string]any{"pane_id": wkCopy.PaneID, "keys": []string{"esc"}}, nil)
+		// Esc stops the active turn before closing the window (e.g. Codex's
+		// turn lives in a shared daemon). For an ACP bridge already in error
+		// state, send Ctrl-C so the bridge exits cleanly through cleanup()
+		// (flushing session/cancel + session/close) before workspace.close.
+		keys := []string{"esc"}
+		if isACPBridge && prevStatus == "error" {
+			keys = []string{"ctrl+c"}
+		}
+		s.herdr.Call(stopCtx, "pane.send_keys", map[string]any{"pane_id": wkCopy.PaneID, "keys": keys}, nil)
 		if cfg.escSettle > 0 {
 			time.Sleep(cfg.escSettle)
 		}
@@ -391,7 +398,7 @@ func (s *Server) stopWorkerGuarded(ctx context.Context, workerName string, force
 			return 200, map[string]any{"ok": true, "superseded": true}
 		}
 	}
-	if kinds[wkCopy.Kind] == "codex" && wkCopy.Session != "" {
+	if s.resolveTranscriptKind(wkCopy.Kind) == "codex" && wkCopy.Session != "" {
 		// Its turn runs in Codex's shared daemon and outlives the terminal.
 		if err := s.stopCodexTurn(stopCtx, wkCopy.Machine, wkCopy.Session); err != nil {
 			log.Printf("stop %s: interrupt its codex turn: %v", wkCopy.Name, err)
