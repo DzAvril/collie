@@ -1167,6 +1167,11 @@ func TestRouterContextOverflowAutoColdSwitchAndLoopBreaker(t *testing.T) {
 
 	screen := "Reply with `collie reply`.\nAPI Error: 400 invalid_request_error: maximum context length exceeded\n❯ \n"
 	_, sp, mock, _ := newQuotaFallbackTestEnv(t, screen)
+	const overflowPane = "w-overflow:p1"
+	mock.mu.Lock()
+	mock.panes[0].paneID = overflowPane
+	mock.panes[0].wsID = "w-overflow"
+	mock.mu.Unlock()
 	t.Cleanup(func() {
 		sp.cancelRouterRetry()
 		waitRouterLaunchDone(t, sp)
@@ -1186,12 +1191,12 @@ func TestRouterContextOverflowAutoColdSwitchAndLoopBreaker(t *testing.T) {
 	sp.routerAskedAt = now.Add(-15 * time.Second)
 	sp.routerAskedChat = true
 	sp.routerTurnTriggers = []string{trig.ID}
-	sp.routerTurnPane = "w1:p1"
+	sp.routerTurnPane = overflowPane
 	sp.routerTurnSession = "sess-overflow-1"
 	sp.mu.Unlock()
 
 	// 1) First hit -> zero-LLM automatic cold-switch rescue!
-	sp.routerSettled(ctx, "w1:p1")
+	sp.routerSettled(ctx, overflowPane)
 	waitRouterLaunchDone(t, sp)
 
 	sp.mu.Lock()
@@ -1246,7 +1251,7 @@ func TestRouterContextOverflowAutoColdSwitchAndLoopBreaker(t *testing.T) {
 	sp.mu.Lock()
 	sp.routerAskedAt = now.Add(20 * time.Second)
 	sp.mu.Unlock()
-	sp.routerSettled(ctx, "w1:p1")
+	sp.routerSettled(ctx, overflowPane)
 
 	sp.mu.Lock()
 	rErr2 := sp.routerErr
