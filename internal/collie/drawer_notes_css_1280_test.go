@@ -62,8 +62,8 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + " must restore 1280px floating Notebook vs <=1279px overlay breakpoint",
   );
   assert.ok(
-    /\.notepane\s*\{[^}]*transition:\s*opacity\s+220ms\s+var\(--np-ease-close\),\s*transform\s+260ms\s+var\(--np-ease-close\)/.test(src)
-      && src.includes("transform 360ms var(--np-ease)")
+    /\.notepane\s*\{[^}]*transition:\s*opacity\s+160ms\s+var\(--glass-ease-out\),\s*transform\s+180ms\s+var\(--glass-ease-out\)/.test(src)
+      && /\.notepane:not\(\.is-hidden\)\s*\{[^}]*transition:\s*opacity\s+200ms\s+var\(--glass-ease-in\),\s*transform\s+240ms\s+var\(--glass-ease-in\)/.test(src)
       && src.includes("transform 340ms var(--np-ease)"),
     name + " .notepane and #v-collie must use smooth GPU opacity + transform transitions",
   );
