@@ -78,10 +78,7 @@ func TestComposerSuggestContractsAndInlineUX(t *testing.T) {
 		}
 	}
 
-	webShare, err := rawFS.ReadFile("share-card.js")
-	if err != nil {
-		t.Fatalf("read web/share-card.js: %v", err)
-	}
+	webShare := ShareCardJS()
 	demoShare, err := os.ReadFile(filepath.Join(root, "docs", "demo", "share-card.js"))
 	if err != nil {
 		t.Fatalf("read docs/demo/share-card.js: %v", err)

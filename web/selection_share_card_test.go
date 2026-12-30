@@ -35,6 +35,10 @@ func TestSelectionShareCardEndToEnd(t *testing.T) {
 	if err := os.WriteFile(appCSSPath, AppCSS(), 0o600); err != nil {
 		t.Fatalf("write app.css: %v", err)
 	}
+	shareCardJSPath := filepath.Join(tmpDir, "share-card.js")
+	if err := os.WriteFile(shareCardJSPath, ShareCardJS(), 0o600); err != nil {
+		t.Fatalf("write share-card.js: %v", err)
+	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -46,7 +50,7 @@ const webAppJS = fs.readFileSync(process.argv[1], "utf8");
 const webAppCSS = fs.readFileSync(process.argv[2], "utf8");
 const webHtml = fs.readFileSync(path.join(process.cwd(), "index.html"), "utf8");
 const webI18n = fs.readFileSync(path.join(process.cwd(), "i18n.js"), "utf8");
-const webShareJS = fs.readFileSync(path.join(process.cwd(), "share-card.js"), "utf8");
+const webShareJS = fs.readFileSync(process.argv[3], "utf8");
 const webShareCSS = fs.readFileSync(path.join(process.cwd(), "share-card.css"), "utf8");
 
 const demoDir = path.join(process.cwd(), "..", "docs", "demo");
@@ -975,7 +979,7 @@ runShareCardSelectionTests("docs/demo/share-card.js", demoShareJS);
 console.log("ALL_SELECTION_SHARE_CARD_TESTS_OK");
 `
 
-	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath)
+	out, err := runNodeScript(t, "", script, appJSPath, appCSSPath, shareCardJSPath)
 	if err != nil {
 		t.Fatalf("selection share card test failed: %v\n%s", err, string(out))
 	}

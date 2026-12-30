@@ -42,7 +42,7 @@ const panelsSrc = bundle.readWebAppPanelsJS(rootDir);
 const demoAppSrc = bundle.readDemoAllAppJS(rootDir);
 const shareCssSrc = fs.readFileSync(path.join(rootDir, "web", "share-card.css"), "utf8");
 const demoShareCssSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "share-card.css"), "utf8");
-const shareJsSrc = fs.readFileSync(path.join(rootDir, "web", "share-card.js"), "utf8");
+const shareJsSrc = bundle.readWebShareCardJS(rootDir);
 const demoShareJsSrc = fs.readFileSync(path.join(rootDir, "docs", "demo", "share-card.js"), "utf8");
 const i18nSrc = fs.readFileSync(path.join(rootDir, "web", "i18n.js"), "utf8");
 

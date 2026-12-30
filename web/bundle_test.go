@@ -17,7 +17,7 @@ import (
 
 func TestBundleFSCompliance(t *testing.T) {
 	t.Parallel()
-	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], AppCSSFiles[0]); err != nil {
+	if err := fstest.TestFS(FS, "index.html", "app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css", "i18n.js", "cache.js", "quota.js", "quota.css", "share-card.js", "share-card.css", AppJSFiles[0], AppPanelsJSFiles[0], AppWorkerJSFiles[0], AppViewerJSFiles[0], ShareCardJSFiles[0], AppCSSFiles[0]); err != nil {
 		t.Fatalf("fstest.TestFS(web.FS): %v", err)
 	}
 	if _, err := FS.ReadFile("app-thread.js"); err == nil {
@@ -49,20 +49,21 @@ func TestBundleManifestMatchesEmbeddedDirs(t *testing.T) {
 	}
 	allJSManifest := append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...)
 	checkDir("js", ".js", allJSManifest)
+	checkDir("share-card", ".js", ShareCardJSFiles)
 	checkDir("css", ".css", AppCSSFiles)
 
 	// Guard against accidentally reintroducing monolith source files in web/.
-	for _, legacy := range []string{"app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "app.css"} {
+	for _, legacy := range []string{"app.js", "app-panels.js", "app-thread.js", "app-worker.js", "app-viewer.js", "share-card.js", "app.css"} {
 		if _, err := os.Stat(legacy); err == nil {
-			t.Fatalf("monolith web/%s must not exist on disk; edit web/js/*.js or web/css/*.css instead", legacy)
+			t.Fatalf("monolith web/%s must not exist on disk; edit web/js/*.js, web/share-card/*.js, or web/css/*.css instead", legacy)
 		}
 	}
 }
 
 func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	t.Parallel()
-	// 1. Every individual web/js/*.js module must pass `node --check` and strict parse.
-	for _, rel := range append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...) {
+	// 1. Every individual web/js/*.js and web/share-card/*.js module must pass `node --check` and strict parse.
+	for _, rel := range append(append(append(append(append([]string(nil), AppJSFiles...), AppPanelsJSFiles...), AppWorkerJSFiles...), AppViewerJSFiles...), ShareCardJSFiles...) {
 		if out, err := runNodeCheck(t, "", rel); err != nil {
 			t.Fatalf("node --check web/%s failed: %v\n%s", rel, err, string(out))
 		}
@@ -84,6 +85,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 	checkSync("readWebAppPanelsJS", AppPanelsJS())
 	checkSync("readWebAppWorkerJS", AppWorkerJS())
 	checkSync("readWebAppViewerJS", AppViewerJS())
+	checkSync("readWebShareCardJS", ShareCardJS())
 	checkSync("readWebAppCSS", AppCSS())
 
 	// 3. Served virtual app.js and lazy bundles (stripped) must be smaller than source and pass `node --check`.
@@ -95,6 +97,7 @@ func TestBundleModulesValidJSAndSyncWithNodeHelper(t *testing.T) {
 		{"app-panels.js", AppPanelsJS()},
 		{"app-worker.js", AppWorkerJS()},
 		{"app-viewer.js", AppViewerJS()},
+		{"share-card.js", ShareCardJS()},
 	} {
 		servedJS, err := FS.ReadFile(tc.name)
 		if err != nil {
@@ -515,7 +518,7 @@ func TestDemoScriptSingleSourceOfTruthAndSync(t *testing.T) {
 	demoScriptSrc := string(demoScriptBytes)
 
 	// 1. scripts/demo.sh must not rely on shell glob sorting for module concatenation.
-	for _, forbiddenGlob := range []string{"web/js/*.js", "web/css/*.css"} {
+	for _, forbiddenGlob := range []string{"web/js/*.js", "web/share-card/*.js", "web/css/*.css"} {
 		if strings.Contains(demoScriptSrc, forbiddenGlob) {
 			t.Fatalf("scripts/demo.sh must read module order from web/bundle.go instead of shell glob %q", forbiddenGlob)
 		}
@@ -531,7 +534,7 @@ func TestDemoScriptSingleSourceOfTruthAndSync(t *testing.T) {
 		return out
 	}
 
-	// 2. scripts/demo.sh manifest resolution must match AppJSFiles / AppPanelsJSFiles / AppCSSFiles exactly.
+	// 2. scripts/demo.sh manifest resolution must match AppJSFiles / AppPanelsJSFiles / ShareCardJSFiles / AppCSSFiles exactly.
 	for _, tc := range []struct {
 		flag string
 		want []string
@@ -540,6 +543,7 @@ func TestDemoScriptSingleSourceOfTruthAndSync(t *testing.T) {
 		{"--list-panels-js", AppPanelsJSFiles},
 		{"--list-worker-js", AppWorkerJSFiles},
 		{"--list-viewer-js", AppViewerJSFiles},
+		{"--list-share-card-js", ShareCardJSFiles},
 		{"--list-css", AppCSSFiles},
 	} {
 		cmd := exec.Command(shBin, demoScriptPath, tc.flag)
@@ -600,7 +604,7 @@ var AppCSSFiles = []string{
 		t.Fatalf("DEMO_OUT_DIR=%s sh scripts/demo.sh failed: %v\n%s", tmpOut, err, string(out))
 	}
 
-	for _, rel := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "app.css"} {
+	for _, rel := range []string{"app.js", "app-panels.js", "app-worker.js", "app-viewer.js", "share-card.js", "app.css"} {
 		built, err := os.ReadFile(filepath.Join(tmpOut, rel))
 		if err != nil {
 			t.Fatalf("read built %s: %v", rel, err)
@@ -645,6 +649,7 @@ var AppCSSFiles = []string{
 		{"app-panels.js", applyDemoRewrites(AppPanelsJS())},
 		{"app-worker.js", applyDemoRewrites(AppWorkerJS())},
 		{"app-viewer.js", applyDemoRewrites(AppViewerJS())},
+		{"share-card.js", ShareCardJS()},
 	} {
 		builtJS, err := os.ReadFile(filepath.Join(tmpOut, tc.rel))
 		if err != nil {
@@ -671,9 +676,15 @@ func TestServedExtraAssetsStrippedAndEquivalent(t *testing.T) {
 	jsAssets := []string{"i18n.js", "quota.js", "cache.js", "share-card.js"}
 	var totalRaw, totalServed, totalRawGz, totalServedGz int
 	for _, name := range jsAssets {
-		raw, err := rawFS.ReadFile(name)
-		if err != nil {
-			t.Fatalf("rawFS.ReadFile(%s): %v", name, err)
+		var raw []byte
+		var err error
+		if name == "share-card.js" {
+			raw = ShareCardJS()
+		} else {
+			raw, err = rawFS.ReadFile(name)
+			if err != nil {
+				t.Fatalf("rawFS.ReadFile(%s): %v", name, err)
+			}
 		}
 		served, err := FS.ReadFile(name)
 		if err != nil {

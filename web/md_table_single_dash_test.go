@@ -16,10 +16,7 @@ func TestMarkdownTableSingleDashSeparators(t *testing.T) {
 	t.Parallel()
 
 	appJS := string(AppJS())
-	shareCardBytes, err := os.ReadFile("share-card.js")
-	if err != nil {
-		t.Fatalf("read web/share-card.js: %v", err)
-	}
+	shareCardBytes := ShareCardJS()
 	demoAppBytes, err := os.ReadFile(filepath.Join("..", "docs", "demo", "app.js"))
 	if err != nil {
 		t.Fatalf("read docs/demo/app.js: %v", err)
@@ -66,6 +63,10 @@ func TestMarkdownTableSingleDashSeparators(t *testing.T) {
 	if err := os.WriteFile(appJSPath, []byte(appJS), 0o600); err != nil {
 		t.Fatalf("write app.js: %v", err)
 	}
+	shareCardJSPath := filepath.Join(tmpDir, "share-card.js")
+	if err := os.WriteFile(shareCardJSPath, shareCardBytes, 0o600); err != nil {
+		t.Fatalf("write share-card.js: %v", err)
+	}
 
 	script := `
 const assert = require("node:assert/strict");
@@ -74,7 +75,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
-const shareCardSrc = fs.readFileSync(path.join(process.cwd(), "web", "share-card.js"), "utf8");
+const shareCardSrc = fs.readFileSync(process.argv[2], "utf8");
 
 function makeStubEl() {
   const noop = () => {};
@@ -373,7 +374,7 @@ const { parseMessageBlocks } = shareCtx.__collieShareCard._test;
 console.log("ALL_MD_TABLE_SINGLE_DASH_OK");
 `
 
-	if out, err := runNodeScript(t, filepath.Join(".."), script, appJSPath); err != nil {
+	if out, err := runNodeScript(t, filepath.Join(".."), script, appJSPath, shareCardJSPath); err != nil {
 		t.Fatalf("markdown table single-dash regression test failed: %v\n%s", err, string(out))
 	}
 }
