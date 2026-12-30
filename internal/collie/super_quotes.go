@@ -426,6 +426,11 @@ func (sp *Super) resolveReplyQuoteLocked(reID, tp string) (*Quote, string, strin
 	}
 	q, warn := sp.derefReplyQuoteLocked(id, raw)
 	if q == nil && warn == "" {
+		// Known internal system triggers (with no human origin and no worker) still
+		// settle on the control plane without emitting a display quote or a bogus warning.
+		if t.Source == "system" {
+			return nil, raw, ""
+		}
 		return nil, "", "--re " + raw + " is not an event or message I know; the reply went out without it"
 	}
 	return q, raw, warn
@@ -705,14 +710,49 @@ func (sp *Super) replyOriginChainLocked(q *Quote, reID string, at time.Time) []s
 }
 
 // derefReplyQuoteLocked resolves a reply's --re. When it points at a hidden
-// worker event row, the quote is rewritten to the human message that originated
-// that worker generation so the UI can anchor the reply under a visible bubble.
-// When the worker name was reused by a newer generation or generation cannot be
-// confirmed, it preserves a non-jumpable failure/event summary instead of
-// cross-linking to the newer worker's origin. A same-generation worker with no
-// human origin (timer/routine/webhook) yields no quote.
+// worker event row or an internal system/worker trigger, the quote is rewritten
+// to the human message that originated that worker generation so the UI can
+// anchor the reply under a visible bubble. When the worker name was reused by a
+// newer generation or generation cannot be confirmed, it preserves a
+// non-jumpable failure/event summary instead of cross-linking to the newer
+// worker's origin. Internal system triggers (e.g. watchdog) never project raw
+// control-plane trigger text into the display Quote.
 func (sp *Super) derefReplyQuoteLocked(id, raw string) (*Quote, string) {
 	q := sp.quoteLocked(id)
+	if t := sp.findTriggerLocked(id); t != nil && t.Source == "timer" {
+		// Keep timer attribution without projecting raw internal timer prompts
+		// into the human-facing reply quote preview.
+		return &Quote{Who: "定时", Text: ""}, ""
+	}
+	if t := sp.findTriggerLocked(id); t != nil && t.Source == "system" && len(timerIDsForTrigger(t)) == 0 && !isDreamSkillsTrigger(t) {
+		name := workerTriggerName(t)
+		if name == "" {
+			return nil, ""
+		}
+		workerID := t.Meta[triggerMetaWorkerID]
+		w := sp.workerForTriggerLocked(t)
+		hq, matched := sp.humanOriginQuoteForWorkerLocked(w)
+		if hq != nil {
+			if hq.Worker == "" && w != nil {
+				hq.Worker = w.Name
+			}
+			if hq.WorkerID == "" {
+				if w != nil && w.ID != "" {
+					hq.WorkerID = w.ID
+				} else if workerID != "" {
+					hq.WorkerID = workerID
+				}
+			}
+			return hq, ""
+		}
+		if matched && w != nil {
+			return &Quote{Worker: w.Name, WorkerID: orStr(w.ID, workerID), Who: w.Name, Text: ""}, ""
+		}
+		if !matched && workerID != "" {
+			return &Quote{WorkerID: workerID, Who: name, Text: ""}, ""
+		}
+		return nil, ""
+	}
 	name := sp.hiddenWorkerEventNameLocked(id)
 	if name == "" {
 		return q, ""
@@ -802,6 +842,9 @@ func (sp *Super) quoteLocked(id string) *Quote {
 			}
 		}
 		if e.Role == "event" {
+			if !isVisibleTimelineEvent(e) && !isWorkerEntryRef(e.Ref) {
+				return nil
+			}
 			who, worker, text := "事件", "", strings.TrimSpace(e.Text)
 			if isWorkerEntryRef(e.Ref) {
 				who = e.Ref
@@ -856,6 +899,9 @@ func (sp *Super) quoteLocked(id string) *Quote {
 		if len(timerIDsForTrigger(t)) > 0 || isDreamSkillsTrigger(t) {
 			return &Quote{Who: "定时", Text: routineQuoteLabel(t.Ref)}
 		}
+		// Internal control-plane system triggers (e.g. watchdog alerts) never
+		// project raw trigger.Text or meta summaries into the display Quote.
+		return nil
 	case "webhook:feishu":
 		return formatFeishuFeedbackQuote(t)
 	}

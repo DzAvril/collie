@@ -983,6 +983,31 @@
     return String(((h ^ (h >>> 16)) >>> 0) % 6);
   }
 
+  const HUMAN_QUOTE_WHO_RE = /^(?:你|You|你选择了|You picked|Collie|群反馈(?:·.+)?)$/i;
+  const INTERNAL_CTRL_WHO_RE = /^(?:system|watchdog|worker|timer|candidate|router)$/i;
+  const INTERNAL_CTRL_TEXT_RE = /^(?:watchdog:|worker\s+\S+\s+(?:no (?:output )?progress|stuck in |finished a turn|is BLOCKED|failed\b|stopped on |did not |settled with |exited\b|is back\b)|report from\s+\S+:|\[(?:system|watchdog|worker|timer|candidate)\b)/i;
+  const INTERNAL_CTRL_CMD_RE = /\b(?:Check|Inspect with)\s+`[^`]*\bcollie\s+(?:show|peek|status)\b/i;
+  function isInternalControlPlaneQuoteText(rawText) {
+    const s = String(rawText || "").trim();
+    if (!s) return false;
+    return INTERNAL_CTRL_TEXT_RE.test(s) || INTERNAL_CTRL_CMD_RE.test(s);
+  }
+  function isDisplayableQuotePreview(q, targetEnt) {
+    if (!q) return false;
+    if (isInternalControlPlaneQuoteText(q.text)) return false;
+    if (targetEnt) {
+      if (targetEnt.role === "user") return true;
+      if (targetEnt.role === "collie" && !isHiddenSuperEntry(targetEnt)) return true;
+      return false;
+    }
+    const rawWho = String(q.who || "").trim();
+    if (HUMAN_QUOTE_WHO_RE.test(rawWho)) return true;
+    const idName = typeof identityDisplayName === "function" ? String(identityDisplayName() || "").trim() : "";
+    if (idName && rawWho === idName) return true;
+    if (q.entry && typeof isPickQuoteWho === "function" && isPickQuoteWho(rawWho)) return true;
+    return false;
+  }
+
   function renderSuperQuoteHtml(qi, e, entryById, threadInfo, knownThreadInfo, opts = null) {
     if (!qi) return "";
     const { q, targetId, isWorkerQuote, isExcerpt, isExternalQuote, synthesizedTopic, openRoot, topicTitle, totalCount, hasExplicitTopic, workerLabel, fullTitle } = qi;
@@ -1016,13 +1041,18 @@
     const targetEnt = targetId
       ? (entryById.get(targetId) || threadInfo.byId.get(targetId) || knownThreadInfo.byId.get(targetId) || null)
       : null;
-    const fmtSnip = isExcerpt
-      ? { plain: cleanSelectionQuoteText(q.text || ""), html: esc(cleanSelectionQuoteText(q.text || "")) }
-      : formatQuoteSnippet(q.text || "", targetEnt);
+    const internalCtrlQuote = isInternalControlPlaneQuoteText(q.text) || INTERNAL_CTRL_WHO_RE.test(String(q.who || "").trim());
+    const allowTextPreview = isDisplayableQuotePreview(q, targetEnt);
+    const fmtSnip = !allowTextPreview
+      ? { plain: "", html: "" }
+      : isExcerpt
+        ? { plain: cleanSelectionQuoteText(q.text || ""), html: esc(cleanSelectionQuoteText(q.text || "")) }
+        : formatQuoteSnippet(q.text || "", targetEnt);
     const rawSnip = isExcerpt && fmtSnip.plain ? formatExcerptQuotes(fmtSnip.plain) : fmtSnip.plain;
     const rawSnipHtml = isExcerpt && fmtSnip.plain ? esc(formatExcerptQuotes(fmtSnip.plain)) : fmtSnip.html;
-    const snip = rawSnip || (isWorkerQuote ? (workerLabel || "") : "");
-    const snipHtml = rawSnipHtml || (isWorkerQuote ? esc(workerLabel || "") : "");
+    const showWorkerLabel = isWorkerQuote && !internalCtrlQuote;
+    const snip = rawSnip || (showWorkerLabel ? (workerLabel || "") : "");
+    const snipHtml = rawSnipHtml || (showWorkerLabel ? esc(workerLabel || "") : "");
     const reCls = isExcerpt ? "re is-excerpt" : "re";
     if (isExcerpt && targetId) {
       const who = isWorkerQuote ? (workerLabel || (q.who || "").trim()) : quoteWhoLabel(q.who);
@@ -1042,7 +1072,7 @@
       return `<a class="${reCls}" href="#" data-goto="${esc(targetId)}" title="${esc(tip)}">${body}${chevTail}</a>`;
     }
     if (openRoot) {
-      const title = topicTitle || quoteWhoLabel(q.who);
+      const title = topicTitle || (internalCtrlQuote ? "" : quoteWhoLabel(q.who));
       if (!title && !snip) return "";
       const redundant = !isExcerpt && !!(title && snip && (
         isThreadPreviewRedundant(snip, title, fullTitle) ||
@@ -1069,7 +1099,7 @@
         : (isPureTopicBar ? (isTopicCont ? " is-topic-bar is-topic-cont" : " is-topic-bar") : "");
       return `<button type="button" class="${reCls}${topicBarCls}"${toneAttr} data-open-thread="${esc(openRoot)}" data-focus-msg="${esc(eKey)}"${gotoAttr} aria-expanded="false" title="${esc(tip)}">${body}${chevTail}</button>`;
     }
-    const who = isWorkerQuote ? (workerLabel || (q.who || "").trim()) : quoteWhoLabel(q.who);
+    const who = internalCtrlQuote ? "" : (isWorkerQuote ? (workerLabel || (q.who || "").trim()) : quoteWhoLabel(q.who));
     const hasTopicBar = !!(hasExplicitTopic && topicTitle);
     if (!hasTopicBar && !who && !rawSnip) return "";
     const topicRedundant = !isExcerpt && !!(hasTopicBar && snip && isThreadPreviewRedundant(snip, topicTitle, fullTitle));

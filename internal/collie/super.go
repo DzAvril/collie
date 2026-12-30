@@ -2604,7 +2604,7 @@ func (sp *Super) postReplyWithRemindSummaryAndWorkers(thread, text, reID string,
 	var warnParts []string
 	if reWarn != "" {
 		warnParts = append(warnParts, reWarn)
-	} else if strings.TrimSpace(reID) != "" && re == nil {
+	} else if strings.TrimSpace(reID) != "" && re == nil && effReID == "" {
 		warnParts = append(warnParts, "--re "+reID+" is not an event or message I know; the reply went out without it")
 	}
 	if workerWarn != "" {
