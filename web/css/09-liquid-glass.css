@@ -526,7 +526,8 @@
   /* ── 3) Tier 1: Mobile 3-Island Microlens Specular Polish ── */
   @media (max-width: 760px) {
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > :is(.mob-left-island, .mob-seg-tabs, .d-head-acts),
-    #v-collie.is-topic-filtered .topic-crumb .tc-pin-item.is-selected {
+    #v-collie.is-topic-filtered .d-head > .topic-crumb:not(.has-topic-wk) .tc-pin-item.is-selected,
+    #v-collie.is-topic-filtered .d-head > .topic-crumb.has-topic-wk:not(.is-renaming) {
       background: var(--glass-sheen), var(--glass-bg-pill);
       border-color: var(--glass-rim);
       box-shadow: var(--glass-shadow-pill);
@@ -538,12 +539,14 @@
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts :is(#open-notes-btn, #super-search-btn) {
       color: var(--glass-ink-soft);
     }
-    #v-collie.is-mob-home-bar .d-head > .mob-left-island.is-pop-open {
+    #v-collie.is-mob-home-bar .d-head > .mob-left-island.is-pop-open,
+    #v-collie.is-topic-filtered .d-head > .topic-crumb.has-topic-wk.is-pop-open:not(.is-renaming) {
       background: var(--glass-sheen-hover), var(--glass-bg-pill-hover);
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
     }
     #v-collie.is-mob-home-bar :is(.mob-seg-thumb, .mob-seg-tab[aria-selected="true"], .mob-live-btn[aria-expanded="true"]),
+    #v-collie.is-topic-filtered .d-head > .topic-crumb.has-topic-wk .mob-topic-wk-btn[aria-expanded="true"],
     #v-collie:is(.is-mob-home-bar, .is-topic-filtered) .d-head > .d-head-acts #open-notes-btn:where(:active, .on) {
       background: var(--glass-sheen-hover), var(--glass-thumb-bg);
       box-shadow: var(--glass-thumb-shadow);

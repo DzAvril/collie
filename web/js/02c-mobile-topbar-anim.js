@@ -310,6 +310,7 @@
     const sig = `${showHomeBar ? 1 : 0}|${isToday ? 1 : 0}|${isOpen ? 1 : 0}|${drawerDotKind}|${drawerRunN}|${drawerTaskWarn ? 1 : 0}|${drawerState.hasAlert ? 1 : 0}|${todayDotKind}|${chatDotWarn ? 1 : 0}|${lang}`;
     if (sig === _mobHomeBarSig) {
       if (opts?.immediate) stopMobSegThumbGlide();
+      if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
       if (typeof refreshMobileWorkerSwitcherIfOpen === "function") refreshMobileWorkerSwitcherIfOpen();
       return;
     }
@@ -392,6 +393,7 @@
       if (drawerCnt.textContent !== dcTxt) drawerCnt.textContent = dcTxt;
       if (drawerCnt.className !== dcCls) drawerCnt.className = dcCls;
     }
+    if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
     if (!hasLiveSplit && typeof closeMobileWorkerSwitcher === "function" && typeof isMobileWorkerSwitcherOpen === "function" && isMobileWorkerSwitcherOpen() && typeof getMobileWorkerSwitcherMode === "function" && getMobileWorkerSwitcherMode() === "main") {
       closeMobileWorkerSwitcher({ immediate: true });
     } else if (typeof refreshMobileWorkerSwitcherIfOpen === "function") {

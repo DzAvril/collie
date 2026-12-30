@@ -57,6 +57,10 @@ func TestMobileWorkerQuickSwitchLite(t *testing.T) {
 			`id="mob-live-btn"`,
 			`id="mob-live-dot"`,
 			`id="mob-drawer-cnt"`,
+			`id="mob-topic-sep"`,
+			`id="mob-topic-wk-btn"`,
+			`id="mob-topic-wk-dot"`,
+			`id="mob-topic-wk-cnt"`,
 			`id="wd-title-wrap"`,
 			`id="wd-switch-pill"`,
 			`id="wd-switch-idx"`,
@@ -90,7 +94,9 @@ func TestMobileWorkerQuickSwitchLite(t *testing.T) {
 			"@supports (position-area: block-end)",
 			"@supports not (position-area: block-end)",
 			"position-anchor: --mob-wk-main-anchor;",
+			"position-anchor: --mob-wk-topic-anchor;",
 			"position-anchor: --mob-wk-drawer-anchor;",
+			".topic-crumb.has-topic-wk:not(.is-renaming)",
 		} {
 			if !strings.Contains(css, want) {
 				t.Fatalf("%s missing required CSS %q", label, want)
@@ -236,6 +242,16 @@ function bootEnv(label, appPath, workerPath, { width = 390 } = {}) {
   const mobDrawerCnt = getEl("mob-drawer-cnt");
   leftIsland.append(mobDrawerBtn, mobLeftSep, mobLiveBtn);
   mobLiveBtn.append(mobLiveDot, mobDrawerCnt);
+  const topicCrumb = getEl("topic-crumb");
+  const mobTopicSep = getEl("mob-topic-sep");
+  mobTopicSep.hidden = true;
+  const mobTopicWkBtn = getEl("mob-topic-wk-btn");
+  mobTopicWkBtn.hidden = true;
+  const mobTopicWkDot = getEl("mob-topic-wk-dot");
+  const mobTopicWkCnt = getEl("mob-topic-wk-cnt");
+  mobTopicWkCnt.hidden = true;
+  mobTopicWkBtn.append(mobTopicWkDot, mobTopicWkCnt);
+  topicCrumb.append(getEl("tc-track"), mobTopicSep, mobTopicWkBtn);
   const switchPop = getEl("mob-wk-switch-pop");
   switchPop.setAttribute("popover", "auto");
   getEl("today-pane");
@@ -253,12 +269,16 @@ function bootEnv(label, appPath, workerPath, { width = 390 } = {}) {
     "    setExt: (x) => { ext = x; },\n" +
     "    setView: (v) => { view = v; },\n" +
     "    setBooted: (b) => { booted = b; },\n" +
+    "    setActiveTopic: (rootId, fallbackTopic = \"\") => { activeThreadRoot = rootId || \"\"; _topicFilterFallbackTopic = fallbackTopic || \"\"; },\n" +
     "    getMobDrawerOpen: () => mobDrawerOpen,\n" +
     "    getActiveWorkerKey: () => activeWorkerKey,\n" +
     "    getDrawerReturnStack: () => drawerReturnStack.slice(),\n" +
     "    syncMobileHomeTopbar: (o) => syncMobileHomeTopbar(o),\n" +
+    "    syncMobileTopicWorkerPill,\n" +
     "    collectLiveSwitchWorkers,\n" +
+    "    collectTopicSwitchWorkers,\n" +
     "    handleMobileLiveTriggerClick,\n" +
+    "    handleMobileTopicWorkerTriggerClick,\n" +
     "    toggleMobileWorkerSwitcher,\n" +
     "    closeMobileWorkerSwitcher,\n" +
     "    isMobileWorkerSwitcherOpen,\n" +
@@ -594,6 +614,102 @@ for (const [label, appPath, workerPath] of [
     assert.equal(E.getEl("#mob-left-island").hidden, false, label + ": mobile left island restored");
     assert.equal(E.getEl("#mob-left-island").classList.contains("has-live"), false, label + ": 0 tasks restores pure circle");
     assert.equal(E.getEl("#mob-live-btn").hidden, true, label + ": 0 tasks hides live trigger");
+  }
+
+  // ─── Case 7: Mobile single-topic split left island [< Topic | ● N] + shared popover ───
+  {
+    const E = bootEnv(label, appPath, workerPath, { width: 390 });
+    E.T.setLang("zh");
+    E.T.setView("collie");
+    E.T.setBooted(true);
+    E.T.setActiveTopic("e100", "v0.5.3迭代跟进");
+
+    // 7a. Quiet topic (only done/idle workers in this topic, plus a live worker in another topic) -> pure [< Topic], no split pill.
+    E.T.setState({
+      ok: true,
+      agents: [
+        { pane_id: "w10:p1", name: "t-done", label: "本话题已完工", status: "done", is_agent: true, seen: true, created_at: ago(20), updated: ago(15) },
+        { pane_id: "w11:p1", name: "other-run", label: "其他话题在跑", status: "working", is_agent: true, created_at: ago(3) },
+      ],
+      shells: [], machines: oneMachine,
+    });
+    E.T.setSup({
+      router: { status: "idle", alive: true, context: 20 },
+      entries: [], pending: [], todos: [], pinned: [],
+      topics: [
+        { root_id: "e100", topic: "v0.5.3迭代跟进", active_workers: [], workers: ["t-done"] },
+        { root_id: "e200", topic: "其他话题", active_workers: ["other-run"], workers: ["other-run"] },
+      ],
+      workers: [
+        { name: "t-done", label: "本话题已完工", pane_id: "w10:p1", topic: "v0.5.3迭代跟进", status: "done", created_at: ago(20), report_at: ago(15) },
+        { name: "other-run", label: "其他话题在跑", pane_id: "w11:p1", topic: "其他话题", status: "working", created_at: ago(3) },
+      ],
+    });
+    E.T.syncMobileTopicWorkerPill();
+    assert.equal(E.getEl("#topic-crumb").classList.contains("has-topic-wk"), false, label + ": quiet topic omits .has-topic-wk");
+    assert.equal(E.getEl("#mob-topic-sep").hidden, true, label + ": quiet topic hides divider");
+    assert.equal(E.getEl("#mob-topic-wk-btn").hidden, true, label + ": quiet topic hides right ● N button");
+
+    // 7b. Active topic has 2 running workers (1 blocked + 1 working) + 1 recentDone, plus 1 other-topic running worker.
+    E.T.setState({
+      ok: true,
+      agents: [
+        { pane_id: "w20:p1", name: "t-run", label: "PR 终检复核", status: "working", is_agent: true, created_at: ago(4) },
+        { pane_id: "w21:p1", name: "t-blk", label: "移动端顶栏自验", status: "blocked", is_agent: true, created_at: ago(6) },
+        { pane_id: "w22:p1", name: "t-recent", label: "抽屉动画修复", status: "done", is_agent: true, seen: false, created_at: ago(9), updated: ago(2) },
+        { pane_id: "w23:p1", name: "other-run", label: "其他话题在跑", status: "working", is_agent: true, created_at: ago(3) },
+      ],
+      shells: [], machines: oneMachine,
+    });
+    E.T.setSup({
+      router: { status: "idle", alive: true, context: 20 },
+      entries: [], pending: [], todos: [], pinned: [],
+      topics: [
+        { root_id: "e100", topic: "v0.5.3迭代跟进", active_workers: ["t-run", "t-blk"], workers: ["t-run", "t-blk", "t-recent"] },
+        { root_id: "e200", topic: "其他话题", active_workers: ["other-run"], workers: ["other-run"] },
+      ],
+      workers: [
+        { name: "t-run", label: "PR 终检复核", pane_id: "w20:p1", topic: "v0.5.3迭代跟进", status: "working", created_at: ago(4) },
+        { name: "t-blk", label: "移动端顶栏自验", pane_id: "w21:p1", topic: "v0.5.3迭代跟进", status: "blocked", created_at: ago(6) },
+        { name: "t-recent", label: "抽屉动画修复", pane_id: "w22:p1", topic: "v0.5.3迭代跟进", status: "done", created_at: ago(9), report_at: ago(2), last_report: "已合入" },
+        { name: "other-run", label: "其他话题在跑", pane_id: "w23:p1", topic: "其他话题", status: "working", created_at: ago(3) },
+      ],
+    });
+    E.T.syncMobileTopicWorkerPill();
+
+    assert.equal(E.getEl("#topic-crumb").classList.contains("has-topic-wk"), true, label + ": active topic enables split pill");
+    assert.equal(E.getEl("#mob-topic-sep").hidden, false, label + ": active topic shows divider");
+    assert.equal(E.getEl("#mob-topic-wk-btn").hidden, false, label + ": active topic shows right ● N button");
+    assert.equal(E.getEl("#mob-topic-wk-cnt").textContent, "2", label + ": count N=2 reflects current topic active workers only");
+    assert.equal(E.getEl("#mob-topic-wk-btn").classList.contains("has-warn"), true, label + ": blocked topic worker turns right half amber");
+    assert.ok(E.getEl("#mob-topic-wk-dot").className.includes("is-warn"), label + ": blocked topic worker turns dot amber");
+
+    // Clicking ● N opens shared #mob-wk-switch-pop in topic mode with current topic workers first, then recent done, then other active.
+    E.getEl("#mob-topic-wk-btn").dispatch("click");
+    const pop = E.getEl("#mob-wk-switch-pop");
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), true, label + ": clicking topic ● N opens shared switcher popover");
+    assert.equal(pop.dataset.mode, "topic", label + ": popover mode is topic");
+    assert.equal(E.getEl("#mob-topic-wk-btn").getAttribute("aria-expanded"), "true", label + ": topic trigger aria-expanded=true");
+    assert.equal(E.getEl("#topic-crumb").classList.contains("is-pop-open"), true, label + ": topic crumb gets .is-pop-open");
+    const html = pop.innerHTML;
+    const iBlk = html.indexOf("移动端顶栏自验");
+    const iRun = html.indexOf("PR 终检复核");
+    const iDone = html.indexOf("抽屉动画修复");
+    const iOther = html.indexOf("其他话题在跑");
+    assert.ok(iBlk >= 0 && iRun > iBlk && iDone > iRun && iOther > iDone, label + ": topic popover orders topic blocked -> topic running -> topic recentDone -> other active");
+    assert.ok(html.includes('data-mob-wk-all="1"') && html.includes("全部工作区"), label + ": topic popover includes All workspaces footer");
+
+    // Clicking a topic worker row opens its drawer and closes popover.
+    const fakeTopicRow = { dataset: { mobWkKey: "p:w20:p1" } };
+    pop.dispatch("click", { target: { closest: (s) => (s === "[data-mob-wk-key]" ? fakeTopicRow : null) } });
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), false, label + ": picking topic worker closes popover");
+    assert.equal(E.T.getActiveWorkerKey(), "t-run", label + ": picking topic worker opens worker drawer");
+
+    // Desktop viewport hides topic split pill and leaves zero side effects.
+    E.ctx.innerWidth = 1440;
+    E.T.syncMobileTopicWorkerPill();
+    assert.equal(E.getEl("#topic-crumb").classList.contains("has-topic-wk"), false, label + ": desktop viewport removes .has-topic-wk");
+    assert.equal(E.getEl("#mob-topic-wk-btn").hidden, true, label + ": desktop viewport hides topic ● N button");
   }
 }
 

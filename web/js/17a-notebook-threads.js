@@ -1919,6 +1919,7 @@
     if (sig === _tsbUiSig && !!$("#v-collie")?.classList?.contains?.("is-topic-filtered") === active && !!$("#v-collie")?.classList?.contains?.("is-topic-needs-acts") === needsDesktopActs && (!tsbEl || tsbEl.hidden === !showCrumb)) {
       if (typeof syncTodayMobBar === "function") syncTodayMobBar();
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
+      if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
       return;
     }
     _tsbUiSig = sig;
@@ -1930,6 +1931,7 @@
     $("#v-collie")?.classList?.toggle?.("is-topic-filtered", active);
     $("#v-collie")?.classList?.toggle?.("is-topic-needs-acts", needsDesktopActs);
     if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar(topbarOpts);
+    if (typeof syncMobileTopicWorkerPill === "function") syncMobileTopicWorkerPill();
     syncSideActive();
     if (superInp && onbGated !== "1") {
       const p = tx(active ? "topic.inputPh" : "collie.inputPlaceholder");

@@ -1,12 +1,13 @@
-  // Shared Parallel Worker Switcher (mobile left island + desktop/mobile drawer header).
+  // Shared Parallel Worker Switcher (mobile left island + mobile topic island + desktop/mobile drawer header).
   var _mobWkPopWired = false;
-  var _mobWkPopMode = ""; // "main" | "drawer" | ""
+  var _mobWkPopMode = ""; // "main" | "topic" | "drawer" | ""
   var _mobWkPopTrigger = null;
   var _mobWkPopSig = "";
   var _mobWkPopClosedAt = 0;
   var _mobWkPopDismissOnClick = null;
   var _mobWkPopItemsByKey = new Map();
   var _wdSwitchSig = "";
+  var _mobTopicWkSig = "";
   var _MOB_WK_RECENT_DONE_MS = 10 * 60 * 1000;
   var _MOB_WK_RECENT_DONE_CAP = 3;
   var _MOB_WK_CLR = ["left", "right", "top", "bottom", "width", "min-width", "max-width", "max-height"];
@@ -195,14 +196,100 @@
     };
   }
 
+  function resolveCurrentTopicWorkerContext() {
+    const activeRoot = typeof activeThreadRoot === "string" ? activeThreadRoot : "";
+    if (!activeRoot) return null;
+    const norm = (s) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(s) : String(s || "").trim().toLowerCase());
+    const fallbackKey = norm(typeof _topicFilterFallbackTopic === "string" ? _topicFilterFallbackTopic : "");
+    const pools = [
+      ...(Array.isArray(sup?.topics) ? sup.topics : []),
+      ...(Array.isArray(sup?.threads) ? sup.threads : []),
+    ];
+    const det = typeof activeThreadTopic === "function" ? activeThreadTopic() : null;
+    if (det) pools.push(det);
+    let topicObj = pools.find((t) => t && t.root_id === activeRoot) || null;
+    if (!topicObj && fallbackKey) {
+      topicObj = pools.find((t) => t && norm(t.topic || "") === fallbackKey) || null;
+    }
+    const topicKey = norm(topicObj?.topic || "") || fallbackKey;
+    const activeNames = new Set();
+    const ownedNames = new Set();
+    const excludedNames = new Set();
+    if (topicObj) {
+      for (const n of (topicObj.active_workers || [])) {
+        const s = String(n || "").trim();
+        if (s) activeNames.add(s);
+      }
+      const links = topicObj.worker_links && typeof topicObj.worker_links === "object" ? topicObj.worker_links : null;
+      if (links) {
+        for (const [k, v] of Object.entries(links)) {
+          if (v && v.owns === false) excludedNames.add(String(k || "").trim());
+        }
+      }
+      for (const n of (topicObj.workers || [])) {
+        const s = String(n || "").trim();
+        if (s && !excludedNames.has(s)) ownedNames.add(s);
+      }
+    }
+    return { activeRoot, topicKey, activeNames, ownedNames, excludedNames };
+  }
+
+  function collectTopicSwitchWorkers(globalSnap = null) {
+    const base = globalSnap || collectLiveSwitchWorkers();
+    const ctx = resolveCurrentTopicWorkerContext();
+    if (!ctx) {
+      return {
+        active: [], recentDone: [], otherActive: base.active, otherRecentDone: base.recentDone,
+        all: base.all, activeCount: 0, busyCount: 0, blockedCount: 0, errorCount: 0, warnCount: 0,
+      };
+    }
+    const norm = (s) => (typeof normalizeTopicKey === "function" ? normalizeTopicKey(s) : String(s || "").trim().toLowerCase());
+    const workerByName = new Map();
+    for (const w of (Array.isArray(sup?.workers) ? sup.workers : [])) {
+      if (w?.name) workerByName.set(w.name, w);
+    }
+    const matchesTopic = (it) => {
+      if (!it || it.action === "ext") return false;
+      const wn = String(it.worker || it._raw?.name || "").trim();
+      if (wn && ctx.excludedNames.has(wn)) return false;
+      if (wn && (ctx.activeNames.has(wn) || ctx.ownedNames.has(wn))) return true;
+      const supW = wn ? workerByName.get(wn) : null;
+      const rawRoot = String(it._raw?.root_id || it._raw?.thread_root || supW?.root_id || supW?.thread_root || "").trim();
+      if (rawRoot && rawRoot === ctx.activeRoot) return true;
+      if (ctx.topicKey) {
+        const rawTk = norm(it._raw?.topic || supW?.topic || "");
+        if (rawTk && rawTk === ctx.topicKey) return true;
+      }
+      return false;
+    };
+    const active = [];
+    const otherActive = [];
+    for (const it of base.active) (matchesTopic(it) ? active : otherActive).push(it);
+    const recentDone = [];
+    const otherRecentDone = [];
+    for (const it of base.recentDone) (matchesTopic(it) ? recentDone : otherRecentDone).push(it);
+    const blockedCount = active.filter((it) => it.bucket === "blocked").length;
+    const errorCount = active.filter((it) => it.bucket === "error").length;
+    const busyCount = active.filter((it) => it.bucket === "busy").length;
+    return {
+      active, recentDone, otherActive, otherRecentDone,
+      all: [...active, ...recentDone, ...otherActive],
+      activeCount: active.length, busyCount, blockedCount, errorCount, warnCount: blockedCount + errorCount,
+    };
+  }
+
   function isMobileWorkerSwitcherOpen(pop = $("#mob-wk-switch-pop")) {
     return !!pop && ((typeof isPopoverOpen === "function" && isPopoverOpen(pop)) || !!pop.classList?.contains?.("is-open"));
   }
 
   function syncMobileWorkerSwitcherTriggers(open) {
-    const mainOpen = !!(open && _mobWkPopMode === "main"), drawerOpen = !!(open && _mobWkPopMode === "drawer");
+    const mainOpen = !!(open && _mobWkPopMode === "main");
+    const topicOpen = !!(open && _mobWkPopMode === "topic");
+    const drawerOpen = !!(open && _mobWkPopMode === "drawer");
     $("#mob-left-island")?.classList?.toggle?.("is-pop-open", mainOpen);
     $("#mob-live-btn")?.setAttribute?.("aria-expanded", mainOpen ? "true" : "false");
+    $("#topic-crumb")?.classList?.toggle?.("is-pop-open", topicOpen);
+    $("#mob-topic-wk-btn")?.setAttribute?.("aria-expanded", topicOpen ? "true" : "false");
     $("#wd-switch-pill")?.setAttribute?.("aria-expanded", drawerOpen ? "true" : "false");
     $("#wd-title-wrap")?.classList?.toggle?.("is-switch-open", drawerOpen);
   }
@@ -280,9 +367,12 @@
   function renderMobileWorkerSwitcherBody(pop, snap, mode) {
     if (!pop) return;
     const isDrawer = mode === "drawer";
+    const isTopic = mode === "topic";
     const headTitle = isDrawer
       ? tx("worker.switchDrawerTitle", "切换子任务")
-      : tx("worker.switchMainTitle", "进行中的子任务");
+      : isTopic
+        ? tx("worker.switchTopicTitle", "本话题子任务")
+        : tx("worker.switchMainTitle", "进行中的子任务");
     const headSub = snap.warnCount > 0
       ? (snap.blockedCount > 0 && snap.errorCount === 0
         ? tx("worker.switchHeadBlocked", "{warn} 项待确认 · 共 {n} 个在跑", { warn: snap.blockedCount, n: snap.activeCount })
@@ -314,6 +404,12 @@
     const doneHtml = snap.recentDone.length
       ? `${snap.active.length ? '<hr class="mob-wk-sep">' : ""}${snap.recentDone.map(rowHtml).join("")}`
       : "";
+    const otherActive = isTopic && Array.isArray(snap.otherActive) ? snap.otherActive : [];
+    const otherHtml = otherActive.length
+      ? `${(snap.active.length || snap.recentDone.length) ? '<hr class="mob-wk-sep">' : ""}`
+        + `<div class="mob-wk-subhead"><span>${esc(tx("worker.switchOtherActive", "其他在跑"))}</span><span>${otherActive.length}</span></div>`
+        + otherActive.map(rowHtml).join("")
+      : "";
     const footBtn = !isDrawer
       ? `<button type="button" class="mob-wk-foot-btn" data-mob-wk-all="1">${esc(tx("worker.switchAllWorkspaces", "全部工作区"))} →</button>`
       : (!narrow() && (typeof isTopbarSidebarCollapsed === "function" ? isTopbarSidebarCollapsed() : !!$("#app")?.classList?.contains?.("side-collapsed")))
@@ -321,7 +417,7 @@
         : "";
     const footHtml = footBtn ? `<hr class="mob-wk-sep"><div class="mob-wk-pop-foot">${footBtn}</div>` : "";
     const html = `<div class="mob-wk-pop-head"><span>${esc(headTitle)}</span><span class="mob-wk-pop-sub">${esc(headSub)}</span></div>`
-      + `<div class="mob-wk-list">${activeHtml}${doneHtml}</div>${footHtml}`;
+      + `<div class="mob-wk-list">${activeHtml}${doneHtml}${otherHtml}</div>${footHtml}`;
     const sig = `${mode}|${curLang()}|${html}`;
     if (sig !== _mobWkPopSig) {
       _mobWkPopSig = sig;
@@ -392,7 +488,11 @@
         return;
       }
       const t = ev.target;
-      const hitEl = _mobWkPopMode === "main" ? $("#mob-live-btn") : _mobWkPopMode === "drawer" ? $("#wd-title-wrap") : null;
+      const hitEl = _mobWkPopMode === "main"
+        ? $("#mob-live-btn")
+        : _mobWkPopMode === "topic"
+          ? $("#mob-topic-wk-btn")
+          : _mobWkPopMode === "drawer" ? $("#wd-title-wrap") : null;
       if (hitEl && (t === hitEl || hitEl.contains?.(t))) {
         _mobWkPopDismissOnClick = { mode: _mobWkPopMode, ts: typeof performance !== "undefined" ? performance.now() : Date.now() };
         return;
@@ -412,10 +512,12 @@
 
     const onViewportChange = () => {
       if (!isMobileWorkerSwitcherOpen(pop)) return;
-      if (_mobWkPopMode === "main" && !narrow()) { closeMobileWorkerSwitcher({ immediate: true }); return; }
+      if ((_mobWkPopMode === "main" || _mobWkPopMode === "topic") && !narrow()) { closeMobileWorkerSwitcher({ immediate: true }); return; }
       const anchorEl = _mobWkPopMode === "drawer"
         ? ($("#worker-drawer .wd-head") || _mobWkPopTrigger)
-        : ($("#mob-left-island") || _mobWkPopTrigger);
+        : _mobWkPopMode === "topic"
+          ? ($("#topic-crumb") || _mobWkPopTrigger)
+          : ($("#mob-left-island") || _mobWkPopTrigger);
       if (anchorEl) positionMobileWorkerSwitcherFallback(pop, anchorEl, _mobWkPopMode);
     };
     window.addEventListener?.("resize", onViewportChange, { passive: true });
@@ -425,12 +527,12 @@
   function openMobileWorkerSwitcher(opts = {}) {
     wireMobileWorkerSwitcherEvents();
     const pop = $("#mob-wk-switch-pop");
-    const mode = opts.mode === "drawer" ? "drawer" : "main";
-    if (!pop || (mode === "main" && !narrow())) return false;
-    const snap = opts.snap || collectLiveSwitchWorkers();
+    const mode = opts.mode === "drawer" ? "drawer" : opts.mode === "topic" ? "topic" : "main";
+    if (!pop || ((mode === "main" || mode === "topic") && !narrow())) return false;
+    const snap = opts.snap || (mode === "topic" ? collectTopicSwitchWorkers() : collectLiveSwitchWorkers());
     if (!snap.all.length) { closeMobileWorkerSwitcher({ immediate: true }); return false; }
-    const triggerEl = opts.triggerEl || $(mode === "drawer" ? "#wd-switch-pill" : "#mob-live-btn");
-    const anchorEl = $(mode === "drawer" ? "#worker-drawer .wd-head" : "#mob-left-island") || triggerEl;
+    const triggerEl = opts.triggerEl || $(mode === "drawer" ? "#wd-switch-pill" : mode === "topic" ? "#mob-topic-wk-btn" : "#mob-live-btn");
+    const anchorEl = $(mode === "drawer" ? "#worker-drawer .wd-head" : mode === "topic" ? "#topic-crumb" : "#mob-left-island") || triggerEl;
     _mobWkPopMode = mode;
     _mobWkPopTrigger = triggerEl || null;
     if (pop.dataset) pop.dataset.mode = mode;
@@ -448,7 +550,7 @@
 
   function toggleMobileWorkerSwitcher(opts = {}) {
     const pop = $("#mob-wk-switch-pop");
-    const mode = opts.mode === "drawer" ? "drawer" : "main";
+    const mode = opts.mode === "drawer" ? "drawer" : opts.mode === "topic" ? "topic" : "main";
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
     const bounce = _mobWkPopDismissOnClick && _mobWkPopDismissOnClick.mode === mode && (now - _mobWkPopDismissOnClick.ts) < 400;
     _mobWkPopDismissOnClick = null;
@@ -471,6 +573,80 @@
     }
     closeMobileWorkerSwitcher({ immediate: true });
     return false;
+  }
+
+  function handleMobileTopicWorkerTriggerClick(ev = null) {
+    if (!narrow() || !activeThreadRoot) return false;
+    const snap = collectTopicSwitchWorkers();
+    if (!snap.all.length) {
+      closeMobileWorkerSwitcher({ immediate: true });
+      return false;
+    }
+    return toggleMobileWorkerSwitcher({ mode: "topic", triggerEl: $("#mob-topic-wk-btn"), snap, focusFirst: !!(ev && ev.detail === 0) });
+  }
+
+  function wireMobileTopicWorkerPillEvents() {
+    const btn = $("#mob-topic-wk-btn");
+    if (!btn || btn._mobTopicWkWired) return;
+    btn._mobTopicWkWired = true;
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      handleMobileTopicWorkerTriggerClick(ev);
+    });
+    btn.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowDown") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      handleMobileTopicWorkerTriggerClick({ detail: 0 });
+    });
+  }
+
+  function syncMobileTopicWorkerPill() {
+    wireMobileTopicWorkerPillEvents();
+    const crumb = $("#topic-crumb");
+    const sep = $("#mob-topic-sep");
+    const btn = $("#mob-topic-wk-btn");
+    const dot = $("#mob-topic-wk-dot");
+    const cnt = $("#mob-topic-wk-cnt");
+    if (!crumb || !btn) return;
+    const superInp = $("#super-input");
+    const topbarGated = !!cachePreAuth || superInp?.dataset?.onbGated === "1";
+    const isTopic = typeof activeThreadRoot === "string" && !!activeThreadRoot;
+    const isMobTopic = narrow() && view === "collie" && isTopic && !topbarGated;
+    const snap = isMobTopic ? collectTopicSwitchWorkers() : null;
+    const count = snap ? snap.activeCount : 0;
+    const show = isMobTopic && count >= 1;
+    const isWarn = show && snap.blockedCount > 0;
+    const isDanger = show && !isWarn && snap.errorCount > 0;
+    const sig = `${+show}|${count}|${+isWarn}|${+isDanger}|${curLang()}`;
+    if (sig !== _mobTopicWkSig) {
+      _mobTopicWkSig = sig;
+      crumb.classList?.toggle?.("has-topic-wk", show);
+      if (sep && sep.hidden !== !show) sep.hidden = !show;
+      if (btn.hidden !== !show) btn.hidden = !show;
+      btn.classList?.toggle?.("has-warn", isWarn);
+      btn.classList?.toggle?.("has-danger", isDanger);
+      if (show) {
+        const lbl = `${tx("worker.switchTopicAria", "查看本话题进行中的子任务")} (${count})`;
+        if (btn.title !== lbl) btn.title = lbl;
+        if (btn.getAttribute?.("aria-label") !== lbl) btn.setAttribute("aria-label", lbl);
+      }
+      if (dot) {
+        const dotCls = `mob-live-dot${isWarn ? " is-warn" : isDanger ? " is-danger" : " is-running"}`;
+        if (dot.className !== dotCls) dot.className = dotCls;
+      }
+      if (cnt) {
+        const txt = show ? String(count) : "";
+        const cntCls = `mob-drawer-cnt${isWarn ? " is-warn" : isDanger ? " is-danger" : ""}`;
+        if (cnt.hidden !== !show) cnt.hidden = !show;
+        if (cnt.textContent !== txt) cnt.textContent = txt;
+        if (cnt.className !== cntCls) cnt.className = cntCls;
+      }
+    }
+    if (!show && isMobileWorkerSwitcherOpen() && _mobWkPopMode === "topic") {
+      closeMobileWorkerSwitcher({ immediate: true });
+    }
   }
 
   function syncWorkerDrawerSwitcher() {
@@ -516,6 +692,13 @@
     if (_mobWkPopMode === "drawer") { syncWorkerDrawerSwitcher(); return; }
     if (!narrow() || view !== "collie" || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) {
       closeMobileWorkerSwitcher({ immediate: true });
+      return;
+    }
+    if (_mobWkPopMode === "topic") {
+      if (!activeThreadRoot) { closeMobileWorkerSwitcher({ immediate: true }); return; }
+      const snap = collectTopicSwitchWorkers();
+      if (!snap.activeCount && !snap.all.length) closeMobileWorkerSwitcher({ immediate: true });
+      else renderMobileWorkerSwitcherBody(pop, snap, "topic");
       return;
     }
     const snap = collectLiveSwitchWorkers();
