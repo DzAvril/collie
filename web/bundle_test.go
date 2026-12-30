@@ -1050,12 +1050,12 @@ func TestAppPanelsLazySearchTimelineBridge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read 07p-panels-bridge.js: %v", err)
 	}
-	bootSrc, err := rawFS.ReadFile("js/20-input-menus-boot.js")
+	bootSrc, err := rawFS.ReadFile("js/20f-lazy-hosts-quota-share.js")
 	if err != nil {
-		t.Fatalf("read 20-input-menus-boot.js: %v", err)
+		t.Fatalf("read 20f-lazy-hosts-quota-share.js: %v", err)
 	}
 	if !bytes.Contains(bridgeSrc, []byte("ICON_TOPIC_PIN_FILLED")) || !bytes.Contains(bootSrc, []byte("ICON_TOPIC_PIN_FILLED")) {
-		t.Fatalf("ICON_TOPIC_PIN_FILLED must be bridged in both 07p-panels-bridge.js and 20-input-menus-boot.js")
+		t.Fatalf("ICON_TOPIC_PIN_FILLED must be bridged in both 07p-panels-bridge.js and 20f-lazy-hosts-quota-share.js")
 	}
 
 	tmpDir := t.TempDir()

@@ -75,7 +75,16 @@ var AppJSFiles = []string{
 	"js/18b-mobile-worker-switcher.js",
 	"js/19-markdown-visuals.js",
 	"js/19a-markdown-stream.js",
+	"js/20a-input-upload.js",
+	"js/20b-paste-upload-bind.js",
+	"js/20c-user-render-composer.js",
+	"js/20d-menus-launcher.js",
+	"js/20e-viewport-kb-flip.js",
 	"js/20-input-menus-boot.js",
+	"js/20f-lazy-hosts-quota-share.js",
+	"js/20g-selection-quote.js",
+	"js/20h-cite-rank.js",
+	"js/20i-cite-popover-entry.js",
 }
 
 // AppPanelsJSFiles is the deterministic load order for the on-demand lazy
