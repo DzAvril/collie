@@ -47,6 +47,21 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			t.Fatalf("web/app.js must not retain removed helper/constant %q", removed)
 		}
 	}
+	for _, cssGuard := range []string{
+		".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left {",
+		".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left .notepane {",
+		".app:not(.side-collapsed) #v-collie.notes-left .notepane,",
+		".app.is-side-opening #v-collie.notes-left .notepane,",
+		".app.is-side-closing #v-collie.notes-left .notepane {",
+		"display: none !important;",
+	} {
+		if !strings.Contains(appCSS, cssGuard) {
+			t.Fatalf("web/app.css missing .notes-left mutex guard %q", cssGuard)
+		}
+		if !strings.Contains(demoCSS, cssGuard) {
+			t.Fatalf("docs/demo/app.css missing .notes-left mutex guard %q", cssGuard)
+		}
+	}
 	for _, required := range []string{
 		"const NOTES_CARD_W = 256;",
 		"const NOTES_GUTTER_MIN = 56 / 3;",
@@ -102,7 +117,7 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			"left: var(--notes-left, 16px);",
 			"transform-origin: left top;",
 			"translate3d(-10px, 0, 0);",
-			".app #v-collie.has-notes.notes-left",
+			".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left",
 			"@keyframes np-slot-exit-right",
 			"@keyframes np-slot-exit-left",
 			"@keyframes np-slot-enter-left",
@@ -708,6 +723,54 @@ for (const vw of [1920, 1440]) {
   assert.equal(N.getNotesOpen(), false, vw + "px manual collapse with sidePanePref=none must NOT reopen closed Notebook");
   N.setSideCollapsed(false, { immediate: true, skipPersist: true });
   N.closeFilePane({ immediate: true });
+
+  // Chain ③g (Hard mutex regressions — never 4 columns on JS/DOM drift, non-manual expand, or prevCollapsed===want early-return)
+  N.setSidePanePref("threads");
+  N.setDrawerLeftSlot("notes");
+  N.setSideCollapsed(false, { immediate: true, skipPersist: true });
+  N.syncNotebookVisibility({ immediate: true });
+  N.showFilePane({ immediate: true });
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px mutex baseline: left notes open");
+  assert.equal(getEl("app").classList.contains("side-collapsed"), true, vw + "px mutex baseline: DOM sidebar collapsed");
+
+  // 1) JS/DOM drift (sideCollapsed=true while DOM lacks .side-collapsed): syncNotebookVisibility must force DOM collapse
+  getEl("app").classList.remove("side-collapsed");
+  N.syncNotebookVisibility({ immediate: true });
+  assert.equal(getEl("app").classList.contains("side-collapsed"), true, vw + "px JS/DOM drift must force-collapse DOM sidebar when notes-left is active");
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px left notes remain valid after forced DOM collapse");
+
+  // 2) JS/DOM drift with fromSidebar=true: must close left notes instead of allowing 4 columns
+  getEl("app").classList.remove("side-collapsed");
+  N.syncNotebookVisibility({ immediate: true, fromSidebar: true });
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px fromSidebar with expanded DOM must clear .notes-left");
+  assert.equal(N.getNotesOpen(), false, vw + "px fromSidebar with expanded DOM must hide left notes");
+
+  // 3) Non-manual expand (skipPersist=true) while right drawer & left notes are active: must close left notes & switch drawerLeftSlot=sidebar
+  N.setDrawerLeftSlot("notes");
+  N.setSideCollapsed(true, { immediate: true, skipPersist: true });
+  N.syncNotebookVisibility({ immediate: true });
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px re-dock left notes before non-manual expand");
+  N.setSideCollapsed(false, { immediate: true, skipPersist: true });
+  assert.equal(getEl("app").classList.contains("side-collapsed"), false, vw + "px non-manual expand opens DOM sidebar");
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px non-manual expand closes left notes (never 4 columns)");
+  assert.equal(N.getNotesOpen(), false, vw + "px non-manual expand hides left notes");
+  assert.equal(N.getDrawerLeftSlot(), "sidebar", vw + "px non-manual expand updates drawerLeftSlot=sidebar");
+
+  // 4) prevCollapsed === want early-return while right drawer & left notes are active: must still close left notes & switch drawerLeftSlot=sidebar
+  N.setDrawerLeftSlot("notes");
+  N.setSideCollapsed(true, { immediate: true, skipPersist: true });
+  N.syncNotebookVisibility({ immediate: true });
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), true, vw + "px re-dock left notes before early-return test");
+  getEl("app").classList.remove("side-collapsed");
+  N.setSideCollapsed(false, { immediate: true });
+  assert.equal(getEl("v-collie").classList.contains("notes-left"), false, vw + "px prevCollapsed===want early-return must still clear .notes-left");
+  assert.equal(N.getNotesOpen(), false, vw + "px prevCollapsed===want early-return must still hide left notes");
+  assert.equal(N.getDrawerLeftSlot(), "sidebar", vw + "px prevCollapsed===want early-return must update drawerLeftSlot=sidebar");
+
+  N.closeFilePane({ immediate: true });
+  N.setDrawerLeftSlot("notes");
+  store.delete("collie.sideCollapsed");
+  store.delete("collie.drawerLeftSlot");
 }
 
 // 2b) Req 3: Animated choreographed transitions (Right->Left, Left->Right, rapid reversal, sidebar expand/collapse, reduced motion) leave ZERO dirty classes!

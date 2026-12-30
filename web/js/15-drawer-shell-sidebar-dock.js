@@ -3643,11 +3643,12 @@
     }
     const isManualDesktopSideToggle = !opts.fromNotebook && !opts.skipPersist && !isOverlaySidebarViewport();
     const wideDrawerActive = view === "collie" && isAnyRightDrawerOpen() && isWideNotesViewport();
-    const hadLeftDockedNotes = isLeftDockedNotesOpen(col);
+    const hadLeftDockedNotes = isLeftDockedNotesOpen(col) || !!(col?.classList?.contains("notes-left") && isWideNotesViewport());
     if (!opts.fromNotebook && (!want || !opts.skipPersist)) {
       sidebarAutoCollapsedByNotes = false;
     }
-    if (isManualDesktopSideToggle && wideDrawerActive && !want) {
+    const mustCloseLeftNotes = wideDrawerActive && !want && (hadLeftDockedNotes || (isManualDesktopSideToggle && notesOpen));
+    if (mustCloseLeftNotes || (isManualDesktopSideToggle && wideDrawerActive && !want)) {
       setDrawerLeftSlot("sidebar");
     }
     const prevCollapsed = appEl.classList.contains("side-collapsed");
@@ -3656,7 +3657,12 @@
     if (!isOverlaySidebarViewport()) {
       syncSideToggleAria(want);
     }
-    if (prevCollapsed === want && !opts.force) return;
+    if (prevCollapsed === want && !opts.force) {
+      if (mustCloseLeftNotes && typeof _onSideExpandCloseNotebook === "function") {
+        _onSideExpandCloseNotebook({ immediate: true, skipScrollAnchor: true });
+      }
+      return;
+    }
     if (!want && !opts.skipPersist && booted && !document.hidden) setTimeout(() => { if (booted && !document.hidden && !sideCollapsed) loadExternal({ minIntervalMs: 12000 }); }, 0);
     if (typeof closeSidePluginsPop === "function") closeSidePluginsPop();
     if (typeof closeHubSwitchPop === "function") closeHubSwitchPop();
@@ -3677,7 +3683,7 @@
       ? ((!isManualDesktopSideToggle && collieLayoutLock?.snap) || captureColliePos(sc, { pinScreen: true, exactBottom: true }))
       : null;
     if (lockSnap && !lockSnap.atBottom) ScrollController.releaseBottomStick();
-    const willHideLeftNotes = isManualDesktopSideToggle && wideDrawerActive && !want && (notesOpen || hadLeftDockedNotes) && typeof _onSideExpandCloseNotebook === "function";
+    const willHideLeftNotes = mustCloseLeftNotes && typeof _onSideExpandCloseNotebook === "function";
     const willRecallLeftNotes = isManualDesktopSideToggle && wideDrawerActive && want && typeof _canRecallLeftNotes === "function" && _canRecallLeftNotes() && typeof _onSideCollapseRecallNotebook === "function";
     const nextLeftNotesDocked = !!(want && (willRecallLeftNotes || opts.leftNotesDock));
     const rightDrawerOpen = isAnyRightDrawerOpen() && isDesktopDrawerViewport();

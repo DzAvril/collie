@@ -1143,10 +1143,13 @@
     let wantOpen = false, keepSlot = false;
     const suppressedByToday = isTodaySuppressingNotebook(opts);
     const hideNotesBtn = suppressedByToday && !narrow();
+    const domSideCollapsed = !appEl || !!appEl.classList?.contains("side-collapsed");
+    const overlaySide = isOverlaySidebarViewport();
+    const sideExpandedNow = !overlaySide && (!sideCollapsed || !domSideCollapsed);
     if (view === "collie" && !blockedByDrawer && (!suppressedByToday || !wideNotes)) {
       if (wideNotes) {
         sidePaneOverlay = "";
-        const allowDrawerNotes = !hasRightDrawer || sideCollapsed || drawerLeftSlot !== "sidebar";
+        const allowDrawerNotes = !hasRightDrawer || !sideExpandedNow || (!opts.fromSidebar && drawerLeftSlot !== "sidebar");
         keepSlot = sidePanePref !== "none" && allowDrawerNotes && (!opts.fromDrawer || !hasRightDrawer || notesOpen || hadNotes);
         wantOpen = keepSlot && !blockedByPopover;
         if (sidePanePref !== "none") sidePaneActiveMode = normalizeNotesTab(sidePanePref);
@@ -1158,8 +1161,8 @@
     } else sidePaneOverlay = "";
     const notesLeft = view === "collie" && wideNotes && hasRightDrawer && keepSlot;
     const wantLeftNotes = notesLeft && keepSlot;
-    const autoCollapseSide = wantLeftNotes && !sideCollapsed && !opts.fromSidebar && !isOverlaySidebarViewport();
-    const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !isOverlaySidebarViewport();
+    const autoCollapseSide = wantLeftNotes && sideExpandedNow && !opts.fromSidebar;
+    const autoRestoreSide = !wantLeftNotes && sidebarAutoCollapsedByNotes && !opts.fromSidebar && !overlaySide;
     const btnHiddenChanged = !!notesBtn && (notesBtn.hidden !== hideNotesBtn);
     const stateUnchanged = (wasHidden === !wantOpen) && (hadNotes === keepSlot) && (wasNotesLeft === notesLeft), modeChanged = prevMode !== sidePaneActiveMode;
     if (stateUnchanged && !modeChanged && !drawerChanged && !btnHiddenChanged && !wantOpen && !opts.force && !autoRestoreSide) {
