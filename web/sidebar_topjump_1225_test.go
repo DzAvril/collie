@@ -47,6 +47,13 @@ func TestSidebarCollapseTopJumpRegression(t *testing.T) {
 			t.Fatalf("%s missing --tc-glide-x transform glide for #topic-crumb", pair[0])
 		}
 	}
+	cssBytes, err := os.ReadFile(filepath.Join("css", "00-tokens-layout.css"))
+	if err != nil {
+		t.Fatalf("read 00-tokens-layout.css: %v", err)
+	}
+	if !strings.Contains(string(cssBytes), ".app.is-side-closing > .main > #v-collie,\n  .app.is-side-opening > .main > #v-collie {\n    overflow: visible;\n    contain: style;\n  }") {
+		t.Fatalf("00-tokens-layout.css must lift #v-collie overflow/contain clipping during sidebar glide")
+	}
 
 	tmpDir := t.TempDir()
 	appJSPath := filepath.Join(tmpDir, "app.js")

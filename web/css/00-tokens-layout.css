@@ -1660,6 +1660,11 @@ input[type=time]:hover::-webkit-calendar-picker-indicator, input[type=datetime-l
   .app.is-side-closing { --side-w: var(--side-anim-w, 300px); }
   .app.is-side-closing > .main { overflow: visible; }
   .app.is-side-opening > .main { overflow: visible; }
+  .app.is-side-closing > .main > #v-collie,
+  .app.is-side-opening > .main > #v-collie {
+    overflow: visible;
+    contain: style;
+  }
   .app.is-side-opening .d-head .d-title,
   .app.is-side-closing .d-head .d-title { will-change: transform; }
   .app.is-side-opening > .side,
