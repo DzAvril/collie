@@ -385,18 +385,23 @@ async function runBundle(label, jsPath) {
   assert.ok(!todosList.innerHTML.includes("e101"), label + ": dismissed todo must vanish optimistically");
   assert.equal(todosMore.textContent, "+1", label + ": 4 remaining todos must update pill to +1");
 
-  // G) Topic mode filters strictly to current topic and keeps #np-ref visible.
+  // G) Topic mode preserves all global todos (prioritizing current topic first) and never hides #np-sec-todos when other todos exist.
   T.setTopic("e103", "Finance");
   T.renderPendingBar();
   assert.equal(todosSec.hidden, false, label + ": matching topic must keep #np-sec-todos visible");
-  assert.equal(npRef.hidden, false, label + ": matching todo in topic mode must keep #np-ref visible");
-  assert.equal(countRows(todosList.innerHTML), 1, label + ": topic mode must show only Finance todo");
-  assert.ok(todosList.innerHTML.includes("e103"), label + ": Finance todo e103 must be shown");
+  assert.equal(npRef.hidden, false, label + ": todos in topic mode must keep #np-ref visible");
+  assert.equal(countRows(todosList.innerHTML), 3, label + ": topic mode keeps global compact window (3 rows + +1 pill)");
+  assert.equal(todosMore.hidden, false, label + ": topic mode preserves +1 pill for remaining global todos");
+  assert.equal(todosMore.textContent, "+1", label + ": 4 global todos keep +1 pill in topic mode");
+  const firstTodoBtn = todosList.innerHTML.match(/data-goto-pending="([^"]+)"/);
+  assert.equal(firstTodoBtn?.[1], "e103", label + ": current-topic todo e103 is prioritized first");
 
-  // Topic with 0 matching todos hides #np-sec-todos.
+  // Topic with 0 matching todos STILL keeps global #np-sec-todos visible.
   T.setTopic("e999", "Unrelated Topic");
   T.renderPendingBar();
-  assert.equal(todosSec.hidden, true, label + ": non-matching topic must hide #np-sec-todos");
+  assert.equal(todosSec.hidden, false, label + ": unrelated topic must keep global #np-sec-todos visible");
+  assert.equal(countRows(todosList.innerHTML), 3, label + ": unrelated topic keeps global compact todos");
+  assert.equal(todosMore.hidden, false, label + ": unrelated topic keeps +1 pill");
 
   // Dismissing remaining item hides section when back in main view.
   T.setTopic("", "");

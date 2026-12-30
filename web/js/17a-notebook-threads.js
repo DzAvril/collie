@@ -554,15 +554,14 @@
         }).join("");
         const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(curRoot || th.rootId)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
         workerSubHtml = `<ul class="th-wk-list" role="list">${items}${more}</ul>`;
-      } else if (!hasFocused) {
+      } else {
         const pw = activeWorkers?.length ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0]) : null;
         if (pw?.name) {
           const extra = Math.max(0, activeWorkers.length - 1), { disp, head } = wkInfo(pw);
           workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(`${head}${extra ? ` (+${extra})` : ""} · ${tx("notes.workerRunDetailsTitle")}`)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
         }
       }
-      const allowPreview = !hasFocused || isFocused;
-      const showPreview = allowPreview && (stuck || pending) && !!th.preview, progCurrent = (allowPreview && !showPreview && !isClosed && progress?.current) ? String(progress.current).trim() : "";
+      const showPreview = (stuck || pending) && !!th.preview, progCurrent = (!showPreview && !isClosed && progress?.current) ? String(progress.current).trim() : "";
       const previewInner = showPreview ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>`
         : progCurrent ? `<div class="th-pop-preview is-progress" title="${esc(progCurrent)}">${esc(progCurrent)}</div>` : "";
       const previewHtml = previewInner ? (foldPreview && !isFocused ? `<div class="np-fold" style="--stagger: 35ms"><div class="np-fold-inner">${previewInner}</div></div>` : previewInner) : "";

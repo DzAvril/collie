@@ -2084,7 +2084,7 @@ html.is-idle .working-row .wk-t {
   padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 16px; border-bottom: 0; background: var(--bg);
 }
 .back { display: none; margin-left: -6px; }
-#detail .back, #v-ext .back { display: inline-grid; }
+#detail .back, #v-ext .back, #v-prefs .back { display: inline-grid; }
 .d-title { flex: 1; min-width: 0; overflow: hidden; }
 .d-head-acts { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .d-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }

@@ -302,7 +302,7 @@ func TestTodayViewContractsAndRuntime(t *testing.T) {
 	// Today mode keeps the notebook open and hides duplicate global files/timers sections
 	for _, pair := range [][2]string{{"web/app.js", appJS}, {"docs/demo/app.js", string(demoJSBytes)}} {
 		label, src := pair[0], pair[1]
-		if !strings.Contains(src, "const hideGlobalFilesTimers = topicMode || todayMode;") {
+		if !strings.Contains(src, "const hideGlobalFilesTimers = todayMode;") {
 			t.Fatalf("%s missing Today-mode hide for #np-sec-files/#np-sec-timers", label)
 		}
 		if !strings.Contains(src, "function isTodaySuppressingNotebook(opts = null) {\n    return !!opts?.suppressForToday;\n  }") {

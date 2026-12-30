@@ -2282,7 +2282,8 @@
     return "#/";
   }
   function goBack(replaceAtRoot = false) {
-    if (navCur > 0) {
+    const canHistoryBack = navCur > 0 && !(typeof history.length === "number" && history.length <= 1);
+    if (canHistoryBack) {
       if (narrow() && view && view !== "collie" && typeof queueMobileRouteAnim === "function") {
         queueMobileRouteAnim("pop", { toMobDrawer: !!history.state?.collieFromMobPage });
       }

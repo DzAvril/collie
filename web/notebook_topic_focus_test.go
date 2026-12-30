@@ -6,14 +6,13 @@ import (
 	"testing"
 )
 
-// TestNotebookTopicFocusContractsAndRuntime verifies the topic-view two-zone
-// Notebook layout (Upper: current topic card + active & recently finished
-// workers + strictly matched topic artifacts + strictly matched topic timers;
-// Divider + Lower: compact/foldable other topics + bottom goals with related
-// goals hoisted first), main-view zero regression, cross-topic artifact/timer
-// strict attribution guard (preventing mislabeling foreign artifacts as
-// "本话题"), empty-section hiding without placeholder shells, and collapsed vs
-// expanded state toggling against real DOM trees on both web/ and docs/demo/.
+// TestNotebookTopicFocusContractsAndRuntime verifies that entering single-topic
+// view keeps the focused topic highlighted in place (with expanded active &
+// recently finished workers) while preserving the full global notebook view:
+// the "+N" thread pill stays visible, other topics keep their running subtask
+// rows, and global Pending/Goals/Recent Artifacts/Next Timers sections remain
+// visible (with current-topic items prioritized and strictly guarded against
+// cross-topic colliding root_id attribution) across both web/ and docs/demo/.
 func TestNotebookTopicFocusContractsAndRuntime(t *testing.T) {
 	t.Parallel()
 
@@ -470,6 +469,11 @@ function makeRealDOM() {
 
   const npRef = mk("np-ref", "DIV", "np-ref");
 
+  const npSecTodos = mk("np-sec-todos", "SECTION", "np-sec np-ref-sec"); npSecTodos.hidden = true;
+  const npTodosMore = mk("np-todos-more", "BUTTON", "np-more-pill"); npTodosMore.dataset.npRefMore = "todos"; npTodosMore.hidden = true;
+  const npTodosList = mk("np-todos-list", "UL", "np-list");
+  npSecTodos.append(npTodosMore, npTodosList);
+
   const npSecPlans = mk("np-sec-plans", "SECTION", "np-sec np-ref-sec"); npSecPlans.hidden = true;
   const npPlansCount = mk("np-plans-count", "SPAN");
   const npPlansMore = mk("np-plans-more", "BUTTON", "np-more-pill"); npPlansMore.dataset.npRefMore = "plans";
@@ -492,7 +496,7 @@ function makeRealDOM() {
   const npTimersList = mk("np-timers-list", "UL", "np-list");
   npSecTimers.append(npTimersCount, npTimersMore, npTimersList);
 
-  npRef.append(npSecPlans, npSecFiles, npSecTimers, npWbFiles, npWbTimers);
+  npRef.append(npSecTodos, npSecPlans, npSecFiles, npSecTimers, npWbFiles, npWbTimers);
   npBody.append(npSecTasks, npRef);
   notesPane.append(npHead, npBody);
   vCollie.append(collieTop, superBody, notesPane);
@@ -511,12 +515,12 @@ function makeRealDOM() {
   }
 
   return {
-    doc, notesPane, npBody, npSecTasks, npPanelThreads, thPopList,
+    doc, notesPane, npBody, npSecTasks, npPanelThreads, thPopList, npThreadsMore,
     npWbFiles, npWbFilesToggle, npWbFilesList, npWbFilesCount, npWbFilesMore,
     npWbTimers, npWbTimersToggle, npWbTimersList, npWbTimersCount, npWbTimersMore,
-    npRef,
+    npRef, npSecTodos, npTodosList, npTodosMore,
     npSecPlans, npPlansList, npPlansTree, npPlansGroups,
-    npSecFiles, npFilesList, npSecTimers, npTimersList,
+    npSecFiles, npFilesList, npFilesMore, npSecTimers, npTimersList, npTimersMore,
   };
 }
 
@@ -622,6 +626,10 @@ async function runRuntimeSuite(label, appSrc) {
       pending: [
         { id: "e31", topic: "发版拍板", summary: "确认是否今晚发布", kind: "opt", at: minAgo(3) },
       ],
+      todos: [
+        { id: "e91", topic: "顶置规划", summary: "核对生产发布清单", kind: "check", check: true, at: minAgo(12) },
+        { id: "e92", topic: "发版拍板", summary: "通知值班同学窗口", kind: "check", check: true, at: minAgo(8) },
+      ],
       entries: [
         { id: "e1", role: "user", text: "顶置规划开始", topic: "顶置规划", at: minAgo(20) },
         { id: "e2", role: "collie", text: "顶置规划进展", topic: "顶置规划", re: { entry: "e1" }, at: minAgo(15) },
@@ -698,10 +706,12 @@ async function runRuntimeSuite(label, appSrc) {
   const mainGoalsOrder = dom.npPlansList.querySelectorAll("[data-np-plan]").map((el) => el.dataset.npPlan);
   assert.deepEqual(mainGoalsOrder, ["p1", "p2"], label + ": main chat preserves original goal order");
 
-  // ── Case 2: Topic view (e10) IN-PLACE highlight (ZERO hoisting/reordering) + active & recently finished workers + strict artifact/timer isolation ──
+  // ── Case 2: Topic view (e10) IN-PLACE highlight + global sections/workers/+N fully preserved ──
   T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
   assert.equal(dom.notesPane.classList.contains("is-topic-mode"), true, label + ": entering topic enables .is-topic-mode");
   assert.equal(dom.thPopList.classList.contains("is-topic-focused"), true, label + ": entering topic sets .is-topic-focused");
+  assert.equal(dom.npThreadsMore.hidden, false, label + ": single-topic compact mode MUST preserve +N pill next to 话题");
+  assert.equal(dom.npThreadsMore.textContent, "+1", label + ": 4 active topics show +1 pill in single-topic compact mode");
 
   // Topic order MUST stay identical to main chat (e10 stays in place at index 3, NOT hoisted to index 0!)
   const topicPicks = dom.thPopList.querySelectorAll("[data-th-pick]").map((el) => el.dataset.thPick);
@@ -709,47 +719,43 @@ async function runRuntimeSuite(label, appSrc) {
   const focusedCards = dom.thPopList.querySelectorAll(".th-card.is-topic-focused");
   assert.equal(focusedCards.length, 1, label + ": exactly one card highlighted in place");
   assert.equal(focusedCards[0].querySelector("[data-th-pick]")?.dataset.thPick, "e10", label + ": e10 is highlighted in place");
-  const wkBtns = dom.thPopList.querySelectorAll("[data-th-worker]");
+  const focusedWkBtns = focusedCards[0].querySelectorAll("[data-th-worker]");
   assert.deepEqual(
-    wkBtns.map((el) => el.dataset.thWorker),
+    focusedWkBtns.map((el) => el.dataset.thWorker),
     ["wk-alpha-2", "wk-alpha-1", "wk-alpha-3", "wk-alpha-4", "wk-alpha-done"],
-    label + ": expands ALL active workers (blocked first) + recently finished worker, excluding stale >24h & foreign workers"
+    label + ": focused topic expands ALL active workers (blocked first) + recently finished worker, excluding stale >24h & foreign workers"
   );
-  const doneBtn = wkBtns.find((el) => el.dataset.thWorker === "wk-alpha-done");
+  // Other topics MUST retain their running subtask rows (never hidden when another topic is focused)
+  const otherCardE1 = dom.thPopList.querySelectorAll(".th-card").find((c) => c.querySelector('[data-th-pick="e1"]'));
+  assert.ok(otherCardE1 && otherCardE1.querySelector('[data-th-worker="wk-other-1"]'), label + ": non-focused topic e1 retains its running subtask row wk-other-1");
+  const doneBtn = focusedWkBtns.find((el) => el.dataset.thWorker === "wk-alpha-done");
   assert.ok(doneBtn.classList.contains("is-done") && doneBtn.querySelector(".th-wk-dot.is-done"), label + ": recently finished worker renders calm .is-done visual");
   assert.ok(doneBtn.textContent.includes("完工"), label + ": recently finished worker displays completion hint");
   assert.ok(dom.thPopList.textContent.includes("等你确认") && dom.thPopList.textContent.includes("2/5 · 4m"), label + ": active workers show blocked & step ratio hints");
 
-  // Bottom topic artifacts & timers: BOTH default folded (is-folded + aria-expanded=false)
-  assert.equal(dom.npWbFiles.hidden, false, label + ": topic artifacts section visible when current topic has artifacts");
-  assert.equal(dom.npWbFiles.classList.contains("is-folded"), true, label + ": #np-wb-files defaults to folded");
-  assert.equal(dom.npWbFilesToggle.getAttribute("aria-expanded"), "false", label + ": #np-wb-files toggle defaults to aria-expanded=false");
-  const wbFiles = dom.npWbFilesList.querySelectorAll("[data-np-file]").map((el) => el.dataset.npFile);
-  assert.deepEqual(wbFiles, ["~/reports/bench-a.html"], label + ": topic artifacts strictly exclude cross-topic artifact even with colliding root_id");
-  assert.equal(dom.npSecFiles.hidden, true, label + ": global files section hidden in topic mode");
-
-  assert.equal(dom.npWbTimers.hidden, false, label + ": topic timers section visible when current topic has timers");
-  assert.equal(dom.npWbTimers.classList.contains("is-folded"), true, label + ": #np-wb-timers defaults to folded");
-  assert.equal(dom.npWbTimersToggle.getAttribute("aria-expanded"), "false", label + ": #np-wb-timers toggle defaults to aria-expanded=false");
-  const wbTimers = dom.npWbTimersList.querySelectorAll("[data-np-timer]").map((el) => el.dataset.npTimer);
-  assert.deepEqual(wbTimers, ["tm-topic-a", "tm-target-a"], label + ": topic timers exclude global and conflicting-topic timers");
-  assert.equal(dom.npSecTimers.hidden, true, label + ": global timers section hidden in topic mode");
-
-  // Unfold #np-wb-timers and fold back
-  dom.npWbTimersToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npWbTimers.classList.contains("is-folded"), false, label + ": clicking #np-wb-timers toggle unfolds section");
-  assert.equal(dom.npWbTimersToggle.getAttribute("aria-expanded"), "true", label + ": unfolded #np-wb-timers sets aria-expanded=true");
-  dom.npWbTimersToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npWbTimers.classList.contains("is-folded"), true, label + ": clicking #np-wb-timers toggle folds section back");
-
-  // Even on hidden global list (used when switching to Pins tab), foreign-leaked.md MUST NOT be marked .is-cur / 本话题!
+  // Global Pending, Goals, Recent Artifacts & Next Timers ALL stay visible in single-topic view (workbench duplicates stay hidden)
+  assert.equal(dom.npRef.hidden, false, label + ": lower global reference zone stays visible");
+  assert.equal(dom.npSecTodos.hidden, false, label + ": global todos section stays visible even when focused topic has 0 own todos");
+  assert.equal(dom.npTodosList.querySelectorAll("li.np-todo").length, 2, label + ": global todos retain all items in single-topic view");
+  assert.equal(dom.npWbFiles.hidden, true, label + ": #np-wb-files stays hidden so global #np-sec-files is not duplicated");
+  assert.equal(dom.npWbTimers.hidden, true, label + ": #np-wb-timers stays hidden so global #np-sec-timers is not duplicated");
+  assert.equal(dom.npSecFiles.hidden, false, label + ": global files section stays visible in topic mode");
+  assert.equal(dom.npSecTimers.hidden, false, label + ": global timers section stays visible in topic mode");
+  const topicFilesOrder = dom.npFilesList.querySelectorAll("[data-np-file]").map((el) => el.dataset.npFile);
+  assert.deepEqual(topicFilesOrder, ["~/reports/bench-a.html", "~/reports/global-1.md", "~/reports/foreign-leaked.md"], label + ": global files prioritizes true topic artifact first while keeping all global artifacts");
   const leakedRow = dom.npFilesList.querySelector('[data-np-file="~/reports/foreign-leaked.md"]');
   assert.ok(leakedRow && !leakedRow.classList.contains("is-cur") && !leakedRow.innerHTML.includes("np-cur-tag"), label + ": cross-topic artifact with colliding root_id NEVER gets .is-cur or 本话题 tag");
   const matchedRow = dom.npFilesList.querySelector('[data-np-file="~/reports/bench-a.html"]');
-  assert.ok(matchedRow && matchedRow.classList.contains("is-cur") && matchedRow.innerHTML.includes("本话题"), label + ": true current-topic artifact still gets .is-cur");
+  assert.ok(matchedRow && matchedRow.classList.contains("is-cur") && matchedRow.innerHTML.includes("本话题"), label + ": true current-topic artifact gets .is-cur + 本话题 tag");
 
-  // Goals hoists topic-related goal first
-  assert.equal(dom.npRef.hidden, false, label + ": lower reference zone visible");
+  const topicTimersOrder = dom.npTimersList.querySelectorAll("[data-np-timer]").map((el) => el.dataset.npTimer);
+  assert.deepEqual(topicTimersOrder, ["tm-topic-a", "tm-target-a", "tm-global", "tm-foreign-ts"], label + ": global timers prioritizes true topic timers first while keeping all global timers");
+  const foreignTimerRow = dom.npTimersList.querySelector('[data-np-timer="tm-foreign-ts"]');
+  assert.ok(foreignTimerRow && !foreignTimerRow.classList.contains("is-cur") && !foreignTimerRow.innerHTML.includes("np-cur-tag"), label + ": conflicting-topic timer NEVER gets .is-cur or 本话题 tag");
+  const matchedTimerRow = dom.npTimersList.querySelector('[data-np-timer="tm-topic-a"]');
+  assert.ok(matchedTimerRow && matchedTimerRow.classList.contains("is-cur") && matchedTimerRow.innerHTML.includes("本话题"), label + ": true current-topic timer gets .is-cur + 本话题 tag");
+
+  // Goals stays visible and hoists topic-related goal first
   const topicGoalsOrder = dom.npPlansList.querySelectorAll("[data-np-plan]").map((el) => el.dataset.npPlan);
   assert.equal(topicGoalsOrder[0], "p2", label + ": bottom goals hoists topic-related goal p2 ahead of unrelated goals");
   const okrGroupTitles = dom.npPlansGroups.querySelectorAll(".np-okr-obj-txt").map((el) => el.textContent);
@@ -762,48 +768,51 @@ async function runRuntimeSuite(label, appSrc) {
   assert.equal(openedWorkers[0].worker, "wk-alpha-done", label + ": opens exact recently finished worker");
   assert.equal(T.getState().activeThreadRoot, "e10", label + ": opening worker drawer keeps current topic active");
 
-  // Clicking e1 switches directly to e1 while keeping order identical
+  // Clicking e1 switches directly to e1 while keeping order identical and retaining e10's compact running subtask row
   dom.thPopList.querySelector('[data-th-pick="e1"]').dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, "e1", label + ": clicking e1 switches directly to e1");
   assert.deepEqual(dom.thPopList.querySelectorAll("[data-th-pick]").map((el) => el.dataset.thPick), ["e1", "e30", "e20", "e10"], label + ": switching topic keeps exact order");
-  assert.deepEqual(dom.thPopList.querySelectorAll("[data-th-worker]").map((el) => el.dataset.thWorker), ["wk-other-1", "wk-other-done"], label + ": e1 shows its own active & recently finished workers");
-  assert.deepEqual(dom.npWbFilesList.querySelectorAll("[data-np-file]").map((el) => el.dataset.npFile), ["~/reports/global-1.md"], label + ": e1 shows only e1 artifacts");
-  assert.equal(dom.npWbTimers.hidden, true, label + ": e1 has no timers so #np-wb-timers hides cleanly");
+  const focusedE1 = dom.thPopList.querySelector(".th-card.is-topic-focused");
+  assert.deepEqual(focusedE1.querySelectorAll("[data-th-worker]").map((el) => el.dataset.thWorker), ["wk-other-1", "wk-other-done"], label + ": e1 shows its own active & recently finished workers");
+  const otherCardE10 = dom.thPopList.querySelectorAll(".th-card").find((c) => c.querySelector('[data-th-pick="e10"]'));
+  assert.ok(otherCardE10 && otherCardE10.querySelector('[data-th-worker="wk-alpha-2"]') && otherCardE10.innerHTML.includes(">+3<"), label + ": non-focused e10 retains its compact running subtask row and +3 count");
+  assert.equal(dom.npFilesList.querySelectorAll("[data-np-file]")[0]?.dataset.npFile, "~/reports/global-1.md", label + ": e1 prioritizes e1 artifact first while preserving global files");
+  assert.equal(dom.npSecTimers.hidden, false, label + ": global timers section stays visible when e1 has no own timers");
+  assert.equal(dom.npWbTimers.hidden, true, label + ": workbench timers stays hidden");
 
   // Clicking focused topic title row keeps existing toggle-off interaction
   dom.thPopList.querySelector('[data-th-pick="e1"]').dispatchEvent({ type: "click" });
   assert.equal(T.getState().activeThreadRoot, null, label + ": clicking focused topic card toggles back to main chat");
 
-  // ── Case 4: Empty sections hide completely with zero placeholder shells ──
+  // ── Case 4: Topic with 0 own workers/artifacts/timers/todos keeps global sections visible without placeholder shells ──
   T.enterTopicFilter("e20", "", "e21", { defaultBottom: true, immediate: true });
-  assert.equal(dom.thPopList.querySelector(".th-wk-list"), null, label + ": 0-worker topic renders no worker placeholder");
-  assert.equal(dom.npWbFiles.hidden, true, label + ": 0-artifact topic hides #np-wb-files completely");
-  assert.equal(dom.npWbFilesList.innerHTML, "", label + ": 0-artifact topic leaves no empty placeholder inside #np-wb-files-list");
-  assert.equal(dom.npWbTimers.hidden, true, label + ": 0-timer topic hides #np-wb-timers completely (no global timer leak)");
-  assert.equal(dom.npWbTimersList.innerHTML, "", label + ": 0-timer topic leaves no empty placeholder inside #np-wb-timers-list");
+  const focusedE20 = dom.thPopList.querySelector(".th-card.is-topic-focused");
+  assert.equal(focusedE20.querySelector(".th-wk-list"), null, label + ": 0-worker focused topic renders no worker placeholder");
+  assert.ok(dom.thPopList.querySelector('[data-th-worker="wk-other-1"]'), label + ": other topics keep running subtasks when 0-worker topic is focused");
+  assert.equal(dom.npSecTodos.hidden, false, label + ": global todos stays visible on 0-todo topic");
+  assert.equal(dom.npSecPlans.hidden, false, label + ": global plans stays visible on 0-plan topic");
+  assert.equal(dom.npSecFiles.hidden, false, label + ": global files stays visible on 0-artifact topic");
+  assert.equal(dom.npSecTimers.hidden, false, label + ": global timers stays visible on 0-timer topic");
+  assert.equal(dom.npRef.hidden, false, label + ": #np-ref stays visible");
+  assert.equal(dom.npWbFiles.hidden, true, label + ": workbench files stays hidden");
+  assert.equal(dom.npWbTimers.hidden, true, label + ": workbench timers stays hidden");
 
-  // Solo topic with 0 goals hides #np-ref completely (no dangling divider)
+  // Solo topic with 0 goals still keeps #np-ref visible for global files/timers
   const soloData = JSON.parse(JSON.stringify(baseData));
   soloData.supData.topics = [soloData.supData.topics[3]];
   soloData.supData.pinned_topics = [];
+  soloData.supData.todos = [];
   soloData.nbData.plans = [];
   soloData.nbData.okr = null;
   T.setup(soloData);
   T.enterTopicFilter("e20", "", "e21", { defaultBottom: true, immediate: true });
   assert.equal(dom.npSecPlans.hidden, true, label + ": 0 goals hides plans");
-  assert.equal(dom.npRef.hidden, true, label + ": hides #np-ref divider when lower zone is completely empty");
+  assert.equal(dom.npSecTodos.hidden, true, label + ": 0 global todos hides todos");
+  assert.equal(dom.npSecFiles.hidden, false, label + ": global files stays visible");
+  assert.equal(dom.npSecTimers.hidden, false, label + ": global timers stays visible");
+  assert.equal(dom.npRef.hidden, false, label + ": #np-ref stays visible with global files & timers");
 
-  // Solo topic with 0 goals BUT 1 topic artifact keeps #np-ref visible
-  const soloArtData = JSON.parse(JSON.stringify(soloData));
-  soloArtData.nbData.artifacts = [
-    { path: "~/reports/solo-art.md", name: "solo-art.md", title: "独立产物", ext: "md", topic: soloArtData.supData.topics[0].topic, root_id: "e20", at: minAgo(3) },
-  ];
-  T.setup(soloArtData);
-  T.enterTopicFilter("e20", "", "e21", { defaultBottom: true, immediate: true });
-  assert.equal(dom.npWbFiles.hidden, false, label + ": solo topic with artifact shows #np-wb-files");
-  assert.equal(dom.npRef.hidden, false, label + ": #np-ref stays visible when only #np-wb-files is non-empty");
-
-  // ── Case 5: Collapsed <-> Expanded toggling with #np-wb-files fold toggle ──
+  // ── Case 5: Collapsed <-> Expanded toggling preserves +N pill in topic mode and cleanly switches tabs ──
   const manyTopicsData = JSON.parse(JSON.stringify(baseData));
   for (let i = 1; i <= 15; i++) {
     const id = "e" + (100 + i);
@@ -821,28 +830,25 @@ async function runRuntimeSuite(label, appSrc) {
   T.enterTopicFilter("e10", "", "e11", { defaultBottom: true, immediate: true });
 
   assert.equal(dom.notesPane.classList.contains("is-expanded"), false, label + ": starts collapsed");
-  assert.equal(dom.npWbFiles.classList.contains("is-folded"), true, label + ": #np-wb-files defaults to folded");
-  assert.equal(dom.npWbFilesMore.hidden, true, label + ": folded #np-wb-files hides +1 pill");
-
-  dom.npWbFilesToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npWbFiles.classList.contains("is-folded"), false, label + ": clicking #np-wb-files toggle unfolds section");
-  assert.equal(dom.npWbFilesToggle.getAttribute("aria-expanded"), "true", label + ": unfolded toggle updates aria-expanded");
-  assert.equal(dom.npWbFilesMore.hidden, false, label + ": unfolded >3 topic artifacts shows +1 pill");
-  assert.equal(dom.npWbFilesMore.textContent, "+1", label + ": workbench files more pill says +1");
+  assert.equal(dom.npThreadsMore.hidden, false, label + ": compact single-topic mode preserves +N threads pill");
+  assert.equal(dom.npThreadsMore.textContent, "+15", label + ": 18 active topics show +15 pill in single-topic mode");
+  assert.equal(dom.npSecFiles.hidden, false, label + ": global files section visible in compact single-topic mode");
+  assert.equal(dom.npFilesMore.hidden, false, label + ": global files shows +N pill in compact single-topic mode");
+  assert.equal(dom.npFilesMore.textContent, "+4", label + ": 6 global artifacts show +4 pill");
 
   T.setNotesExpanded(true);
   assert.equal(dom.notesPane.classList.contains("is-expanded"), true, label + ": notebook expanded");
-  assert.equal(dom.npWbFiles.classList.contains("is-wb-open"), true, label + ": expanded mode unfolds topic artifacts");
-  assert.equal(dom.npWbFilesMore.hidden, true, label + ": expanded mode hides files +N pill");
+  assert.equal(dom.npThreadsMore.hidden, true, label + ": expanded mode hides threads +N pill");
+  assert.equal(dom.npFilesMore.hidden, true, label + ": expanded mode hides files +N pill");
   T.setNotesExpanded(false);
-  dom.npWbFilesToggle.dispatchEvent({ type: "click" });
-  assert.equal(dom.npWbFiles.classList.contains("is-folded"), true, label + ": clicking #np-wb-files toggle folds section back");
+  assert.equal(dom.npThreadsMore.hidden, false, label + ": collapsing restores +15 pill in single-topic mode");
 
   // Switching to Bookmarks tab in topic view yields topic mode cleanly; switching back restores it
   T.switchNotebookTab("pins");
-  assert.equal(dom.notesPane.classList.contains("is-topic-mode"), false, label + ": Pins tab exits topic workbench mode cleanly");
+  assert.equal(dom.notesPane.classList.contains("is-topic-mode"), false, label + ": Pins tab exits topic mode cleanly");
   T.switchNotebookTab("threads");
   assert.equal(dom.notesPane.classList.contains("is-topic-mode"), true, label + ": switching back to Threads tab restores topic mode");
+  assert.equal(dom.npThreadsMore.hidden, false, label + ": switching back to Threads tab keeps +15 pill visible");
 
   // ── Case 6: >6 workers overflow toggle (zh & en) + historical root merge + detailArtifacts merge + clean exit ──
   const manyWorkers = Array.from({ length: 8 }, (_, i) => ({
@@ -861,11 +867,12 @@ async function runRuntimeSuite(label, appSrc) {
   );
   T.setup(manyWkData);
   T.enterTopicFilter("e50", "", "e51", { defaultBottom: true, immediate: true });
-  assert.equal(dom.thPopList.querySelectorAll("[data-th-worker]").length, 5, label + ": >6 workers shows first 5 by default");
-  const wkMore = dom.thPopList.querySelector('[data-th-wk-more="e50"]');
+  const focusedE50 = dom.thPopList.querySelector(".th-card.is-topic-focused");
+  assert.equal(focusedE50.querySelectorAll("[data-th-worker]").length, 5, label + ": >6 workers shows first 5 by default");
+  const wkMore = focusedE50.querySelector('[data-th-wk-more="e50"]');
   assert.ok(wkMore && wkMore.textContent.includes("展开其余 3 个") && wkMore.getAttribute("aria-expanded") === "false", label + ": shows 展开其余 3 个 toggle");
   wkMore.dispatchEvent({ type: "click" });
-  assert.equal(dom.thPopList.querySelectorAll("[data-th-worker]").length, 8, label + ": clicking toggle expands all 8 workers");
+  assert.equal(dom.thPopList.querySelector(".th-card.is-topic-focused").querySelectorAll("[data-th-worker]").length, 8, label + ": clicking toggle expands all 8 workers");
   assert.ok(dom.thPopList.querySelector('[data-th-wk-more="e50"]').textContent.includes("收起其余任务"), label + ": toggle flips to 收起其余任务");
 
   sandbox.CollieI18n.setLang("en");
@@ -887,7 +894,7 @@ async function runRuntimeSuite(label, appSrc) {
   assert.equal(dom.thPopList.querySelector(".th-wk-list"), null, label + ": expanded worker list gone on exit");
   assert.ok(dom.thPopList.innerHTML.includes(">+3<"), label + ": main chat restores compact +N summary");
 
-  // Historical canonical root_id + topic-scoped detailArtifacts merge
+  // Historical canonical root_id + topic-scoped detailArtifacts merge into global #np-files-list
   T.setup({
     ...baseData,
     detailTopic: {
@@ -900,12 +907,13 @@ async function runRuntimeSuite(label, appSrc) {
   T.enterTopicFilter("e1000", "", "e11", { defaultBottom: true, immediate: true, _loaded: true, fallbackTopic: "渲染引擎压测" });
   assert.equal(dom.thPopList.querySelectorAll(".th-card.is-topic-focused [data-th-pick]").map((el) => el.dataset.thPick).join(","), "e10", label + ": historical canonical root highlights live row in place without duplication");
   assert.deepEqual(
-    dom.thPopList.querySelectorAll("[data-th-worker]").map((el) => el.dataset.thWorker),
+    dom.thPopList.querySelector(".th-card.is-topic-focused").querySelectorAll("[data-th-worker]").map((el) => el.dataset.thWorker),
     ["wk-alpha-2", "wk-alpha-1", "wk-alpha-3", "wk-alpha-4", "wk-alpha-done"],
     label + ": preserves active & recently done workers for historical-root topic"
   );
-  assert.ok(dom.npWbFilesList.querySelector('[data-np-file="~/reports/bench-a.html"]'), label + ": includes recent notebook artifact for historical-root topic");
-  assert.ok(dom.npWbFilesList.querySelector('[data-np-link="https://example.com/docx/render-spec"]'), label + ": merges historical topic-scoped detailArtifacts into topic files");
+  assert.ok(dom.npFilesList.querySelector('[data-np-file="~/reports/bench-a.html"]'), label + ": includes recent notebook artifact in global files for historical-root topic");
+  assert.ok(dom.npFilesList.querySelector('[data-np-link="https://example.com/docx/render-spec"]'), label + ": merges historical topic-scoped detailArtifacts into global files");
+  assert.ok(dom.npFilesList.querySelector('[data-np-file="~/reports/global-1.md"]'), label + ": retains global artifacts alongside merged topic detailArtifacts");
 
   // ── Case 7: Focusing an inactive topic reveals it IN PLACE inside the history section (never hoisted to row 1) ──
   const mixData = JSON.parse(JSON.stringify(baseData));

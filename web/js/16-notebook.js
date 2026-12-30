@@ -25,7 +25,7 @@
   let threadsExpanded = store.get("notesExpanded", false) === true, _npHasExtraThreads = false, _npHasExtraPlans = false;
   var notesExpanded = threadsExpanded, _npHasExtraPins = false, _lastNotesDrawerMode = null;
   let _npRefExtras = { todos: 0, plans: 0, files: 0, timers: 0 }, _npWbExtras = { files: 0, timers: 0 }, _npWbTotals = { files: 0, timers: 0 };
-  let _npTodosSig = "", _npTodosTotal = 0;
+  let _npTodosSig = "", _npTodosTotal = 0, _npFilesTotal = 0;
   var notesWbExpanded = new Set();
   var _npWbFilesOpen = store.get("notesWbFilesOpen", false) === true;
   var _npWbTimersOpen = store.get("notesWbTimersOpen", false) === true;
@@ -403,7 +403,7 @@
   }
   function syncSection1MorePills() {
     const m = sidePaneActiveMode, exp = isNotebookExpanded();
-    if (npThreadsMoreEl) npThreadsMoreEl.hidden = m !== "threads" || exp || isNotebookTopicMode() || !_npHasExtraThreads;
+    if (npThreadsMoreEl) npThreadsMoreEl.hidden = m !== "threads" || exp || !_npHasExtraThreads;
     if (npPinsMoreEl) npPinsMoreEl.hidden = m !== "pins" || exp || !_npHasExtraPins;
   }
   function formatNotebookDate(isoDate) {
@@ -589,26 +589,18 @@
   }
   function syncNotebookRefSections() {
     const allOpen = isNotebookExpanded(), topicMode = isNotebookTopicMode(), todayMode = typeof todayViewActive !== "undefined" && !!todayViewActive, shrink = tx("notes.shrink");
-    const plansTotal = (notebookData?.plans || []).length, filesTotal = (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
-    const wbSig = topicMode ? `${[...notesWbExpanded].sort().join(",")}|${_npWbFilesOpen ? 1 : 0}:${_npWbTimersOpen ? 1 : 0}|${_npWbExtras.files}:${_npWbTotals.files}:${_npW.files[0]?.hidden ? 1 : 0}|${_npWbExtras.timers}:${_npWbTotals.timers}:${_npW.timers[0]?.hidden ? 1 : 0}` : "0";
-    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${todayMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${wbSig}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
+    const plansTotal = (notebookData?.plans || []).length, filesTotal = _npFilesTotal || (notebookData?.artifacts || []).length, timersTotal = (notebookData?.timers || []).length;
+    const refSig = `${_npDomGen}|${allOpen ? 1 : 0}|${topicMode ? 1 : 0}|${todayMode ? 1 : 0}|${curLang()}|${[...notesFolded].sort().join(",")}|${[...notesRefExpanded].sort().join(",")}|${_npRefExtras.todos}:${_npTodosTotal}:${npTodosSecEl?.hidden ? 1 : 0}|${_npRefExtras.plans}:${_npPlansMoreDoneOnly ? 1 : 0}:${plansTotal}|${_npRefExtras.files}:${filesTotal}|${_npRefExtras.timers}:${timersTotal}|${npSecPlansEl?.hidden ? 1 : 0}`;
     if (refSig === _lastNpRefSig) return;
     _lastNpRefSig = refSig;
     nbSetCls(notesPane, "is-topic-mode", topicMode);
     nbSetAttr(notesPane, "data-topic-mode", topicMode ? "1" : "0");
-    for (const [key, titleKey] of [["files", "notes.moreFilesTitle"], ["timers", "notes.moreTimersTitle"]]) {
-      const [sec, , , moreBtn] = _npW[key];
-      if (!sec) continue;
-      if (!topicMode) { nbSetProp(sec, "hidden", true); continue; }
-      const wbFolded = key === "files" ? !_npWbFilesOpen : !_npWbTimersOpen;
-      const wbOpen = allOpen || notesWbExpanded.has(key), rem = _npWbExtras[key] || 0;
-      nbSetCls(sec, "is-folded", wbFolded);
-      nbSetAttr(sec.querySelector?.(`[data-np-wb-fold="${key}"]`), "aria-expanded", wbFolded ? "false" : "true");
-      nbSetCls(sec, "is-wb-open", wbOpen && !wbFolded);
-      syncNbFoldMore(sec, moreBtn, wbOpen, allOpen || sec.hidden || wbFolded || rem <= 0, wbOpen ? shrink : `+${rem}`, wbOpen ? shrink : tx(titleKey, "", { n: _npWbTotals[key] }), sec.hidden || wbFolded || !wbOpen);
+    for (const key of ["files", "timers"]) {
+      const [sec] = _npW[key];
+      if (sec) nbSetProp(sec, "hidden", true);
     }
     const secFilesEl = $("#np-sec-files"), secTimersEl = $("#np-sec-timers");
-    const hideGlobalFilesTimers = topicMode || todayMode;
+    const hideGlobalFilesTimers = todayMode;
     if (secFilesEl) nbSetProp(secFilesEl, "hidden", hideGlobalFilesTimers);
     if (secTimersEl) nbSetProp(secTimersEl, "hidden", hideGlobalFilesTimers);
     for (const [key, sec, moreBtn, total, titleKey] of [
@@ -632,8 +624,7 @@
       syncNbFoldMore(sec, moreBtn, refOpen, sec.hidden || allOpen || folded || rem <= 0, txt, moreTitle, sec.hidden || folded || !refOpen);
     }
     if (npRefEl) {
-      const allRefHidden = hideGlobalFilesTimers && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden
-        && (!topicMode || (!!_npW.files[0]?.hidden && !!_npW.timers[0]?.hidden));
+      const allRefHidden = hideGlobalFilesTimers && !!npTodosSecEl?.hidden && !!npSecPlansEl?.hidden;
       nbSetProp(npRefEl, "hidden", allRefHidden);
     }
     scheduleNotebookScrollEdge();
@@ -737,10 +728,10 @@
   function renderNbTodos(opts = {}) {
     if (!npTodosSecEl || !npTodosListEl) return;
     let list = (sup.todos || []).filter((t) => t?.id && !optimisticallyResolved(t) && !(typeof isPendingChatDelete === "function" && isPendingChatDelete(t.id)));
-    const topicMode = isNotebookTopicMode();
-    if (topicMode) {
-      const ctx = nbTopicCtx(), tk = ctx.curTopicKey;
-      list = list.filter((t) => (tk ? normalizeTopicKey(t.topic || "") === tk : !!(ctx.curRoots?.has(t.id))));
+    const topicCtx = nbTopicCtx();
+    if (topicCtx.curRoot) {
+      const tk = topicCtx.curTopicKey;
+      list = nbPrioritize(list, (t) => (tk ? normalizeTopicKey(t.topic || "") === tk : !!(topicCtx.curRoots?.has(t.id))));
     }
     const open = isNotebookExpanded() || notesRefExpanded.has("todos");
     const shown = open ? list : list.slice(0, NOTES_COMPACT_TODOS);
@@ -973,18 +964,29 @@
             : `<li><button type="button" class="np-file${curCls}" data-np-file="${esc(f.path)}"${metaAttrs} title="${esc(f.path)}">${inner}</button></li>`;
         };
         if (coldLoading) {
+          _npFilesTotal = 0;
           _npRefExtras.files = 0;
           if (filesCntEl) filesCntEl.textContent = "";
           if (filesListEl) filesListEl.innerHTML = skelRowHTML(66);
           syncWbList("files", null, NB_WB_FILES);
         } else {
-          const orderedFiles = topicCtx.curRoot ? nbPrioritize(allFiles, (f) => nbArtInTopic(f, topicCtx)) : allFiles;
+          let orderedFiles = allFiles;
+          if (topicCtx.curRoot) {
+            const topicArts = nbTopicArts(allFiles, topicCtx);
+            if (topicArts.length) {
+              const seen = new Set(topicArts.map((f) => nbArtKey(f)).filter(Boolean));
+              orderedFiles = topicArts.concat(allFiles.filter((f) => {
+                const k = nbArtKey(f);
+                return !(k && seen.has(k)) && !nbArtInTopic(f, topicCtx);
+              }));
+            }
+          }
+          _npFilesTotal = orderedFiles.length;
           _npRefExtras.files = Math.max(0, orderedFiles.length - NOTES_COMPACT_FILES);
           if (filesCntEl) filesCntEl.textContent = orderedFiles.length ? String(orderedFiles.length) : "";
           renderRefList(filesListEl, orderedFiles, NOTES_COMPACT_FILES, (f) => makeFileRowHTML(f, false), "notes.emptyFiles");
-          syncWbList("files", topicMode ? nbTopicArts(allFiles, topicCtx) : null, NB_WB_FILES, (f) => makeFileRowHTML(f, true), "notes.emptyFiles");
-          if (wantColdReveal && !topicMode && filesListEl && !notesFolded.has("files")) changedEls.push(filesListEl);
-          if (wantColdReveal && topicMode && _npW.files[0] && !_npW.files[0].hidden) changedEls.push(_npW.files[0]);
+          syncWbList("files", null, NB_WB_FILES);
+          if (wantColdReveal && filesListEl && !notesFolded.has("files")) changedEls.push(filesListEl);
         }
       }
 
@@ -1006,9 +1008,8 @@
           _npRefExtras.timers = Math.max(0, orderedTimers.length - NOTES_COMPACT_TIMERS);
           if (timersCntEl) timersCntEl.textContent = orderedTimers.length ? String(orderedTimers.length) : "";
           renderRefList(timersListEl, orderedTimers, NOTES_COMPACT_TIMERS, (tm) => makeTimerRowHTML(tm, false), "notes.emptyTimers");
-          syncWbList("timers", topicMode ? allTimers.filter((tm) => nbTimerInTopic(tm, topicCtx)) : null, NB_WB_TIMERS, (tm) => makeTimerRowHTML(tm, true), "notes.emptyTimers");
-          if (wantColdReveal && !topicMode && timersListEl && !notesFolded.has("timers")) changedEls.push(timersListEl);
-          if (wantColdReveal && topicMode && _npW.timers[0] && !_npW.timers[0].hidden) changedEls.push(_npW.timers[0]);
+          syncWbList("timers", null, NB_WB_TIMERS);
+          if (wantColdReveal && timersListEl && !notesFolded.has("timers")) changedEls.push(timersListEl);
         }
       }
 
