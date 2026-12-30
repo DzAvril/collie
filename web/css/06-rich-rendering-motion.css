@@ -776,7 +776,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ip-older, .ip-more-chev, .ri-row, .reply-inline.is-comment .ri-row { transition: none; }
+  .ip-older, .ip-more-chev, .ri-row, .reply-inline.is-comment .ri-row, .ri-file-chip img[data-inline-file-preview] { transition: none; }
 }
 
 .reply-receipt {

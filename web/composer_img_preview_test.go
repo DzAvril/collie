@@ -16,6 +16,7 @@ func TestComposerPendingImagePreview(t *testing.T) {
 	}
 	for _, want := range []string{
 		".file[data-fi-preview] { cursor: zoom-in;",
+		".file[data-fi-preview]:not(.err):hover {",
 		".file[data-fi-preview] > img.fi-thumb { cursor: zoom-in;",
 		".file[data-fi-preview]:hover > img.fi-thumb { transform: scale(1.04); }",
 		".file[data-fi-preview]:hover > img.fi-thumb { transform: none; }",
@@ -32,6 +33,7 @@ func TestComposerPendingImagePreview(t *testing.T) {
 	for _, want := range []string{
 		".ri-file-chip img[data-inline-file-preview] { cursor: zoom-in;",
 		".ri-file-chip img[data-inline-file-preview]:hover { filter: brightness(.95); }",
+		".ri-file-chip img[data-inline-file-preview] { transition: none; }",
 	} {
 		if !strings.Contains(string(css06), want) {
 			t.Errorf("css/06-rich-rendering-motion.css missing %q", want)
@@ -49,6 +51,9 @@ func TestComposerPendingImagePreview(t *testing.T) {
 	js14p, err := rawFS.ReadFile("js/14p-file-lightbox.js")
 	if err != nil {
 		t.Fatalf("read js/14p-file-lightbox.js: %v", err)
+	}
+	if !strings.Contains(string(js14p), `!el.closest?.(".thumb, .md-img-btn, .avatar, .hello, a[href], .ri-file-chip")`) {
+		t.Errorf("js/14p-file-lightbox.js must exclude .ri-file-chip from extractGalleryMediaEl")
 	}
 	if !strings.Contains(string(js14p), `|| /\.svg(?:$|[?#])/i.test(item.title || "")`) {
 		t.Errorf("js/14p-file-lightbox.js should detect .svg via item.title for blob URLs")

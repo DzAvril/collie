@@ -1507,7 +1507,7 @@
       if (IMG_EXT.test(p)) return { item: { path: p, alt: "" }, key: "p:" + p, isLink: true };
       return null;
     }
-    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .avatar, .hello, a[href]")) {
+    if (el.tagName === "IMG" && !el.closest?.(".thumb, .md-img-btn, .avatar, .hello, a[href], .ri-file-chip")) {
       const u = el.currentSrc || el.getAttribute?.("src") || "";
       if (u) return { item: { url: u, alt: el.getAttribute?.("alt") || "" }, key: "u:" + u, isLink: false };
     }

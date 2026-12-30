@@ -7141,7 +7141,7 @@ a.event:hover .ev-chev, button.event:hover .ev-chev, button.event:focus-visible 
 .file > img, .file > svg.fi-ico { width: 26px; height: 26px; border-radius: 6px; object-fit: cover; flex: none; }
 .file > img { background: var(--bg-3); display: block; }
 .file[data-fi-preview] { cursor: zoom-in; transition: border-color .12s, background .12s; }
-.file[data-fi-preview]:hover { border-color: var(--line-2); background: color-mix(in srgb, var(--fg) 4%, var(--bg-2)); }
+.file[data-fi-preview]:not(.err):hover { border-color: var(--line-2); background: color-mix(in srgb, var(--fg) 4%, var(--bg-2)); }
 .file[data-fi-preview] > img.fi-thumb { cursor: zoom-in; transition: transform .12s ease; }
 .file[data-fi-preview]:hover > img.fi-thumb { transform: scale(1.04); }
 .file > svg.fi-ico { padding: 4.5px; fill: none; stroke: currentColor; stroke-width: 1.65; background: var(--bg-3); color: var(--fg-2); }
@@ -23279,7 +23279,7 @@ html.is-idle .np-skel-bar { animation: none; }
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ip-older, .ip-more-chev, .ri-row, .reply-inline.is-comment .ri-row { transition: none; }
+  .ip-older, .ip-more-chev, .ri-row, .reply-inline.is-comment .ri-row, .ri-file-chip img[data-inline-file-preview] { transition: none; }
 }
 
 .reply-receipt {
