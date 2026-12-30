@@ -553,13 +553,14 @@
       background: transparent;
       box-shadow: none;
     }
-    .mob-wk-pop[popover] {
-      border: 1px solid var(--glass-rim-strong);
-      background: var(--glass-sheen-thick), var(--glass-bg-thick);
-      box-shadow: var(--glass-shadow-thick);
-      -webkit-backdrop-filter: var(--glass-blur-thick);
-      backdrop-filter: var(--glass-blur-thick);
-    }
+  }
+
+  .mob-wk-pop[popover] {
+    border: 1px solid var(--glass-rim-strong);
+    background: var(--glass-sheen-thick), var(--glass-bg-thick);
+    box-shadow: var(--glass-shadow-thick);
+    -webkit-backdrop-filter: var(--glass-blur-thick);
+    backdrop-filter: var(--glass-blur-thick);
   }
 
   /* ── 4) Tier 1: Floating Composer Shell + Calibrated Pending Bar + Jump Lens ── */

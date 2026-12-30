@@ -1441,6 +1441,7 @@
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (typeof renderCollieHead === "function") renderCollieHead();
     }
+    if (typeof syncWorkerDrawerSwitcher === "function") syncWorkerDrawerSwitcher();
     // Active pane settles straight into read-done on completion.
     if (view === "pane" && current) markPaneSeen(current);
 

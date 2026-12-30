@@ -40107,6 +40107,7 @@
       if (typeof syncMobileHomeTopbar === "function") syncMobileHomeTopbar();
       if (typeof renderCollieHead === "function") renderCollieHead();
     }
+    if (typeof syncWorkerDrawerSwitcher === "function") syncWorkerDrawerSwitcher();
     // Active pane settles straight into read-done on completion.
     if (view === "pane" && current) markPaneSeen(current);
 
@@ -59032,15 +59033,11 @@
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
-      if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
-        closeWorkerDrawer({ immediate: true });
+      if (!isDesktopDrawerViewport()) {
+        if (activeWorkerKey && typeof closeWorkerDrawer === "function") closeWorkerDrawer({ immediate: true });
+        if (($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") closeFilePane({ immediate: true });
       }
-      if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
-        closeFilePane({ immediate: true });
-      }
-      if (notesOpen) {
-        this.clearNotesOverlay({ sync: true });
-      }
+      if (notesOpen) this.clearNotesOverlay({ sync: true });
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");
@@ -62144,7 +62141,7 @@
     if (typeof gmLive === "function" && !gmLive()) return false;
     if (typeof isMobNavAnimating === "function" && isMobNavAnimating(box)) return false;
     const isMob = typeof narrow === "function" && narrow();
-    const dur = isMob ? 210 : 240;
+    const dur = isMob ? 190 : 200;
     const alt = (_tfAltSeq++ & 1) ? "1" : "0";
     if (box.dataset) {
       box.dataset.tf = dir;
@@ -68489,13 +68486,7 @@
   function scheduleAfterWdSlide(fn) { const apiObj = mountAppWorkerIfRegistered(); if (apiObj) apiObj.scheduleAfterWdSlide(fn); else fn?.(); }
   function fetchWdTranscript(target, opts = null) { const apiObj = mountAppWorkerIfRegistered(); return apiObj ? apiObj.fetchWdTranscript(target, opts) : Promise.resolve(null); }
   function prefetchWdHistory(target) { return mountAppWorkerIfRegistered()?.prefetchWdHistory?.(target); }
-  // ───────────────────────────── Mobile Parallel Worker Switcher (<=760px)
-  // Single source of truth shared by:
-  //   (1) Main Chat / Today Topbar Left Island right half [ ● N ]
-  //   (2) Worker Drawer Header inline borderless pill [ i/N ● ⌄ ]
-  // Reuses existing worker/session status helpers & compareLiveSession sorting,
-  // native Popover API + CSS Anchor Positioning with viewport-clamped JS fallback,
-  // and preserves drawerReturnStack on in-place drawer switches.
+  // Shared Parallel Worker Switcher (mobile left island + desktop/mobile drawer header).
   var _mobWkPopWired = false;
   var _mobWkPopMode = ""; // "main" | "drawer" | ""
   var _mobWkPopTrigger = null;
@@ -68506,6 +68497,7 @@
   var _wdSwitchSig = "";
   var _MOB_WK_RECENT_DONE_MS = 10 * 60 * 1000;
   var _MOB_WK_RECENT_DONE_CAP = 3;
+  var _MOB_WK_CLR = ["left", "right", "top", "bottom", "width", "min-width", "max-width", "max-height"];
 
   function mobWkPopClosedAt() { return _mobWkPopClosedAt; }
   function getMobileWorkerSwitcherMode() { return _mobWkPopMode; }
@@ -68514,67 +68506,51 @@
     return st === "working" || st === "waiting" || st === "starting" || st === "retrying" || st === "queued";
   }
 
-  function mobWkItemMatchesCurrent(item) {
-    if (!item || !activeWorkerKey) return false;
-    if (wdWorkerName && item.worker && item.worker === wdWorkerName) return true;
-    if (wdPaneId && item.paneId && item.paneId === wdPaneId) return true;
-    if (item.worker && item.worker === activeWorkerKey) return true;
-    if (item.paneId && item.paneId === activeWorkerKey) return true;
-    if (wdHistId && item.histId && item.histId === wdHistId) return true;
-    return false;
+  function mobWkItemMatchesCurrent(it) {
+    if (!it || !activeWorkerKey) return false;
+    return !!(
+      (it.worker && (it.worker === wdWorkerName || it.worker === activeWorkerKey))
+      || (it.paneId && (it.paneId === wdPaneId || it.paneId === activeWorkerKey))
+      || (wdHistId && it.histId === wdHistId)
+    );
   }
 
   function mobWkTimeMs(v) {
     if (typeof toValidTs === "function") return toValidTs(v) || 0;
-    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
-    if (!v) return 0;
-    const ms = Date.parse(v);
+    const ms = typeof v === "number" ? v : (v ? Date.parse(v) : 0);
     return Number.isFinite(ms) ? ms : 0;
   }
 
   function mobWkFormatAge(ms, isDone = false) {
     if (!ms) return "";
-    if (isDone && typeof when === "function") return when(ms);
-    if (typeof formatCompactElapsed === "function") return formatCompactElapsed(ms);
-    return "";
+    return isDone && typeof when === "function" ? when(ms)
+      : typeof formatCompactElapsed === "function" ? formatCompactElapsed(ms) : "";
   }
 
   function mobWkResolveTitle(a, supW, extObj) {
+    const def = tx("worker.defaultTitle", "进行中任务");
     if (a) {
-      const lbl = (typeof agentLabelOf === "function" ? agentLabelOf(a) : "")
-        || (supW && typeof workerLabelOf === "function" ? workerLabelOf(supW) : "");
-      if (lbl) return lbl;
-      if (typeof title === "function") {
-        const t = title(a);
-        if (t) return t;
-      }
-      return String(a.topic || a.name || a.pane_id || tx("worker.defaultTitle", "进行中任务"));
+      return (typeof agentLabelOf === "function" && agentLabelOf(a))
+        || (supW && typeof workerLabelOf === "function" && workerLabelOf(supW))
+        || (typeof title === "function" && title(a))
+        || String(a.topic || a.name || a.pane_id || def);
     }
-    if (supW) {
-      const lbl = typeof workerLabelOf === "function" ? workerLabelOf(supW) : "";
-      return lbl || String(supW.topic || supW.name || tx("worker.defaultTitle", "进行中任务"));
-    }
-    if (extObj) {
-      if (typeof extName === "function") return extName(extObj);
-      return String(extObj.label || extObj.title || extObj.id || tx("worker.defaultTitle", "进行中任务"));
-    }
-    return tx("worker.defaultTitle", "进行中任务");
+    if (supW) return (typeof workerLabelOf === "function" && workerLabelOf(supW)) || String(supW.topic || supW.name || def);
+    if (extObj) return (typeof extName === "function" && extName(extObj)) || String(extObj.label || extObj.title || extObj.id || def);
+    return def;
   }
 
   function mobWkResolveSubtitle(bucket, st, a, supW, extObj, dispTitle) {
+    const sum = a && typeof agentTaskSummary === "function" ? agentTaskSummary(a, supW, null, null) : null;
     if (bucket === "blocked") {
       if (extObj) return tx("ext.st.blocked", "等电脑那边确认");
-      const cue = typeof blockedWorkerLabel === "function"
-        ? blockedWorkerLabel(a || supW, tx("side.herdBlockedCue", "等你确认"), supW)
-        : tx("side.herdBlockedCue", "等你确认");
-      const sum = a && typeof agentTaskSummary === "function" ? agentTaskSummary(a, supW, null, null) : null;
+      const defCue = tx("side.herdBlockedCue", "等你确认");
+      const cue = typeof blockedWorkerLabel === "function" ? blockedWorkerLabel(a || supW, defCue, supW) : defCue;
       const sumTxt = sum?.short ? String(sum.short).replace(/^等待确认[：:]\s*/, "").trim() : "";
-      if (sumTxt && sumTxt !== dispTitle && sumTxt !== cue) return `${cue} · ${sumTxt}`;
-      return cue;
+      return sumTxt && sumTxt !== dispTitle && sumTxt !== cue ? `${cue} · ${sumTxt}` : cue;
     }
     if (bucket === "error") {
-      const isQuota = typeof isQuotaWorkerState === "function" && isQuotaWorkerState(a, supW);
-      if (isQuota) return tx("side.errQuotaSub", "配额受限，点开查看");
+      if (typeof isQuotaWorkerState === "function" && isQuotaWorkerState(a, supW)) return tx("side.errQuotaSub", "配额受限，点开查看");
       const lastErr = typeof effectiveAgentLastError === "function" ? effectiveAgentLastError(a, supW) : String(supW?.last_error || a?.last_error || "");
       return lastErr ? String(lastErr).trim().slice(0, 80) : tx("side.errInterruptedSub", "执行出错，点开查看");
     }
@@ -68583,14 +68559,10 @@
       const prefix = tx("worker.switchRecentDone", "刚完工");
       return rep ? `${prefix} · ${rep.slice(0, 72)}` : prefix;
     }
-    if (extObj) {
-      const where = typeof tilde === "function" && extObj.cwd ? tilde(extObj.cwd) : "";
-      return where || tx("ext.st.running", "正在运行");
-    }
+    if (extObj) return (typeof tilde === "function" && extObj.cwd ? tilde(extObj.cwd) : "") || tx("ext.st.running", "正在运行");
     const todoRaw = a?.todo || a?.progress || supW?.todo || supW?.progress || null;
     const todoInfo = todoRaw && typeof formatSidebarTodo === "function" ? formatSidebarTodo(todoRaw) : null;
     if (todoInfo?.text) return todoInfo.text;
-    const sum = a && typeof agentTaskSummary === "function" ? agentTaskSummary(a, supW, null, null) : null;
     if (sum?.short && sum.short !== dispTitle) return sum.short;
     const taskTxt = String(supW?.task || "").replace(/\s+/g, " ").trim();
     if (taskTxt && taskTxt !== dispTitle) return taskTxt.slice(0, 72);
@@ -68615,11 +68587,14 @@
     const busy = [];
     const recentDone = [];
 
-    const pushItem = (item) => {
-      if (item.bucket === "blocked") blocked.push(item);
-      else if (item.bucket === "error") errors.push(item);
-      else if (item.bucket === "busy") busy.push(item);
-      else if (item.bucket === "done") recentDone.push(item);
+    const pushItem = (bucket, st, a, supW, extObj, tsMs, extra) => {
+      const dispTitle = mobWkResolveTitle(a, supW, extObj);
+      const it = {
+        action: "drawer", worker: "", paneId: "", histId: "", extId: "", bucket, status: st,
+        title: dispTitle, sub: mobWkResolveSubtitle(bucket, st, a, supW, extObj, dispTitle),
+        age: mobWkFormatAge(tsMs, bucket === "done"), sortMs: tsMs || 0, _raw: a || supW || extObj, ...extra,
+      };
+      (bucket === "blocked" ? blocked : bucket === "error" ? errors : bucket === "busy" ? busy : recentDone).push(it);
     };
 
     const agents = Array.isArray(state?.agents) ? state.agents : [];
@@ -68637,35 +68612,17 @@
 
       let bucket = "";
       if (st === "blocked") bucket = "blocked";
-      else if (st === "error") {
-        if (!a.seen || curMatch) bucket = "error";
-      } else if (isMobWkBusyStatus(st)) {
-        bucket = "busy";
-      } else if (st === "done") {
+      else if (st === "error") { if (!a.seen || curMatch) bucket = "error"; }
+      else if (isMobWkBusyStatus(st)) bucket = "busy";
+      else if (st === "done") {
         const endMs = mobWkTimeMs(supW?.report_at) || mobWkTimeMs(supW?.ended_at) || mobWkTimeMs(a.updated) || mobWkTimeMs(a.created_at);
         if (!a.seen || curMatch || (endMs > 0 && now - endMs <= _MOB_WK_RECENT_DONE_MS)) bucket = "done";
       }
       if (!bucket) continue;
 
-      const dispTitle = mobWkResolveTitle(a, supW, null);
       const startedMs = mobWkTimeMs(supW?.created_at) || mobWkTimeMs(a.created_at) || mobWkTimeMs(a.started);
       const doneMs = mobWkTimeMs(supW?.report_at) || mobWkTimeMs(supW?.ended_at) || mobWkTimeMs(a.updated) || startedMs;
-      const tsMs = bucket === "done" ? doneMs : startedMs;
-      pushItem({
-        key,
-        action: "drawer",
-        bucket,
-        status: st,
-        worker: wkName,
-        paneId: a.pane_id || "",
-        histId: "",
-        extId: "",
-        title: dispTitle,
-        sub: mobWkResolveSubtitle(bucket, st, a, supW, null, dispTitle),
-        age: mobWkFormatAge(tsMs, bucket === "done"),
-        sortMs: tsMs || 0,
-        _raw: a,
-      });
+      pushItem(bucket, st, a, supW, null, bucket === "done" ? doneMs : startedMs, { key, worker: wkName, paneId: a.pane_id || "" });
     }
 
     const workers = Array.isArray(sup?.workers) ? sup.workers : [];
@@ -68692,24 +68649,10 @@
       }
       if (!bucket) continue;
 
-      const dispTitle = mobWkResolveTitle(null, w, null);
       const startedMs = mobWkTimeMs(w.created_at);
       const doneMs = mobWkTimeMs(w.ended_at) || mobWkTimeMs(w.report_at) || startedMs;
-      const tsMs = bucket === "done" ? doneMs : startedMs;
-      pushItem({
-        key: "w:" + (w.name || w.pane_id || i),
-        action: "drawer",
-        bucket,
-        status: wst,
-        worker: w.name || "",
-        paneId: w.ended ? "" : (w.pane_id || ""),
-        histId: "",
-        extId: "",
-        title: dispTitle,
-        sub: mobWkResolveSubtitle(bucket, wst, null, w, null, dispTitle),
-        age: mobWkFormatAge(tsMs, bucket === "done"),
-        sortMs: tsMs || 0,
-        _raw: w,
+      pushItem(bucket, wst, null, w, null, bucket === "done" ? doneMs : startedMs, {
+        key: "w:" + (w.name || w.pane_id || i), worker: w.name || "", paneId: w.ended ? "" : (w.pane_id || ""),
       });
     }
 
@@ -68723,23 +68666,8 @@
       if (!bucket) continue;
       if (!filter && typeof buildCollieSessionFilter === "function") filter = buildCollieSessionFilter();
       if (filter && filter.isCollieExternal(e)) continue;
-      const dispTitle = mobWkResolveTitle(null, null, e);
       const startedMs = mobWkTimeMs(e.created_at) || mobWkTimeMs(e.started) || mobWkTimeMs(e.updated);
-      pushItem({
-        key: "x:" + (e.id || i),
-        action: "ext",
-        bucket,
-        status: est,
-        worker: "",
-        paneId: "",
-        histId: "",
-        extId: e.id || "",
-        title: dispTitle,
-        sub: mobWkResolveSubtitle(bucket, est, null, null, e, dispTitle),
-        age: mobWkFormatAge(startedMs, false),
-        sortMs: startedMs || 0,
-        _raw: e,
-      });
+      pushItem(bucket, est, null, null, e, startedMs, { key: "x:" + (e.id || i), action: "ext", extId: e.id || "" });
     }
 
     blocked.sort(mobWkCompareItems);
@@ -68748,35 +68676,22 @@
     recentDone.sort((a, b) => (b.sortMs - a.sortMs) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     const trimmedDone = recentDone.slice(0, _MOB_WK_RECENT_DONE_CAP);
     const active = [...blocked, ...errors, ...busy];
-    const all = [...active, ...trimmedDone];
-
     return {
-      active,
-      recentDone: trimmedDone,
-      all,
-      activeCount: active.length,
-      busyCount: busy.length,
-      blockedCount: blocked.length,
-      errorCount: errors.length,
-      warnCount: blocked.length + errors.length,
+      active, recentDone: trimmedDone, all: [...active, ...trimmedDone],
+      activeCount: active.length, busyCount: busy.length,
+      blockedCount: blocked.length, errorCount: errors.length, warnCount: blocked.length + errors.length,
     };
   }
 
   function isMobileWorkerSwitcherOpen(pop = $("#mob-wk-switch-pop")) {
-    if (!pop) return false;
-    if (typeof isPopoverOpen === "function" && isPopoverOpen(pop)) return true;
-    return !!pop.classList?.contains?.("is-open");
+    return !!pop && ((typeof isPopoverOpen === "function" && isPopoverOpen(pop)) || !!pop.classList?.contains?.("is-open"));
   }
 
   function syncMobileWorkerSwitcherTriggers(open) {
-    const liveBtn = $("#mob-live-btn");
-    const leftIsland = $("#mob-left-island");
-    const wdPill = $("#wd-switch-pill");
-    const mainOpen = !!(open && _mobWkPopMode === "main");
-    const drawerOpen = !!(open && _mobWkPopMode === "drawer");
-    leftIsland?.classList?.toggle?.("is-pop-open", mainOpen);
-    liveBtn?.setAttribute?.("aria-expanded", mainOpen ? "true" : "false");
-    wdPill?.setAttribute?.("aria-expanded", drawerOpen ? "true" : "false");
+    const mainOpen = !!(open && _mobWkPopMode === "main"), drawerOpen = !!(open && _mobWkPopMode === "drawer");
+    $("#mob-left-island")?.classList?.toggle?.("is-pop-open", mainOpen);
+    $("#mob-live-btn")?.setAttribute?.("aria-expanded", mainOpen ? "true" : "false");
+    $("#wd-switch-pill")?.setAttribute?.("aria-expanded", drawerOpen ? "true" : "false");
     $("#wd-title-wrap")?.classList?.toggle?.("is-switch-open", drawerOpen);
   }
 
@@ -68786,7 +68701,7 @@
     const popW = Math.min(mode === "drawer" ? 334 : 318, Math.max(240, vw - 24));
     anchorPopover(pop, anchorEl, {
       checkNativeAnchor: "area",
-      clearOnNative: ["left", "right", "top", "bottom", "width", "min-width", "max-width", "max-height"],
+      clearOnNative: _MOB_WK_CLR,
       fixed: true,
       align: "start",
       margin: 12,
@@ -68797,33 +68712,32 @@
     });
   }
 
+  function _clearMobWkPop(pop) {
+    _mobWkPopMode = "";
+    _mobWkPopTrigger = null;
+    _mobWkPopClosedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    pop?.classList?.remove?.("is-open", ":popover-open");
+    if (pop && typeof clearPopoverAnchorStyles === "function") clearPopoverAnchorStyles(pop, _MOB_WK_CLR);
+    syncMobileWorkerSwitcherTriggers(false);
+  }
+
   function closeMobileWorkerSwitcher(opts = {}) {
     const pop = $("#mob-wk-switch-pop");
     const prevTrig = _mobWkPopTrigger;
     const immediate = !!opts.immediate;
-    const wasOpen = isMobileWorkerSwitcherOpen(pop);
     if (pop) {
       if (immediate && typeof releasePopoverClosePin === "function") releasePopoverClosePin(pop);
-      if (wasOpen) {
+      if (isMobileWorkerSwitcherOpen(pop)) {
         if (immediate) pop._skipClosePin = true;
         else if (typeof pinPopoverForClose === "function") pinPopoverForClose(pop);
-        if (typeof pop.hidePopover === "function") {
-          try { pop.hidePopover(); } catch {}
-        }
+        try { pop.hidePopover?.(); } catch {}
         if (immediate) {
           pop._skipClosePin = false;
           if (typeof releasePopoverClosePin === "function") releasePopoverClosePin(pop);
         }
       }
-      pop.classList?.remove?.("is-open", ":popover-open");
-      if (typeof clearPopoverAnchorStyles === "function") {
-        clearPopoverAnchorStyles(pop, ["left", "right", "top", "bottom", "width", "min-width", "max-width", "max-height"]);
-      }
     }
-    _mobWkPopMode = "";
-    _mobWkPopTrigger = null;
-    _mobWkPopClosedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-    syncMobileWorkerSwitcherTriggers(false);
+    _clearMobWkPop(pop);
     if (opts.restoreFocus && prevTrig && prevTrig.isConnected !== false && !prevTrig.hidden) {
       try { prevTrig.focus({ preventScroll: true }); } catch { try { prevTrig.focus(); } catch {} }
     }
@@ -68866,40 +68780,34 @@
         : tx("worker.switchEmpty", "暂无在跑任务"));
 
     _mobWkPopItemsByKey = new Map();
+    const chkSvg = (c) => `<svg class="${c}" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`;
     const rowHtml = (it) => {
       _mobWkPopItemsByKey.set(it.key, it);
       const isCur = isDrawer && mobWkItemMatchesCurrent(it);
-      const isBlk = it.bucket === "blocked";
-      const isErr = it.bucket === "error";
-      const isDone = it.bucket === "done";
-      const leadHtml = isDone
-        ? `<svg class="mob-wk-done-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
+      const isBlk = it.bucket === "blocked", isErr = it.bucket === "error", isDone = it.bucket === "done";
+      const leadHtml = isDone ? chkSvg("mob-wk-done-ico")
         : `<span class="mob-live-dot${isBlk ? " is-warn" : isErr ? " is-danger" : " is-running"}" aria-hidden="true"></span>`;
-      const endHtml = isCur
-        ? `<svg class="mob-wk-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
-        : isBlk
-          ? `<span class="mob-wk-cue">${esc(tx("worker.switchCueBlocked", "待确认"))}</span>`
-          : isErr
-            ? `<span class="mob-wk-cue is-danger">${esc(tx("st.error", "出错"))}</span>`
-            : (it.age ? `<span>${esc(it.age)}</span>` : "");
+      const endHtml = isCur ? chkSvg("mob-wk-check")
+        : isBlk ? `<span class="mob-wk-cue">${esc(tx("worker.switchCueBlocked", "待确认"))}</span>`
+        : isErr ? `<span class="mob-wk-cue is-danger">${esc(tx("st.error", "出错"))}</span>`
+        : (it.age ? `<span>${esc(it.age)}</span>` : "");
       const cls = `mob-wk-row${isCur ? " is-current" : ""}${isBlk ? " is-blocked" : ""}${isErr ? " is-error" : ""}${isDone ? " is-done" : ""}`;
       return `<button type="button" class="${cls}" data-mob-wk-key="${esc(it.key)}"${isCur ? ' aria-current="true"' : ""}>`
         + `<span class="mob-wk-dot-cell">${leadHtml}</span>`
-        + `<span class="mob-wk-main">`
-        + `<span class="mob-wk-title">${esc(it.title)}</span>`
-        + `<span class="mob-wk-sub">${esc(it.sub)}</span>`
-        + `</span>`
-        + `<span class="mob-wk-end">${endHtml}</span>`
-        + `</button>`;
+        + `<span class="mob-wk-main"><span class="mob-wk-title">${esc(it.title)}</span><span class="mob-wk-sub">${esc(it.sub)}</span></span>`
+        + `<span class="mob-wk-end">${endHtml}</span></button>`;
     };
 
     const activeHtml = snap.active.map(rowHtml).join("");
     const doneHtml = snap.recentDone.length
       ? `${snap.active.length ? '<hr class="mob-wk-sep">' : ""}${snap.recentDone.map(rowHtml).join("")}`
       : "";
-    const footHtml = !isDrawer
-      ? `<hr class="mob-wk-sep"><div class="mob-wk-pop-foot"><button type="button" class="mob-wk-foot-btn" data-mob-wk-all="1">${esc(tx("worker.switchAllWorkspaces", "全部工作区"))} →</button></div>`
-      : "";
+    const footBtn = !isDrawer
+      ? `<button type="button" class="mob-wk-foot-btn" data-mob-wk-all="1">${esc(tx("worker.switchAllWorkspaces", "全部工作区"))} →</button>`
+      : (!narrow() && (typeof isTopbarSidebarCollapsed === "function" ? isTopbarSidebarCollapsed() : !!$("#app")?.classList?.contains?.("side-collapsed")))
+        ? `<button type="button" class="mob-wk-foot-btn" data-mob-wk-all="side">${esc(tx("side.expand", "展开侧栏"))} →</button>`
+        : "";
+    const footHtml = footBtn ? `<hr class="mob-wk-sep"><div class="mob-wk-pop-foot">${footBtn}</div>` : "";
     const html = `<div class="mob-wk-pop-head"><span>${esc(headTitle)}</span><span class="mob-wk-pop-sub">${esc(headSub)}</span></div>`
       + `<div class="mob-wk-list">${activeHtml}${doneHtml}</div>${footHtml}`;
     const sig = `${mode}|${curLang()}|${html}`;
@@ -68917,38 +68825,33 @@
     if (typeof guardPopoverClosePin === "function") guardPopoverClosePin(pop);
 
     pop.addEventListener("toggle", (ev) => {
-      const open = ev.newState === "open";
-      if (open) {
+      if (ev.newState === "open") {
         if (typeof releasePopoverClosePin === "function") releasePopoverClosePin(pop);
         syncMobileWorkerSwitcherTriggers(true);
       } else {
         if (typeof pinPopoverForClose === "function") pinPopoverForClose(pop);
-        _mobWkPopClosedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-        _mobWkPopMode = "";
-        _mobWkPopTrigger = null;
-        pop.classList?.remove?.("is-open", ":popover-open");
-        if (typeof clearPopoverAnchorStyles === "function") {
-          clearPopoverAnchorStyles(pop, ["left", "right", "top", "bottom", "width", "min-width", "max-width", "max-height"]);
-        }
-        syncMobileWorkerSwitcherTriggers(false);
+        _clearMobWkPop(pop);
       }
     });
 
     pop.addEventListener("click", (ev) => {
-      const allBtn = ev.target?.closest?.("[data-mob-wk-all]");
-      if (allBtn) {
+      const foot = ev.target?.closest?.("[data-mob-wk-all]");
+      if (foot) {
         ev.preventDefault();
         closeMobileWorkerSwitcher({ immediate: true });
-        if (typeof setMobileDrawerOpen === "function") setMobileDrawerOpen(true, { focusBack: ev.detail === 0 });
+        if (foot.dataset?.mobWkAll === "side") {
+          if (typeof expandSidebarToWorkers === "function") expandSidebarToWorkers({ fromKeyboard: ev.detail === 0 });
+          else if (typeof setSideCollapsed === "function") setSideCollapsed(false);
+        } else if (typeof setMobileDrawerOpen === "function") {
+          setMobileDrawerOpen(true, { focusBack: ev.detail === 0 });
+        }
         return;
       }
       const row = ev.target?.closest?.("[data-mob-wk-key]");
       if (!row) return;
       ev.preventDefault();
-      const key = row.dataset?.mobWkKey || "";
-      const item = _mobWkPopItemsByKey.get(key);
-      if (!item) return;
-      openSwitchWorkerItem(item, { inDrawer: _mobWkPopMode === "drawer" });
+      const item = _mobWkPopItemsByKey.get(row.dataset?.mobWkKey || "");
+      if (item) openSwitchWorkerItem(item, { inDrawer: _mobWkPopMode === "drawer" });
     });
 
     pop.addEventListener("keydown", (ev) => {
@@ -68977,11 +68880,8 @@
         return;
       }
       const t = ev.target;
-      const liveBtn = $("#mob-live-btn");
-      const titleWrap = $("#wd-title-wrap");
-      const hitMain = _mobWkPopMode === "main" && liveBtn && (t === liveBtn || liveBtn.contains?.(t));
-      const hitDrawer = _mobWkPopMode === "drawer" && titleWrap && (t === titleWrap || titleWrap.contains?.(t));
-      if (hitMain || hitDrawer) {
+      const hitEl = _mobWkPopMode === "main" ? $("#mob-live-btn") : _mobWkPopMode === "drawer" ? $("#wd-title-wrap") : null;
+      if (hitEl && (t === hitEl || hitEl.contains?.(t))) {
         _mobWkPopDismissOnClick = { mode: _mobWkPopMode, ts: typeof performance !== "undefined" ? performance.now() : Date.now() };
         return;
       }
@@ -69000,7 +68900,7 @@
 
     const onViewportChange = () => {
       if (!isMobileWorkerSwitcherOpen(pop)) return;
-      if (!narrow()) { closeMobileWorkerSwitcher({ immediate: true }); return; }
+      if (_mobWkPopMode === "main" && !narrow()) { closeMobileWorkerSwitcher({ immediate: true }); return; }
       const anchorEl = _mobWkPopMode === "drawer"
         ? ($("#worker-drawer .wd-head") || _mobWkPopTrigger)
         : ($("#mob-left-island") || _mobWkPopTrigger);
@@ -69013,37 +68913,24 @@
   function openMobileWorkerSwitcher(opts = {}) {
     wireMobileWorkerSwitcherEvents();
     const pop = $("#mob-wk-switch-pop");
-    if (!pop || !narrow()) return false;
     const mode = opts.mode === "drawer" ? "drawer" : "main";
+    if (!pop || (mode === "main" && !narrow())) return false;
     const snap = opts.snap || collectLiveSwitchWorkers();
-    if (!snap.all.length) {
-      closeMobileWorkerSwitcher({ immediate: true });
-      return false;
-    }
-    const triggerEl = opts.triggerEl || (mode === "drawer" ? $("#wd-switch-pill") : $("#mob-live-btn"));
-    const anchorEl = mode === "drawer"
-      ? ($("#worker-drawer .wd-head") || triggerEl)
-      : ($("#mob-left-island") || triggerEl);
+    if (!snap.all.length) { closeMobileWorkerSwitcher({ immediate: true }); return false; }
+    const triggerEl = opts.triggerEl || $(mode === "drawer" ? "#wd-switch-pill" : "#mob-live-btn");
+    const anchorEl = $(mode === "drawer" ? "#worker-drawer .wd-head" : "#mob-left-island") || triggerEl;
     _mobWkPopMode = mode;
     _mobWkPopTrigger = triggerEl || null;
     if (pop.dataset) pop.dataset.mode = mode;
     renderMobileWorkerSwitcherBody(pop, snap, mode);
     if (typeof releasePopoverClosePin === "function") releasePopoverClosePin(pop);
-    if (typeof pop.showPopover === "function") {
-      try {
-        if (!isPopoverOpen(pop)) pop.showPopover();
-      } catch {
-        pop.classList?.add?.("is-open");
-      }
-    } else {
-      pop.classList?.add?.("is-open");
-    }
+    try {
+      if (typeof pop.showPopover === "function") { if (!isPopoverOpen(pop)) pop.showPopover(); }
+      else pop.classList?.add?.("is-open");
+    } catch { pop.classList?.add?.("is-open"); }
     if (anchorEl) positionMobileWorkerSwitcherFallback(pop, anchorEl, mode);
     syncMobileWorkerSwitcherTriggers(true);
-    if (opts.focusFirst) {
-      const firstRow = pop.querySelector?.(".mob-wk-row");
-      firstRow?.focus?.({ preventScroll: true });
-    }
+    if (opts.focusFirst) pop.querySelector?.(".mob-wk-row")?.focus?.({ preventScroll: true });
     return true;
   }
 
@@ -69051,14 +68938,10 @@
     const pop = $("#mob-wk-switch-pop");
     const mode = opts.mode === "drawer" ? "drawer" : "main";
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (_mobWkPopDismissOnClick && _mobWkPopDismissOnClick.mode === mode && (now - _mobWkPopDismissOnClick.ts) < 400) {
-      _mobWkPopDismissOnClick = null;
-      if (isMobileWorkerSwitcherOpen(pop)) closeMobileWorkerSwitcher({ restoreFocus: !!opts.restoreFocus });
-      return false;
-    }
+    const bounce = _mobWkPopDismissOnClick && _mobWkPopDismissOnClick.mode === mode && (now - _mobWkPopDismissOnClick.ts) < 400;
     _mobWkPopDismissOnClick = null;
-    if (isMobileWorkerSwitcherOpen(pop) && _mobWkPopMode === mode) {
-      closeMobileWorkerSwitcher({ restoreFocus: !!opts.restoreFocus });
+    if (bounce || (isMobileWorkerSwitcherOpen(pop) && _mobWkPopMode === mode)) {
+      if (isMobileWorkerSwitcherOpen(pop)) closeMobileWorkerSwitcher({ restoreFocus: !!opts.restoreFocus });
       return false;
     }
     return openMobileWorkerSwitcher(opts);
@@ -69072,47 +68955,36 @@
       return openSwitchWorkerItem(snap.active[0], { inDrawer: false });
     }
     if (snap.activeCount >= 2 || (snap.activeCount === 0 && snap.recentDone.length > 0)) {
-      return toggleMobileWorkerSwitcher({
-        mode: "main",
-        triggerEl: $("#mob-live-btn"),
-        snap,
-        focusFirst: !!(ev && ev.detail === 0),
-      });
+      return toggleMobileWorkerSwitcher({ mode: "main", triggerEl: $("#mob-live-btn"), snap, focusFirst: !!(ev && ev.detail === 0) });
     }
     closeMobileWorkerSwitcher({ immediate: true });
     return false;
   }
 
   function syncWorkerDrawerSwitcher() {
-    const titleWrap = $("#wd-title-wrap");
-    const pill = $("#wd-switch-pill");
-    const idxEl = $("#wd-switch-idx");
-    const dotEl = $("#wd-switch-dot");
+    const titleWrap = $("#wd-title-wrap"), pill = $("#wd-switch-pill");
     if (!titleWrap || !pill) return;
-
+    const idxEl = $("#wd-switch-idx"), dotEl = $("#wd-switch-dot");
     const drawerOpen = !!(activeWorkerKey && $("#worker-drawer") && !$("#worker-drawer").hidden);
-    const snap = (narrow() && drawerOpen) ? collectLiveSwitchWorkers() : null;
+    const isMob = typeof narrow === "function" && narrow();
+    const snap = drawerOpen ? collectLiveSwitchWorkers() : null;
     const active = snap ? snap.active : [];
-    const switchable = !!(snap && active.length >= 2);
-    const liveIdx = switchable ? active.findIndex((it) => mobWkItemMatchesCurrent(it)) : -1;
+    const switchable = !!(snap && (isMob ? active.length >= 2 : active.length >= 1));
+    const liveIdx = switchable ? active.findIndex(mobWkItemMatchesCurrent) : -1;
     const siblingWarn = switchable && active.some((it) => (it.bucket === "blocked" || it.bucket === "error") && !mobWkItemMatchesCurrent(it));
-    const idxText = !switchable ? ""
-      : liveIdx >= 0 ? `${liveIdx + 1}/${active.length}`
-      : tx("side.liveAllRunning", "{n} 个在跑", { n: active.length });
-    const pillAria = switchable
-      ? (siblingWarn
-        ? tx("worker.switchInDrawerWarnAria", "切换并行子任务（当前 {idx}，有其他任务待确认）", { idx: idxText })
-        : tx("worker.switchInDrawerIdxAria", "切换并行子任务（当前 {idx}）", { idx: idxText }))
-      : "";
+    const idxText = !switchable ? "" : liveIdx >= 0 ? `${liveIdx + 1}/${active.length}` : tx("side.liveAllRunning", "{n} 个在跑", { n: active.length });
+    const pillAria = switchable ? tx(siblingWarn ? "worker.switchInDrawerWarnAria" : "worker.switchInDrawerIdxAria", "", { idx: idxText }) : "";
     const popOpenDrawer = isMobileWorkerSwitcherOpen() && _mobWkPopMode === "drawer";
-    const sig = `${switchable ? 1 : 0}|${idxText}|${siblingWarn ? 1 : 0}|${popOpenDrawer ? 1 : 0}|${curLang()}`;
+    const sideHidden = !isMob && (typeof isTopbarSidebarCollapsed === "function" ? isTopbarSidebarCollapsed() : !!$("#app")?.classList?.contains?.("side-collapsed"));
+    const sig = `${+isMob}|${+switchable}|${idxText}|${+siblingWarn}|${+popOpenDrawer}|${+sideHidden}|${curLang()}`;
     if (sig !== _wdSwitchSig) {
       _wdSwitchSig = sig;
+      const ok = !!(switchable && popOpenDrawer);
       titleWrap.classList?.toggle?.("is-switchable", switchable);
-      titleWrap.classList?.toggle?.("is-switch-open", switchable && popOpenDrawer);
+      titleWrap.classList?.toggle?.("is-switch-open", ok);
       if (pill.hidden !== !switchable) pill.hidden = !switchable;
       pill.classList?.toggle?.("has-sibling-warn", siblingWarn);
-      pill.setAttribute?.("aria-expanded", switchable && popOpenDrawer ? "true" : "false");
+      pill.setAttribute?.("aria-expanded", ok ? "true" : "false");
       if (pillAria) {
         if (pill.getAttribute?.("aria-label") !== pillAria) pill.setAttribute("aria-label", pillAria);
         if (pill.title !== pillAria) pill.title = pillAria;
@@ -69120,37 +68992,23 @@
       if (idxEl && idxEl.textContent !== idxText) idxEl.textContent = idxText;
       if (dotEl && dotEl.hidden !== !siblingWarn) dotEl.hidden = !siblingWarn;
     }
-
     if (popOpenDrawer) {
-      if (!switchable) {
-        closeMobileWorkerSwitcher({ immediate: true });
-      } else {
-        renderMobileWorkerSwitcherBody($("#mob-wk-switch-pop"), snap, "drawer");
-      }
+      if (!switchable) closeMobileWorkerSwitcher({ immediate: true });
+      else renderMobileWorkerSwitcherBody($("#mob-wk-switch-pop"), snap, "drawer");
     }
   }
 
   function refreshMobileWorkerSwitcherIfOpen() {
     const pop = $("#mob-wk-switch-pop");
     if (!isMobileWorkerSwitcherOpen(pop)) return;
-    if (!narrow()) {
-      closeMobileWorkerSwitcher({ immediate: true });
-      return;
-    }
-    if (_mobWkPopMode === "drawer") {
-      syncWorkerDrawerSwitcher();
-      return;
-    }
-    if (view !== "collie" || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) {
+    if (_mobWkPopMode === "drawer") { syncWorkerDrawerSwitcher(); return; }
+    if (!narrow() || view !== "collie" || (typeof mobDrawerOpen !== "undefined" && mobDrawerOpen)) {
       closeMobileWorkerSwitcher({ immediate: true });
       return;
     }
     const snap = collectLiveSwitchWorkers();
-    if (!snap.all.length) {
-      closeMobileWorkerSwitcher({ immediate: true });
-      return;
-    }
-    renderMobileWorkerSwitcherBody(pop, snap, "main");
+    if (!snap.all.length) closeMobileWorkerSwitcher({ immediate: true });
+    else renderMobileWorkerSwitcherBody(pop, snap, "main");
   }
   const mdCache = new Map();
   const mdUntrustedBasicCache = new Map();

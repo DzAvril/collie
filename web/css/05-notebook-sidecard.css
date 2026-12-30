@@ -723,6 +723,9 @@ html.is-idle .np-skel-bar { animation: none; }
       --notes-shift: round(nearest, calc(-1 * var(--notes-shift-abs)), 1px);
     }
   }
+  #v-collie.has-notes:not(.notes-left) :is(#super-thread, #today-pane) {
+    --tf-base-x: var(--notes-shift, 0px);
+  }
   .app.side-collapsed:not(.is-side-closing) :is(#super-thread, #super-working, #super-composer),
   .app.side-collapsed:not(.is-side-closing) #v-collie :is(#super-thread, #super-working, #super-composer, #today-pane),
   .app.side-collapsed:not(.is-side-closing) #v-collie.has-notes:not(.notes-left) .topic-crumb {
@@ -795,6 +798,9 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .app #v-collie.has-notes.notes-left :is(.thread, .working-row, .composer) { transform: none; }
   .app #v-collie.has-notes.notes-left .today-pane { transform: none; }
+  .app #v-collie.has-notes.notes-left > .viewer.chatbg:has(> #super-thread.is-tf-enter) {
+    clip-path: inset(0 0 0 var(--notes-dock-w));
+  }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
      clears smoothly at scroll bottom so the last item stays sharp without hard half-line clipping. */
   .notepane > .np-inner {

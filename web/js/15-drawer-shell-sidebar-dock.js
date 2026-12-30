@@ -4047,15 +4047,11 @@
         || (!allowSide && !!(activeWorkerKey || !$("#file-view")?.hidden));
     },
     dismissOverlaysForJump() {
-      if (activeWorkerKey && typeof closeWorkerDrawer === "function") {
-        closeWorkerDrawer({ immediate: true });
+      if (!isDesktopDrawerViewport()) {
+        if (activeWorkerKey && typeof closeWorkerDrawer === "function") closeWorkerDrawer({ immediate: true });
+        if (($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") closeFilePane({ immediate: true });
       }
-      if (!isDesktopDrawerViewport() && ($("#app")?.classList?.contains("has-file") || (!!$("#file-view") && !$("#file-view").hidden)) && typeof closeFilePane === "function") {
-        closeFilePane({ immediate: true });
-      }
-      if (notesOpen) {
-        this.clearNotesOverlay({ sync: true });
-      }
+      if (notesOpen) this.clearNotesOverlay({ sync: true });
     },
     closeRightDrawersForSwitch() {
       const appEl = $("#app");

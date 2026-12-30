@@ -534,17 +534,57 @@ for (const [label, appPath, workerPath] of [
     assert.equal(E.getEl("#wd-switch-pill").classList.contains("has-sibling-warn"), false, label + ": no other blocked/error sibling clears amber pill");
     assert.equal(E.getEl("#wd-switch-dot").hidden, true, label + ": sibling amber dot hidden when only current is blocked");
 
-    // ─── Case 6: Boundary hiding on desktop resize & zero active drop ───
+    // ─── Case 6: Desktop resize keeps shared drawer switcher active while hiding mobile-only main island ───
     E.ctx.advanceTime(200);
     E.getEl("#wd-title-wrap").dispatch("click");
     assert.equal(E.T.isMobileWorkerSwitcherOpen(), true, label + ": drawer popover open before resize");
+    E.getEl("#app").classList.add("side-collapsed");
     E.ctx.innerWidth = 1440;
     E.ctx.dispatchWin("resize");
     E.T.syncWorkerDrawerSwitcher();
     E.T.syncMobileHomeTopbar({ immediate: true });
-    assert.equal(E.T.isMobileWorkerSwitcherOpen(), false, label + ": desktop resize closes mobile switcher");
-    assert.equal(E.getEl("#wd-switch-pill").hidden, true, label + ": desktop viewport hides inline drawer pill");
     assert.equal(E.getEl("#mob-left-island").hidden, true, label + ": desktop viewport hides mobile left island");
+    assert.equal(E.getEl("#wd-switch-pill").hidden, false, label + ": desktop drawer keeps inline switch pill visible");
+    assert.equal(E.getEl("#wd-switch-idx").textContent, "1/2", label + ": desktop drawer pill shows 1/2");
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), true, label + ": desktop resize keeps drawer popover open");
+    assert.ok(pop.innerHTML.includes('data-mob-wk-all="side"'), label + ": desktop collapsed-sidebar drawer popover exposes expand-sidebar footer");
+
+    // In-place desktop drawer switch works & preserves drawerReturnStack.
+    const fakeRunRow = { dataset: { mobWkKey: "p:w2:p1" } };
+    pop.dispatch("click", { target: { closest: (s) => (s === "[data-mob-wk-key]" ? fakeRunRow : null) } });
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), false, label + ": desktop pick closes popover");
+    assert.equal(E.T.getActiveWorkerKey(), "wk-run", label + ": desktop drawer switches in-place to wk-run");
+    assert.equal(E.getEl("#wd-switch-idx").textContent, "2/2", label + ": desktop pill updates to 2/2");
+    assert.equal(E.getEl("#wd-switch-pill").classList.contains("has-sibling-warn"), true, label + ": desktop pill highlights blocked sibling");
+    assert.equal(E.T.getDrawerReturnStack().length, 1, label + ": desktop in-place switch preserves drawerReturnStack");
+
+    // Desktop single active worker still shows 1/1 pill when drawer is open.
+    E.T.setState({
+      ok: true,
+      agents: [{ pane_id: "w2:p1", name: "wk-run", label: "重构顶栏动画", status: "working", is_agent: true, created_at: ago(4) }],
+      shells: [], machines: oneMachine,
+    });
+    E.T.setSup({
+      router: { status: "idle", alive: true, context: 20 },
+      entries: [], topics: [], pending: [], todos: [], pinned: [],
+      workers: [{ name: "wk-run", label: "重构顶栏动画", pane_id: "w2:p1", status: "working", created_at: ago(4) }],
+    });
+    E.T.syncWorkerDrawerSwitcher();
+    assert.equal(E.getEl("#wd-switch-pill").hidden, false, label + ": desktop drawer shows pill even for 1 active worker");
+    assert.equal(E.getEl("#wd-switch-idx").textContent, "1/1", label + ": desktop single active worker shows 1/1");
+
+    // Mobile main-mode popover closes when resizing to desktop.
+    E.ctx.innerWidth = 390;
+    E.T.setState({ ok: true, agents, shells: [], machines: oneMachine });
+    E.T.setSup({ router: { status: "idle", alive: true, context: 20 }, entries: [], topics: [], pending: [], todos: [], pinned: [], workers });
+    E.T.closeWorkerDrawer({ immediate: true, dismissAll: true });
+    E.T.syncMobileHomeTopbar({ immediate: true });
+    E.ctx.advanceTime(500);
+    E.getEl("#mob-live-btn").dispatch("click");
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), true, label + ": mobile main popover open");
+    E.ctx.innerWidth = 1440;
+    E.ctx.dispatchWin("resize");
+    assert.equal(E.T.isMobileWorkerSwitcherOpen(), false, label + ": desktop resize closes mobile main popover");
 
     // Back to mobile with 0 active tasks -> left island shrinks to pure circle.
     E.ctx.innerWidth = 390;

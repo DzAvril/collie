@@ -491,7 +491,73 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
 .sd-meta > #wd-model {
   flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
+.wd-head .sd-title-wrap.is-switchable {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
 .wd-head .sd-title-row { gap: 5px; }
+.wd-switch-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  height: 20px;
+  padding: 0 5.5px 0 6.5px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--st-tint);
+  color: var(--fg-2);
+  font: 550 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.wd-switch-pill[hidden] { display: none; }
+.wd-switch-pill:focus-visible { outline: 2px solid CanvasText; outline-offset: 1px; }
+.wd-switch-pill[aria-expanded="true"] { background: var(--st-tint-strong); color: var(--fg); }
+.wd-switch-pill.has-sibling-warn {
+  background: color-mix(in oklab, var(--sem-warn-dot) 12%, transparent);
+  color: var(--sem-warn-fg, var(--attn));
+}
+.wd-switch-pill.has-sibling-warn[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--sem-warn-dot) 18%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .wd-head .sd-title-wrap.is-switchable:hover .wd-switch-pill,
+  .wd-switch-pill:hover {
+    background: var(--st-tint-strong);
+    color: var(--fg);
+  }
+  .wd-head .sd-title-wrap.is-switchable:hover .wd-switch-pill.has-sibling-warn,
+  .wd-switch-pill.has-sibling-warn:hover {
+    background: color-mix(in oklab, var(--sem-warn-dot) 18%, transparent);
+    color: var(--sem-warn-fg, var(--attn));
+  }
+}
+.wd-switch-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sem-warn-dot);
+  flex: none;
+}
+.wd-switch-dot[hidden] { display: none; }
+.wd-switch-chev {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: .78;
+  flex: none;
+  transition: transform 150ms var(--ease-out-expo);
+}
+.wd-switch-pill[aria-expanded="true"] .wd-switch-chev { transform: rotate(180deg); }
 .wd-head .wd-kind,
 .wd-head .wd-role {
   background: transparent;
@@ -1849,65 +1915,11 @@ body.dragging :is(.sd-grip, .fv-grip, .wd-grip)::after {
     font-size: 12px;
   }
   .wd-head.has-back.has-other-topics > .sd-back { max-width: 96px; }
-  .wd-head .sd-title-wrap.is-switchable {
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
   .wd-head .sd-title-row { gap: 6px; }
   .wd-head #wd-title {
     flex: 0 1 auto;
     font-size: 15.5px; font-weight: 600; line-height: 1.3; letter-spacing: -.015em;
   }
-  .wd-switch-pill {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 3.5px;
-    height: 20px;
-    padding: 0 5.5px 0 6.5px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--st-tint);
-    color: var(--fg-2);
-    font: 550 11px/1 var(--sans);
-    font-variant-numeric: tabular-nums;
-    flex: none;
-    cursor: pointer;
-    touch-action: manipulation;
-    -webkit-tap-highlight-color: transparent;
-    transition: background-color 120ms ease, color 120ms ease;
-  }
-  .wd-switch-pill[hidden] { display: none; }
-  .wd-switch-pill:focus-visible { outline: 2px solid CanvasText; outline-offset: 1px; }
-  .wd-switch-pill[aria-expanded="true"] { background: var(--st-tint-strong); color: var(--fg); }
-  .wd-switch-pill.has-sibling-warn {
-    background: color-mix(in oklab, var(--sem-warn-dot) 12%, transparent);
-    color: var(--sem-warn-fg, var(--attn));
-  }
-  .wd-switch-pill.has-sibling-warn[aria-expanded="true"] {
-    background: color-mix(in oklab, var(--sem-warn-dot) 18%, transparent);
-  }
-  .wd-switch-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--sem-warn-dot);
-    flex: none;
-  }
-  .wd-switch-dot[hidden] { display: none; }
-  .wd-switch-chev {
-    width: 11px;
-    height: 11px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    opacity: .78;
-    flex: none;
-    transition: transform 150ms var(--ease-out-expo);
-  }
-  .wd-switch-pill[aria-expanded="true"] .wd-switch-chev { transform: rotate(180deg); }
   .wd-head .wd-kind,
   .wd-head .wd-role { display: none !important; }
   .wd-head .wd-meta {

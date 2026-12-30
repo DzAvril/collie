@@ -1082,7 +1082,7 @@
     if (typeof gmLive === "function" && !gmLive()) return false;
     if (typeof isMobNavAnimating === "function" && isMobNavAnimating(box)) return false;
     const isMob = typeof narrow === "function" && narrow();
-    const dur = isMob ? 210 : 240;
+    const dur = isMob ? 190 : 200;
     const alt = (_tfAltSeq++ & 1) ? "1" : "0";
     if (box.dataset) {
       box.dataset.tf = dir;

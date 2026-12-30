@@ -37,14 +37,17 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(css.includes("@keyframes tf-slide-next-b {"), label + ": defines tf-slide-next-b for zero-reflow restart");
   assert.ok(css.includes("@keyframes tf-slide-prev {"), label + ": defines tf-slide-prev");
   assert.ok(css.includes("@keyframes tf-slide-prev-b {"), label + ": defines tf-slide-prev-b for zero-reflow restart");
-  assert.ok(css.includes(":is(#super-thread, #today-pane).is-tf-enter.is-tf-next { animation: tf-slide-next 240ms"), label + ": desktop next slide uses 240ms");
-  assert.ok(css.includes(":is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation: tf-slide-prev 240ms"), label + ": desktop prev slide uses 240ms");
-  assert.ok(css.includes("animation-duration: 210ms;"), label + ": mobile slide aligns to 210ms");
-  assert.ok(css.includes("calc(var(--notes-shift, 0px) + 52px)"), label + ": desktop next slide preserves --notes-shift + 52px");
-  assert.ok(css.includes("calc(var(--notes-shift, 0px) - 52px)"), label + ": desktop prev slide preserves --notes-shift - 52px");
-  assert.ok(css.includes("calc(var(--notes-shift, 0px) + 28px)"), label + ": mobile next slide preserves --notes-shift + 28px");
-  assert.ok(css.includes("calc(var(--notes-shift, 0px) - 28px)"), label + ": mobile prev slide preserves --notes-shift - 28px");
-  assert.ok(!css.includes("animation: tf-slide-next 240ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) forwards"), label + ": never leaves residual transform via forwards");
+  assert.ok(css.includes(":is(#super-thread, #today-pane).is-tf-enter.is-tf-next { animation: tf-slide-next 200ms"), label + ": desktop next slide uses 200ms");
+  assert.ok(css.includes(":is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation: tf-slide-prev 200ms"), label + ": desktop prev slide uses 200ms");
+  assert.ok(css.includes("animation-duration: 190ms;"), label + ": mobile slide aligns to 190ms");
+  assert.ok(css.includes("calc(var(--tf-base-x, 0px) + 18px)"), label + ": desktop next slide uses short 18px travel from --tf-base-x");
+  assert.ok(css.includes("calc(var(--tf-base-x, 0px) - 18px)"), label + ": desktop prev slide uses short 18px travel from --tf-base-x");
+  assert.ok(css.includes("calc(var(--tf-base-x, 0px) + 16px)"), label + ": mobile next slide uses short 16px travel from --tf-base-x");
+  assert.ok(css.includes("calc(var(--tf-base-x, 0px) - 16px)"), label + ": mobile prev slide uses short 16px travel from --tf-base-x");
+  assert.ok(css.includes("#v-collie.has-notes:not(.notes-left) :is(#super-thread, #today-pane) {\n    --tf-base-x: var(--notes-shift, 0px);"), label + ": --tf-base-x binds --notes-shift only when right-docked notes shift is active");
+  assert.ok(css.includes(".app #v-collie.has-notes.notes-left > .viewer.chatbg:has(> #super-thread.is-tf-enter) {\n    clip-path: inset(0 0 0 var(--notes-dock-w));"), label + ": clips animating thread at left floating notebook right edge");
+  assert.ok(!css.includes("#v-collie {\n  contain: strict") && !css.includes("#v-collie { contain: strict"), label + ": never adds contain: strict on #v-collie");
+  assert.ok(!css.includes("animation: tf-slide-next 200ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) forwards"), label + ": never leaves residual transform via forwards");
 }
 for (const [label, js] of [["web/app.js", appSrc], ["docs/demo/app.js", demoAppSrc]]) {
   assert.ok(js.includes("function _tfResolveSlotIndex(target)"), label + ": exposes _tfResolveSlotIndex");
