@@ -35,6 +35,7 @@ var cliCommands = map[string]func([]string) error{
 	"queue":  cliQueue,
 	"pin":    cliPin, "dismiss": cliDismiss, "quota": cliQuota, "engines": cliEngines, "rename": cliRename,
 	"timer": cliTimer, "say": cliSay, "hook": cliHook, "pair": cliPair, "memory": cliMemory,
+	"backup": cliBackup, "restore": cliRestore,
 	"feishu": cliFeishu, "forge": cliForge, "peer": cliPeer, "plugin": cliPlugin,
 	"prefs":    cliPrefs,
 	"approval": cliApproval,
@@ -3403,7 +3404,7 @@ Commands:
   rename <peer_id> <new_name>                  rename an added pal's local note
   note <peer_id> "<note>"                      set a pal's one-line note (empty clears)
   addr [--json] <peer_id> <url> [url...]       replace a pal's reachable base URLs
-  migrate [--retry] [--addr <new_url>] [--json]
+  migrate [--dry-run] [--retry] [--addr <new_url>] [--json]
                                                announce this Hub's new address(es) to paired pals
   ping <peer_id>                               check pal connectivity and latency
   circle <ls|create|add|rm|set|delete> ...     manage local pal circles for 1-to-N broadcasts
@@ -3695,7 +3696,7 @@ func cliPeer(args []string) error {
 		os.Stdout.Write(b)
 		return nil
 	case "migrate":
-		retry, addrs, asJSON, err := parsePeerMigrate(args[1:], os.Stdout)
+		opts, err := parsePeerMigrateOpts(args[1:], os.Stdout)
 		if err == flag.ErrHelp {
 			return nil
 		}
@@ -3703,17 +3704,20 @@ func cliPeer(args []string) error {
 			return err
 		}
 		body := map[string]any{}
-		if retry {
+		if opts.Retry {
 			body["retry"] = true
 		}
-		if len(addrs) > 0 {
-			body["addrs"] = addrs
+		if opts.DryRun {
+			body["dry_run"] = true
+		}
+		if len(opts.Addrs) > 0 {
+			body["addrs"] = opts.Addrs
 		}
 		b, err := cliCall("POST", "/api/super/peers/migrate", body)
 		if err != nil {
 			return err
 		}
-		if asJSON {
+		if opts.AsJSON {
 			return writeCLIJSONLine(os.Stdout, b)
 		}
 		var mr PeerMigrateResult
