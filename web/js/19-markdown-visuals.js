@@ -4373,18 +4373,21 @@
               const parentItem = top.items[top.items.length - 1];
               const lastBlock = parentItem.blocks[parentItem.blocks.length - 1];
               if (lastBlock && lastBlock.type === "task") {
-                const relDepth = Math.min(2, Math.floor(Math.max(0, indent - lastBlock.baseIndent) / 2));
+                const relIndent = Math.max(0, indent - lastBlock.baseIndent);
+                if (!lastBlock.indentUnit && relIndent > 0) lastBlock.indentUnit = relIndent >= 4 ? 4 : 2;
+                const relDepth = Math.min(2, Math.floor(relIndent / (lastBlock.indentUnit || 2)));
                 lastBlock.items.push({ done, text: itemText, depth: relDepth });
               } else {
-                parentItem.blocks.push({ type: "task", baseIndent: indent, items: [{ done, text: itemText, depth: 0 }] });
+                parentItem.blocks.push({ type: "task", baseIndent: indent, indentUnit: 0, items: [{ done, text: itemText, depth: 0 }] });
               }
               list.pendingBlank = false;
               continue;
             }
           }
-          if (!list || list.kind !== "task") { flushList(); list = { kind: "task", tag: "ul", items: [], start: 1 }; }
-          const indentLen = (m[1] || "").replace(/\t/g, "  ").length;
-          list.items.push({ done, text: itemText, depth: Math.min(2, Math.floor(indentLen / 2)) });
+          if (!list || list.kind !== "task") { flushList(); list = { kind: "task", tag: "ul", items: [], start: 1, indentUnit: 0 }; }
+          const indentLen = (m[1] || "").replace(/\t/g, "    ").length;
+          if (!list.indentUnit && indentLen > 0) list.indentUnit = indentLen >= 4 ? 4 : 2;
+          list.items.push({ done, text: itemText, depth: Math.min(2, Math.floor(indentLen / (list.indentUnit || 2))) });
           continue;
         }
         const listItem = matchListItem(line);
