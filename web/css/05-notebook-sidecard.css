@@ -731,15 +731,17 @@ html.is-idle .np-skel-bar { animation: none; }
   .app.side-collapsed:not(.is-side-closing) #v-collie.has-notes:not(.notes-left) .topic-crumb {
     --side-w: 54px;
   }
+  #v-collie.has-notes:not(.notes-left) .d-head {
+    position: relative;
+  }
   #v-collie.has-notes:not(.notes-left) .topic-crumb {
     --tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));
+    grid-area: 1 / 1 / 2 / -1;
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(calc(-50% + var(--tc-s)), -50%);
     max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));
-  }
-  @container collie-top (inline-size < 1360px) {
-    #v-collie.has-notes:not(.notes-left) .topic-crumb {
-      --tc-s: 0px;
-      max-width: min(100%, var(--col));
-    }
   }
   /* Constant safe right clearance on 1280px–1399px so toggling #v-collie.has-notes never alters padding or triggers main-chat reflow; yields cleanly when a side drawer opens */
   .app:not(.has-drawer) #v-collie #super-thread,

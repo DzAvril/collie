@@ -69,9 +69,9 @@ func TestPerfTop31226TopbarClampSelectionCacheTodayFastExitAndDrawerFocus(t *tes
 		for _, want := range []string{
 			"#v-collie.has-notes:not(.notes-left) .topic-crumb {",
 			"--tc-s: max(var(--notes-shift), min(0px, calc(var(--tc-l) + 80px - 50cqi)));",
+			"grid-area: 1 / 1 / 2 / -1;",
+			"transform: translate(calc(-50% + var(--tc-s)), -50%);",
 			"max-width: min(100%, var(--col), max(160px, calc(100cqi + 2 * var(--tc-s) - 2 * var(--tc-l))));",
-			"@container collie-top (inline-size < 1360px)",
-			"--tc-s: 0px;",
 			".app #v-collie.has-notes.notes-left .topic-crumb {",
 		} {
 			if !strings.Contains(pair.src, want) {
