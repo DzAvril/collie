@@ -33723,6 +33723,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   --glass-blur-pill: blur(24px) saturate(196%) brightness(1.00);
   --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
   --glass-blur-thick: blur(10px) saturate(160%) brightness(1.00);
+  --glass-blur-sheet: blur(18px) saturate(140%);
   --glass-bg: color-mix(in oklab, var(--fg) 4.2%, color-mix(in oklab, var(--bg) 76%, transparent));
   --glass-bg-pill: color-mix(in oklab, var(--fg) 5.2%, color-mix(in oklab, var(--bg) 72%, transparent));
   --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg) 80%, transparent));
@@ -33732,6 +33733,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   --glass-bg-lens: color-mix(in oklab, var(--fg) 4.8%, color-mix(in oklab, var(--bg) 78%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4.6%, color-mix(in oklab, var(--bg) 82%, transparent));
   --glass-bg-thick: color-mix(in oklab, var(--fg) 4.2%, color-mix(in oklab, var(--bg) 88%, transparent));
+  --glass-bg-sheet: color-mix(in oklab, var(--fg) 3%, color-mix(in oklab, var(--bg) 90%, transparent));
   --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 52%, transparent);
   --glass-thumb-bg: rgba(255, 255, 255, .96);
   --glass-rim: color-mix(in oklab, var(--fg) 9%, transparent);
@@ -33812,6 +33814,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     --glass-blur-pill: blur(15px) saturate(150%);
     --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
     --glass-blur-thick: blur(12px) saturate(168%) brightness(1.06);
+    --glass-blur-sheet: blur(18px) saturate(140%);
     --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
     --glass-bg-pill: color-mix(in oklab, var(--fg) 9%, color-mix(in oklab, var(--bg-3) 72%, transparent));
     --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 12%, color-mix(in oklab, var(--bg-3) 82%, transparent));
@@ -33821,6 +33824,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
     --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
     --glass-bg-thick: color-mix(in oklab, var(--fg) 3.5%, color-mix(in oklab, var(--bg-2) 89%, transparent));
+    --glass-bg-sheet: color-mix(in oklab, var(--fg) 3%, color-mix(in oklab, var(--bg-2) 90%, transparent));
     --glass-bg-thick-sub: color-mix(in oklab, var(--bg-3) 58%, transparent);
     --glass-thumb-bg: color-mix(in oklab, var(--fg) 19%, color-mix(in oklab, var(--bg-3) 84%, transparent));
     --glass-rim: rgba(255, 255, 255, .155);
@@ -33890,6 +33894,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   --glass-blur-pill: blur(15px) saturate(150%);
   --glass-blur-bar: blur(28px) saturate(194%) brightness(1.14);
   --glass-blur-thick: blur(12px) saturate(168%) brightness(1.06);
+  --glass-blur-sheet: blur(18px) saturate(140%);
   --glass-bg: color-mix(in oklab, var(--fg) 5.5%, color-mix(in oklab, var(--bg-3) 62%, transparent));
   --glass-bg-pill: color-mix(in oklab, var(--fg) 9%, color-mix(in oklab, var(--bg-3) 72%, transparent));
   --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 12%, color-mix(in oklab, var(--bg-3) 82%, transparent));
@@ -33899,6 +33904,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
   --glass-bg-lens: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg-3) 74%, transparent));
   --glass-bg-menu: color-mix(in oklab, var(--fg) 4%, color-mix(in oklab, var(--bg-2) 80%, transparent));
   --glass-bg-thick: color-mix(in oklab, var(--fg) 3.5%, color-mix(in oklab, var(--bg-2) 89%, transparent));
+  --glass-bg-sheet: color-mix(in oklab, var(--fg) 3%, color-mix(in oklab, var(--bg-2) 90%, transparent));
   --glass-bg-thick-sub: color-mix(in oklab, var(--bg-3) 58%, transparent);
   --glass-thumb-bg: color-mix(in oklab, var(--fg) 19%, color-mix(in oklab, var(--bg-3) 84%, transparent));
   --glass-rim: rgba(255, 255, 255, .155);
@@ -34482,6 +34488,41 @@ html.is-composer-focus #super-thread .tl-spin::after {
     .notepane .np-ref { border-top-color: var(--glass-rim); }
     .notepane > .np-inner::after { border-radius: 0 0 17px 17px; }
   }
+  /* iPad & overlay-drawer Notebook sheet (>=761px, <1280px or touch tablet): floating rounded thick-frosted glass */
+  @media (min-width: 761px) and (max-width: 1279px), (min-width: 761px) and (hover: none), (min-width: 761px) and (pointer: coarse) {
+    #notes-pane.notepane,
+    #notes-pane.notepane:not(.is-hidden),
+    #notes-pane.notepane.is-expanded {
+      --np-bg: var(--glass-bg-sheet);
+      top: max(10px, env(safe-area-inset-top, 0px));
+      right: max(10px, env(safe-area-inset-right, 0px));
+      bottom: max(10px, env(safe-area-inset-bottom, 0px));
+      width: min(460px, calc(100vw - max(10px, env(safe-area-inset-right, 0px)) - max(10px, env(safe-area-inset-left, 0px))));
+      max-width: calc(100vw - max(10px, env(safe-area-inset-right, 0px)) - max(10px, env(safe-area-inset-left, 0px)));
+      border-radius: 18px;
+      border: 1px solid var(--glass-rim);
+      background: var(--glass-sheen-thick), var(--glass-bg-sheet);
+      box-shadow: var(--glass-shadow-thick);
+      -webkit-backdrop-filter: var(--glass-blur-sheet);
+      backdrop-filter: var(--glass-blur-sheet);
+      isolation: isolate;
+    }
+    #notes-pane.notepane.is-hidden {
+      transform: translate3d(calc(100% + max(16px, env(safe-area-inset-right, 0px) + 12px)), 0, 0);
+    }
+    #notes-pane.notepane .np-head {
+      min-height: var(--head-h);
+      padding: 0 12px 0 16px;
+      border-bottom-color: var(--glass-rim);
+    }
+    #notes-pane.notepane .np-body,
+    #notes-pane.notepane.is-expanded .np-body {
+      padding-right: 16px;
+    }
+    #notes-pane.notepane .np-ref {
+      border-top-color: var(--glass-rim);
+    }
+  }
   .super-search { background: var(--glass-scrim); }
   .ss-card,
   .pending-list,
@@ -34497,11 +34538,12 @@ html.is-composer-focus #super-thread .tl-spin::after {
     isolation: isolate;
   }
   .notepane.is-hidden,
+  #notes-pane.notepane.is-hidden,
   .notepane:is(.is-slot-enter-left, .is-slot-exit-left, .is-slot-enter-right, .is-slot-exit-right),
   #v-collie:is(.is-collie-gliding, .is-notes-shifting, .is-today-trans) > .notepane,
   .super-search:where([hidden], [data-closing]) .ss-card,
   dialog.sheet:where(:not([open]), [data-closing]),
-  :root.is-theme-switching :is(.notepane, .ss-card, dialog.sheet) {
+  :root.is-theme-switching :is(.notepane, #notes-pane.notepane, .ss-card, dialog.sheet) {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -34577,6 +34619,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     --glass-bg-lens: color-mix(in oklab, var(--bg) 94%, transparent);
     --glass-bg-menu: color-mix(in oklab, var(--bg) 94%, transparent);
     --glass-bg-thick: color-mix(in oklab, var(--bg) 96%, transparent);
+    --glass-bg-sheet: color-mix(in oklab, var(--bg) 96%, transparent);
     --glass-rim: var(--line-2);
     --glass-rim-strong: var(--fg-3);
     --glass-side-edge: var(--line-2);
@@ -34619,6 +34662,9 @@ html.is-composer-focus #super-thread .tl-spin::after {
   .pending-more-menu,
   .menu,
   .notepane,
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded,
   .ss-card,
   .pending-list,
   .chp-pop:not(.is-sheet-inline),
@@ -34667,6 +34713,9 @@ html.is-composer-focus #super-thread .tl-spin::after {
   .pending-more-menu,
   .menu,
   .notepane,
+  #notes-pane.notepane,
+  #notes-pane.notepane:not(.is-hidden),
+  #notes-pane.notepane.is-expanded,
   .ss-card,
   .pending-list,
   .chp-pop:not(.is-sheet-inline),
