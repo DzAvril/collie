@@ -7,9 +7,11 @@ import (
 )
 
 // TestPrefsDesktopBackButtonAndTopicReturn verifies that:
-// 1. Desktop CSS exposes #v-prefs .back (frameless .icon-btn, zero border box) aligned with #v-prefs .d-head;
-// 2. Navigating Topic -> #/prefs -> changing theme/coat/tab -> clicking #v-prefs .back returns via history to the exact topic;
-// 3. Direct #/prefs entry with no history stack (or single-entry history) gracefully falls back to #/collie.
+//  1. Desktop CSS keeps #v-prefs .back hidden (only #detail .back and #v-ext .back show on desktop,
+//     while @media (max-width: 760px) still shows .back on narrow mobile screens) and keeps #v-prefs .d-head clean;
+//  2. Navigating Topic -> #/prefs -> changing theme/coat/tab -> goBack returns via history to the exact topic;
+//  3. Direct #/prefs entry with no history stack (or single-entry history) gracefully falls back to #/collie.
+//
 // Tested on both web/ and docs/demo/.
 func TestPrefsDesktopBackButtonAndTopicReturn(t *testing.T) {
 	t.Parallel()
@@ -45,12 +47,26 @@ for (const [label, css, html] of [
   ["docs/demo", demoCSS, demoHTML],
 ]) {
   assert.ok(
-    /#detail\s+\.back\s*,\s*#v-ext\s+\.back\s*,\s*#v-prefs\s+\.back\s*\{\s*display:\s*inline-grid;\s*\}/.test(css),
-    label + ": desktop CSS must display #v-prefs .back as inline-grid"
+    /\.back\s*\{\s*display:\s*none;\s*margin-left:\s*-6px;\s*\}/.test(css),
+    label + ": desktop CSS must hide .back by default"
   );
   assert.ok(
-    /#v-prefs\s+\.d-head\s*\{[^}]*min-height:\s*52px;[^}]*padding-block:\s*10px;[^}]*gap:\s*6px;/.test(css),
-    label + ": #v-prefs .d-head must align back button at 52px header height"
+    /#detail\s+\.back\s*,\s*#v-ext\s+\.back\s*\{\s*display:\s*inline-grid;\s*\}/.test(css),
+    label + ": desktop CSS must display only #detail .back and #v-ext .back"
+  );
+  assert.ok(
+    !/#v-prefs\s+\.back\b/.test(css),
+    label + ": desktop CSS must NOT display #v-prefs .back"
+  );
+  assert.ok(
+    /#v-prefs\s+\.d-head\s*\{\s*min-height:\s*52px;\s*flex:\s*none;\s*\}/.test(css),
+    label + ": #v-prefs .d-head must stay minimal (min-height: 52px; flex: none)"
+  );
+  const mobileMediaIdx = css.indexOf("@media (max-width: 760px)");
+  assert.ok(mobileMediaIdx >= 0, label + ": CSS must include narrow mobile media query");
+  assert.ok(
+    /\.back\s*\{\s*display:\s*inline-grid;\s*\}/.test(css.slice(mobileMediaIdx)),
+    label + ": mobile narrow CSS must keep .back visible for #v-prefs"
   );
   const iconBtnRule = (css.match(/\.icon-btn\s*\{([^}]*)\}/) || [])[1] || "";
   assert.ok(
@@ -60,11 +76,11 @@ for (const [label, css, html] of [
   const prefsHead = (html.match(/<section class="view" id="v-prefs"[\s\S]*?<\/header>/) || [])[0] || "";
   assert.ok(
     prefsHead.includes('class="icon-btn back"') && prefsHead.includes('aria-label="返回"'),
-    label + ": #v-prefs header must include accessible .icon-btn.back button"
+    label + ": #v-prefs header must retain accessible .icon-btn.back button for narrow mobile screens"
   );
 }
 
-// 2. Runtime desktop routing & back-button verification
+// 2. Runtime goBack routing & no-history fallback verification
 function makeHarness(label, appSrc, opts = {}) {
   const byId = new Map();
   const docListeners = new Map();
