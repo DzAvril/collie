@@ -65,9 +65,10 @@ type PeerRebindResponse struct {
 
 // PeerMigrateRequest configures an owner-initiated POST /api/super/peers/migrate run.
 type PeerMigrateRequest struct {
-	Retry bool     `json:"retry,omitempty"`
-	Addr  string   `json:"addr,omitempty"`
-	Addrs []string `json:"addrs,omitempty"`
+	Retry  bool     `json:"retry,omitempty"`
+	DryRun bool     `json:"dry_run,omitempty"`
+	Addr   string   `json:"addr,omitempty"`
+	Addrs  []string `json:"addrs,omitempty"`
 }
 
 // PeerMigrateItem reports the migration outcome for a single peer.
@@ -76,7 +77,7 @@ type PeerMigrateItem struct {
 	PeerName   string `json:"peer_name"`
 	HubID      string `json:"hub_id"`
 	LinkMode   string `json:"link_mode"`
-	Status     string `json:"status"` // updated | queued_retry | queued_outbox | unsupported_remote | skipped_pull_client | manual_required | failed
+	Status     string `json:"status"` // updated | would_push | would_queue_outbox | queued_retry | queued_outbox | unsupported_remote | skipped_pull_client | manual_required | failed
 	Unchanged  bool   `json:"unchanged,omitempty"`
 	ChosenAddr string `json:"chosen_addr,omitempty"`
 	RemoteAddr string `json:"remote_addr,omitempty"`
@@ -88,6 +89,8 @@ type PeerMigrateItem struct {
 type PeerMigrateSummary struct {
 	Total             int `json:"total"`
 	Updated           int `json:"updated"`
+	WouldPush         int `json:"would_push,omitempty"`
+	WouldQueueOutbox  int `json:"would_queue_outbox,omitempty"`
 	QueuedRetry       int `json:"queued_retry"`
 	QueuedOutbox      int `json:"queued_outbox,omitempty"`
 	UnsupportedRemote int `json:"unsupported_remote"`
@@ -100,6 +103,7 @@ type PeerMigrateSummary struct {
 type PeerMigrateResult struct {
 	OK                 bool               `json:"ok"`
 	Retry              bool               `json:"retry,omitempty"`
+	DryRun             bool               `json:"dry_run,omitempty"`
 	Addrs              []string           `json:"addrs"`
 	Summary            PeerMigrateSummary `json:"summary"`
 	PendingRebindCount int                `json:"pending_rebind_count"`
@@ -1124,7 +1128,7 @@ func (pm *PeerManager) pushRebindToDirectPeer(ctx context.Context, p *Peer, targ
 	}
 	if outTok == "" {
 		item.Status = "failed"
-		item.Error = "缺少出站令牌，请重新配对"
+		item.Error = "缺少出站令牌，请恢复包含 --include-secrets 的备份或重新配对"
 		return item
 	}
 	if len(p.Addrs) == 0 {
@@ -1267,6 +1271,42 @@ func isSelfOnlyAddrs(targetAddrs, selfAddrs []string) bool {
 		}
 	}
 	return true
+}
+
+func formatPeerMigrateDryRunSummary(sum PeerMigrateSummary, retry bool) string {
+	prefix := "迁移预演（dry-run，未发送任何网络请求）"
+	if retry {
+		prefix = "重试迁移预演（dry-run，未发送任何网络请求）"
+	}
+	if sum.Total == 0 {
+		if retry {
+			return prefix + "：当前无待重试记录"
+		}
+		return prefix + "：当前没有可通知的好友"
+	}
+	var parts []string
+	if sum.WouldPush > 0 {
+		parts = append(parts, fmt.Sprintf("将直连推送 %d 位", sum.WouldPush))
+	}
+	if sum.WouldQueueOutbox > 0 {
+		parts = append(parts, fmt.Sprintf("将写入拉取队列 %d 位", sum.WouldQueueOutbox))
+	}
+	if sum.Updated > 0 {
+		parts = append(parts, fmt.Sprintf("已在线无需变更 %d 位", sum.Updated))
+	}
+	if sum.ManualRequired > 0 {
+		parts = append(parts, fmt.Sprintf("需手动通知 %d 位", sum.ManualRequired))
+	}
+	if sum.SkippedPullClient > 0 {
+		parts = append(parts, fmt.Sprintf("跳过主动拉取 %d 位", sum.SkippedPullClient))
+	}
+	if sum.Failed > 0 {
+		parts = append(parts, fmt.Sprintf("条件缺失/预计失败 %d 位", sum.Failed))
+	}
+	if len(parts) == 0 {
+		return prefix
+	}
+	return prefix + "：" + strings.Join(parts, "、")
 }
 
 func formatPeerMigrateTimelineSummary(sum PeerMigrateSummary, retry bool) string {
@@ -1424,6 +1464,28 @@ func (pm *PeerManager) MigratePeers(ctx context.Context, req PeerMigrateRequest,
 
 		case peerLinkPullServer:
 			if explicitAddrs && !isSelfOnlyAddrs(addrs, cleanSelf) {
+				if req.DryRun {
+					if _, keyErr := peerRebindHMACKeyFromInboundHash(p.InboundHash); keyErr != nil {
+						results[idx] = PeerMigrateItem{
+							PeerID:   p.ID,
+							PeerName: p.Name,
+							HubID:    p.HubID,
+							LinkMode: peerLinkPullServer,
+							Status:   "failed",
+							Error:    keyErr.Error(),
+						}
+						continue
+					}
+					results[idx] = PeerMigrateItem{
+						PeerID:   p.ID,
+						PeerName: p.Name,
+						HubID:    p.HubID,
+						LinkMode: peerLinkPullServer,
+						Status:   "would_queue_outbox",
+						Hint:     "执行后将写入拉取队列，对方下次轮询自动切至新地址",
+					}
+					continue
+				}
 				rebindReq, signErr := pm.buildSignedRebindRequest(p, addrs)
 				if signErr != nil {
 					results[idx] = PeerMigrateItem{
@@ -1477,6 +1539,36 @@ func (pm *PeerManager) MigratePeers(ctx context.Context, req PeerMigrateRequest,
 			}
 
 		default: // direct: 4-way concurrent fan-out
+			if req.DryRun {
+				item := PeerMigrateItem{
+					PeerID:   p.ID,
+					PeerName: p.Name,
+					HubID:    p.HubID,
+					LinkMode: peerLinkDirect,
+				}
+				outTok := ""
+				if pm.secrets != nil {
+					outTok = strings.TrimSpace(pm.secrets.GetKey("peer:"+p.ID, "outbound_token"))
+				}
+				switch {
+				case outTok == "":
+					item.Status = "failed"
+					item.Error = "缺少出站令牌，请恢复包含 --include-secrets 的备份或重新配对"
+				case len(p.Addrs) == 0:
+					item.Status = "failed"
+					item.Error = "该好友未记录可达地址"
+				default:
+					if _, keyErr := peerRebindHMACKeyFromInboundHash(p.InboundHash); keyErr != nil {
+						item.Status = "failed"
+						item.Error = keyErr.Error()
+					} else {
+						item.Status = "would_push"
+						item.RemoteAddr = p.Addrs[0]
+					}
+				}
+				results[idx] = item
+				continue
+			}
 			wg.Add(1)
 			go func(i int, peer *Peer, sendAddrs []string) {
 				defer wg.Done()
@@ -1500,6 +1592,10 @@ func (pm *PeerManager) MigratePeers(ctx context.Context, req PeerMigrateRequest,
 		switch it.Status {
 		case "updated":
 			sum.Updated++
+		case "would_push":
+			sum.WouldPush++
+		case "would_queue_outbox":
+			sum.WouldQueueOutbox++
 		case "queued_retry":
 			sum.QueuedRetry++
 		case "queued_outbox":
@@ -1515,17 +1611,19 @@ func (pm *PeerManager) MigratePeers(ctx context.Context, req PeerMigrateRequest,
 		}
 	}
 
-	if pm.sp != nil {
-		tone := "done"
-		if sum.Failed > 0 || sum.QueuedRetry > 0 || sum.ManualRequired > 0 || sum.UnsupportedRemote > 0 {
-			tone = "info"
+	if !req.DryRun {
+		if pm.sp != nil {
+			tone := "done"
+			if sum.Failed > 0 || sum.QueuedRetry > 0 || sum.ManualRequired > 0 || sum.UnsupportedRemote > 0 {
+				tone = "info"
+			}
+			summaryText := formatPeerMigrateTimelineSummary(sum, req.Retry)
+			pm.sp.mu.Lock()
+			pm.sp.addEntryLocked("event", mainThread, summaryText, "peers:migrate", tone)
+			pm.sp.mu.Unlock()
 		}
-		summaryText := formatPeerMigrateTimelineSummary(sum, req.Retry)
-		pm.sp.mu.Lock()
-		pm.sp.addEntryLocked("event", mainThread, summaryText, "peers:migrate", tone)
-		pm.sp.mu.Unlock()
+		pm.notifyChanged()
 	}
-	pm.notifyChanged()
 
 	outAddrs := targetAddrs
 	if len(outAddrs) == 0 && len(results) > 0 {
@@ -1540,6 +1638,7 @@ func (pm *PeerManager) MigratePeers(ctx context.Context, req PeerMigrateRequest,
 	return PeerMigrateResult{
 		OK:                 true,
 		Retry:              req.Retry,
+		DryRun:             req.DryRun,
 		Addrs:              outAddrs,
 		Summary:            sum,
 		PendingRebindCount: pm.PendingRebindCount(),
@@ -1589,43 +1688,70 @@ func (s *stringSliceFlag) Set(v string) error {
 	return nil
 }
 
-func parsePeerMigrate(args []string, helpOut io.Writer) (retry bool, addrs []string, asJSON bool, err error) {
-	const usage = "usage: collie peer migrate [--retry] [--addr <new_url>] [--json]"
+type peerMigrateCLIOpts struct {
+	Retry  bool
+	DryRun bool
+	Addrs  []string
+	AsJSON bool
+}
+
+func parsePeerMigrateOpts(args []string, helpOut io.Writer) (peerMigrateCLIOpts, error) {
+	const usage = "usage: collie peer migrate [--dry-run] [--retry] [--addr <new_url>] [--json]"
 	errOut := helpOut
 	if helpOut == nil {
 		helpOut, errOut = os.Stdout, os.Stderr
 	}
 	fs := newCLIFlagSet("peer migrate", helpOut, errOut, usage+"\n\nBroadcast this Hub's new address(es) to paired pals.\n\n")
+	dryRunFlag := fs.Bool("dry-run", false, "preview target addresses and affected pals without sending requests")
 	retryFlag := fs.Bool("retry", false, "retry only offline direct pals queued in peer_rebind_pending_v1")
 	jsonFlag := fs.Bool("json", false, "print raw JSON response")
 	var addrFlags stringSliceFlag
 	fs.Var(&addrFlags, "addr", "target Hub base URL to announce (repeatable; defaults to Hub's current addresses)")
 	reordered := reorderKnownFlagsFirst(args,
 		map[string]bool{"addr": true},
-		map[string]bool{"retry": true, "json": true, "h": true, "help": true},
+		map[string]bool{"dry-run": true, "retry": true, "json": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
-		return false, nil, false, err
+		return peerMigrateCLIOpts{}, err
 	}
 	if fs.NArg() > 0 {
-		return false, nil, false, fmt.Errorf("unexpected arguments: %s\n%s", strings.Join(fs.Args(), " "), usage)
+		return peerMigrateCLIOpts{}, fmt.Errorf("unexpected arguments: %s\n%s", strings.Join(fs.Args(), " "), usage)
 	}
+	var addrs []string
 	if len(addrFlags) > 0 {
 		clean, err := validatePeerAddrs(addrFlags)
 		if err != nil {
-			return false, nil, false, err
+			return peerMigrateCLIOpts{}, err
 		}
 		addrs = clean
 	}
-	return *retryFlag, addrs, *jsonFlag, nil
+	return peerMigrateCLIOpts{
+		Retry:  *retryFlag,
+		DryRun: *dryRunFlag,
+		Addrs:  addrs,
+		AsJSON: *jsonFlag,
+	}, nil
+}
+
+func parsePeerMigrate(args []string, helpOut io.Writer) (retry bool, addrs []string, asJSON bool, err error) {
+	opts, err := parsePeerMigrateOpts(args, helpOut)
+	if err != nil {
+		return false, nil, false, err
+	}
+	return opts.Retry, opts.Addrs, opts.AsJSON, nil
 }
 
 func formatPeerMigrateCLI(res PeerMigrateResult) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n", formatPeerMigrateTimelineSummary(res.Summary, res.Retry))
+	if res.DryRun {
+		fmt.Fprintf(&b, "%s\n", formatPeerMigrateDryRunSummary(res.Summary, res.Retry))
+	} else {
+		fmt.Fprintf(&b, "%s\n", formatPeerMigrateTimelineSummary(res.Summary, res.Retry))
+	}
 	if len(res.Addrs) > 0 {
 		fmt.Fprintf(&b, "目标地址：%s\n", strings.Join(res.Addrs, ", "))
 	}
+	hasManualPullServer := false
 	for _, it := range res.Results {
 		name := orStr(it.PeerName, it.PeerID)
 		line := fmt.Sprintf("  %-18s %-16s %-19s", name, it.PeerID, it.Status)
@@ -1634,14 +1760,22 @@ func formatPeerMigrateCLI(res PeerMigrateResult) string {
 		}
 		if it.ChosenAddr != "" {
 			line += " -> " + it.ChosenAddr
+		} else if it.Status == "would_push" && it.RemoteAddr != "" {
+			line += " -> " + it.RemoteAddr
 		}
 		if it.Error != "" {
 			line += "  " + it.Error
 		}
 		b.WriteString(line + "\n")
-		if it.Hint != "" && (it.Status == "manual_required" || it.Status == "unsupported_remote") {
+		if it.Hint != "" && (it.Status == "manual_required" || it.Status == "unsupported_remote" || it.Status == "would_queue_outbox") {
 			fmt.Fprintf(&b, "    提示：%s\n", it.Hint)
 		}
+		if it.Status == "manual_required" && it.LinkMode == peerLinkPullServer {
+			hasManualPullServer = true
+		}
+	}
+	if hasManualPullServer && len(res.Addrs) > 0 {
+		fmt.Fprintf(&b, "提示：若旧 Hub 仍在运行，可在旧 Hub 上执行 `collie peer migrate --addr %s`，通过拉取队列自动迁移 NAT 好友。\n", res.Addrs[0])
 	}
 	if res.PendingRebindCount > 0 {
 		fmt.Fprintf(&b, "尚有 %d 位好友待重试，可稍后运行 `collie peer migrate --retry`。\n", res.PendingRebindCount)
