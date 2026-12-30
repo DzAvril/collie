@@ -36,6 +36,7 @@ func TestCodexWebQuestionFreeformAndBlockedFallback(t *testing.T) {
 		"collie.askNotesPlaceholder",
 		"collie.askSend",
 		"detail.blockedTermErr",
+		"tl.askReadOnlyHint",
 	} {
 		if n := strings.Count(i18nJS, `"`+key+`":`); n != 2 {
 			t.Errorf("i18n key %s must appear once in D.zh and once in D.en, got %d", key, n)
@@ -57,6 +58,8 @@ func TestCodexWebQuestionFreeformAndBlockedFallback(t *testing.T) {
 			".ask-freeform-send {",
 			".ask-freeform-input { font-size: 16px; }",
 			".toast-act {",
+			".ask-card .opt { font-size: 12.5px; line-height: 1.45; padding: 1px 7px; border: 0; border-radius: 5px; background: var(--bg-2); color: var(--fg-2); cursor: default; user-select: text; }",
+			".ask-card .ask-ro-hint {",
 		} {
 			if !strings.Contains(pair.src, want) {
 				t.Errorf("%s missing expected CSS rule %q", pair.name, want)
@@ -483,24 +486,62 @@ function runSuite(label, appSrc) {
     caughtWd.toastOpts.action.onClick();
     assert.equal(T.getWdModeState().wdPeekMode, "screen", label + ": clicking worker drawer toast action switches drawer to screen");
 
-    // E. renderTurnAsk closes async Codex ask once a later user message exists, and stays open before that.
-    const openAsyncHtml = T.renderTurnAsk(
-      { kind: "ask", name: "request_user_input_async", text: "Pick path?", options: ["a", "b"], output: "" },
-      [{ kind: "ask", name: "request_user_input_async", text: "Pick path?" }],
+    // E. renderTurnAsk read-only native ask cards vs interactive wrap_up.
+    // E1: Read-only native asks (request_user_input_async, AskUserQuestion) render static .opt labels (no button) + quiet hint.
+    const asyncAskMsg = { kind: "ask", name: "request_user_input_async", text: "Pick path?", options: ["a", "b"], output: "" };
+    const openAsyncHtml = T.renderTurnAsk(asyncAskMsg, [asyncAskMsg], 0, { id: "wd-thread" });
+    assert.ok(openAsyncHtml.includes('class="ask-card is-readonly open"'), label + ": unanswered async Codex ask starts open and marked readonly");
+    assert.ok(openAsyncHtml.includes('class="dot blocked"'), label + ": unanswered async ask shows amber dot");
+    assert.ok(openAsyncHtml.includes('<span class="opt">a</span><span class="opt">b</span>'), label + ": read-only ask options render as static spans");
+    assert.ok(!openAsyncHtml.includes("<button") && !openAsyncHtml.includes('data-act="ask-reply"'), label + ": read-only ask never renders clickable option buttons");
+    assert.ok(openAsyncHtml.includes('class="ask-ro-hint">只读记录 · 需决策请回主对话告知 Collie</div>'), label + ": zh read-only hint rendered");
+
+    const nativeAskMsg = { kind: "ask", name: "AskUserQuestion", text: "Which target?", options: ["staging", "prod"], output: "" };
+    const openNativeHtml = T.renderTurnAsk(nativeAskMsg, [nativeAskMsg], 0, { id: "thread" });
+    assert.ok(openNativeHtml.includes('class="ask-card is-readonly open"'), label + ": AskUserQuestion marked readonly");
+    assert.ok(openNativeHtml.includes('<span class="opt">staging</span>') && !openNativeHtml.includes("<button"), label + ": AskUserQuestion options are static spans");
+    assert.ok(openNativeHtml.includes('class="ask-ro-hint">只读记录 · 需决策请回主对话告知 Collie</div>'), label + ": AskUserQuestion shows zh read-only hint");
+
+    // E2: Subsequent progress (thought / tool / assistant / user) or ended turn/worker automatically removes .open and amber dot.
+    for (const [caseName, nextMsgs, askCtx] of [
+      ["later user", [asyncAskMsg, { kind: "user", text: "a" }], null],
+      ["later thought", [asyncAskMsg, { kind: "thought", text: "Continuing analysis" }], null],
+      ["later tool", [asyncAskMsg, { kind: "tool", name: "Bash", input: "go test ./..." }], null],
+      ["later assistant", [asyncAskMsg, { kind: "assistant", text: "Proceeding with default option." }], null],
+      ["later AskUserQuestion progress", [nativeAskMsg, { kind: "tool", name: "read_file", input: "README.md" }], null],
+      ["worker ended", [asyncAskMsg], { isEnded: true, turnEnded: false }],
+      ["turn ended", [asyncAskMsg], { isEnded: false, turnEnded: true }],
+    ]) {
+      const targetMsg = nextMsgs[0];
+      const closedHtml = T.renderTurnAsk(targetMsg, nextMsgs, 0, { id: "wd-thread" }, askCtx);
+      assert.ok(closedHtml.includes('class="ask-card is-readonly"') && !closedHtml.includes(" open\""), label + ": " + caseName + " removes .open highlight");
+      assert.ok(closedHtml.includes('class="dot unknown"') && !closedHtml.includes('class="dot blocked"'), label + ": " + caseName + " switches dot from blocked to unknown");
+      assert.ok(closedHtml.includes('class="ask-ro-hint"'), label + ": " + caseName + " keeps quiet read-only hint");
+    }
+
+    // E2b: Non-progress system notices (retry / compaction / API error) do not prematurely clear pending highlight.
+    const retryStillOpen = T.renderTurnAsk(
+      asyncAskMsg,
+      [asyncAskMsg, { kind: "retry", text: "auto retry" }, { kind: "compaction", text: "summary" }, { kind: "assistant", text: "API Error: 529 overloaded" }],
       0,
-      { id: "thread" }
+      { id: "wd-thread" }
     );
-    assert.ok(openAsyncHtml.includes('class="ask-card open"'), label + ": unanswered async Codex ask stays open");
-    const closedAsyncHtml = T.renderTurnAsk(
-      { kind: "ask", name: "request_user_input_async", text: "Pick path?", options: ["a", "b"], output: "" },
-      [{ kind: "ask", name: "request_user_input_async", text: "Pick path?" }, { kind: "user", text: "a" }],
-      0,
-      { id: "thread" }
-    );
-    assert.ok(!closedAsyncHtml.includes('class="ask-card open"'), label + ": async Codex ask closes once user replies later");
+    assert.ok(retryStillOpen.includes('class="ask-card is-readonly open"'), label + ": non-progress retry/compaction/api-error keeps pending highlight");
+
+    // E3: Interactive wrap_up card keeps button options, .open state, and omits read-only hint.
+    const wrapMsg = { kind: "ask", name: "wrap_up", text: "Proceed?", options: ["Yes", "No"], output: "" };
+    const openWrapHtml = T.renderTurnAsk(wrapMsg, [wrapMsg, { kind: "tool", name: "Bash", input: "echo ok" }], 0, { id: "wd-thread" });
+    assert.ok(openWrapHtml.includes('class="ask-card open"') && !openWrapHtml.includes("is-readonly"), label + ": wrap_up stays interactive and not marked readonly");
+    assert.ok(openWrapHtml.includes('<button type="button" class="btn small" data-act="ask-reply" data-text="Yes">Yes</button>'), label + ": wrap_up keeps clickable option buttons");
+    assert.ok(openWrapHtml.includes('class="dot blocked"'), label + ": open wrap_up keeps amber dot");
+    assert.ok(!openWrapHtml.includes("ask-ro-hint"), label + ": wrap_up never shows read-only log hint");
+    const closedWrapHtml = T.renderTurnAsk(wrapMsg, [wrapMsg, { kind: "user", text: "Yes" }], 0, { id: "wd-thread" });
+    assert.ok(closedWrapHtml.includes('class="ask-card"') && !closedWrapHtml.includes(" open\"") && !closedWrapHtml.includes("<button"), label + ": wrap_up closes after real user reply");
 
     // F. English i18n parity.
     sandbox.CollieI18n.setLang("en");
+    const enReadOnlyAsk = T.renderTurnAsk(asyncAskMsg, [asyncAskMsg], 0, { id: "wd-thread" });
+    assert.ok(enReadOnlyAsk.includes('class="ask-ro-hint">Read-only log · reply in main chat if a decision is needed</div>'), label + ": en read-only ask hint copy");
     const enFreeform = T.askHTML({ question: "Need details?", freeform: true, choices: [] }, "codex");
     assert.ok(enFreeform.includes("Type your answer…") && enFreeform.includes(">Send<"), label + ": en freeform copy");
     const enErr = T.makeBlockedSendError("detail", "w1:p2");

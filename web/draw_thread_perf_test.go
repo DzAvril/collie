@@ -759,6 +759,34 @@ function createHarness() {
   H.T.drawThread(wrapMsgs2, wd, "empty", { noBirthPace: true });
   assert.deepEqual(H.getRenderCalls(), ["w-0", "w-1"], "new user turn closes prior wrap_up ask and re-renders both");
   assert.equal(H.getTurnNodes(wd)[0].querySelector(".ask-card.open"), null, "wrap_up ask is no longer open after user reply");
+
+  // 3i. Read-only native ask drops pending highlight when subsequent progress arrives or worker finishes!
+  const roMsgs1 = [
+    { kind: "user", turn_id: "ro-0", text: "Run check" },
+    { kind: "ask", turn_id: "ro-0", name: "request_user_input_async", text: "Pick mode?", options: ["Fast", "Full"] },
+  ];
+  H.T.drawThread(roMsgs1, wd, "empty", { noBirthPace: true });
+  assert.ok(H.getTurnNodes(wd)[0].querySelector(".ask-card.is-readonly.open"), "read-only ask starts open with is-readonly");
+  assert.ok(H.getTurnNodes(wd)[0].querySelector(".ask-ro-hint"), "read-only ask renders quiet hint");
+  assert.equal(H.getTurnNodes(wd)[0].querySelector('.ask-card button[data-act="ask-reply"]'), null, "read-only ask renders no reply buttons");
+  const roMsgs2 = roMsgs1.concat([
+    { kind: "tool", turn_id: "ro-0", step_id: "ro-t1", name: "Bash", category: "command", input: "go test ./...", output: "ok" },
+  ]);
+  H.T.resetRenderCalls();
+  H.T.drawThread(roMsgs2, wd, "empty", { noBirthPace: true });
+  assert.deepEqual(H.getRenderCalls(), ["ro-0"], "subsequent tool progress re-renders read-only ask turn");
+  assert.equal(H.getTurnNodes(wd)[0].querySelector(".ask-card.open"), null, "subsequent tool progress clears read-only ask pending highlight");
+  assert.ok(H.getTurnNodes(wd)[0].querySelector(".ask-card.is-readonly"), "read-only ask remains rendered in neutral style");
+
+  // Worker becoming done also clears pending highlight on unanswered read-only ask!
+  H.T.drawThread(roMsgs1, wd, "empty", { noBirthPace: true });
+  assert.ok(H.getTurnNodes(wd)[0].querySelector(".ask-card.is-readonly.open"), "fresh read-only ask starts open while worker live");
+  H.T.setState({ agents: [{ pane_id: "w3:p1", name: "wk-exp", kind: "codex", status: "done", is_agent: true, cwd: "/other/dir" }] });
+  H.T.setSup({ workers: [{ name: "wk-exp", pane_id: "w3:p1", kind: "codex", status: "done", task: "Initial brief body", cwd: "/other/dir", ended: false }] });
+  H.T.resetRenderCalls();
+  H.T.drawThread(roMsgs1, wd, "empty", { noBirthPace: true });
+  assert.deepEqual(H.getRenderCalls(), ["ro-0"], "worker status=done invalidates and re-renders read-only ask turn");
+  assert.equal(H.getTurnNodes(wd)[0].querySelector(".ask-card.open"), null, "worker status=done clears read-only ask pending highlight");
 }
 
 // ─── 4. Fullscreen openChat SSE rAF coalescing & cancel on close / session switch ───

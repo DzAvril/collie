@@ -111,7 +111,7 @@
       const isWorking = !isRetrying && (st === "working" || st === "starting" || liveStreamWorking);
       const isWaiting = !isWorking && !isRetrying && (st === "waiting" || wdLastLive?.status === "waiting");
       const liveTail = isWorking && liveStreamWorking ? String(wdLastLive.tail || "") : "";
-      return { isWorking, isLiveWorking: isWorking, isWaiting, isRetrying, isEnded: false, liveTail };
+      return { isWorking, isLiveWorking: isWorking, isWaiting, isRetrying, isEnded: false, isDone: st === "done", liveTail };
     }
     if (el.id === "x-thread") {
       if (extCur?.startsWith("h:")) {
@@ -131,7 +131,7 @@
       const isWorking = !isRetrying && (st === "working" || st === "starting" || liveStreamWorking);
       const isWaiting = !isWorking && !isRetrying && (st === "waiting" || lastLive?.status === "waiting");
       const liveTail = isWorking && liveStreamWorking ? String(lastLive.tail || "") : "";
-      return { isWorking, isLiveWorking: isWorking, isWaiting, isRetrying, isEnded: false, liveTail };
+      return { isWorking, isLiveWorking: isWorking, isWaiting, isRetrying, isEnded: false, isDone: st === "done", liveTail };
     }
     return { isWorking: false, isLiveWorking: false, isWaiting: false, isRetrying: false, isEnded: false, liveTail: "" };
   }
@@ -972,28 +972,49 @@
       + `<div class="tl-rail-shell"${isExpanded ? "" : " inert"}><div class="tl-rail-clip"><div class="tl-rail-inner tl-rail">${railInnerHtml}</div></div></div>`
       + `</div>`;
   }
-  function renderTurnAsk(m, msgs, idx, el) {
+  function hasLaterAskProgress(msgs, idx) {
+    if (!Array.isArray(msgs)) return false;
+    for (let i = idx + 1; i < msgs.length; i++) {
+      const x = msgs[i];
+      if (!x) continue;
+      if (x.kind === "thought" || x.kind === "tool") return true;
+      if (x.kind === "assistant" && String(x.text || "").trim() && !isApiErrorAssistantMsg(x)) return true;
+      if (x.kind === "user" && !isCompactContinuationMsg(x) && !isSystemRetryMsg(x)) return true;
+    }
+    return false;
+  }
+  function renderTurnAsk(m, msgs, idx, el, askCtx = null) {
     if (m.name === "recap") {
       return `<div class="recap-note">${esc(m.input)}</div>`;
     }
-    const later = msgs.slice(idx + 1).some((x) => x.kind === "user" && !isCompactContinuationMsg(x) && !isSystemRetryMsg(x));
+    const later = Array.isArray(msgs) && msgs.slice(idx + 1).some((x) => x && x.kind === "user" && !isCompactContinuationMsg(x) && !isSystemRetryMsg(x));
     const box = m.name === "wrap_up";
-    const isAsyncAsk = m.name === "request_user_input_async" || m.name === "message_user:request_user_input_async";
-    const isAskOpen = box ? !later : (isAsyncAsk ? (!m.output && !later) : !m.output);
+    const isReadOnly = !box;
+    const isAskOpen = box
+      ? !later
+      : (!m.output && !later && !hasLaterAskProgress(msgs, idx) && !askCtx?.isEnded && !askCtx?.turnEnded);
     const opts = (m.options || []).map((o) => box && isAskOpen
       ? `<button type="button" class="btn small" data-act="ask-reply" data-text="${esc(o)}">${esc(o)}</button>`
       : `<span class="opt">${esc(o)}</span>`).join("");
     const askLoginHint = loginAuthHintHTML([m.input || "", m.text || "", ...(m.options || [])].join("\n"));
-    return `<div class="ask-card ${isAskOpen ? "open" : ""}">`
+    const isExternal = el?.id === "x-thread";
+    const whereHtml = !m.output && isAskOpen && isReadOnly && isExternal
+      ? (/^cd-/.test(extCur || "")
+        ? `<div class="where"><button type="button" class="btn small" data-act="ask-reveal">${esc(tx("ext.answerInClaude", "去 Claude 桌面版回答"))}</button><span>${esc(tx("ext.onlyDesktopDialog", "这个对话框只能在电脑上答"))}</span></div>`
+        : `<div class="where">${esc(tx("ext.answerOnComputer", "在电脑上的会话里回答"))}</div>`)
+      : "";
+    const readOnlyHint = isReadOnly && !whereHtml
+      ? `<div class="ask-ro-hint">${esc(tx("tl.askReadOnlyHint", "只读记录 · 需决策请回主对话告知 Collie"))}</div>`
+      : "";
+    const cardCls = `ask-card${isReadOnly ? " is-readonly" : ""}${isAskOpen ? " open" : ""}`;
+    return `<div class="${cardCls}">`
       + (m.input ? `<div class="recap">${esc(m.input)}</div>` : "")
-      + `<div class="q"><span class="dot ${isAskOpen ? "blocked" : "unknown"}"></span>${esc(m.text)}</div>`
+      + `<div class="q"><span class="dot ${isAskOpen ? "blocked" : "unknown"}" aria-hidden="true"></span>${esc(m.text)}</div>`
       + (opts ? `<div class="opts">${opts}</div>` : "")
-      + (m.output ? `<div class="answer">${esc(m.output)}</div>`
-        : isAskOpen && !box ? (el.id === "x-thread" && /^cd-/.test(extCur || "")
-          ? `<div class="where"><button type="button" class="btn small" data-act="ask-reveal">${esc(tx("ext.answerInClaude", "去 Claude 桌面版回答"))}</button><span>${esc(tx("ext.onlyDesktopDialog", "这个对话框只能在电脑上答"))}</span></div>`
-          : (el.id === "thread" || el.id === "wd-thread") ? "" : `<div class="where">${esc(tx("ext.answerOnComputer", "在电脑上的会话里回答"))}</div>`) : "")
-        + askLoginHint
-        + `</div>`;
+      + (m.output ? `<div class="answer">${esc(m.output)}</div>` : whereHtml)
+      + readOnlyHint
+      + askLoginHint
+      + `</div>`;
   }
   function renderTurnBlock(turn, msgs, el, renderOpts) {
     const { fullTask, tlState, foldEnabled, liveCtx } = renderOpts;
@@ -1066,7 +1087,10 @@
       } else if (seg.kind === "ask") {
         const am = seg.item.msg;
         const askAnchor = allocAnchorKey("ask", `${am.started_at || 0}|${am.name || ""}|${(am.text || "").length}|${String(am.text || "").slice(0, 96)}`);
-        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el);
+        const askHtml = renderTurnAsk(am, msgs, seg.item.index, el, {
+          isEnded: !!(liveCtx?.isEnded || liveCtx?.isDone),
+          turnEnded: !turn.isLastTurn,
+        });
         partsHtml.push(askHtml.replace(/^<div /, `<div data-seg-key="ask:${askSeq++}" data-anchor-key="${esc(askAnchor)}" `));
       } else if (seg.kind === "compaction") {
         const cm = seg.item.msg;

@@ -2123,28 +2123,41 @@
       lang,
       foldEnabled ? "1" : "0",
       liveCtx?.isEnded ? "1" : "0",
+      liveCtx?.isDone ? "1" : "0",
       cwd || "",
       home || "",
       tlState?._sigId || 0,
     ].join("\u001e");
 
     let lastRealUserIdx = -1;
+    let lastAskProgressIdx = -1;
     let hasWrapUpAsk = false;
+    let hasReadOnlyAsk = false;
     for (let i = 0; i < groups.length; i++) {
       const asks = groups[i]?.asks;
       if (!asks || !asks.length) continue;
       for (let j = 0; j < asks.length; j++) {
-        if (asks[j]?.msg?.name === "wrap_up") { hasWrapUpAsk = true; break; }
+        const nm = asks[j]?.msg?.name;
+        if (nm === "wrap_up") hasWrapUpAsk = true;
+        else if (nm !== "recap") hasReadOnlyAsk = true;
       }
-      if (hasWrapUpAsk) break;
+      if (hasWrapUpAsk && hasReadOnlyAsk) break;
     }
-    if (hasWrapUpAsk && Array.isArray(msgs)) {
+    if ((hasWrapUpAsk || hasReadOnlyAsk) && Array.isArray(msgs)) {
       for (let i = msgs.length - 1; i >= 0; i--) {
         const m = msgs[i];
-        if (m && m.kind === "user" && !isCompactContinuationMsg(m) && !isSystemRetryMsg(m)) {
-          lastRealUserIdx = i;
-          break;
+        if (!m) continue;
+        const isRealUser = m.kind === "user" && !isCompactContinuationMsg(m) && !isSystemRetryMsg(m);
+        if (hasReadOnlyAsk && lastAskProgressIdx < 0 && (
+          m.kind === "thought" || m.kind === "tool" || isRealUser ||
+          (m.kind === "assistant" && String(m.text || "").trim() && !isApiErrorAssistantMsg(m))
+        )) {
+          lastAskProgressIdx = i;
         }
+        if (hasWrapUpAsk && lastRealUserIdx < 0 && isRealUser) {
+          lastRealUserIdx = i;
+        }
+        if ((!hasWrapUpAsk || lastRealUserIdx >= 0) && (!hasReadOnlyAsk || lastAskProgressIdx >= 0)) break;
       }
     }
 
@@ -2216,6 +2229,7 @@
       taskBriefManualState: el?._taskBriefManualState || "",
       openCompactKeys: el?._openCompactKeys || null,
       lastRealUserIdx,
+      lastAskProgressIdx,
       openStepIds: openStepIds && openStepIds.size > 0 ? openStepIds : null,
       openStepByTurn,
       openGroupByTurn,
@@ -2236,6 +2250,7 @@
       taskBriefManualState,
       openCompactKeys,
       lastRealUserIdx,
+      lastAskProgressIdx,
       openStepIds,
       openStepByTurn,
       openGroupByTurn,
@@ -2266,8 +2281,12 @@
       } else if (seg.kind === "compaction") {
         const ck = `${turn.id}:cmp:${compactSeq++}`;
         if (openCompactKeys?.has?.(ck)) parts.push(`cm:${ck}`);
-      } else if (seg.kind === "ask" && seg.item?.msg?.name === "wrap_up") {
-        parts.push(`wu:${seg.item.index < lastRealUserIdx ? "1" : "0"}`);
+      } else if (seg.kind === "ask" && seg.item?.msg?.name !== "recap") {
+        if (seg.item.msg.name === "wrap_up") {
+          parts.push(`wu:${seg.item.index < lastRealUserIdx ? "1" : "0"}`);
+        } else {
+          parts.push(`ro:${seg.item.index < lastAskProgressIdx ? "1" : "0"}`);
+        }
       }
     }
     if (turn.isLastTurn) {
