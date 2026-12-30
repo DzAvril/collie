@@ -131,8 +131,8 @@ func TestWorkerEventTopicPassthroughAndZeroBreakage(t *testing.T) {
 	if qExit == nil || qExit.Text != "已退出" {
 		t.Fatalf("exited quote broken: %+v", qExit)
 	}
-	if qWd == nil || !strings.Contains(qWd.Text, "no visible progress") {
-		t.Fatalf("watchdog quote broken: %+v", qWd)
+	if qWd != nil {
+		t.Fatalf("watchdog trigger must not project raw control-plane quote: %+v", qWd)
 	}
 
 	// 2) Untagged worker links its entry and omits the empty topic in the prompt, JSON, and Show.

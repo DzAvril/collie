@@ -168,10 +168,10 @@ func TestLegacyWorkerReportTriggerAndOtherWorkerQuotes(t *testing.T) {
 		t.Fatalf("t15 quote = %+v, want Entry=e15 start-failure summary", q15)
 	}
 
-	// 6. Watchdog trigger strips internal command hint and anchors to visible timeline row.
+	// 6. Watchdog trigger never projects raw control-plane text into display quotes (allowlist contract).
 	q16 := sp.quoteLocked("t16")
-	if q16 == nil || !strings.Contains(q16.Text, "no visible progress for 12 min") || strings.Contains(q16.Text, "Inspect with") || q16.Entry == "" {
-		t.Fatalf("t16 quote = %+v, want clean watchdog summary & visible anchor", q16)
+	if q16 != nil {
+		t.Fatalf("t16 quote = %+v, want nil for internal watchdog system trigger", q16)
 	}
 
 	// 7. Quoting a hidden worker report entry directly by entry ID strips redundant "<name> 回报：" prefix and anchors to prior visible row e10.
