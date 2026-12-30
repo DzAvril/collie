@@ -646,10 +646,232 @@ func workerBriefFooterIndex(text string) int {
 	return idx
 }
 
+type batchQuoteKind uint8
+
+const (
+	batchQuoteKindContext batchQuoteKind = iota
+	batchQuoteKindExternal
+	batchQuoteKindReply
+	batchQuoteKindFeishu
+)
+
+type triggerQuoteScope struct {
+	source      string
+	channel     string
+	from        string
+	sourceLabel string
+	thread      string
+	channelTag  string
+	circleID    string
+}
+
+type batchQuoteKey struct {
+	scope triggerQuoteScope
+	kind  batchQuoteKind
+	exact string
+}
+
+// batchQuoteDeduper folds byte-for-byte identical quotes within a single
+// merged delivery batch when triggers come from the same source + conversation.
+// It is instantiated per batch call with zero cross-turn state and never
+// mutates stored Trigger records.
+type batchQuoteDeduper struct {
+	seen map[batchQuoteKey]string
+}
+
+func newBatchQuoteDeduper() *batchQuoteDeduper {
+	return &batchQuoteDeduper{seen: map[batchQuoteKey]string{}}
+}
+
+func batchQuoteScope(t *Trigger) triggerQuoteScope {
+	if t == nil {
+		return triggerQuoteScope{}
+	}
+	return triggerQuoteScope{
+		source:      strings.TrimSpace(t.Source),
+		channel:     strings.TrimSpace(t.Channel),
+		from:        strings.TrimSpace(t.From),
+		sourceLabel: cleanSourceLabel(t.SourceLabel),
+		thread:      strings.TrimSpace(t.Thread),
+		channelTag:  strings.TrimSpace(t.Meta[triggerMetaChannelTag]),
+		circleID:    strings.TrimSpace(t.Meta[triggerMetaCircleID]),
+	}
+}
+
+func formatBatchQuoteRef(firstID string) string {
+	if id := strings.TrimSpace(firstID); id != "" {
+		return "#" + id + " above"
+	}
+	return "previous"
+}
+
+func formatFoldedExternalQuote(who, firstID string) string {
+	ref := formatBatchQuoteRef(firstID)
+	if w := cleanExternalQuoteWho(who); w != "" {
+		return "[Quoted message from " + w + ": same as " + ref + "]"
+	}
+	return "[Quoted message: same as " + ref + "]"
+}
+
+func (d *batchQuoteDeduper) lookupOrRecord(t *Trigger, kind batchQuoteKind, exact string, allowRecord bool) (string, bool) {
+	if d == nil || exact == "" {
+		return "", false
+	}
+	key := batchQuoteKey{
+		scope: batchQuoteScope(t),
+		kind:  kind,
+		exact: exact,
+	}
+	if prevID, ok := d.seen[key]; ok {
+		return prevID, true
+	}
+	if allowRecord {
+		id := ""
+		if t != nil {
+			id = strings.TrimSpace(t.ID)
+		}
+		d.seen[key] = id
+	}
+	return "", false
+}
+
+var replyQuotePrefixes = []struct {
+	prefix    string
+	isExcerpt bool
+}{
+	{prefix: `[In reply to what you said earlier: "`, isExcerpt: false},
+	{prefix: `[In reply to what the human said earlier: "`, isExcerpt: false},
+	{prefix: `[In reply to an excerpt from what you said earlier: "`, isExcerpt: true},
+	{prefix: `[In reply to an excerpt from what the human said earlier: "`, isExcerpt: true},
+}
+
+func splitLeadingInlineQuote(text string) (kind batchQuoteKind, quoteBlock, rest, who string, isExcerpt, ok bool) {
+	// 1) Structured external quote block: [Quoted message...]\n...\n[/Quoted message]
+	if strings.HasPrefix(text, "[Quoted message]\n") || strings.HasPrefix(text, "[Quoted message from ") {
+		if nl := strings.IndexByte(text, '\n'); nl > 0 {
+			firstLine := text[:nl]
+			validHeader := firstLine == "[Quoted message]" ||
+				(strings.HasPrefix(firstLine, "[Quoted message from ") && strings.HasSuffix(firstLine, "]"))
+			if validHeader {
+				const closeMarker = "\n[/Quoted message]"
+				if closeRel := strings.Index(text[nl:], closeMarker); closeRel >= 0 {
+					qEnd := nl + closeRel + len(closeMarker)
+					if qEnd == len(text) || text[qEnd] == '\n' {
+						if strings.HasPrefix(firstLine, "[Quoted message from ") {
+							who = strings.TrimSuffix(strings.TrimPrefix(firstLine, "[Quoted message from "), "]")
+						}
+						return batchQuoteKindExternal, text[:qEnd], text[qEnd:], who, false, true
+					}
+				}
+			}
+		}
+	}
+
+	// 2) Standard reply quote header: [In reply to ...: "..."]
+	for _, rp := range replyQuotePrefixes {
+		if !strings.HasPrefix(text, rp.prefix) {
+			continue
+		}
+		tail := text[len(rp.prefix):]
+		if idx := strings.Index(tail, "\"]\n"); idx >= 0 {
+			qEnd := len(rp.prefix) + idx + 2
+			return batchQuoteKindReply, text[:qEnd], text[qEnd:], "", rp.isExcerpt, true
+		}
+		if strings.HasSuffix(tail, "\"]") {
+			return batchQuoteKindReply, text, "", "", rp.isExcerpt, true
+		}
+	}
+
+	// 3) Feishu inbound quoted parent block: [引用消息...] followed by "> " lines.
+	if strings.HasPrefix(text, "[引用消息]") || strings.HasPrefix(text, "[引用消息（") {
+		if nl := strings.IndexByte(text, '\n'); nl > 0 {
+			firstLine := text[:nl]
+			validHeader := firstLine == "[引用消息]" ||
+				(strings.HasPrefix(firstLine, "[引用消息（") && strings.HasSuffix(firstLine, "）]"))
+			if validHeader {
+				pos := nl + 1
+				quotedLines := 0
+				for pos < len(text) {
+					lineEnd := strings.IndexByte(text[pos:], '\n')
+					var line string
+					nextPos := len(text)
+					if lineEnd >= 0 {
+						line = text[pos : pos+lineEnd]
+						nextPos = pos + lineEnd + 1
+					} else {
+						line = text[pos:]
+					}
+					if !strings.HasPrefix(line, "> ") {
+						break
+					}
+					quotedLines++
+					if lineEnd < 0 {
+						pos = len(text)
+						break
+					}
+					pos = nextPos
+				}
+				if quotedLines > 0 {
+					qEnd := pos
+					if qEnd > 0 && qEnd <= len(text) && text[qEnd-1] == '\n' {
+						qEnd--
+					}
+					return batchQuoteKindFeishu, text[:qEnd], text[qEnd:], "", false, true
+				}
+			}
+		}
+	}
+
+	return 0, "", "", "", false, false
+}
+
+func (d *batchQuoteDeduper) foldLeadingInlineQuote(t *Trigger, text string, spillLimit int) string {
+	if d == nil || text == "" {
+		return text
+	}
+	kind, quoteBlock, rest, who, isExcerpt, ok := splitLeadingInlineQuote(text)
+	if !ok {
+		return text
+	}
+	allowRecord := spillLimit <= 0 || len([]rune(quoteBlock)) <= spillLimit
+	prevID, dup := d.lookupOrRecord(t, kind, quoteBlock, allowRecord)
+	if !dup {
+		return text
+	}
+	var folded string
+	switch kind {
+	case batchQuoteKindExternal:
+		folded = formatFoldedExternalQuote(who, prevID)
+	case batchQuoteKindReply:
+		ref := formatBatchQuoteRef(prevID)
+		if isExcerpt {
+			folded = "[In reply to same excerpt as " + ref + "]"
+		} else {
+			folded = "[In reply to same message as " + ref + "]"
+		}
+	case batchQuoteKindFeishu:
+		if prevID != "" {
+			folded = "[引用消息：引文同前一条 #" + prevID + "]"
+		} else {
+			folded = "[引用消息：引文同前一条]"
+		}
+	default:
+		return text
+	}
+	return folded + rest
+}
+
 func formatTriggerBody(target string, t *Trigger, bin string) string {
+	return formatTriggerBodyWithDeduper(target, t, bin, nil)
+}
+
+func formatTriggerBodyWithDeduper(target string, t *Trigger, bin string, dedup *batchQuoteDeduper) string {
 	bin = orStr(strings.TrimSpace(bin), "collie")
 	text := strings.TrimSpace(strings.ToValidUTF8(t.Text, "\ufffd"))
 	limit := deliverSpillLimit(target, t)
+	if dedup != nil && text != "" {
+		text = dedup.foldLeadingInlineQuote(t, text, limit)
+	}
 	isWorkerSystem := target != routerName && t.Source == "system"
 	body := text
 	runes := []rune(text)
@@ -680,10 +902,18 @@ func formatTriggerBody(target string, t *Trigger, bin string) string {
 	}
 	var prefix []string
 	if sc := cleanSourceContext(t.SourceContext); sc != "" {
-		prefix = append(prefix, "Quoted context:\n"+sc)
+		if prevID, dup := dedup.lookupOrRecord(t, batchQuoteKindContext, sc, true); dup {
+			prefix = append(prefix, "Quoted context: [same as "+formatBatchQuoteRef(prevID)+"]")
+		} else {
+			prefix = append(prefix, "Quoted context:\n"+sc)
+		}
 	}
 	if qBlock := formatTriggerExternalQuote(t); qBlock != "" {
-		prefix = append(prefix, qBlock)
+		if prevID, dup := dedup.lookupOrRecord(t, batchQuoteKindExternal, qBlock, true); dup {
+			prefix = append(prefix, formatFoldedExternalQuote(t.Meta[triggerMetaQuoteWho], prevID))
+		} else {
+			prefix = append(prefix, qBlock)
+		}
 	}
 	if len(prefix) > 0 {
 		head := strings.Join(prefix, "\n\n")
@@ -1028,6 +1258,10 @@ func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble str
 		b.WriteString(line)
 	}
 	b.WriteByte('\n')
+	var dedup *batchQuoteDeduper
+	if len(list) > 1 {
+		dedup = newBatchQuoteDeduper()
+	}
 	for i, t := range list {
 		fmt.Fprintf(&b, "\n#%s · %s · %s", t.ID, t.Thread, t.Source)
 		if t.From != "" {
@@ -1059,7 +1293,7 @@ func formatDeliverPromptWithHints(target string, fresh bool, sessionPreamble str
 		if len(timerIDsForTrigger(t)) > 0 {
 			fmt.Fprintf(&b, "  [if replying to this scheduled check, include `--re %s`]\n", t.ID)
 		}
-		text := formatTriggerBody(target, t, bin)
+		text := formatTriggerBodyWithDeduper(target, t, bin, dedup)
 		b.WriteString(indent(text, "  "))
 		b.WriteString("\n")
 		if cand, ok := reuseHints[i]; ok {
@@ -1168,9 +1402,10 @@ func formatWorkerDeliverPrompt(target, bin string, list []*Trigger) string {
 		fmt.Fprintf(&b, "Follow-up (ref #%s):\n%s\n", t.ID, formatTriggerBody(target, t, bin))
 		return b.String()
 	}
+	dedup := newBatchQuoteDeduper()
 	fmt.Fprintf(&b, "Follow-ups (%d):\n", len(list))
 	for _, t := range list {
-		fmt.Fprintf(&b, "\nRef #%s:\n%s\n", t.ID, formatTriggerBody(target, t, bin))
+		fmt.Fprintf(&b, "\nRef #%s:\n%s\n", t.ID, formatTriggerBodyWithDeduper(target, t, bin, dedup))
 	}
 	return b.String()
 }
