@@ -28,7 +28,7 @@ func TestWebOnboardingStyleAContracts(t *testing.T) {
   const htmlSrc = fs.readFileSync("web/index.html", "utf8");
   const i18nSrc = fs.readFileSync("web/i18n.js", "utf8");
   const onbGo = fs.readFileSync("internal/collie/onboarding.go", "utf8");
-  const supGo = fs.readFileSync("internal/collie/superapi.go", "utf8");
+  const supGo = fs.readFileSync("internal/collie/superapi.go", "utf8") + "\n" + fs.readFileSync("internal/collie/superapi_state.go", "utf8");
   const srvGo = fs.readFileSync("internal/collie/server.go", "utf8");
   const superGo = fs.readFileSync("internal/collie/super.go", "utf8");
   const engGo = fs.readFileSync("internal/collie/engine_switch.go", "utf8");
