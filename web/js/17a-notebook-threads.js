@@ -978,14 +978,108 @@
   function scheduleDeferredThreadsMenuRender() {
     if (!_deferredMenuTimer) _deferredMenuTimer = setTimeout(() => { _deferredMenuTimer = 0; renderCollieThreadsMenu(); }, 0);
   }
-  var _tfA = 0;
-  function cancelTfAnim(box = $("#super-thread")) {
-    if (_tfA) { if (_tfA.r) cancelAnimationFrame?.(_tfA.r); clearTimeout(_tfA.t); _tfA = 0; }
-    box?.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-swap", "is-tf-exit");
-    if (box?.dataset) delete box.dataset.tf;
+  var _tfAnims = new Map();
+  var _tfAltSeq = 0;
+  function _tfResolveSlotIndex(target) {
+    if (!target || target.type === "main") return 0;
+    if (target.type === "today") return 1;
+    const rootId = String(target.rootId || "").trim();
+    const tk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(target.topic || "") : String(target.topic || "").trim().toLowerCase();
+    // 1. Prefer live #tc-track pill order when available (exact left-to-right visual order).
+    const track = typeof tcTrackEl !== "undefined" ? tcTrackEl : null;
+    if (track?.children?.length) {
+      let idx = 0;
+      let maxIdx = 1;
+      for (const ch of track.children) {
+        if (!ch || ch.hidden || !ch.classList?.contains?.("tc-seg-item")) continue;
+        if (ch.classList.contains("tc-pin-item")) {
+          const curIdx = Math.max(idx, 2);
+          if (curIdx > maxIdx) maxIdx = curIdx;
+          const chRoot = String(ch.dataset?.tcRoot || "").trim();
+          const chTk = typeof normalizeTopicKey === "function" ? normalizeTopicKey(ch.dataset?.tcTopic || "") : String(ch.dataset?.tcTopic || "").trim().toLowerCase();
+          if ((rootId && chRoot === rootId) || (tk && chTk && chTk === tk)) return curIdx;
+          idx = curIdx + 1;
+        } else if (ch === (typeof tcMainBtn !== "undefined" ? tcMainBtn : null)) {
+          idx = Math.max(idx, 1);
+        } else if (ch === (typeof tcTodayBtn !== "undefined" ? tcTodayBtn : null)) {
+          idx = Math.max(idx, 2);
+        } else {
+          idx++;
+        }
+      }
+      // Target not yet mounted in #tc-track (new/unpinned temp topic): always enters from the right.
+      return Math.max(maxIdx + 1, idx, 2);
+    }
+    // 2. Fallback logical order: main (0) -> today (1) -> pinned (2..N) -> unpinned/new (100).
+    if (typeof topbarPinnedItems === "function") {
+      try {
+        const pins = topbarPinnedItems();
+        if (Array.isArray(pins)) {
+          const pIdx = pins.findIndex((p) => (rootId && p?.rootId === rootId) || (tk && p?.topicKey === tk));
+          if (pIdx >= 0) return 2 + pIdx;
+        }
+      } catch {}
+    }
+    return 100;
   }
-  function playTfAnim(box) {
+  function _tfResolveDir(from, to) {
+    if (!from || !to) return "";
+    if (from.type === to.type) {
+      if (from.type !== "topic") return "";
+      const fr = String(from.rootId || "").trim(), tr = String(to.rootId || "").trim();
+      if (fr && tr && fr === tr) return "";
+    }
+    const fromIdx = _tfResolveSlotIndex(from);
+    const toIdx = _tfResolveSlotIndex(to);
+    if (toIdx > fromIdx) return "next";
+    if (toIdx < fromIdx) return "prev";
+    if (from.type === "topic" && to.type === "topic") return "next";
+    return "";
+  }
+  function cancelTfAnim(box = $("#super-thread")) {
+    if (!box) return;
+    const st = _tfAnims.get(box);
+    if (st) {
+      _tfAnims.delete(box);
+      if (st.t) clearTimeout(st.t);
+      if (st.onEnd) {
+        box.removeEventListener?.("animationend", st.onEnd);
+        box.removeEventListener?.("animationcancel", st.onEnd);
+      }
+    }
+    box.classList?.remove?.("is-tf-prep", "is-tf-enter", "is-tf-next", "is-tf-prev", "is-tf-swap", "is-tf-exit");
+    if (box.dataset) { delete box.dataset.tf; delete box.dataset.tfAlt; }
+  }
+  function playTfAnim(box, dir = "next", opts = null) {
+    if (!box || (dir !== "next" && dir !== "prev")) return false;
     cancelTfAnim(box);
+    if (opts?.immediate) return false;
+    if (typeof gmLive === "function" && !gmLive()) return false;
+    if (typeof isMobNavAnimating === "function" && isMobNavAnimating(box)) return false;
+    const isMob = typeof narrow === "function" && narrow();
+    const dur = isMob ? 200 : 220;
+    const alt = (_tfAltSeq++ & 1) ? "1" : "0";
+    if (box.dataset) {
+      box.dataset.tf = dir;
+      if (alt === "1") box.dataset.tfAlt = "1";
+      else delete box.dataset.tfAlt;
+    }
+    box.classList?.add?.("is-tf-enter", dir === "prev" ? "is-tf-prev" : "is-tf-next");
+    const animName = dir === "prev"
+      ? (alt === "1" ? "tf-slide-prev-b" : "tf-slide-prev")
+      : (alt === "1" ? "tf-slide-next-b" : "tf-slide-next");
+    const st = { t: 0, onEnd: null, dir };
+    st.onEnd = (ev) => {
+      if (_tfAnims.get(box) !== st) return;
+      if (ev && ev.target && ev.target !== box) return;
+      if (ev?.animationName && ev.animationName !== animName) return;
+      cancelTfAnim(box);
+    };
+    box.addEventListener?.("animationend", st.onEnd);
+    box.addEventListener?.("animationcancel", st.onEnd);
+    st.t = setTimeout(() => { if (_tfAnims.get(box) === st) cancelTfAnim(box); }, dur + 80);
+    _tfAnims.set(box, st);
+    return true;
   }
   function clearPendingTopicSwitch(opts) {
     const sw = pendingTopicSwitch;
@@ -2411,7 +2505,16 @@
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
     const sc = view === "collie" ? viewScroller("collie") : null;
     const departingRoot = activeThreadRoot;
+    const departingTopic = typeof _topicFilterFallbackTopic !== "undefined" ? _topicFilterFallbackTopic : "";
     const wasToday = typeof todayViewActive !== "undefined" && !!todayViewActive;
+    const fromTarget = wasToday
+      ? { type: "today" }
+      : (departingRoot ? { type: "topic", rootId: departingRoot, topic: departingTopic } : { type: "main" });
+    const resolvedPre = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
+    const toTarget = { type: "topic", rootId: canonRoot, topic: cleanTopicText(opts.fallbackTopic || resolvedPre?.topic || "") };
+    const slideDir = (!opts.immediate && !opts.skipSlideAnim && (wasToday || departingRoot !== canonRoot))
+      ? _tfResolveDir(fromTarget, toTarget)
+      : "";
     _topicFilterOrigin = wasToday ? "today" : "";
     if (wasToday) {
       if (typeof _todaySavedMainPos !== "undefined" && _todaySavedMainPos) {
@@ -2453,7 +2556,8 @@
       else if (hasExplicitTarget) { renderSuper({ force: true, noEnterAnim: true, deferMenu }); if (!focusEntryInTopicStage(focusMsgId)) renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true }); }
       else renderSuper({ force: true, noEnterAnim: true, deferMenu, scrollBottom: true });
       const box = $("#super-thread");
-      cancelTfAnim(box);
+      if (slideDir) playTfAnim(box, slideDir, { immediate: !!opts.immediate });
+      else cancelTfAnim(box);
       if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       if (deferMenu) scheduleDeferredThreadsMenuRender();
@@ -2591,6 +2695,10 @@
       enterTodayView(backDate, { fromTopicReturn: true, ...(opts.swipeFrom ? { swipeFrom: opts.swipeFrom } : null) });
       return;
     }
+    const fromTarget = { type: "topic", rootId: activeThreadRoot, topic: typeof _topicFilterFallbackTopic !== "undefined" ? _topicFilterFallbackTopic : "" };
+    const slideDir = (!opts.forToday && !opts.immediate && !opts.skipSlideAnim && opts.rerender !== false && view === "collie")
+      ? _tfResolveDir(fromTarget, { type: "main" })
+      : "";
     const sc = view === "collie" ? viewScroller("collie") : null;
     if (sc && sc.clientHeight > 0 && !opts.skipSaveTopicPos) saveViewScrollPos(sc);
     tsLRUSaveActive();
@@ -2618,7 +2726,8 @@
         renderSuper({ force: true, noEnterAnim: true, deferMenu, ...(savedMain && !savedMain.atBottom ? { restore: savedMain } : { scrollBottom: true }) });
       }
       const box = $("#super-thread");
-      cancelTfAnim(box);
+      if (slideDir) playTfAnim(box, slideDir, { immediate: !!opts.immediate });
+      else cancelTfAnim(box);
       if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
     } else {
       cancelTfAnim($("#super-thread"));

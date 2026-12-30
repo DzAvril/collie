@@ -27440,6 +27440,22 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
 .tf-skel-g:nth-child(3) { opacity: .44; }
 .tf-skel .sk { height: 13px; border-radius: 6.5px; opacity: .66; animation: none; }
 .tf-skel .sk.user { height: 34px; margin-bottom: 14px; }
+@keyframes tf-slide-next {
+  from { opacity: .42; transform: translate3d(calc(var(--notes-shift, 0px) + 28px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+}
+@keyframes tf-slide-next-b {
+  from { opacity: .42; transform: translate3d(calc(var(--notes-shift, 0px) + 28px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+}
+@keyframes tf-slide-prev {
+  from { opacity: .42; transform: translate3d(calc(var(--notes-shift, 0px) - 28px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+}
+@keyframes tf-slide-prev-b {
+  from { opacity: .42; transform: translate3d(calc(var(--notes-shift, 0px) - 28px), 0, 0); }
+  to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+}
 @media (prefers-reduced-motion: no-preference) {
   #auto-body.is-gm-panel-in > *, .is-gm-in { animation: gm-in .17s var(--ease-out-expo); }
   .is-gm-item-in { --gm-y: -4px; animation: gm-in .19s var(--ease-out-expo) backwards; }
@@ -27448,6 +27464,31 @@ a.cite-pill:is(:hover, :focus-visible) .cite-ico { color: var(--fg); }
   .tf-skel { animation: cm-inline-open 120ms ease-out both; }
   .tf-skel .sk { animation: wd-sk-breathe 1.6s ease-in-out infinite; }
   .th-pop-item.is-loading .th-pop-dot { animation: th-dot-pulse 900ms ease-in-out infinite; }
+  :is(#super-thread, #today-pane).is-tf-enter { will-change: transform, opacity; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-next { animation: tf-slide-next 220ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) backwards; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-next[data-tf-alt="1"] { animation-name: tf-slide-next-b; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation: tf-slide-prev 220ms var(--ease-out-expo, cubic-bezier(.22, 1, .36, 1)) backwards; }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev[data-tf-alt="1"] { animation-name: tf-slide-prev-b; }
+}
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  @keyframes tf-slide-next {
+    from { opacity: .34; transform: translate3d(calc(var(--notes-shift, 0px) + 20px), 0, 0); }
+    to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+  }
+  @keyframes tf-slide-next-b {
+    from { opacity: .34; transform: translate3d(calc(var(--notes-shift, 0px) + 20px), 0, 0); }
+    to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+  }
+  @keyframes tf-slide-prev {
+    from { opacity: .34; transform: translate3d(calc(var(--notes-shift, 0px) - 20px), 0, 0); }
+    to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+  }
+  @keyframes tf-slide-prev-b {
+    from { opacity: .34; transform: translate3d(calc(var(--notes-shift, 0px) - 20px), 0, 0); }
+    to { opacity: 1; transform: translate3d(var(--notes-shift, 0px), 0, 0); }
+  }
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-next,
+  :is(#super-thread, #today-pane).is-tf-enter.is-tf-prev { animation-duration: 200ms; }
 }
 @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
 @keyframes gm-in { from { opacity: 0; transform: translate3d(0, var(--gm-y, 4px), 0); } }

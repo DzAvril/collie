@@ -778,11 +778,14 @@ async function runAll() {
       assert.deepEqual(activeMnClasses(E.getEl("#today-pane")), [], label + ": desktop Today adds zero is-mn-* classes");
 
       E.T.enterTopicFilter("e10", "e11", "e11", { fallbackTopic: "Query Planner" });
-      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), false, label + ": desktop topic switches instantaneously without .is-tf-enter");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), true, label + ": desktop topic triggers directional slide-in (.is-tf-enter)");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-next"), true, label + ": desktop topic from today slides from right (.is-tf-next)");
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop topic adds zero is-mn-* classes");
 
       E.T.exitTopicFilter();
-      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), false, label + ": desktop topic exit switches instantaneously without .is-tf-exit");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-exit"), false, label + ": desktop topic exit never adds legacy .is-tf-exit");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-enter"), true, label + ": desktop topic exit triggers slide-in (.is-tf-enter)");
+      assert.equal(E.getEl("#super-thread").classList.contains("is-tf-prev"), true, label + ": desktop topic exit slides from left (.is-tf-prev)");
       assert.deepEqual(activeMnClasses(E.getEl("#super-thread")), [], label + ": desktop topic exit adds zero is-mn-* classes");
       assert.equal(E.thumbAnims.length, 0, label + ": desktop never runs mobile thumb glide");
     }

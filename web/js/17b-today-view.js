@@ -2331,6 +2331,12 @@
     const wasActive = todayViewActive;
     if (!wasActive && typeof disarmTodayLive === "function") disarmTodayLive();
     const fromTopic = !!(opts.fromTopicReturn || activeThreadRoot);
+    const fromTarget = fromTopic
+      ? { type: "topic", rootId: activeThreadRoot || "", topic: typeof _topicFilterFallbackTopic !== "undefined" ? _topicFilterFallbackTopic : "" }
+      : { type: "main" };
+    const slideDir = (!wasActive && !opts.immediate && !opts.skipSlideAnim && typeof _tfResolveDir === "function")
+      ? _tfResolveDir(fromTarget, { type: "today" })
+      : "";
     const effDate = (!cleanDate && opts.fromTopicReturn && _todaySavedScrollPos?.date) ? _todaySavedScrollPos.date : cleanDate;
     const nextTodayDate = isServerTodayYMD(effDate) ? "" : effDate;
     const restoreTodayTop = (fromTopic && _todaySavedScrollPos && _todaySavedScrollPos.date === nextTodayDate)
@@ -2459,6 +2465,9 @@
       box.classList?.remove?.("is-mn-out", "is-mn-pop-out");
       if (box.style) { box.style.removeProperty?.("--mn-top"); box.style.removeProperty?.("--mn-h"); }
       try { box.scrollTop = 0; } catch {}
+    }
+    if (slideDir && !pairedPopStarted && view === "collie" && typeof playTfAnim === "function") {
+      playTfAnim(todayPaneEl, slideDir, { immediate: !!opts.immediate });
     }
     loadTodayView(todayViewDate, preRenderedCached ? { skipCachedRender: true } : {});
     } finally {
@@ -2654,7 +2663,8 @@
       _todaySavedMainPos = null;
       const deferMenu = !opts.immediate;
       const box = $("#super-thread");
-      if (typeof cancelTfAnim === "function") cancelTfAnim(box);
+      if (!opts.immediate && !opts.skipSlideAnim && typeof playTfAnim === "function") playTfAnim(box, "prev", { immediate: !!opts.immediate });
+      else if (typeof cancelTfAnim === "function") cancelTfAnim(box);
       if (typeof cancelMobNavAnim === "function") cancelMobNavAnim(box);
       if (canFastRestore) {
         // Main chat DOM and scrollTop were never disturbed — only reconcile ScrollController state & badges.

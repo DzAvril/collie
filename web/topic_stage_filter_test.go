@@ -853,7 +853,8 @@ assert.ok(T, "test hooks must be exposed");
   assert.ok(vCollie.classList.contains("is-topic-filtered"), "#v-collie must have is-topic-filtered class");
   assert.ok(navCollie.classList.contains("is-topic-sub"), "#nav-collie must carry subtle return hint .is-topic-sub");
   assert.ok(railCollie.classList.contains("is-topic-sub"), "#rail-collie must carry .is-topic-sub");
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "entering topic filter must switch instantaneously without .is-tf-enter");
+  assert.equal(superThread.classList.contains("is-tf-enter"), true, "entering topic filter from main must trigger directional slide-in (.is-tf-enter)");
+  assert.equal(superThread.classList.contains("is-tf-next"), true, "entering topic filter from main slides from right (.is-tf-next)");
   assert.ok(!vCollie.classList.contains("notes-left"), "Notebook must remain on right (no notes-left) when no right drawer is open");
   assert.ok(!appEl.classList.contains("has-drawer"), "#app must not set has-drawer for topic filter");
   assert.ok(!appEl.classList.contains("side-collapsed"), "sidebar must not auto-collapse for topic filter alone");
@@ -1047,7 +1048,8 @@ assert.ok(T, "test hooks must be exposed");
     assert.equal(superThread.classList.contains("is-tf-pending"), false, "fast cold arrival must never enter .is-tf-pending");
     assert.equal(superThread.querySelector(".tf-skel"), null, "fast cold arrival must leave zero skeleton");
     assert.equal(T.getState().activeThreadRoot, "e5", "fast cold arrival must commit activeThreadRoot");
-    assert.equal(superThread.classList.contains("is-tf-enter"), false, "fast cold arrival must commit instantaneously without .is-tf-enter");
+    assert.equal(superThread.classList.contains("is-tf-enter"), true, "fast cold arrival must trigger directional slide-in (.is-tf-enter)");
+    assert.equal(superThread.classList.contains("is-tf-next"), true, "fast cold arrival from main slides from right (.is-tf-next)");
     T.exitTopicFilter({ immediate: true });
     assert.equal(topicCrumb.hidden, false, "exiting off-window historical topic retains it in persistent recent slot");
     assert.ok(tcTrack.children.some((c) => c?.classList?.contains?.("is-recent") && c.dataset?.tcRoot === "e5"), "off-window historical topic stays in recent slot after exit");
@@ -1101,8 +1103,9 @@ assert.ok(T, "test hooks must be exposed");
   assert.equal(T.getState().activeThreadRoot, "e5", "arrival must atomically commit activeThreadRoot");
   assert.equal(T.getState().savedMainPos?.scrollTop, 420, "arrival must restore pre-skeleton scrollTop before snapshotting departure scroll position");
   assert.equal(topicCrumb.hidden, false, "arrival must atomically reveal #topic-crumb in same frame");
-  assert.equal(superThread.classList.contains("is-tf-enter"), false, "atomic arrival must commit instantaneously without .is-tf-enter");
-  assert.equal(pendingTimers.some((t) => t.active && t.ms === 180), false, "instant commit must not arm 180ms tf-anim cleanup timer");
+  assert.equal(superThread.classList.contains("is-tf-enter"), true, "atomic arrival must trigger directional slide-in (.is-tf-enter)");
+  assert.equal(superThread.classList.contains("is-tf-next"), true, "atomic arrival from main slides from right (.is-tf-next)");
+  assert.equal(pendingTimers.some((t) => t.active && t.ms === 180), false, "new slide anim must not arm legacy 180ms tf-anim cleanup timer");
   assert.ok(superThread.innerHTML.includes("冷话题回复内容"), "cold slice must render cleanly on atomic commit");
   assert.equal(apiCalls.filter((c) => c.url.startsWith("/api/super/topics/view")).length, 1, "first cold open must fetch once");
 
@@ -1285,10 +1288,11 @@ assert.ok(T, "test hooks must be exposed");
       pendingTimers.length = 0;
       rafQueue.clear();
 
-      // 1) Main -> e10 -> e20 -> e30: instant topic switches leave zero .is-tf-* classes or timers
+      // 1) Main -> e10 -> e20 -> e30: directional slide anim uses .is-tf-enter + direction class (never .is-tf-prep/.is-tf-swap)
       T.enterTopicFilter("e10", "", "e13", { defaultBottom: true });
-      assert.equal(superThread.classList.contains("is-tf-enter"), false, "instant enter adds zero .is-tf-enter");
-      assert.equal(superThread.classList.contains("is-tf-prep"), false, "instant enter adds zero .is-tf-prep");
+      assert.equal(superThread.classList.contains("is-tf-enter"), true, "directional enter adds .is-tf-enter");
+      assert.equal(superThread.classList.contains("is-tf-next"), true, "directional enter from main slides from right (.is-tf-next)");
+      assert.equal(superThread.classList.contains("is-tf-prep"), false, "directional enter adds zero .is-tf-prep");
 
       // 2) gmIn same-class replay double-rAF contract remains intact while topic swaps stay instantaneous
       T.enterTopicFilter("e20", "", "e21", { defaultBottom: true });
