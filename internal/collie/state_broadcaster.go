@@ -22,7 +22,51 @@ const (
 	superResyncInterval          = 30 * time.Second
 	defaultSuperCoalesceInterval = 1500 * time.Millisecond
 	stateBroadcasterCacheMaxAge  = 2 * time.Second
+	// defaultSSEMaxFrameBytes bounds a single SSE frame written onto /api/events
+	// or /api/super/events so an oversized snapshot degrades gracefully into a
+	// lightweight "resync" control signal rather than stalling proxies/clients
+	// or causing infinite EventSource reconnect loops.
+	defaultSSEMaxFrameBytes = 512 << 10
 )
+
+// sseResyncSignal is the compact control payload emitted under `event: resync`
+// whenever a single SSE frame would exceed the safe byte threshold. Clients
+// keep the SSE stream open and fetch the gzipped REST snapshot instead.
+type sseResyncSignal struct {
+	Event  string `json:"event"`
+	Reason string `json:"reason"`
+	Bytes  int    `json:"bytes"`
+	Limit  int    `json:"limit"`
+	ETag   string `json:"etag,omitempty"`
+}
+
+func sseFrameWireLen(id, event string, data []byte) int {
+	n := len("event: ") + len(event) + 1 + len("data: ") + len(data) + 2
+	if id != "" {
+		n += len("id: ") + len(id) + 1
+	}
+	return n
+}
+
+// selectSSEFrameOrResync returns the original SSE event & payload when within
+// maxBytes, or downgrades oversized frames to a lightweight `event: resync`
+// control signal carrying the latest ETag and byte diagnostics.
+func selectSSEFrameOrResync(event, etag string, payload []byte, maxBytes int) (outEvent string, outData []byte, downgraded bool) {
+	if maxBytes <= 0 || sseFrameWireLen(etag, event, payload) <= maxBytes {
+		return event, payload, false
+	}
+	sig, err := json.Marshal(sseResyncSignal{
+		Event:  event,
+		Reason: "frame_too_large",
+		Bytes:  len(payload),
+		Limit:  maxBytes,
+		ETag:   etag,
+	})
+	if err != nil {
+		return event, payload, false
+	}
+	return "resync", sig, true
+}
 
 type stateCacheKey struct {
 	herdrRev  uint64
@@ -1621,6 +1665,7 @@ type stateBroadcaster struct {
 	stopCancel       context.CancelFunc
 	pollInterval     time.Duration
 	coalesceInterval time.Duration // 0 => auto (1.5s for normal pollInterval >= 500ms); <0 disables
+	maxFrameBytes    int           // 0 => defaultSSEMaxFrameBytes (512 KiB)
 
 	herdrFetches   atomic.Uint64
 	superBuilds    atomic.Uint64
@@ -1628,6 +1673,7 @@ type stateBroadcaster struct {
 	superCoalesced atomic.Uint64
 	stateBuilds    atomic.Uint64
 	quotaBuilds    atomic.Uint64
+	sseResyncs     atomic.Uint64
 
 	superGzMu   sync.Mutex
 	superGzETag string
@@ -1690,6 +1736,13 @@ func (b *stateBroadcaster) effectiveCoalesceInterval(pollInterval time.Duration)
 		return 0
 	}
 	return defaultSuperCoalesceInterval
+}
+
+func (b *stateBroadcaster) effectiveMaxFrameBytes() int {
+	if b != nil && b.maxFrameBytes > 0 {
+		return b.maxFrameBytes
+	}
+	return defaultSSEMaxFrameBytes
 }
 
 func (b *stateBroadcaster) hasStateSubscribers() bool {

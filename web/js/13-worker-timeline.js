@@ -2191,11 +2191,13 @@
     if (ask?.dataset.busy) return;
     let p;
     if (b.dataset.choice != null) {
-      const c = lastLive?.approval?.choices?.[+b.dataset.choice];
+      const ap = lastLive?.approval;
+      const c = ap?.choices?.[+b.dataset.choice];
       if (!c) return;
-      if (c.keys?.length) p = sendKeys(c.keys);
-      else if (c.text) p = sendText(c.text);
-      else p = sendKeys(["enter"]);
+      const bind = ap?.dialog_id ? { session_id: ap.session_id || "", dialog_id: ap.dialog_id } : null;
+      if (c.keys?.length) p = bind ? sendToPane("keys", { keys: c.keys, ...bind }) : sendKeys(c.keys);
+      else if (c.text) p = bind ? sendToPane("text", { text: c.text, ...bind }) : sendText(c.text);
+      else p = bind ? sendToPane("keys", { keys: ["enter"], ...bind }) : sendKeys(["enter"]);
     } else if (b.dataset.k) {
       p = sendKeys([b.dataset.k]);
     } else return;

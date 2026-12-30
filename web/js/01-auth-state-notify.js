@@ -552,6 +552,8 @@
     if (!r) return;
     if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
     if (r.retryTimer) { clearTimeout(r.retryTimer); r.retryTimer = 0; }
+    if (r.resyncTimer) { clearTimeout(r.resyncTimer); r.resyncTimer = 0; }
+    r.resyncInFlight = false;
     if (r.es) { try { r.es.close(); } catch {} r.es = null; }
   }
   function closeAllRemoteHubs() {
@@ -565,7 +567,7 @@
     if (location?.protocol === "https:" && /^http:\/\//i.test(String(h?.url || "").trim())) { r.online = false; r.etag = ""; return; }
     const es = r.es = createSharedEventSource({
       channelKey: "remote:" + h.key,
-      eventTypes: ["ping", "state"],
+      eventTypes: ["ping", "state", "resync"],
       buildUrl: () => esURL("/api/events", h),
       getEtags: () => ({ state: r.online ? (r.etag || "") : "" }),
     });
@@ -579,6 +581,42 @@
       r.etag = e.lastEventId ? String(e.lastEventId) : sseDataTag(e.data);
       r.state = tagState(r.raw, h, true);
       remoteChanged();
+    });
+    es.addEventListener("resync", (e) => {
+      if (r.es !== es) return;
+      if (r.goneTimer) { clearTimeout(r.goneTimer); r.goneTimer = 0; }
+      let info = null;
+      try { info = JSON.parse(e.data || "{}"); } catch {}
+      if (info?.event && info.event !== "state") return;
+      const wantEtag = String(info?.etag || e.lastEventId || "");
+      if (r.online && wantEtag && r.etag === wantEtag) return;
+      if (document.hidden || isLoginVisible()) return;
+      const runRemoteResync = async () => {
+        if (r.es !== es || r.resyncInFlight || isLoginVisible() || document.hidden) return;
+        r.resyncInFlight = true;
+        r.resyncLastAt = Date.now();
+        try {
+          const next = await api("/api/state", { hub: h, timeout: 12000 });
+          if (r.es !== es || !next || next._notModified) return;
+          r.raw = next;
+          r.online = true;
+          if (wantEtag) r.etag = wantEtag;
+          r.state = tagState(r.raw, h, true);
+          remoteChanged();
+        } catch {
+          // Keep SSE connection alive; do not trigger reconnect storm.
+        } finally {
+          r.resyncInFlight = false;
+        }
+      };
+      const wait = Math.max(0, 1000 - (Date.now() - (r.resyncLastAt || 0)));
+      if (wait > 0) {
+        if (!r.resyncTimer) {
+          r.resyncTimer = setTimeout(() => { r.resyncTimer = 0; void runRemoteResync(); }, wait);
+        }
+        return;
+      }
+      void runRemoteResync();
     });
     es.onerror = () => {
       if (r.es !== es) return;
@@ -1514,7 +1552,7 @@
     const sseConnId = openSnapshotSseConnection();
     const ev = createSharedEventSource({
       channelKey: "main",
-      eventTypes: ["ping", "super", "state", "quota"],
+      eventTypes: ["ping", "super", "state", "quota", "resync"],
       buildUrl: buildMainEventsUrl,
       getEtags: () => ({
         super: liveSuperSynced ? (apiEtags.get("super") || "") : "",
@@ -1532,6 +1570,107 @@
       },
     });
     let lastSuperRaw = "", lastStateRaw = "", evHadError = false;
+    let resyncInFlight = false, resyncTimer = 0, resyncLastAt = 0, resyncFailStreak = 0;
+    let resyncLastAppliedKey = "", resyncPending = null;
+    const clearResyncTimer = () => {
+      if (resyncTimer) { clearTimeout(resyncTimer); resyncTimer = 0; }
+    };
+    const isResyncAlreadySynced = (target, etag) => {
+      if (!etag) return false;
+      if (target === "super") return liveSuperSynced && apiEtags.get("super") === etag;
+      if (target === "state") return !!localState?.ok && apiEtags.get("state") === etag;
+      return false;
+    };
+    const runSnapshotResync = async (target, etag) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      if (isLoginVisible() || !booted || cachePreAuth) return;
+      if (document.hidden) { pendingSseResync = true; return; }
+      if (isResyncAlreadySynced(target, etag)) return;
+      if (resyncInFlight) {
+        resyncPending = { target, etag };
+        return;
+      }
+      resyncInFlight = true;
+      resyncLastAt = Date.now();
+      const key = `${target}:${etag}`;
+      let ok = false;
+      try {
+        if (target === "super") {
+          const rawSup = await api("/api/super", { etagKey: "super", timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawSup && !rawSup._notModified) {
+            const wasCached = hydratedFromCache && !liveSuperSynced;
+            receiveSuperSnapshot(rawSup, { fromCacheReconcile: wasCached, allowNotify: false });
+          }
+          ok = true;
+        } else if (target === "state") {
+          const rawState = await api("/api/state", { etagKey: "state", timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawState && !rawState._notModified) {
+            receiveStateSnapshot(rawState, { render: true, cacheWrite: true });
+          }
+          ok = true;
+        } else if (target === "quota") {
+          const rawQuota = await api("/api/quota", { timeout: 12000 });
+          if (liveEv !== ev || isLoginVisible()) return;
+          if (rawQuota) {
+            lastQuotaEtag = sseDataTag(JSON.stringify(rawQuota));
+            try {
+              if (typeof handleQuotaSSEEvent === "function") handleQuotaSSEEvent(rawQuota);
+              else window.__collieQuota?.onEvent?.(rawQuota);
+            } catch {}
+          }
+          ok = true;
+        } else {
+          await silentRevalidateOnResume("sse-resync");
+          ok = true;
+        }
+      } catch (err) {
+        if (err?.gatewayAuth === true && tryAutoReloadOnGatewayAuth(err)) return;
+        resyncFailStreak = Math.min(resyncFailStreak + 1, 4);
+      } finally {
+        resyncInFlight = false;
+        if (ok) {
+          resyncFailStreak = 0;
+          if (etag) resyncLastAppliedKey = key;
+        }
+        if (resyncPending && liveEv === ev && !isLoginVisible() && !document.hidden) {
+          const next = resyncPending;
+          resyncPending = null;
+          if (!isResyncAlreadySynced(next.target, next.etag)) {
+            scheduleSnapshotResync(next.target, next.etag);
+          }
+        }
+      }
+    };
+    const scheduleSnapshotResync = (target, etag) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      if (isLoginVisible() || !booted || cachePreAuth) return;
+      if (document.hidden) { pendingSseResync = true; return; }
+      if (isResyncAlreadySynced(target, etag)) return;
+      const key = `${target}:${etag}`;
+      const minGap = resyncFailStreak > 0 ? Math.min(15000, 1500 * Math.pow(2, resyncFailStreak - 1)) : 1000;
+      const elapsed = Date.now() - resyncLastAt;
+      if (etag && key === resyncLastAppliedKey && elapsed < 5000) return;
+      if (resyncInFlight) {
+        resyncPending = { target, etag };
+        return;
+      }
+      if (elapsed < minGap) {
+        resyncPending = { target, etag };
+        if (!resyncTimer) {
+          resyncTimer = setTimeout(() => {
+            resyncTimer = 0;
+            const next = resyncPending;
+            resyncPending = null;
+            if (next) void runSnapshotResync(next.target, next.etag);
+          }, minGap - elapsed);
+        }
+        return;
+      }
+      clearResyncTimer();
+      void runSnapshotResync(target, etag);
+    };
     const touchSSE = () => {
       if (liveEv === ev) {
         lastSSEActivityAt = Date.now();
@@ -1539,6 +1678,15 @@
       }
     };
     ev.addEventListener("ping", touchSSE);
+    ev.addEventListener("resync", (e) => {
+      if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
+      touchSSE();
+      let info = null;
+      try { info = JSON.parse(e.data || "{}"); } catch {}
+      const target = typeof info?.event === "string" ? info.event : "";
+      const etag = String(info?.etag || e.lastEventId || "");
+      scheduleSnapshotResync(target, etag);
+    });
     ev.addEventListener("super", (e) => {
       if (liveEv !== ev || sseConnId !== snapshotActiveSseConnId) return;
       touchSSE();

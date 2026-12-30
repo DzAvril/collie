@@ -43,6 +43,12 @@ const (
 	approvalPendingTTL   = 24 * time.Hour
 	approvalActiveTTL    = 2 * time.Hour
 	approvalRetainWindow = 7 * 24 * time.Hour
+
+	headerCollieSessionID = "X-Collie-Session-ID"
+	headerColliePaneID    = "X-Collie-Pane-ID"
+
+	answeredDialogReplayTTL = 10 * time.Minute
+	answeredDialogMaxKeep   = 256
 )
 
 type approvalToken struct {
@@ -52,6 +58,8 @@ type approvalToken struct {
 	Action        string    `json:"action,omitempty"`
 	Target        string    `json:"target,omitempty"`
 	PayloadSHA256 string    `json:"payload_sha256,omitempty"`
+	SessionID     string    `json:"session_id,omitempty"`
+	PaneID        string    `json:"pane_id,omitempty"`
 	Options       []string  `json:"options,omitempty"`
 	ApproveOpts   []string  `json:"approve_opts,omitempty"`
 	Status        string    `json:"status"`
@@ -65,11 +73,41 @@ type approvalToken struct {
 	UsedTarget    string    `json:"used_target,omitempty"`
 }
 
+// approvalContext carries caller session, pane, and thread identity used to
+// bind approval tokens strictly to their originating session/context and block
+// cross-session replay or token theft.
+type approvalContext struct {
+	SessionID string
+	PaneID    string
+	Thread    string
+}
+
+func extractApprovalContext(r *http.Request, sessionID, paneID, thread string) approvalContext {
+	sess := strings.TrimSpace(sessionID)
+	pane := strings.TrimSpace(paneID)
+	if r != nil {
+		if sess == "" {
+			sess = strings.TrimSpace(r.Header.Get(headerCollieSessionID))
+		}
+		if pane == "" {
+			pane = strings.TrimSpace(r.Header.Get(headerColliePaneID))
+		}
+	}
+	return approvalContext{
+		SessionID: sess,
+		PaneID:    pane,
+		Thread:    strings.TrimSpace(thread),
+	}
+}
+
 type approvalConsumeRequest struct {
 	Token         string `json:"token"`
 	Action        string `json:"action"`
 	Target        string `json:"target,omitempty"`
 	PayloadSHA256 string `json:"payload_sha256,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	PaneID        string `json:"pane_id,omitempty"`
+	Thread        string `json:"thread,omitempty"`
 }
 
 // approvalConsumeResult carries the verified, atomically consumed approval
@@ -79,6 +117,8 @@ type approvalConsumeResult struct {
 	Action        string    `json:"action"`
 	Target        string    `json:"target"`
 	PayloadSHA256 string    `json:"payload_sha256"`
+	SessionID     string    `json:"session_id,omitempty"`
+	PaneID        string    `json:"pane_id,omitempty"`
 	ConsumedAt    time.Time `json:"consumed_at"`
 }
 
@@ -188,7 +228,7 @@ func (f *confirmFlag) Set(v string) error {
 }
 
 const (
-	approvalTokenSelectCols = `token, entry_id, thread, action, target, payload_sha256, options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at, used_at, used_action, used_target`
+	approvalTokenSelectCols = `token, entry_id, thread, action, target, payload_sha256, session_id, pane_id, options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at, used_at, used_action, used_target`
 
 	supportedApprovalActionsDesc = "feishu_reply | forge_comment | peer_send | peer_broadcast | plugin:<id>:<verb>"
 )
@@ -419,6 +459,7 @@ func scanApprovalTokenRowErr(s approvalScanner) (*approvalToken, error) {
 	)
 	if err := s.Scan(
 		&rec.Token, &rec.EntryID, &rec.Thread, &rec.Action, &rec.Target, &rec.PayloadSHA256,
+		&rec.SessionID, &rec.PaneID,
 		&optsJSON, &approveJSON, &rec.Status, &rec.PickedOption, &rec.TriggerID,
 		&createdAt, &activatedAt, &expiresAt, &usedAt, &rec.UsedAction, &rec.UsedTarget,
 	); err != nil {
@@ -469,16 +510,18 @@ func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 	}
 	_, err := tx.Exec(`
 		INSERT INTO approval_tokens(
-			token, entry_id, thread, action, target, payload_sha256, options_json, approve_opts,
+			token, entry_id, thread, action, target, payload_sha256, session_id, pane_id, options_json, approve_opts,
 			status, picked_option, trigger_id, created_at, activated_at, expires_at,
 			used_at, used_action, used_target
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(token) DO UPDATE SET
 			entry_id=excluded.entry_id,
 			thread=excluded.thread,
 			action=excluded.action,
 			target=excluded.target,
 			payload_sha256=excluded.payload_sha256,
+			session_id=excluded.session_id,
+			pane_id=excluded.pane_id,
 			options_json=excluded.options_json,
 			approve_opts=excluded.approve_opts,
 			status=excluded.status,
@@ -489,7 +532,7 @@ func writeApprovalToken(tx sqlExecer, rec *approvalToken) error {
 			used_at=excluded.used_at,
 			used_action=excluded.used_action,
 			used_target=excluded.used_target
-	`, rec.Token, rec.EntryID, rec.Thread, rec.Action, rec.Target, rec.PayloadSHA256, string(optsJSON), string(approveJSON),
+	`, rec.Token, rec.EntryID, rec.Thread, rec.Action, rec.Target, rec.PayloadSHA256, rec.SessionID, rec.PaneID, string(optsJSON), string(approveJSON),
 		rec.Status, rec.PickedOption, rec.TriggerID, rec.CreatedAt.Unix(), activatedUnix, rec.ExpiresAt.Unix(),
 		usedUnix, rec.UsedAction, rec.UsedTarget)
 	return err
@@ -549,6 +592,7 @@ func (sp *Super) findApprovalByEntryLocked(entryID string) *approvalToken {
 
 type approvalScope struct {
 	action, target, payloadSHA256 string
+	sessionID, paneID             string
 	approveOpts                   []string
 	label                         string
 }
@@ -600,10 +644,24 @@ func normalizeApprovalScope(action, target, payloadSHA256 string, approveOpts, o
 	return scope, nil
 }
 
-// issueApprovalTokenLocked saves the entire pending scope before its card can
-// be published. Caller holds sp.mu.
+// issueApprovalTokenLocked saves the entire pending scope (including current
+// session/pane binding when present) before its card can be published.
+// Caller holds sp.mu.
 func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now time.Time) error {
 	sp.ensureApprovalTokensLoadedLocked()
+	sessionID := strings.TrimSpace(scope.sessionID)
+	paneID := strings.TrimSpace(scope.paneID)
+	if canon := sp.routerCanonicalLocked(); canon != nil {
+		if paneID == "" && canon.PaneID != "" && (sessionID == "" || canon.Session == "" || canon.Session == sessionID) {
+			paneID = strings.TrimSpace(canon.PaneID)
+		}
+		if sessionID == "" && canon.Session != "" && (paneID == "" || canon.PaneID == "" || canon.PaneID == paneID) {
+			sessionID = strings.TrimSpace(canon.Session)
+		}
+	}
+	if sessionID == "" && paneID != "" {
+		sessionID = sp.resolveCallerSessionForPaneLocked(paneID)
+	}
 	rec := &approvalToken{
 		Token:         newApprovalTokenString(),
 		EntryID:       e.ID,
@@ -611,6 +669,8 @@ func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now tim
 		Action:        scope.action,
 		Target:        scope.target,
 		PayloadSHA256: scope.payloadSHA256,
+		SessionID:     sessionID,
+		PaneID:        paneID,
 		Options:       slices.Clone(e.Options),
 		ApproveOpts:   scope.approveOpts,
 		Status:        approvalStatusPending,
@@ -625,6 +685,147 @@ func (sp *Super) issueApprovalTokenLocked(e *Entry, scope approvalScope, now tim
 		sp.pruneApprovalTokensLocked(now)
 	}
 	return nil
+}
+
+func (sp *Super) resolveCallerSessionForPaneLocked(paneID string) string {
+	paneID = strings.TrimSpace(paneID)
+	if sp == nil || paneID == "" {
+		return ""
+	}
+	if canon := sp.routerCanonicalLocked(); canon != nil && canon.PaneID == paneID && canon.Session != "" {
+		return strings.TrimSpace(canon.Session)
+	}
+	if sp.st != nil {
+		for _, w := range sp.st.Workers {
+			if w != nil && !w.Ended && !w.Stopped && w.PaneID == paneID && strings.TrimSpace(w.Session) != "" {
+				return strings.TrimSpace(w.Session)
+			}
+		}
+	}
+	return ""
+}
+
+// verifyApprovalContextLocked enforces strict session, pane, and thread binding
+// on an approval token so approvals from one session/thread cannot be replayed
+// or hijacked from another session or after router rotation. Caller holds sp.mu.
+func (sp *Super) verifyApprovalContextLocked(rec *approvalToken, actx approvalContext, strict bool) error {
+	if rec == nil {
+		return nil
+	}
+	errCodeSession := "approval_session_mismatch"
+	errCodeThread := "approval_session_mismatch"
+	if strict {
+		errCodeSession = "session_mismatch"
+		errCodeThread = "thread_mismatch"
+	}
+	reqThread := strings.TrimSpace(actx.Thread)
+	if reqThread != "" && strings.TrimSpace(rec.Thread) != "" {
+		if normalizeThreadID(reqThread) != normalizeThreadID(rec.Thread) {
+			return &ApprovalError{
+				Code:    errCodeThread,
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定会话线程（%s）与当前上下文（%s）不一致，已拒绝跨会话复用", rec.Thread, normalizeThreadID(reqThread)),
+			}
+		}
+	}
+	reqSess := strings.TrimSpace(actx.SessionID)
+	reqPane := strings.TrimSpace(actx.PaneID)
+	resolvedSess := reqSess
+	if resolvedSess == "" && reqPane != "" {
+		resolvedSess = sp.resolveCallerSessionForPaneLocked(reqPane)
+	}
+	if rec.PaneID != "" && reqPane != "" && reqPane != rec.PaneID {
+		// Allow only when the exact same bound session migrated to a restored pane.
+		if rec.SessionID == "" || resolvedSess == "" || subtle.ConstantTimeCompare([]byte(rec.SessionID), []byte(resolvedSess)) != 1 {
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: fmt.Sprintf("审批令牌绑定窗格（%s）与当前调用窗格（%s）不一致，已拒绝跨会话使用", rec.PaneID, reqPane),
+			}
+		}
+	}
+	if rec.SessionID != "" {
+		if resolvedSess != "" {
+			if subtle.ConstantTimeCompare([]byte(rec.SessionID), []byte(resolvedSess)) != 1 {
+				return &ApprovalError{
+					Code:    errCodeSession,
+					Status:  http.StatusForbidden,
+					Message: "审批令牌绑定会话与当前会话不一致，已拒绝跨会话复用",
+				}
+			}
+			return nil
+		}
+		if strict {
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: "approval token is bound to a session; matching session_id or pane_id is required",
+			}
+		}
+		if canon := sp.routerCanonicalLocked(); canon != nil && strings.TrimSpace(canon.Session) != "" &&
+			subtle.ConstantTimeCompare([]byte(rec.SessionID), []byte(strings.TrimSpace(canon.Session))) != 1 {
+			return &ApprovalError{
+				Code:    errCodeSession,
+				Status:  http.StatusForbidden,
+				Message: "当前路由会话已切换，原会话签发的审批令牌已失效，请重新请主人确认",
+			}
+		}
+		return nil
+	}
+	if strict && reqSess != "" {
+		return &ApprovalError{
+			Code:    errCodeSession,
+			Status:  http.StatusForbidden,
+			Message: "approval token is not bound to the requested session_id",
+		}
+	}
+	return nil
+}
+
+// reserveAnsweredDialog atomically claims a (paneID, dialogID) approval pair
+// before forwarding keystrokes to an interactive ask-before-tool prompt,
+// preventing concurrent double-submits and replay of already-answered prompts.
+func (sp *Super) reserveAnsweredDialog(paneID, dialogID string) (func(), error) {
+	if sp == nil || strings.TrimSpace(paneID) == "" || strings.TrimSpace(dialogID) == "" {
+		return func() {}, nil
+	}
+	key := strings.TrimSpace(paneID) + "\x00" + strings.TrimSpace(dialogID)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	now := sp.now()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if sp.answeredDialogs == nil {
+		sp.answeredDialogs = map[string]time.Time{}
+	}
+	if prevAt, exists := sp.answeredDialogs[key]; exists && now.Sub(prevAt) < answeredDialogReplayTTL {
+		return nil, &ApprovalError{
+			Code:    "approval_replayed",
+			Status:  http.StatusConflict,
+			Message: "该交互审批弹窗已处理，已拦截重复提交/重放",
+		}
+	}
+	if len(sp.answeredDialogs) >= answeredDialogMaxKeep {
+		cutoff := now.Add(-answeredDialogReplayTTL)
+		for k, at := range sp.answeredDialogs {
+			if at.Before(cutoff) {
+				delete(sp.answeredDialogs, k)
+			}
+		}
+	}
+	sp.answeredDialogs[key] = now
+	rolledBack := false
+	return func() {
+		sp.mu.Lock()
+		defer sp.mu.Unlock()
+		if !rolledBack {
+			rolledBack = true
+			if at, ok := sp.answeredDialogs[key]; ok && at.Equal(now) {
+				delete(sp.answeredDialogs, key)
+			}
+		}
+	}, nil
 }
 
 const (
@@ -1001,13 +1202,20 @@ func (sp *Super) validateApprovalToken(rawToken, action, target string) error {
 // action+target; byte-level payload_sha256 verification runs only when the
 // card explicitly bound approval_payload_sha256.
 func (sp *Super) validateApprovalTokenWithPayload(rawToken, action, target, payloadSHA string) error {
+	return sp.validateApprovalTokenWithContext(rawToken, action, target, payloadSHA, approvalContext{})
+}
+
+func (sp *Super) validateApprovalTokenWithContext(rawToken, action, target, payloadSHA string, actx approvalContext) error {
 	if sp == nil {
 		return nil
 	}
 	sp.mu.Lock()
 	defer sp.mu.Unlock()
-	_, err := sp.validateApprovalTokenLocked(rawToken, action, target, payloadSHA, sp.now())
-	return err
+	rec, err := sp.validateApprovalTokenLocked(rawToken, action, target, payloadSHA, sp.now())
+	if err != nil {
+		return err
+	}
+	return sp.verifyApprovalContextLocked(rec, actx, false)
 }
 
 // approvalLease represents an exclusive two-phase execution lease on an active
@@ -1031,6 +1239,10 @@ func (sp *Super) acquireApprovalLease(rawToken, action, target string) (*approva
 }
 
 func (sp *Super) acquireApprovalLeaseWithPayload(rawToken, action, target, payloadSHA string) (*approvalLease, error) {
+	return sp.acquireApprovalLeaseWithContext(rawToken, action, target, payloadSHA, approvalContext{})
+}
+
+func (sp *Super) acquireApprovalLeaseWithContext(rawToken, action, target, payloadSHA string, actx approvalContext) (*approvalLease, error) {
 	if sp == nil {
 		return nil, nil
 	}
@@ -1039,6 +1251,9 @@ func (sp *Super) acquireApprovalLeaseWithPayload(rawToken, action, target, paylo
 	now := sp.now()
 	rec, err := sp.validateApprovalTokenLocked(rawToken, action, target, payloadSHA, now)
 	if err != nil {
+		return nil, err
+	}
+	if err := sp.verifyApprovalContextLocked(rec, actx, false); err != nil {
 		return nil, err
 	}
 	usedTarget := strings.TrimSpace(target)
@@ -1270,6 +1485,10 @@ func validateStrictApprovalRecord(rec *approvalToken, action, target, payloadSHA
 // status='active' with RowsAffected == 1), returning structured errors for
 // external plugins via POST /api/super/approvals/consume.
 func (sp *Super) consumeApprovalTokenStrict(rawToken, rawAction, rawTarget, rawPayloadSHA256 string) (*approvalConsumeResult, error) {
+	return sp.consumeApprovalTokenStrictWithContext(rawToken, rawAction, rawTarget, rawPayloadSHA256, approvalContext{})
+}
+
+func (sp *Super) consumeApprovalTokenStrictWithContext(rawToken, rawAction, rawTarget, rawPayloadSHA256 string, actx approvalContext) (*approvalConsumeResult, error) {
 	tok := strings.TrimSpace(rawToken)
 	if tok == "" {
 		return nil, &ApprovalError{
@@ -1325,6 +1544,11 @@ func (sp *Super) consumeApprovalTokenStrict(rawToken, rawAction, rawTarget, rawP
 					Status:  http.StatusInternalServerError,
 					Message: "failed to read approval token",
 				}
+			}
+		}
+		if rec != nil {
+			if err := sp.verifyApprovalContextLocked(rec, actx, true); err != nil {
+				return nil, err
 			}
 		}
 		if err := validateStrictApprovalRecord(rec, action, target, payloadSHA, now); err != nil {
@@ -1384,12 +1608,19 @@ func (sp *Super) consumeApprovalTokenStrict(rawToken, rawAction, rawTarget, rawP
 			Action:        rec.Action,
 			Target:        rec.Target,
 			PayloadSHA256: rec.PayloadSHA256,
+			SessionID:     rec.SessionID,
+			PaneID:        rec.PaneID,
 			ConsumedAt:    consumedAt,
 		}, nil
 	}
 
 	// Pure in-memory fallback when Super runs without SQLite.
 	rec := sp.lookupApprovalTokenLocked(tok)
+	if rec != nil {
+		if err := sp.verifyApprovalContextLocked(rec, actx, true); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateStrictApprovalRecord(rec, action, target, payloadSHA, now); err != nil {
 		return nil, err
 	}
@@ -1402,6 +1633,8 @@ func (sp *Super) consumeApprovalTokenStrict(rawToken, rawAction, rawTarget, rawP
 		Action:        rec.Action,
 		Target:        rec.Target,
 		PayloadSHA256: rec.PayloadSHA256,
+		SessionID:     rec.SessionID,
+		PaneID:        rec.PaneID,
 		ConsumedAt:    consumedAt,
 	}, nil
 }

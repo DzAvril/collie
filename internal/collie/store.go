@@ -106,7 +106,7 @@ type Worker struct {
 	NoteClipped       bool      `json:"note_clipped,omitempty"`
 	AskSilenced       bool      `json:"ask_silenced,omitempty"`
 	BlockedKind       string    `json:"blocked_kind,omitempty"` // "" (human) | "router" | "quota"
-	ErrorKind         string    `json:"error_kind,omitempty"`   // "" | "quota"
+	ErrorKind         string    `json:"error_kind,omitempty"`   // "" | "quota" | "rate_limit" | "overloaded" | "refusal" | "stream_cut"
 	ReportAt          time.Time `json:"report_at,omitempty"`
 	ReportDoneAt      time.Time `json:"report_done_at,omitempty"`
 	Ended             bool      `json:"ended,omitempty"`
@@ -964,14 +964,21 @@ type Settings struct {
 	RouterModel  string `json:"router_model,omitempty"`
 	RouterEffort string `json:"router_effort,omitempty"`
 	// Optional automatic fallback engine & model when the router hits
-	// deterministic quota exhaustion. Both empty disables auto-switching.
+	// deterministic quota exhaustion or an explicitly allowed failure class.
+	// Both empty disables auto-switching.
 	RouterFallbackKind  string `json:"router_fallback_kind,omitempty"`
 	RouterFallbackModel string `json:"router_fallback_model,omitempty"`
-	WorkerModel         string `json:"worker_model,omitempty"`
-	WorkerEffort        string `json:"worker_effort,omitempty"`
-	WorkerKind          string `json:"worker_kind"`
-	WorkerCwd           string `json:"worker_cwd"`
-	WorkerMachine       string `json:"worker_machine"`
+	// Optional explicit allowlist of failure classes eligible for automatic
+	// cold-switch fallback (quota | refusal | rate_limit | overloaded |
+	// stream_cut). Empty defaults to quota + refusal only; rate_limit (429),
+	// overloaded (529), and stream_cut (EOF/streamCut) auto-switch only when
+	// explicitly opted in after bounded retries are exhausted.
+	RouterFallbackOn []string `json:"router_fallback_on,omitempty"`
+	WorkerModel      string   `json:"worker_model,omitempty"`
+	WorkerEffort     string   `json:"worker_effort,omitempty"`
+	WorkerKind       string   `json:"worker_kind"`
+	WorkerCwd        string   `json:"worker_cwd"`
+	WorkerMachine    string   `json:"worker_machine"`
 	// Optional per-engine launch command overrides keyed by canonical kind
 	// (e.g. "claude", "codex", "agy"). Empty/omitted uses built-in defaults.
 	EngineOverrides map[string]EngineLaunchOverride `json:"engine_overrides,omitempty"`

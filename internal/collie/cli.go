@@ -211,6 +211,12 @@ func cliRequest(client *http.Client, method, path string, body any) (*http.Respo
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Content-Type", "application/json")
+		if pane := strings.TrimSpace(os.Getenv("HERDR_PANE_ID")); pane != "" {
+			req.Header.Set(headerColliePaneID, pane)
+		}
+		if sess := strings.TrimSpace(os.Getenv("COLLIE_SESSION_ID")); sess != "" {
+			req.Header.Set(headerCollieSessionID, sess)
+		}
 		return req, nil
 	}
 	resp, targetErr, reqErr := doCLIRequestWithTarget(client, context.Background(), method, cliTarget, buildReq)
@@ -572,13 +578,14 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	approvalAction := fs.String("approval-action", "", "optional external write scope bound to this --opt card (feishu_reply | forge_comment | peer_send | plugin:<id>:<verb>)")
 	approvalTarget := fs.String("approval-target", "", "optional target bound to this --opt card approval token")
 	approvalPayloadSHA256 := fs.String("approval-payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
+	approvalSession := fs.String("approval-session", "", "optional session_id strictly bound to this --opt card approval token")
 	var approveOpts flagList
 	fs.Var(&approveOpts, "approve-opt", "optional subset of --opt labels (or 1-based indices) that activate the approval token (repeatable)")
 	reordered, reorderMeta := reorderKnownFlagsFirstDetailed(args,
 		map[string]bool{
 			"thread": true, "re": true, "worker": true, "topic": true, "summary": true, "opt": true, "file": true, "supersedes": true, "suggest": true, "remind": true,
 			"source-label": true, "source-url": true,
-			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approve-opt": true,
+			"approval-action": true, "approval-target": true, "approval-payload-sha256": true, "approval-session": true, "approve-opt": true,
 		},
 		map[string]bool{"check": true, "source-handoff": true, "copy-open": true, "no-copy-open": true, "h": true, "help": true},
 	)
@@ -671,8 +678,12 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	if apSHA != "" {
 		body["approval_payload_sha256"] = apSHA
 	}
-	if aa == "" && (at != "" || apSHA != "" || len(approveOpts) > 0) {
-		return nil, "", fmt.Errorf("--approval-target / --approval-payload-sha256 / --approve-opt require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
+	as := strings.TrimSpace(*approvalSession)
+	if as != "" {
+		body["approval_session"] = as
+	}
+	if aa == "" && (at != "" || apSHA != "" || as != "" || len(approveOpts) > 0) {
+		return nil, "", fmt.Errorf("--approval-target / --approval-payload-sha256 / --approval-session / --approve-opt require an explicit --approval-action (supported: %s)", supportedApprovalActionsDesc)
 	}
 	var warn string
 	if sg := cleanSuggest(*suggest); sg != "" {
@@ -1412,10 +1423,32 @@ func cliStop(args []string) error {
 }
 
 func cliAnswer(args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: collie answer <worker> <choice number | label words | esc>")
+	fs := flag.NewFlagSet("answer", flag.ContinueOnError)
+	sessionID := fs.String("session", "", "optional worker session_id to bind this interactive approval")
+	paneID := fs.String("pane", "", "optional worker pane_id to bind this interactive approval")
+	dialogID := fs.String("dialog", "", "optional dialog_id fingerprint to bind this interactive approval")
+	reordered := reorderKnownFlagsFirst(args,
+		map[string]bool{"session": true, "pane": true, "dialog": true},
+		map[string]bool{"h": true, "help": true},
+	)
+	if err := fs.Parse(reordered); err != nil {
+		return err
 	}
-	b, err := cliCall("POST", "/api/super/answer", map[string]any{"worker": args[0], "choice": strings.Join(args[1:], " ")})
+	rest := fs.Args()
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: collie answer [--session ID] [--pane ID] [--dialog ID] <worker> <choice number | label words | esc>")
+	}
+	payload := map[string]any{"worker": rest[0], "choice": strings.Join(rest[1:], " ")}
+	if v := strings.TrimSpace(*sessionID); v != "" {
+		payload["session_id"] = v
+	}
+	if v := strings.TrimSpace(*paneID); v != "" {
+		payload["pane_id"] = v
+	}
+	if v := strings.TrimSpace(*dialogID); v != "" {
+		payload["dialog_id"] = v
+	}
+	b, err := cliCall("POST", "/api/super/answer", payload)
 	if err == nil {
 		printResult(b)
 	}
@@ -3801,8 +3834,11 @@ func parseApprovalConsume(args []string, helpOut io.Writer) (approvalConsumeRequ
 	action := fs.String("action", "", "required approval action scope (e.g. feishu_reply, forge_comment, peer_send, plugin:<id>:<verb>)")
 	target := fs.String("target", "", "optional target bound to the approval token")
 	payloadSHA256 := fs.String("payload-sha256", "", "optional 64-char lowercase hex SHA-256 digest of the approved payload")
+	sessionID := fs.String("session", "", "optional session_id bound to the approval token")
+	paneID := fs.String("pane", "", "optional pane_id bound to the approval token")
+	thread := fs.String("thread", "", "optional thread bound to the approval token")
 	reordered := reorderKnownFlagsFirst(args,
-		map[string]bool{"token": true, "action": true, "target": true, "payload-sha256": true},
+		map[string]bool{"token": true, "action": true, "target": true, "payload-sha256": true, "session": true, "pane": true, "thread": true},
 		map[string]bool{"h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
@@ -3823,7 +3859,15 @@ func parseApprovalConsume(args []string, helpOut io.Writer) (approvalConsumeRequ
 	if !ok {
 		return approvalConsumeRequest{}, errors.New("invalid --payload-sha256: must be 64 lowercase hex characters")
 	}
-	return approvalConsumeRequest{Token: tok, Action: act, Target: strings.TrimSpace(*target), PayloadSHA256: psha}, nil
+	return approvalConsumeRequest{
+		Token:         tok,
+		Action:        act,
+		Target:        strings.TrimSpace(*target),
+		PayloadSHA256: psha,
+		SessionID:     strings.TrimSpace(*sessionID),
+		PaneID:        strings.TrimSpace(*paneID),
+		Thread:        strings.TrimSpace(*thread),
+	}, nil
 }
 
 func runApprovalCLI(args []string, call func(method, path string, body any) ([]byte, error), out io.Writer) error {

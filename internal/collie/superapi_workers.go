@@ -1130,11 +1130,16 @@ func (s *Server) superStop(w http.ResponseWriter, r *http.Request) {
 }
 
 // superAnswer: the router answers a dialog a worker is stuck on, by choice
-// number, label words or "esc". The human sees what it picked.
+// number, label words or "esc". Optional session_id, pane_id, and dialog_id
+// bind the approval strictly to the worker's current session and exact prompt,
+// rejecting cross-session answers, stale dialogs, and duplicate replays.
 func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Worker string `json:"worker"`
-		Choice string `json:"choice"`
+		Worker    string `json:"worker"`
+		Choice    string `json:"choice"`
+		SessionID string `json:"session_id,omitempty"`
+		PaneID    string `json:"pane_id,omitempty"`
+		DialogID  string `json:"dialog_id,omitempty"`
 	}
 	if !decode(w, r, &body) {
 		return
@@ -1143,19 +1148,46 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 	sp.mu.Lock()
 	wk := sp.st.Workers[body.Worker]
 	var ref workerRef
+	var wkSession string
 	valid := wk != nil && !wk.Ended && !wk.Stopped && !wk.Hibernating && wk.PaneID != ""
 	if valid {
 		ref = sp.workerRefLocked(wk)
+		wkSession = strings.TrimSpace(wk.Session)
 	}
 	sp.mu.Unlock()
 	if !valid {
 		writeJSON(w, 404, map[string]any{"error": "no running worker " + body.Worker})
 		return
 	}
-	label := "Esc"
 	paneID := ref.paneID
+	if wantPane := strings.TrimSpace(body.PaneID); wantPane != "" && wantPane != paneID {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":  "session_mismatch",
+			"error": fmt.Sprintf("worker %s pane changed (%s != %s); refusing cross-session approval", body.Worker, paneID, wantPane),
+		})
+		return
+	}
+	liveSession := firstNonEmpty(wkSession, s.paneCurrentSessionID(r.Context(), paneID))
+	if wantSess := strings.TrimSpace(body.SessionID); wantSess != "" && wantSess != liveSession {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":  "session_mismatch",
+			"error": fmt.Sprintf("worker %s session mismatch; refusing cross-session approval", body.Worker),
+		})
+		return
+	}
+	label := "Esc"
+	dialogID := strings.TrimSpace(body.DialogID)
 	var err error
+	var rollbackDialog func()
 	if strings.EqualFold(strings.TrimSpace(body.Choice), "esc") {
+		if dialogID != "" {
+			var rerr error
+			rollbackDialog, rerr = sp.reserveAnsweredDialog(paneID, dialogID)
+			if rerr != nil {
+				writeApprovalError(w, rerr)
+				return
+			}
+		}
 		// Always allow escaping non-standard submenus/banners (e.g. Codex hooks
 		// detail tables or startup overlays) even when screenAsks() is false.
 		err = s.herdr.Call(r.Context(), "pane.send_keys", map[string]any{"pane_id": paneID, "keys": []string{"esc"}}, nil)
@@ -1166,10 +1198,18 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !screenAsks(rr.Text) {
-			writeJSON(w, 409, map[string]any{"error": body.Worker + " isn't showing a dialog now"})
+			writeJSON(w, 409, map[string]any{"code": "dialog_mismatch", "error": body.Worker + " isn't showing a dialog now"})
 			return
 		}
 		a := parseApproval(rr.Text)
+		liveDialogID := approvalDialogID(paneID, liveSession, a)
+		if dialogID != "" && dialogID != liveDialogID {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"code":  "dialog_mismatch",
+				"error": "interactive approval dialog changed before answer; refusing stale approval",
+			})
+			return
+		}
 		c, ok := pickChoice(a, body.Choice)
 		if !ok {
 			var list []string
@@ -1180,12 +1220,25 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !sp.activeWorkerRefCurrent(ref) {
-			writeJSON(w, 409, map[string]any{"error": "worker state changed before answer"})
+			writeJSON(w, 409, map[string]any{"code": "session_mismatch", "error": "worker state changed before answer"})
 			return
+		}
+		if dialogID != "" {
+			var rerr error
+			rollbackDialog, rerr = sp.reserveAnsweredDialog(paneID, dialogID)
+			if rerr != nil {
+				writeApprovalError(w, rerr)
+				return
+			}
+		} else {
+			dialogID = liveDialogID
 		}
 		label, err = strings.Join(strings.Fields(c.Label), " "), sp.choose(r.Context(), paneID, c)
 	}
 	if err != nil {
+		if rollbackDialog != nil {
+			rollbackDialog()
+		}
 		fail(w, err)
 		return
 	}
@@ -1195,7 +1248,14 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 		sp.addEntryLocked("event", cur.Thread, "替 "+cur.Name+" 选了："+clip(label, 80), cur.Name, "info")
 	}
 	sp.mu.Unlock()
-	writeJSON(w, 200, map[string]any{"ok": true, "picked": label})
+	resp := map[string]any{"ok": true, "picked": label}
+	if liveSession != "" {
+		resp["session_id"] = liveSession
+	}
+	if dialogID != "" {
+		resp["dialog_id"] = dialogID
+	}
+	writeJSON(w, 200, resp)
 }
 
 const (

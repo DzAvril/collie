@@ -172,6 +172,8 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     action          TEXT NOT NULL DEFAULT '',
     target          TEXT NOT NULL DEFAULT '',
     payload_sha256  TEXT NOT NULL DEFAULT '',
+    session_id      TEXT NOT NULL DEFAULT '',
+    pane_id         TEXT NOT NULL DEFAULT '',
     options_json    TEXT NOT NULL DEFAULT '[]',
     approve_opts    TEXT NOT NULL DEFAULT '[]',
     status          TEXT NOT NULL,
@@ -468,6 +470,24 @@ func migrateDB(db *sql.DB) error {
 	}
 	if !hasApprovalPayloadSHA {
 		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN payload_sha256 TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	hasApprovalSessionID, err := tableHasColumn(db, "approval_tokens", "session_id")
+	if err != nil {
+		return err
+	}
+	if !hasApprovalSessionID {
+		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	hasApprovalPaneID, err := tableHasColumn(db, "approval_tokens", "pane_id")
+	if err != nil {
+		return err
+	}
+	if !hasApprovalPaneID {
+		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN pane_id TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}

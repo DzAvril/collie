@@ -151,15 +151,18 @@ type PeerBroadcastView struct {
 }
 
 type PeerCircleSendRequest struct {
-	TopicID       string `json:"topic_id,omitempty"`
-	Kind          string `json:"kind,omitempty"` // fyi | ask (default fyi)
-	Subject       string `json:"subject,omitempty"`
-	Body          string `json:"body"`
-	Hop           int    `json:"hop,omitempty"`         // must be 0 or 1
-	InReplyTo     string `json:"in_reply_to,omitempty"` // must be empty for broadcasts
-	Confirm       bool   `json:"confirm"`
-	ApprovalToken string `json:"approval_token,omitempty"`
-	Preview       bool   `json:"preview,omitempty"`
+	TopicID         string `json:"topic_id,omitempty"`
+	Kind            string `json:"kind,omitempty"` // fyi | ask (default fyi)
+	Subject         string `json:"subject,omitempty"`
+	Body            string `json:"body"`
+	Hop             int    `json:"hop,omitempty"`         // must be 0 or 1
+	InReplyTo       string `json:"in_reply_to,omitempty"` // must be empty for broadcasts
+	Confirm         bool   `json:"confirm"`
+	ApprovalToken   string `json:"approval_token,omitempty"`
+	ApprovalSession string `json:"session_id,omitempty"`
+	ApprovalPane    string `json:"pane_id,omitempty"`
+	ApprovalThread  string `json:"thread,omitempty"`
+	Preview         bool   `json:"preview,omitempty"`
 }
 
 type PeerCircleSendResult struct {
@@ -1597,8 +1600,13 @@ func (pm *PeerManager) SendToCircle(ctx context.Context, circleID string, req Pe
 				Message: msg,
 			}
 		}
+		actx := approvalContext{
+			SessionID: strings.TrimSpace(req.ApprovalSession),
+			PaneID:    strings.TrimSpace(req.ApprovalPane),
+			Thread:    strings.TrimSpace(req.ApprovalThread),
+		}
 		var leaseErr error
-		lease, leaseErr = pm.sp.acquireApprovalLeaseWithPayload(approvalTok, approvalActionPeerBroadcast, approvalTarget, payloadSHA)
+		lease, leaseErr = pm.sp.acquireApprovalLeaseWithContext(approvalTok, approvalActionPeerBroadcast, approvalTarget, payloadSHA, actx)
 		if leaseErr != nil {
 			return PeerCircleSendResult{}, approvalHTTPStatus(leaseErr), leaseErr
 		}

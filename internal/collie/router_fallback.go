@@ -45,6 +45,11 @@ type routerFallbackState struct {
 	ResetHint      string    `json:"reset_hint,omitempty"`
 	AutoSwitchUsed bool      `json:"auto_switch_used,omitempty"`
 	ExhaustedKeys  []string  `json:"exhausted_keys,omitempty"`
+	TriggerClass   string    `json:"trigger_class,omitempty"`
+	TriggerDetail  string    `json:"trigger_detail,omitempty"`
+	FromBoundary   string    `json:"from_boundary,omitempty"`
+	ToBoundary     string    `json:"to_boundary,omitempty"`
+	AuditEventID   string    `json:"audit_event_id,omitempty"`
 }
 
 func (f *routerFallbackState) clone() *routerFallbackState {
@@ -921,6 +926,8 @@ func (sp *Super) handleRouterQuotaExhausted(ctx context.Context, pane, rawErr st
 	primaryModel := strings.TrimSpace(sp.st.Settings.RouterModel)
 	fbKind := normalizeRouterWebKind(sp.st.Settings.RouterFallbackKind)
 	fbModel := strings.TrimSpace(sp.st.Settings.RouterFallbackModel)
+	quotaFallbackAllowed := routerFallbackAllowsClass(sp.st.Settings, engineFailQuota)
+	overrides := cloneEngineOverrides(sp.st.Settings.EngineOverrides)
 
 	prevFB := sp.routerFallbackLocked().clone()
 	wasFallbackActive := prevFB != nil && prevFB.Active
@@ -959,7 +966,7 @@ func (sp *Super) handleRouterQuotaExhausted(ctx context.Context, pane, rawErr st
 
 	canAutoSwitch := false
 	resolvedFBKind := ""
-	if fbKind != "" && !autoAlreadyUsed && !wasFallbackActive {
+	if fbKind != "" && quotaFallbackAllowed && !autoAlreadyUsed && !wasFallbackActive {
 		fbKey := routerTargetKey(fbKind, fbModel)
 		curCanon := canonicalQuotaPoolKind(curKind)
 		fbCanon := canonicalQuotaPoolKind(fbKind)
@@ -977,7 +984,11 @@ func (sp *Super) handleRouterQuotaExhausted(ctx context.Context, pane, rawErr st
 			(fbPoolKey != "" && exhaustedPools[fbPoolKey]) ||
 			(fbCanon == curCanon && sameQuotaPool(qSnap, hasQuota, curCanon, curModel, "", fbEffModel, fbEffLabel, now)) ||
 			fbPct == 0
-		if !sameRouterTarget(curKind, curModel, fbKind, fbModel) && !exhaustedSet[fbKey] && !samePoolBlocked {
+		boundaryOK, fromB, toB := sp.s.canAutoColdSwitchBoundary(curKind, fbKind, overrides)
+		if !boundaryOK {
+			log.Printf("router quota fallback blocked by trust boundary (%s[%s] -> %s[%s]); presenting explicit switch card instead", curKind, fromB, fbKind, toB)
+		}
+		if boundaryOK && !sameRouterTarget(curKind, curModel, fbKind, fbModel) && !exhaustedSet[fbKey] && !samePoolBlocked {
 			if sp.s == nil {
 				resolvedFBKind = fbKind
 				canAutoSwitch = true
@@ -989,7 +1000,7 @@ func (sp *Super) handleRouterQuotaExhausted(ctx context.Context, pane, rawErr st
 	}
 
 	if canAutoSwitch {
-		sp.executeAutoQuotaFallback(ctx, curKind, curModel, curKey, resolvedFBKind, fbModel, reset, prevFB, blocked, now)
+		sp.executeAutoQuotaFallback(ctx, curKind, curModel, curKey, resolvedFBKind, fbModel, rawErr, reset, overrides, prevFB, blocked, now)
 		return
 	}
 
@@ -1025,6 +1036,8 @@ func (sp *Super) handleRouterRefusal(
 
 	fbKind := normalizeRouterWebKind(sp.st.Settings.RouterFallbackKind)
 	fbModel := strings.TrimSpace(sp.st.Settings.RouterFallbackModel)
+	refusalFallbackAllowed := routerFallbackAllowsClass(sp.st.Settings, engineFailRefusal)
+	overrides := cloneEngineOverrides(sp.st.Settings.EngineOverrides)
 
 	prevFB := sp.routerFallbackLocked().clone()
 	wasFallbackActive := prevFB != nil && prevFB.Active
@@ -1068,7 +1081,7 @@ func (sp *Super) handleRouterRefusal(
 
 	canAutoSwitch := false
 	resolvedFBKind := ""
-	if canLaunchNow && fbKind != "" && !wasFallbackActive && !autoAlreadyUsed && !inCooldown {
+	if canLaunchNow && fbKind != "" && refusalFallbackAllowed && !wasFallbackActive && !autoAlreadyUsed && !inCooldown {
 		fbKey := routerTargetKey(fbKind, fbModel)
 		fbCanon := canonicalQuotaPoolKind(fbKind)
 		fbEffModel := fbModel
@@ -1080,7 +1093,11 @@ func (sp *Super) handleRouterRefusal(
 			}
 		}
 		_, fbPct, _ := resolveModelQuotaPool(qSnap, hasQuota, fbCanon, fbEffModel, fbEffLabel, now)
-		if !sameRouterTarget(curKind, curModel, fbKind, fbModel) && !exhaustedSet[fbKey] && fbPct != 0 {
+		boundaryOK, fromB, toB := sp.s.canAutoColdSwitchBoundary(curKind, fbKind, overrides)
+		if !boundaryOK {
+			log.Printf("router refusal fallback blocked by trust boundary (%s[%s] -> %s[%s]); presenting explicit switch card instead", curKind, fromB, fbKind, toB)
+		}
+		if boundaryOK && !sameRouterTarget(curKind, curModel, fbKind, fbModel) && !exhaustedSet[fbKey] && fbPct != 0 {
 			if sp.s == nil {
 				resolvedFBKind = fbKind
 				canAutoSwitch = true
@@ -1092,7 +1109,7 @@ func (sp *Super) handleRouterRefusal(
 	}
 
 	if canAutoSwitch {
-		sp.executeAutoRefusalFallback(ctx, pane, curKind, curModel, curKey, resolvedFBKind, fbModel, prevFB, blocked, now)
+		sp.executeAutoRefusalFallback(ctx, pane, curKind, curModel, curKey, resolvedFBKind, fbModel, rawErr, overrides, prevFB, blocked, now)
 		return
 	}
 
@@ -1115,11 +1132,13 @@ func (sp *Super) handleRouterRefusalFromDialog(ctx context.Context, pane, rawErr
 
 func (sp *Super) executeAutoRefusalFallback(
 	ctx context.Context,
-	pane, fromKind, fromModel, fromKey, toKind, toModel string,
+	pane, fromKind, fromModel, fromKey, toKind, toModel, rawErr string,
+	overrides map[string]EngineLaunchOverride,
 	prevFB *routerFallbackState,
 	blocked []string,
 	now time.Time,
 ) {
+	_, fromB, toB := sp.s.canAutoColdSwitchBoundary(fromKind, toKind, overrides)
 	sp.mu.Lock()
 	sp.routerLastRefusalSwitchAt = now
 	guard := sp.takeInstructionsGuardLocked()
@@ -1143,6 +1162,10 @@ func (sp *Super) executeAutoRefusalFallback(
 	nextFB.ToModel = toModel
 	nextFB.ActivatedAt = now
 	nextFB.AutoSwitchUsed = true
+	nextFB.TriggerClass = engineFailRefusal
+	nextFB.TriggerDetail = clip(oneLine(strings.TrimSpace(rawErr)), 200)
+	nextFB.FromBoundary = fromB
+	nextFB.ToBoundary = toB
 	nextFB.markExhausted(fromKey)
 
 	fromLabel := sp.formatRouterTargetLabel(fromKind, fromModel)
@@ -1153,7 +1176,6 @@ func (sp *Super) executeAutoRefusalFallback(
 	)
 
 	sp.mu.Lock()
-	sp.setRouterFallbackLocked(nextFB)
 	sp.routerErr = nil
 	sp.routerNeedsNetRebuild = false
 	sp.requeueTriggersForRouterLocked(blocked)
@@ -1168,6 +1190,8 @@ func (sp *Super) executeAutoRefusalFallback(
 
 	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
+	nextFB.AuditEventID = e.ID
+	sp.setRouterFallbackLocked(nextFB)
 	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, targetChan != "") {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID
@@ -1374,12 +1398,14 @@ func (sp *Super) postRefusalRecoveryCard(
 
 func (sp *Super) executeAutoQuotaFallback(
 	ctx context.Context,
-	fromKind, fromModel, fromKey, toKind, toModel string,
+	fromKind, fromModel, fromKey, toKind, toModel, rawErr string,
 	reset quotaResetHint,
+	overrides map[string]EngineLaunchOverride,
 	prevFB *routerFallbackState,
 	blocked []string,
 	now time.Time,
 ) {
+	_, fromB, toB := sp.s.canAutoColdSwitchBoundary(fromKind, toKind, overrides)
 	histRef := sp.archiveRouterSessionBeforeSwitch(ctx, "Collie · 切至备用前的会话（"+now.Format("01-02 15:04")+"）")
 
 	nextFB := prevFB.clone()
@@ -1394,6 +1420,10 @@ func (sp *Super) executeAutoQuotaFallback(
 	nextFB.ActivatedAt = now
 	nextFB.ResetHint = reset.Text
 	nextFB.AutoSwitchUsed = true
+	nextFB.TriggerClass = engineFailQuota
+	nextFB.TriggerDetail = clip(oneLine(strings.TrimSpace(rawErr)), 200)
+	nextFB.FromBoundary = fromB
+	nextFB.ToBoundary = toB
 	nextFB.markExhausted(fromKey)
 
 	fromLabel := sp.formatRouterTargetLabel(fromKind, fromModel)
@@ -1405,7 +1435,6 @@ func (sp *Super) executeAutoQuotaFallback(
 	)
 
 	sp.mu.Lock()
-	sp.setRouterFallbackLocked(nextFB)
 	sp.routerErr = nil
 	sp.requeueTriggersForRouterLocked(blocked)
 	sp.clearBlockedTriggersLocked()
@@ -1416,6 +1445,8 @@ func (sp *Super) executeAutoQuotaFallback(
 	// never filtered out as wakeup chatter) and mirror to configured channels.
 	targetChan := sp.resolveTriggersIMChannelLocked(blocked)
 	e := sp.addEntryLocked("event", mainThread, noticeText, histRef, "info")
+	nextFB.AuditEventID = e.ID
+	sp.setRouterFallbackLocked(nextFB)
 	if sp.queueNotifyWithOriginLocked("event", noticeText, "info", nil, false, targetChan != "") {
 		n := &sp.notifyBuf[len(sp.notifyBuf)-1]
 		n.entryID = e.ID

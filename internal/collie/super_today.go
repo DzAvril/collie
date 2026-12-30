@@ -1874,6 +1874,8 @@ var todayFriendlyErrorZh = map[string]string{
 	"network":        "网络连接异常，暂时无法连通服务",
 	"context_length": "上下文超出模型上限，需精简或新开对话",
 	"overloaded":     "模型服务暂时过载，请稍后再试",
+	"refusal":        "触发上游安全拒答，请切换引擎或新开会话",
+	"stream_cut":     "响应流中途中断，可稍后重试或切换引擎",
 	"server_error":   "上游服务暂时异常，请稍后重试",
 	"region":         "当前网络地区不支持该模型服务",
 	"model_invalid":  "所选模型不可用，请在设置中检查模型配置",
@@ -1954,10 +1956,14 @@ func todayFriendlyError(raw string) (kind string, summary string) {
 		kind = "region"
 	case todayErrContextLenRe.MatchString(s):
 		kind = "context_length"
-	case todayErrOverloadedRe.MatchString(s):
+	case isWorkerContentBlockedError(s):
+		kind = "refusal"
+	case isWorkerOverloadedError(s) || todayErrOverloadedRe.MatchString(s):
 		kind = "overloaded"
 	case todayErrRateLimitRe.MatchString(s):
 		kind = "rate_limit"
+	case isWorkerStreamCutError(s):
+		kind = "stream_cut"
 	case isWorkerCLIAuthError(s) || todayErrAuthRe.MatchString(s):
 		kind = "auth"
 	case todayErrTimeoutRe.MatchString(s):

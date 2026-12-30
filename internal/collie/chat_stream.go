@@ -668,6 +668,16 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 				} else if dt, ok := readDetection(); ok {
 					if screenAsks(dt) {
 						ap := parseApproval(dt)
+						sessID := ""
+						if info.Agent.Session != nil {
+							sessID = strings.TrimSpace(info.Agent.Session.Value)
+						}
+						if sessID == "" {
+							sessID = s.paneCurrentSessionID(ctx, id)
+						}
+						ap.PaneID = id
+						ap.SessionID = sessID
+						ap.DialogID = approvalDialogID(id, sessID, ap)
 						if _, isQuota := detectQuotaExhaustedDialog(dt, cliAuthDetectOptions{}); isQuota {
 							ap.Kind = workerBlockedKindQuota
 							blockedKind = workerBlockedKindQuota
@@ -681,7 +691,7 @@ func (s *Server) streamChat(w http.ResponseWriter, r *http.Request) {
 						live["asking"] = false
 					}
 				}
-			} else if status == "error" && errorKind != "" {
+			} else if (status == "error" || status == "retrying") && errorKind != "" {
 				live["error_kind"] = errorKind
 			} else if status == "working" && err == nil && info.Agent.Agent != nil {
 				if dt, ok := readDetection(); ok {
@@ -846,6 +856,34 @@ func (s *Server) lastMessage(w http.ResponseWriter, r *http.Request) {
 
 // paneAsk: the dialog a pane is showing, if any, so it can be answered from
 // Collie's conversation without opening the pane.
+// paneCurrentSessionID resolves the active session identifier bound to paneID
+// (checking Super's live router/worker bindings first, then Herdr agent.get).
+func (s *Server) paneCurrentSessionID(ctx context.Context, paneID string) string {
+	paneID = strings.TrimSpace(paneID)
+	if s == nil || paneID == "" {
+		return ""
+	}
+	if s.sup != nil {
+		s.sup.mu.Lock()
+		sess := s.sup.resolveCallerSessionForPaneLocked(paneID)
+		s.sup.mu.Unlock()
+		if sess != "" {
+			return sess
+		}
+	}
+	if s.herdr != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		var info struct {
+			Agent agentDetail `json:"agent"`
+		}
+		if err := s.herdr.Call(probeCtx, "agent.get", map[string]any{"target": paneID}, &info); err == nil && info.Agent.Session != nil {
+			return strings.TrimSpace(info.Agent.Session.Value)
+		}
+	}
+	return ""
+}
+
 func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
 	paneID := r.PathValue("id")
 	res, err := s.herdr.Read(r.Context(), paneID, "detection", "text", 0)
@@ -858,6 +896,10 @@ func (s *Server) paneAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ap := parseApproval(res.Text)
+	sessID := s.paneCurrentSessionID(r.Context(), paneID)
+	ap.PaneID = paneID
+	ap.SessionID = sessID
+	ap.DialogID = approvalDialogID(paneID, sessID, ap)
 	resp := map[string]any{"asking": true, "approval": ap}
 	if _, isQuota := detectQuotaExhaustedDialog(res.Text, cliAuthDetectOptions{}); isQuota {
 		ap.Kind = workerBlockedKindQuota

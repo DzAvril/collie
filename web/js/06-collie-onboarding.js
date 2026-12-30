@@ -1,10 +1,13 @@
-  const ONB_CODES = ["not_installed", "auth", "region", "rate", "quota", "network", "launch_failed", "unknown"];
+  const ONB_CODES = ["not_installed", "auth", "region", "rate", "overloaded", "quota", "refusal", "stream_cut", "network", "launch_failed", "unknown"];
   const ONB_BADGE = {
     not_installed: { key: "collie.onb.failBadge.not_installed", zh: "引擎未安装" },
     auth: { key: "collie.onb.failBadge.auth", zh: "凭据已过期" },
     region: { key: "collie.onb.failBadge.region", zh: "当前地区不支持" },
     rate: { key: "collie.onb.failBadge.rate", zh: "额度暂受限" },
+    overloaded: { key: "collie.onb.failBadge.overloaded", zh: "服务过载" },
     quota: { key: "collie.onb.failBadge.quota", zh: "额度不足" },
+    refusal: { key: "collie.onb.failBadge.refusal", zh: "安全拒答" },
+    stream_cut: { key: "collie.onb.failBadge.stream_cut", zh: "响应断流" },
     network: { key: "collie.onb.failBadge.network", zh: "网络连接异常" },
     launch_failed: { key: "collie.onb.failBadge.launch_failed", zh: "启动失败" },
     unknown: { key: "collie.onb.failBadge.unknown", zh: "启动遇到问题" },
@@ -14,7 +17,10 @@
     auth: { key: "collie.onb.failTitle.auth", zh: "{engine} 登录态已过期" },
     region: { key: "collie.onb.failTitle.region", zh: "{engine} 不支持当前网络地区" },
     rate: { key: "collie.onb.failTitle.rate", zh: "{engine} 当前触发频率限制" },
+    overloaded: { key: "collie.onb.failTitle.overloaded", zh: "{engine} 上游服务过载（529）" },
     quota: { key: "collie.onb.failTitle.quota", zh: "{engine} 额度已用完" },
+    refusal: { key: "collie.onb.failTitle.refusal", zh: "{engine} 触发模型安全拒答" },
+    stream_cut: { key: "collie.onb.failTitle.stream_cut", zh: "{engine} 响应流中途中断" },
     network: { key: "collie.onb.failTitle.network", zh: "{engine} 连接网络失败" },
     launch_failed: { key: "collie.onb.failTitle.launch_failed", zh: "{engine} 启动失败" },
     unknown: { key: "collie.onb.failTitle.unknown", zh: "{engine} 暂时无法启动" },
@@ -24,7 +30,10 @@
     auth: { key: "collie.onb.failHuman.auth", zh: "你已登录 Collie，但底层 {engine} CLI 的本机登录凭据已失效，暂时无法建立对话。你可以先一键切到其他已就绪引擎，或在终端重新登录后重试。" },
     region: { key: "collie.onb.failHuman.region", zh: "当前网络出口落在了该引擎不支持的地区（常见为代理节点波动）。可切换代理节点后重试，或直接切换到其他已装引擎。" },
     rate: { key: "collie.onb.failHuman.rate", zh: "上游接口返回了临时限流，预计几分钟后自动恢复。你可以先切到本机已就绪的其他引擎继续对话。" },
+    overloaded: { key: "collie.onb.failHuman.overloaded", zh: "上游模型服务暂时过载（HTTP 529），自动重试后仍未恢复。你可以稍后重试，或切换到本机已就绪的其他引擎。" },
     quota: { key: "collie.onb.failHuman.quota", zh: "{engine} 账户额度或余额已用完，暂时无法发起请求。请在对应账户补充额度后重试，或切换到其他已装引擎。" },
+    refusal: { key: "collie.onb.failHuman.refusal", zh: "当前回合触发了上游安全分类器或内容过滤拒答，未能输出回复。建议切换到其他引擎或新开干净会话重试。" },
+    stream_cut: { key: "collie.onb.failHuman.stream_cut", zh: "上游流式响应在传输中途意外断开（EOF/streamCut），自动重试后仍未恢复。可稍后重试或切换到其他已装引擎。" },
     network: { key: "collie.onb.failHuman.network", zh: "{engine} 无法连接到网络服务，可能是网络、代理或 DNS 问题。检查网络后重试，或切换到其他已装引擎。" },
     launch_failed: { key: "collie.onb.failHuman.launch_failed", zh: "{engine} 进程启动后未能就绪。可展开技术细节查看原始诊断，或重试启动、切换其他引擎。" },
     unknown: { key: "collie.onb.failHuman.unknown", zh: "{engine} 启动时遇到未预期的问题。展开技术细节查看诊断，或重试启动、切换其他已装引擎。" },
@@ -32,7 +41,10 @@
   const ONB_HINT = {
     region: { key: "collie.onb.hint.region", zh: "切换代理节点到受支持地区后点击重试，或切换其他引擎。" },
     rate: { key: "collie.onb.hint.rate", zh: "等待几分钟后点击重试。" },
+    overloaded: { key: "collie.onb.hint.overloaded", zh: "等待上游过载恢复后重试，或切换其他引擎。" },
     quota: { key: "collie.onb.hint.quota", zh: "在对应 CLI 账户中补充额度后重试。" },
+    refusal: { key: "collie.onb.hint.refusal", zh: "切换其他引擎或新开干净会话后再试。" },
+    stream_cut: { key: "collie.onb.hint.stream_cut", zh: "稍后点击重试，或切换其他引擎。" },
     network: { key: "collie.onb.hint.network", zh: "检查网络或代理设置后重试。" },
     generic: { key: "collie.onb.hint.generic", zh: "查看上方诊断，或切换其他引擎。" },
   };
