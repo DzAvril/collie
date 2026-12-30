@@ -27,6 +27,9 @@ func TestMobileWorkerQuickSwitchLite(t *testing.T) {
 		if strings.Contains(src, "wd-scrub-lens") || strings.Contains(src, "is-scrubbing") {
 			t.Fatalf("web/%s must not include header horizontal scrub gesture (lite scope)", rel)
 		}
+		if strings.Contains(src, "mob-wk-foot-hint") || strings.Contains(src, "switchMainFootHint") {
+			t.Fatalf("web/%s must not retain removed footer hint markup/style", rel)
+		}
 	}
 	swCSSBytes, err := rawFS.ReadFile("css/01f-mobile-worker-switch.css")
 	if err != nil {
@@ -470,6 +473,7 @@ for (const [label, appPath, workerPath] of [
     assert.ok(idxBlk >= 0 && idxErr > idxBlk && idxRun > idxErr, label + ": popover sorts blocked -> error -> working");
     assert.ok(idxSep > idxRun && idxDone > idxSep, label + ": recently-done retained at bottom after divider");
     assert.ok(html.includes('data-mob-wk-all="1"') && html.includes("全部工作区"), label + ": main popover includes All workspaces footer");
+    assert.ok(!html.includes("mob-wk-foot-hint") && !html.includes("点任一任务直达详情") && !html.includes("Tap a task to open details"), label + ": main popover omits redundant left footer hint");
 
     // Anti-bounce: pointerdown on trigger + click closes without re-opening.
     E.ctx.document.dispatchDoc("pointerdown", { target: E.getEl("#mob-live-btn") });

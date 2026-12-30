@@ -297,7 +297,7 @@ for (const tgt of appTargets) {
 
   // Zero-bloat guard: every row has at most 2 hover action buttons (rename + pin, NO 3rd icon),
   // and no snooze / undo toast / extra bucket headers exist.
-  const rowWraps = listHtml.match(/<div class="th-row-wrap[\s\S]*?<\/div>\s*(?:<button type="button" class="th-wk-sub|<\/div>)/g) || [];
+  const rowWraps = listHtml.match(/<div class="th-row-wrap[\s\S]*?<\/div>\s*<\/div>/g) || [];
   assert.ok(rowWraps.length >= 5, tgt.label + ": expected rendered rows");
   for (const w of rowWraps) {
     const actionBtns = (w.match(/class="th-(?:rename|pin|close|snooze)-btn/g) || []).length;

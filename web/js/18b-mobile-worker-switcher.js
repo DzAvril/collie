@@ -407,7 +407,7 @@
       ? `${snap.active.length ? '<hr class="mob-wk-sep">' : ""}${snap.recentDone.map(rowHtml).join("")}`
       : "";
     const footHtml = !isDrawer
-      ? `<hr class="mob-wk-sep"><div class="mob-wk-pop-foot"><span class="mob-wk-foot-hint">${esc(tx("worker.switchMainFootHint", "点任一任务直达详情"))}</span><button type="button" class="mob-wk-foot-btn" data-mob-wk-all="1">${esc(tx("worker.switchAllWorkspaces", "全部工作区"))} →</button></div>`
+      ? `<hr class="mob-wk-sep"><div class="mob-wk-pop-foot"><button type="button" class="mob-wk-foot-btn" data-mob-wk-all="1">${esc(tx("worker.switchAllWorkspaces", "全部工作区"))} →</button></div>`
       : "";
     const html = `<div class="mob-wk-pop-head"><span>${esc(headTitle)}</span><span class="mob-wk-pop-sub">${esc(headSub)}</span></div>`
       + `<div class="mob-wk-list">${activeHtml}${doneHtml}</div>${footHtml}`;

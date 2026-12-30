@@ -406,7 +406,7 @@ async function runSuite(label, src) {
   );
   assert.ok(!thHtml.includes('data-np-task="tk-solo"') && !thHtml.includes(">独立跨天任务<"), label + ": unlinked standalone task file tk-solo is omitted from conversation Topics list");
   assert.ok(!thHtml.includes("data-th-standalone-worker"), label + ": unowned workers stay out of Topics");
-  assert.ok(thHtml.includes('data-th-worker="wk-parser"') && thHtml.includes("th-wk-sub"), label + ": conversation topic with live worker renders clickable worker sub-row");
+  assert.ok(!thHtml.includes("data-th-worker=") && !thHtml.includes("th-wk-sub"), label + ": overview conversation topics omit worker sub-rows and keep status signals on the topic row");
   assert.ok(thHtml.includes("np-th-inactive-fold") && thHtml.includes('data-th-pick="h1"'), label + ": >30m settled topic h1 starts inside history fold");
 
   // D) Topic pinning: pin history topic h1 with 404 fallback -> promotes to TOP of active zone,

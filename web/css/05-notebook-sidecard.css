@@ -1060,12 +1060,12 @@ html.is-idle .np-skel-bar { animation: none; }
   }
   .notepane .th-inline-form { top: 6px; left: 25px; right: 8px; }
   .notepane .th-inline-form .th-inline-input { font-size: 13px; line-height: 1.45; }
+  .notepane .th-wk-fold-btn { padding: 5px 8px 5px 25px; font-size: 12px; min-block-size: 30px; }
   .notepane .th-wk-list::before { left: 6.5px; }
   .notepane .th-wk-sub { padding-left: 25px; font-size: 12px; }
   .notepane .th-wk-sub.is-exp { padding: 5px 8px 5px 25px; font-size: 12.5px; min-block-size: 30px; }
   .notepane .th-wk-hint { font-size: 10.5px; }
   .notepane .th-wk-toggle { padding: 5px 8px 5px 25px; font-size: 12px; min-block-size: 30px; }
-  .notepane .th-wk-sub-more { font-size: 10.5px; }
   .notepane .np-th-calm-sep { margin: 8px 4px; }
   .notepane .th-pop-main { align-items: start; }
   .notepane .th-pop-dot { margin-top: 7px; }
@@ -1279,6 +1279,7 @@ html.is-idle .np-skel-bar { animation: none; }
   .notepane .th-pin-btn.is-pinned::after { content: ""; position: absolute; inset: -6px; }
   .notepane .np-plan-src-link,
   .notepane .np-adhoc-link,
+  .notepane .th-wk-fold-btn,
   .notepane .th-wk-sub.is-exp,
   .notepane .th-wk-toggle { min-block-size: 34px; }
 }
@@ -1290,7 +1291,7 @@ html.is-idle .np-skel-bar { animation: none; }
   .np-adhoc-body > .np-adhoc-body-inner, .np-adhoc-link, .np-adhoc-toggle,
   .np-more-pill, .np-sec-chev, .notes-scrim, .notes-scrim.is-drag-dismissing,
   .np-plan-row, .np-okr-obj-btn, .np-plan-src-link, .np-pin-row, .np-pin-time, .np-pin-unpin,
-  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico, .th-wk-dot, .th-wk-toggle {
+  .np-timer-btn, .tm-row.is-timer-focus, .np-bm-ico, .th-wk-fold-btn, .th-wk-fold-chev, .th-wk-dot, .th-wk-toggle {
     transition: none !important;
     animation: none !important;
   }

@@ -1619,7 +1619,7 @@
   });
   notesPane?.addEventListener("keydown", (ev) => {
     if ((ev.key !== "ArrowDown" && ev.key !== "ArrowUp") || ev.target?.matches?.("[role=tab], input, textarea")) return;
-    const rowSel = ".th-pop-item, .th-wk-sub, .th-wk-toggle, .np-pin-row, .np-plan-row, .np-file, .np-timer-btn";
+    const rowSel = ".th-pop-item, .th-wk-fold-btn, .th-wk-sub, .th-wk-toggle, .np-pin-row, .np-plan-row, .np-file, .np-timer-btn";
     const rows = [...(notesPane.querySelectorAll?.(rowSel) || [])].filter((el) => el.offsetParent !== null);
     if (!rows.length) return;
     const i = rows.indexOf(ev.target?.closest?.(rowSel));
@@ -1644,7 +1644,7 @@
     if (ev.target.closest("#np-close, #np-handle, #np-exp-btn, .topic-merge-hint, .th-inline-form, .np-pin-grp, .np-todo, [data-unpin], [data-goto-pin]")) return;
     const tabBtn = ev.target.closest("[data-np-tab]");
     if (tabBtn) { ev.preventDefault(); ev.stopPropagation(); switchNotebookTab(tabBtn.dataset.npTab); return; }
-    if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
+    if (ev.target.closest("#np-tabs, [data-th-pick], [data-th-rename], [data-th-pin], [data-th-continue], [data-th-wk-fold], [data-th-worker], [data-th-wk-more], [data-th-standalone-worker], [data-th-inactive-toggle], [data-th-search]")) return;
     const wbFoldBtn = ev.target.closest("[data-np-wb-fold]");
     if (wbFoldBtn) { ev.preventDefault(); ev.stopPropagation(); toggleNbWbFold(wbFoldBtn.dataset.npWbFold); return; }
     const wbMoreBtn = ev.target.closest("[data-np-wb-more]");

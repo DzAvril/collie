@@ -57,8 +57,19 @@
     const ms = Date.parse(s);
     return Number.isFinite(ms) && ms > 0 ? s : "";
   }
-  var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null, _nbWkExpRoot = "";
+  var _nbTopicStuckRows = 0, _nbTopicPendingRows = 0, _nbTopicUnreadRows = 0, nbRenameState = null, _nbWkFoldRoot = "", _nbWkExpRoot = "";
   const wkCreatedMs = (w, a) => (a && typeof liveCreatedMs === "function" ? liveCreatedMs(a) : 0) || toValidTs(w?.created_at);
+  function notebookWorkerFoldSummary(active, done) {
+    const a = active || [], d = (done || []).length;
+    if (!a.length && !d) return null;
+    const stuck = a.filter(isWorkerStuckStatus), blk = stuck.filter((w) => w?.status === "blocked").length, err = stuck.length - blk, run = a.length - stuck.length;
+    const tone = blk ? "warn" : err ? "danger" : a.length ? "active" : "done";
+    const text = stuck.length
+      ? [blk && tx("notes.wkBlk", "", { n: blk }), err && tx("notes.wkErr", "", { n: err }), run && tx("notes.wkRun", "", { n: run }), d && tx("notes.wkDone", "", { n: d })].filter(Boolean).join(" · ")
+      : run && d ? `${tx("notes.wkRun", "", { n: run })} · ${tx("notes.wkDone", "", { n: d })}`
+        : run ? tx("side.mobTopicRunning", "", { n: run }) : tx("notes.wkDoneOnly", "", { n: d });
+    return { text, tone };
+  }
   function notebookWorkerMetaText(wk, now = Date.now()) {
     if (!wk) return { text: "", isStuck: false, isDone: false };
     if (wk.isRecentDone) {
@@ -297,6 +308,7 @@
     }
     if (cl.contains("th-pop-dot")) return "dot";
     if (cl.contains("th-wk-dot")) return "wk-dot";
+    if (cl.contains("th-wk-fold-btn")) return "wk-fold:" + (el.getAttribute?.("data-th-wk-fold") || "");
     if (cl.contains("th-wk-sub")) return "wk:" + (el.getAttribute?.("data-th-worker") || "");
     if (cl.contains("np-th-calm-sep")) return "sep:" + (el.getAttribute?.("data-sep") || "");
     if (cl.contains("np-fold-more")) return cl.contains("np-th-inactive-fold") ? "fold-inact" : el.querySelector?.(".np-th-search-more.is-solo") ? "fold-search" : "fold-more";
@@ -338,7 +350,7 @@
         _nbPlace(oldParent, match, oldParent.children[i] || null);
       } else {
         _nbPlace(oldParent, nextEl, oldParent.children[i] || null);
-        if (nextEl.classList?.contains("th-card") || nextEl.tagName === "LI" || nextEl.classList?.contains("th-wk-sub") || nextEl.classList?.contains("th-wk-list")) ctx.entered?.push(nextEl);
+        if (nextEl.classList?.contains("th-card") || nextEl.tagName === "LI" || nextEl.classList?.contains("th-wk-fold-btn") || nextEl.classList?.contains("th-wk-sub") || nextEl.classList?.contains("th-wk-list")) ctx.entered?.push(nextEl);
         else _nbAdoptPooled(nextEl, ctx);
       }
     }
@@ -409,7 +421,7 @@
     const dur = 240, easing = "cubic-bezier(0.22, 1, 0.36, 1)", flipAnims = [];
     for (const [el, dy] of plan) { const a = _nbPlay(el, [{ transform: `translate3d(0, ${dy.toFixed(1)}px, 0)` }, { transform: "translate3d(0, 0, 0)" }], { duration: dur, easing }); if (a) flipAnims.push(a); }
     for (const el of visEntered) {
-      const isSub = el.classList?.contains("th-wk-sub") || el.classList?.contains("th-wk-list") || el.tagName === "LI", eOpt = { duration: isSub ? 175 : 195, delay: 45, easing, fill: "backwards" };
+      const isSub = el.classList?.contains("th-wk-fold-btn") || el.classList?.contains("th-wk-sub") || el.classList?.contains("th-wk-list") || el.tagName === "LI", eOpt = { duration: isSub ? 175 : 195, delay: 45, easing, fill: "backwards" };
       if (_nbFadeAnims.has(el)) { _nbCancel(_nbFadeAnims.get(el)); _nbFadeAnims.delete(el); }
       const fade = _nbPlay(el, [{ opacity: 0 }, { opacity: 1 }], eOpt);
       if (fade) { const drop = () => { if (_nbFadeAnims.get(el) === fade) _nbFadeAnims.delete(el); }; _nbFadeAnims.set(el, fade); _nbAnimDone(fade).then(drop, drop); }
@@ -434,8 +446,10 @@
   function renderCollieThreadsMenu(threadInfo, allEntries) {
     if (!thPopList) return;
     const now = Date.now(), curRoot = activeThreadRoot || "";
+    if (_nbWkFoldRoot && _nbWkFoldRoot !== curRoot) _nbWkFoldRoot = "";
     if (_nbWkExpRoot && _nbWkExpRoot !== curRoot) _nbWkExpRoot = "";
-    const wkExp = !!(curRoot && _nbWkExpRoot === curRoot);
+    const wkOpen = !!(curRoot && _nbWkFoldRoot === curRoot);
+    const wkExp = !!(wkOpen && _nbWkExpRoot === curRoot);
     const expNow = typeof isNotebookExpanded === "function" ? isNotebookExpanded() : !!notesPane?.classList?.contains?.("is-expanded");
     const topicModeNow = typeof isNotebookTopicMode === "function" ? isNotebookTopicMode() : false;
     const topics = sup.topics || [], { byName: workerByName } = getWorkerLookup(), agentByName = getAgentByName();
@@ -456,7 +470,7 @@
       }).join(",")).join(";"),
       endedWkSig,
       _nbHistExtra,
-      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, wkExp ? 1 : 0, curRoot ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
+      pendingChatDeleteSig(), pinnedTopicsFingerprint(), readCursorId, serverReadCursorId, trFl, _topicReadGen, curRoot, topicModeNow ? 1 : 0, topicModeNow && expNow ? 1 : 0, wkOpen ? 1 : 0, wkExp ? 1 : 0, wkOpen ? Math.floor(now / 60000) : 0, curLang(), identityProfile.rev, routerHealthKey, dayBounds(), cold, sup.earlier ? 1 : 0,
     ].join("|");
     if (input === _thPopInputSig) return;
     _thPopInputSig = input;
@@ -477,9 +491,12 @@
           ...(focusedRow.recentDoneWorkers || []),
         ]
       : null;
-    const focusedMeta = focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "";
+    const focusedFoldSum = hasFocused ? notebookWorkerFoldSummary(focusedRow.activeWorkers, focusedRow.recentDoneWorkers) : null;
+    const focusedMeta = wkOpen
+      ? (focusedWksSorted?.map((wk) => `${wk.name}:${wk.isRecentDone ? "D" : "A"}:${notebookWorkerMetaText(wk, now).text}`).join(",") || "")
+      : (focusedFoldSum ? `${focusedFoldSum.tone}:${focusedFoldSum.text}` : "");
     const rowSig = ({ th, ...row }) => [th.rootId, th.title, th.fullTitle, th.topic, th.preview, th.latest, row];
-    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, focusedInInactive ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
+    const sig = JSON.stringify([curLang(), identityProfile.rev, routerHealthKey, dayBounds(), curRoot, focusedInInactive ? 1 : 0, wkOpen ? 1 : 0, wkExp ? 1 : 0, focusedMeta,
       allRows.length, activeRows.length, cold ? 1 : 0, sup.earlier ? 1 : 0, shownActive.map(rowSig), shownInactive.map(rowSig)]);
     const syncMeta = (exp) => { if (cntEl && cntEl.textContent !== cntTxt) cntEl.textContent = cntTxt; syncNotebookPendingIndicators(); if (typeof syncTopicStageUI === "function") syncTopicStageUI(null, nbData); if (exp) syncNotebookExpanded(); };
     if (sig === thPopSig) { syncMeta(true); return; }
@@ -489,11 +506,12 @@
     }
     const ci = shownActive.findIndex((r) => !r.isPinned && r.tier >= 5), calmSplitIdx = ci > 0 ? ci : -1;
     const exp = expNow;
-    const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}:${r.activeWorkers?.length ? 1 : 0}`;
+    const rowLayoutKey = (r) => `${r.th?.rootId || r.th?.topicKey || ""}:${((r.hasBlockedWorker || r.pending) && r.th?.preview) || (!r.isClosed && r.progress?.current) ? 1 : 0}`;
     const focusedWkSig = !hasFocused ? "-1" : !focusedWksSorted?.length ? "0"
-      : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
+      : !wkOpen ? "fold"
+        : `${(focusedWksSorted.length > 6 && !wkExp ? focusedWksSorted.slice(0, 5) : focusedWksSorted).map((w) => w.name).join(",")}${focusedWksSorted.length > 6 ? "+" : ""}`;
     const hadPrevSig = !!thPopSig;
-    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${(exp && inactiveThreadsOpen) || focusedInInactive ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
+    const layoutSig = `${allRows.length > 0 ? 1 : 0}|${cold ? 1 : 0}|${sup.earlier ? 1 : 0}|${calmSplitIdx}|${focusedWkSig}|${wkOpen ? 1 : 0}|${wkExp ? 1 : 0}|${shownActive.length}|${shownInactive.length}|${shownActive.map(rowLayoutKey).join(",")}|${(exp && inactiveThreadsOpen) || focusedInInactive ? shownInactive.map(rowLayoutKey).join(",") : ""}`;
     const layoutChanged = hadPrevSig && layoutSig !== _lastThPopLayoutSig;
     const paneVisible = sidePaneActiveMode === "threads" && notesOpen && !notesPane?.classList?.contains?.("is-hidden");
     const inOuterTrans = !!(_inNotebookTransition || _npTrans || _inNotebookColdReveal || _inNotebookSilentUpdate);
@@ -539,27 +557,22 @@
       ].filter(Boolean);
       const cueHtml = tail.length > 1 ? `<span class="th-tail">${tail.join("")}</span>` : (tail[0] || "");
       let workerSubHtml = "";
-      const wkInfo = (wk) => {
-        const lbl = cleanNotebookTitle(wk.label), disp = lbl || stripNotebookInternalPrefix(wk.name) || wk.name;
-        return { disp, head: lbl && lbl !== wk.name ? `${lbl} (${wk.name})` : disp };
-      };
-      if (isFocused && focusedWksSorted?.length) {
-        const wks = focusedWksSorted;
-        const over = wks.length > 6, vis = over && !wkExp ? wks.slice(0, 5) : wks;
-        const items = vis.map((wk) => {
-          const st = !wk.isRecentDone && isWorkerStuckStatus(wk), isDone = !!wk.isRecentDone;
-          const { disp, head } = wkInfo(wk), meta = notebookWorkerMetaText(wk, now);
-          const tip = [head, wk.todo?.current || wk.note, meta.text, tx("notes.workerRunDetailsTitle")].filter(Boolean).join(" · ");
-          return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${isDone ? " is-done" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}"${isDone ? ' data-th-worker-done="1"' : ""} title="${esc(tip)}"><span class="th-wk-dot${st ? " is-stuck" : ""}${isDone ? " is-done" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? " is-stuck" : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
-        }).join("");
-        const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(curRoot || th.rootId)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
-        workerSubHtml = `<ul class="th-wk-list" role="list">${items}${more}</ul>`;
-      } else {
-        const pw = activeWorkers?.length ? (activeWorkers.find(isWorkerStuckStatus) || activeWorkers[0]) : null;
-        if (pw?.name) {
-          const extra = Math.max(0, activeWorkers.length - 1), { disp, head } = wkInfo(pw);
-          workerSubHtml = `<button type="button" class="th-wk-sub" data-th-worker="${esc(pw.name)}" data-np-title="${esc(dispTitle)}" title="${esc(`${head}${extra ? ` (+${extra})` : ""} · ${tx("notes.workerRunDetailsTitle")}`)}"><span class="th-pop-dot is-worker${isWorkerStuckStatus(pw) ? " is-stuck" : ""}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${extra ? `<span class="th-wk-sub-more" aria-hidden="true">+${extra}</span>` : ""}</button>`;
-        }
+      if (isFocused && focusedWksSorted?.length && focusedFoldSum) {
+        const fr = curRoot || th.rootId, listId = `th-wk-list-${fr.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+        const t = focusedFoldSum.tone, tc = t === "warn" ? " is-warn" : t === "danger" ? " is-stuck" : "";
+        const foldBtnHtml = `<button type="button" class="th-wk-fold-btn${tc}${wkOpen ? " is-open" : ""}" data-th-wk-fold="${esc(fr)}" aria-expanded="${wkOpen ? "true" : "false"}" aria-controls="${esc(listId)}" title="${esc(tx("notes.wkFoldTip"))}"><span class="th-wk-dot${t === "done" ? " is-done" : tc}" aria-hidden="true"></span><span class="th-wk-fold-txt">${esc(focusedFoldSum.text)}</span><svg class="th-wk-fold-chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5L6 7.5l3-3"/></svg></button>`;
+        if (wkOpen) {
+          const wks = focusedWksSorted, over = wks.length > 6, vis = over && !wkExp ? wks.slice(0, 5) : wks;
+          const items = vis.map((wk) => {
+            const st = !wk.isRecentDone && isWorkerStuckStatus(wk), isDone = !!wk.isRecentDone, isBlk = st && wk.status === "blocked";
+            const lbl = cleanNotebookTitle(wk.label), disp = lbl || stripNotebookInternalPrefix(wk.name) || wk.name, head = lbl && lbl !== wk.name ? `${lbl} (${wk.name})` : disp;
+            const meta = notebookWorkerMetaText(wk, now), tip = [head, wk.todo?.current || wk.note, meta.text, tx("notes.workerRunDetailsTitle")].filter(Boolean).join(" · ");
+            const dt = isDone ? " is-done" : isBlk ? " is-warn" : st ? " is-stuck" : "";
+            return `<li><button type="button" class="th-wk-sub is-exp${st ? " is-stuck" : ""}${isDone ? " is-done" : ""}${meta.text ? " has-hint" : ""}" data-th-worker="${esc(wk.name)}" data-np-title="${esc(dispTitle)}"${isDone ? ' data-th-worker-done="1"' : ""} title="${esc(tip)}"><span class="th-wk-dot${dt}" aria-hidden="true"></span><span class="th-wk-sub-txt">${esc(disp)}</span>${meta.text ? `<span class="th-wk-hint${meta.isStuck ? (isBlk ? " is-warn" : " is-stuck") : ""}">${esc(meta.text)}</span>` : ""}</button></li>`;
+          }).join("");
+          const more = over ? `<li><button type="button" class="th-wk-toggle" data-th-wk-more="${esc(fr)}" aria-expanded="${wkExp ? "true" : "false"}">${esc(wkExp ? tx("notes.collapseMoreWorkers") : tx("notes.expandMoreWorkers", "", { n: wks.length - 5 }))}</button></li>` : "";
+          workerSubHtml = `${foldBtnHtml}<ul class="th-wk-list" id="${esc(listId)}" role="list">${items}${more}</ul>`;
+        } else workerSubHtml = foldBtnHtml;
       }
       const showPreview = (stuck || pending) && !!th.preview, progCurrent = (!showPreview && !isClosed && progress?.current) ? String(progress.current).trim() : "";
       const previewInner = showPreview ? `<div class="th-pop-preview" title="${esc(th.preview)}">${esc(th.preview)}</div>`
@@ -579,7 +592,7 @@
       const mainCls = `th-pop-main${endHtml ? " has-cue" : ""}${pending ? ` is-pending-${pendingKind}` : ""}${rowActiveTone ? "" : " is-inactive"}`;
       const baseTip = (pinnedFallback && !th.rootId) ? tx("notes.pinnedFallbackTip", "", { title: dispTitle }) : dispFullTitle;
       const tip = crossDayDate && fullDateTip ? `${baseTip} · ${fullDateTip}` : baseTip;
-      return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}${workerSubHtml ? " has-worker-sub" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}${rowActiveTone ? "" : " is-inactive"}"><div class="${mainCls}">${leadHtml}<div class="th-title-box"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><span class="th-pop-title">${esc(dispTitle)}</span></button>${pinBtnHtml}</div>${endHtml}</div>${previewHtml}</div>${workerSubHtml}</div>`;
+      return `<div class="th-card${isFocused ? " is-topic-focused" : ""}${progress ? " has-task" : ""}${isPinned ? " is-pinned" : ""}" role="listitem"><div class="th-row-wrap${isAct ? " is-active" : ""}${isPinned ? " is-pinned" : ""}${!canPin ? " no-pin" : ""}${canRename ? " has-rename" : ""}${rowActiveTone ? "" : " is-inactive"}"><div class="${mainCls}">${leadHtml}<div class="th-title-box"><button type="button" class="${cls}" data-th-pick="${esc(th.rootId)}"${progress?.task_id ? ` data-np-task="${esc(progress.task_id)}"` : ""}${th.rootId ? ` data-th-latest="${esc(entryKey(th.latest))}" data-th-focus="${esc(urgentTargetId || entryKey(th.latest))}"` : ""}${stuck ? ' data-th-stuck="1"' : ""}${pending ? ` data-th-pending="1" data-th-pending-kind="${pendingKind}"` : ""}${hasCollieBusy ? ' data-th-collie-busy="1"' : ""}${hasWaitingTimer ? ' data-th-waiting="1"' : ""}${waitingTimerNextRun ? ` data-th-waiting-next="${esc(waitingTimerNextRun)}"` : ""}${unread ? ' data-th-unread="1"' : ""}${inProgress ? ' data-th-active="1"' : ""}${isStub ? ' data-th-stub="1"' : ""}${isClosed ? ' data-th-closed="1"' : ""}${isPinned ? ' data-th-pinned="1"' : ""}${pinnedFallback ? ' data-th-pinned-fallback="1"' : ""}${cleanRowTopic ? ` data-th-topic="${esc(cleanRowTopic)}"` : ""} aria-pressed="${isAct ? "true" : "false"}" title="${esc(tip)}"><span class="th-pop-title">${esc(dispTitle)}</span></button>${pinBtnHtml}</div>${endHtml}</div>${previewHtml}</div>${workerSubHtml}</div>`;
     };
     const searchHistLabel = tx("notes.searchHistoryTopics");
     const nbFold = (h, ms, cls = "") => `<div class="np-fold np-fold-more${cls}" style="--stagger: ${ms}ms"><div class="np-fold-inner">${h}</div></div>`;
@@ -658,6 +671,19 @@
       stopEv(e);
       const worker = wkSubBtn.dataset.thWorker || "";
       if (worker) openFromNotebook((ret) => openWorkerDrawer({ worker, title: wkSubBtn.dataset.npTitle || "", ...(ret ? { returnTo: ret } : {}) }));
+      return;
+    }
+    const wkFoldBtn = hit("[data-th-wk-fold]");
+    if (wkFoldBtn) {
+      stopEv(e);
+      const root = wkFoldBtn.dataset.thWkFold || "", open = _nbWkFoldRoot !== root;
+      const run = () => {
+        _nbWkFoldRoot = open ? root : "";
+        if (!open && _nbWkExpRoot === root) _nbWkExpRoot = "";
+        invalidateCollieThreadsMenu();
+        renderCollieThreadsMenu();
+      };
+      typeof runNotebookTransition === "function" ? runNotebookTransition(run, { isCollapse: !open }) : run();
       return;
     }
     const wkMoreBtn = hit("[data-th-wk-more]");
@@ -2142,6 +2168,7 @@
         if (typeof syncTopicFilterHash === "function") syncTopicFilterHash(migratedRoot);
         if (typeof _tsbUiSig !== "undefined") _tsbUiSig = "";
         if (typeof _lastMarkedRoot !== "undefined" && _lastMarkedRoot === prevRoot) _lastMarkedRoot = null;
+        if (typeof _nbWkFoldRoot !== "undefined" && _nbWkFoldRoot === prevRoot) _nbWkFoldRoot = migratedRoot;
         if (typeof _nbWkExpRoot !== "undefined" && _nbWkExpRoot === prevRoot) _nbWkExpRoot = migratedRoot;
         if (typeof tsbRenameState !== "undefined" && tsbRenameState && tsbRenameState.rootId === prevRoot) tsbRenameState.rootId = migratedRoot;
         if (typeof _topicScrollPos !== "undefined" && _topicScrollPos?.has?.(prevRoot)) {
@@ -2498,7 +2525,7 @@
     ScrollController.cancelAnchors();
     ScrollController.releaseBottomStick({ cancelRAF: true });
     jumpReturnOrigin = null;
-    if (resetNb) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
+    if (resetNb) { _nbWkFoldRoot = ""; _nbWkExpRoot = ""; notesWbExpanded.clear(); }
   };
   var _topicFilterOrigin = "";
   function commitTopicFilter(canonRoot, focusMsgId, anchorId, opts, info, prev) {
@@ -2530,7 +2557,7 @@
     if (typeof cancelSuperRichLayoutSync === "function") cancelSuperRichLayoutSync();
     if (departingRoot !== canonRoot) _resetTopicScroll(false);
     const resolved = resolveThread(info, canonRoot, anchorId || focusMsgId || canonRoot);
-    if (prev !== canonRoot) { _nbWkExpRoot = ""; notesWbExpanded.clear(); }
+    if (prev !== canonRoot) { _nbWkFoldRoot = ""; _nbWkExpRoot = ""; notesWbExpanded.clear(); }
     activeThreadRoot = canonRoot;
     activeThreadAnchor = anchorId || focusMsgId || resolved?.latest?.id || canonRoot;
     _topicFilterFallbackTopic = cleanTopicText(opts.fallbackTopic || resolved?.topic || "");

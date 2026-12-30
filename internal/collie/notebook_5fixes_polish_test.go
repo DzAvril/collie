@@ -253,8 +253,8 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
     label + ": Fix 1 touch mode displays ONLY pinned rows' solid pin beside title without duplicate pin mark or unpinned fence",
   );
 
-  // Fix 2: worker sub-row +N tail badge styled
-  assert.ok(css.includes(".th-wk-sub-more {"), label + ": Fix 2 styles .th-wk-sub-more +N count");
+  // Fix 2: focused worker fold button styled without frameless box chrome
+  assert.ok(css.includes(".th-wk-fold-btn {"), label + ": Fix 2 styles focused .th-wk-fold-btn trigger");
 
   // Fix 3: high-contrast progress ring (light 16% track, strong fg arc from 12 o'clock, done checkmark) + lively worker spinner
   assert.ok(
@@ -272,12 +272,10 @@ for (const [label, css] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoC
   assert.ok(css.includes(".np-th-calm-sep {"), label + ": Fix 5 styles subtle .np-th-calm-sep divider");
 
   // 2-nits polish:
-  // (a) No stacked double spinner on running topics that already render .th-wk-sub below
+  // (a) Overview topics stay single-line so title-row .th-pop-dot.is-worker carries the single clean live spinner
   assert.ok(
-    css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)") &&
-      css.includes(".th-card.has-worker-sub .th-pop-main > .th-pop-dot.is-worker:not(.is-stuck)::after") &&
-      css.includes("animation: none;"),
-    label + ": 2-nits calms title-row spinner to static live beacon when .th-wk-sub already carries the spinner",
+    css.includes(".th-pop-dot.is-worker::after") && !css.includes(".th-card.has-worker-sub"),
+    label + ": 2-nits removes obsolete .has-worker-sub override so single-line running topics carry one clean spinner",
   );
   // (b) Wide floating card soft bottom edge fade + breathing padding + keyboard scroll-padding-bottom
   assert.ok(
@@ -582,10 +580,10 @@ async function runSuite(label, src) {
 
   assert.equal(cardByTitle("独立隐身话题"), "", label + ": a worker topic without a conversation stays out of Topics");
   assert.equal(cardByTitle("独立无子行任务"), "", label + ": a standalone worker stays out of Topics");
-  assert.ok(html.includes("data-th-worker=") && html.includes("np-task-ring"), label + ": running topics restore live worker sub-row and task progress ring");
+  assert.ok(!html.includes("data-th-worker=") && !html.includes("th-wk-sub") && html.includes("np-task-ring"), label + ": overview topics stay single-line without worker sub-rows while keeping task progress ring");
 
   const cTaskRun = cardByTitle("任务带在跑");
-  assert.ok(cTaskRun.includes(">2/4<") && cTaskRun.includes("is-worker") && cTaskRun.includes("np-task-ring") && cTaskRun.includes("th-wk-sub"), label + ": running task conversation shows 2/4 progress, progress ring, and live worker sub-row");
+  assert.ok(cTaskRun.includes(">2/4<") && cTaskRun.includes("is-worker") && cTaskRun.includes("np-task-ring") && !cTaskRun.includes("th-wk-sub"), label + ": running task conversation shows 2/4 progress and active progress ring without sub-row clutter");
   assert.ok(cardByTitle("纯在跑话题").includes('class="th-pop-dot is-worker"'), label + ": running conversation without progress keeps its activity indicator");
   assert.ok(cardByTitle("静态已完成3/3").includes(">3/3<"), label + ": completed task shows 3/3 progress");
 

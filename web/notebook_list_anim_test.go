@@ -455,16 +455,19 @@ function makeMiniDOM() {
     const layoutCard = (card) => {
       const top = y;
       let h = 30;
+      const foldBtn = card.querySelector(".th-wk-fold-btn");
+      if (foldBtn) {
+        rects.set(foldBtn, { top: top + h, bottom: top + h + 24, left: 1160, right: 1400, width: 240, height: 24 });
+        h += 25;
+      }
       const wkList = card.querySelector(".th-wk-list");
       if (wkList) {
-        let wy = top + 30;
+        let wy = top + h;
         for (const li of wkList.children) {
           rects.set(li, { top: wy, bottom: wy + 24, left: 1160, right: 1400, width: 240, height: 24 });
           wy += 25;
           h += 25;
         }
-      } else if (card.querySelector(".th-wk-sub")) {
-        h += 22;
       }
       rects.set(card, { top, bottom: top + h, left: 1160, right: 1400, width: 240, height: h });
       y += h + 2;
@@ -782,11 +785,10 @@ async function runSuite(label, appSrc) {
   const card3 = dom.thPopList.querySelectorAll(".th-card")[2];
   assert.equal(card3.querySelector("[data-th-pick]")?.getAttribute("data-th-pick"), "e3", label + ": card3 is e3 at index 2");
   const dot3 = card3.querySelector(".th-pop-dot");
-  const subDot3 = card3.querySelector(".th-wk-sub .th-pop-dot");
-  assert.ok(dot3 && subDot3, label + ": card3 has both title dot and worker sub dot");
+  assert.ok(dot3, label + ": card3 has title running dot");
+  assert.equal(card3.querySelector(".th-wk-sub"), null, label + ": overview card3 renders clean single line without .th-wk-sub");
   let dotDetaches = 0;
   dot3._onDotDetach = () => { dotDetaches++; };
-  subDot3._onDotDetach = () => { dotDetaches++; };
 
   // Expand notebook so row 3->4 move into .np-fold-more is visible; keep inactive closed to verify visibility skip.
   T.setExpanded(true);
@@ -812,7 +814,6 @@ async function runSuite(label, appSrc) {
   const movedCard3 = foldMore.querySelector(".th-card");
   assert.equal(movedCard3, card3, label + ": P1-3 card e3 reused across thPopList -> .np-fold-more");
   assert.equal(movedCard3.querySelector(".th-pop-dot"), dot3, label + ": P1-3 .th-pop-dot preserved across 3->4 move");
-  assert.equal(movedCard3.querySelector(".th-wk-sub .th-pop-dot"), subDot3, label + ": P1-3 worker .th-pop-dot preserved across 3->4 move");
   assert.equal(dotDetaches, 0, label + ": live dots were never detached");
   assert.ok(dom.getMoveBefore().some((c) => c.node === card3), label + ": moveBefore used to move card3 atomically");
 
@@ -997,11 +998,15 @@ async function runSuite(label, appSrc) {
   assert.equal(revivedCard, origHistCard, label + ": P1-3 inactive card e9 reused into active list");
   assert.equal(revivedCard.querySelector(".th-pop-dot"), origHistDot, label + ": P1-3 .th-pop-dot preserved across inactive -> active move");
 
-  // ── 6. P1-2 Topic-mode in-place focus (no split) + Focused .th-wk-list > li FLIP & .th-wk-dot preservation ──
+  // ── 6. P1-2 Topic-mode in-place focus (no split) + default collapsed fold + expanded .th-wk-list > li FLIP & .th-wk-dot preservation ──
   T.stopTrans();
   T.enterTopic("e1", "e11");
   assert.ok(dom.thPopList.querySelectorAll(".th-card").length >= 4, label + ": topic mode keeps all topics in place in thPopList without splitting");
   assert.equal(dom.thPopList.querySelectorAll(".th-card.is-topic-focused").length, 1, label + ": topic mode highlights focused card in place");
+  const foldBtn = dom.thPopList.querySelector('[data-th-wk-fold="e1"]');
+  assert.ok(foldBtn && dom.thPopList.querySelector(".th-wk-list") === null, label + ": focused topic starts collapsed with 1-line fold trigger");
+  dom.thPopList.dispatchEvent({ type: "click", target: foldBtn });
+  T.stopTrans();
   const wkList = dom.thPopList.querySelector(".th-wk-list");
   const wkLi1 = wkList.children[0], wkLi2 = wkList.children[1];
   const wkDot1 = wkLi1.querySelector(".th-wk-dot");
