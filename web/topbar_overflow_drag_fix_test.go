@@ -1,7 +1,8 @@
 package web
 
 import (
-	"os/exec"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -40,7 +41,7 @@ func TestTopbarOverflowWheelAndDragFixContracts(t *testing.T) {
 	script := `
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const js = fs.readFileSync(0, "utf8");
+const js = fs.readFileSync(process.argv[1], "utf8");
 
 // Wheel listener contract: extract exact listener block and execute against mock track.
 const wheelMatch = js.match(/tcTrackEl\?\.addEventListener\?\.\("wheel",\s*(\(e\)\s*=>\s*\{[\s\S]*?\}),\s*(\{\s*passive:\s*false\s*\})\)/);
@@ -91,9 +92,11 @@ assert.ok(js.includes("const draggingActive = !!_tcDrag?.started;"), "syncTopbar
 assert.ok(js.includes("if (!draggingActive) {\n      for (const ch of [...(tcTrackEl.children || [])]) {"), "syncTopbarPinnedDom must skip removing pins mid-drag");
 assert.ok(js.includes("if (!draggingActive && (curPins.length !== nodes.length || curPins.some((c, i) => c !== nodes[i]))) {"), "syncTopbarPinnedDom must skip reordering pins mid-drag");
 `
-	cmd := exec.Command("node", "-e", script)
-	cmd.Stdin = strings.NewReader(js)
-	out, err := cmd.CombinedOutput()
+	jsPath := filepath.Join(t.TempDir(), "app.js")
+	if err := os.WriteFile(jsPath, []byte(js), 0o600); err != nil {
+		t.Fatalf("write app.js: %v", err)
+	}
+	out, err := runNodeScript(t, "", script, jsPath)
 	if err != nil {
 		t.Fatalf("node runtime checks failed: %v\n%s", err, string(out))
 	}

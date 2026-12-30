@@ -59,6 +59,7 @@ func TestFinishHandoverLinksHistory(t *testing.T) {
 		},
 	}
 	srv.sup = sp
+	defer sp.waitMemorySnapshots(context.Background())
 	if err := os.MkdirAll(sp.memDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}

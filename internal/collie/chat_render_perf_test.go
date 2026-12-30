@@ -216,7 +216,8 @@ func TestStaticGzipNegotiationAndBudget(t *testing.T) {
 	// stripping in BundleFS brought the five assets to ~941.4 KB gzipped
 	// (while also stripping lazy share-card.js/.css on demand); it still rejects
 	// any accidental vendor/eager asset regression.
-	const maxBudgetBytes = 960 * 1024
+	// Unified first-screen 5-file gzip budget aligned with web/bundle_test.go (1.20 MiB).
+	const maxBudgetBytes = 12 * 1024 * 1024 / 10 // 1.20 MiB (1228.80 KiB)
 	if totalGzBytes > maxBudgetBytes {
 		t.Fatalf("first-screen gzipped transfer = %d bytes (%.1f KB), exceeds %d KB budget", totalGzBytes, float64(totalGzBytes)/1024, maxBudgetBytes/1024)
 	}

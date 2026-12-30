@@ -242,7 +242,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + ": .re-tail must keep zero 3D transform at rest and 2D translateX on hover",
   );
 
-  const mainMsgDescendantRe = /(?:#super-thread|\.(?:say|mine|msg|msg-acts|re|re-tail|clap-float|clap-ico|dv-ico|rv-html-frame|rv-scroll-cue|rv-mermaid-skeleton|rv-html-skeleton|gal-tile)\b)/;
+  const mainMsgDescendantRe = /(?:#super-thread|\.(?:say|mine|msg|msg-acts|re|re-tail|clap-float|clap-ico|dv-ico|rv-html-frame|rv-scroll-cue|rv-mermaid-skeleton|rv-html-skeleton|gal-tile)(?![-\w]))/;
   for (const r of staticRules) {
     if (!/(?:translate3d|translateZ|matrix3d)\s*\(/i.test(r.body)) continue;
     if (!mainMsgDescendantRe.test(r.sel)) continue;
@@ -559,7 +559,11 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
   );
   assert.ok(
     staticRules.some(
-      (r) => r.sel.includes("#v-collie .viewer.chatbg.is-scrolling :is(.msg-worker-row, .msg-worker-row .dl-chev, .event.is-dispatch, .event.is-dispatch .dl-chev)")
+      (r) => r.sel.includes("#v-collie .viewer.chatbg.is-scrolling :is(")
+        && r.sel.includes(".msg-worker-row")
+        && r.sel.includes(".msg-worker-row .dl-chev")
+        && r.sel.includes(".event.is-dispatch")
+        && r.sel.includes(".event.is-dispatch .dl-chev")
         && /transition:\s*none\s*!important/.test(r.body),
     ),
     name + ": .viewer.chatbg.is-scrolling must freeze .msg-worker-row and .event.is-dispatch transitions",

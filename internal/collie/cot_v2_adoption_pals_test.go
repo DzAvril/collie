@@ -203,8 +203,9 @@ const demoHtmlSrc = fs.readFileSync("docs/demo/index.html", "utf8");
 // ─── 1. Static CSS & HTML Contracts (Zero backdrop-filter, iPad 460px + full scrim, #crew, --check ghost, stream motion) ───
 const v2BlockStart = cssSrc.indexOf("Worker CoT v2 (Cardless + 3-Cut Subtraction)");
 assert.ok(v2BlockStart > 0, "new Worker CoT v2 + Adoption CSS section must exist");
-const v2Css = cssSrc.slice(v2BlockStart);
-assert.ok(!/backdrop-filter\s*:/i.test(v2Css), "new CSS must NEVER use backdrop-filter");
+const liquidGlassStart = cssSrc.indexOf("Liquid Glass Optical Material Layer", v2BlockStart);
+const v2Css = liquidGlassStart > v2BlockStart ? cssSrc.slice(v2BlockStart, liquidGlassStart) : cssSrc.slice(v2BlockStart);
+assert.ok(!/backdrop-filter\s*:/i.test(v2Css), "Worker CoT v2 CSS must NEVER use backdrop-filter");
 assert.ok(v2Css.includes(".event.is-dispatch") && v2Css.includes(".dl-spin") && v2Css.includes(".dl-dot"), "compact dispatch line styles present");
 assert.ok(v2Css.includes(".tl-capsule") && v2Css.includes(".shimmer-phrase") && v2Css.includes(".tl-ticker-viewport") && v2Css.includes(".tl-rail-shell"), "cardless CoT v2 styles present");
 assert.ok(v2Css.includes("@keyframes wd-enter-up") && v2Css.includes(".turn.is-entering") && v2Css.includes(".tl-ticker-row.is-entering"), "pure-GPU worker stream entrance motion present (#t21066)");

@@ -803,9 +803,11 @@ const mkEntry = (n, role, text, extra = {}) => ({
   assert.equal(threadInnerWrites, 0, "appending message must NOT write innerHTML");
   assert.equal(threadBox._colliePatchStats.fullRebuilds, 1, "appending message must NOT trigger fullRebuild");
   assert.equal(threadBox._colliePatchStats.lastAdded, 1, "only 1 new node inserted");
-  assert.equal(threadBox._colliePatchStats.lastUpdated, 0, "0 existing nodes replaced");
+  // Former bottom-most e300 flips its reply->comment icon in-place (preserving exact DOM node identity);
+  // all other 299+ existing nodes remain untouched.
+  assert.equal(threadBox._colliePatchStats.lastUpdated, 1, "only former bottom-most e300 patches reply->comment icon in-place");
   assert.equal(threadBox._colliePatchStats.lastRemoved, 0, "0 nodes removed");
-  assert.equal(threadBox._colliePatchStats.lastReused, snapNodes300.length, "100% of old nodes reused");
+  assert.equal(threadBox._colliePatchStats.lastReused, snapNodes300.length - 1, "all other existing nodes untouched");
   for (let i = 0; i < snapNodes300.length; i++) {
     assert.equal(threadBox.children[i] === snapNodes300[i], true, "DOM node identity preserved at index " + i);
   }

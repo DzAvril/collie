@@ -113,7 +113,7 @@ func TestLoginProxyHintContracts(t *testing.T) {
 	contains(app, "      ${loginHint}\n    </div>`;", "askHTML appends the hint as the last card child")
 	// Historical thread ask-card path (renderThreadGroup).
 	contains(app, "const askLoginHint = loginAuthHintHTML([m.input || \"\", m.text || \"\", ...(m.options || [])].join(\"\\n\"));", "thread ask branch computes the hint from message fields")
-	contains(app, "        + askLoginHint\n        + `</div>`;", "thread ask-card appends the hint before closing")
+	contains(app, "      + askLoginHint\n      + `</div>`;", "thread ask-card appends the hint before closing")
 	// #t17158: the shared hint renderer appends the one-click retry button,
 	// wired through the global [data-act] delegation (covers both surfaces).
 	contains(app, `class="ask-login-retry" data-act="login-retry"`, "retry button carries class + data-act")

@@ -1121,7 +1121,7 @@ const settle = async (n = 8) => { for (let i = 0; i < n; i++) await flush(); };
   T.renderSuper({ force: true });
   assert.equal(getEl("#collie-threads-dot").hidden, true, "pending dot hides when pending clears");
   assert.ok(getEl("#collie-threads-list").innerHTML.includes("暂无活跃话题"), "calm empty state rendered when 0 active threads");
-  assert.equal(getEl("#np-threads-more").textContent, "+2 历史", "section-1 +N pill reflects 2 settled historical threads");
+  assert.equal(getEl("#np-threads-more").textContent, "+4 历史", "section-1 +N pill reflects 4 settled/worker-backed historical threads");
 
   // ─── 11. Left sidebar Agent card: 1-line human summary + direct topic drawer button ───
   // 11a) extractGoalFromTask takes the first clean readable body line (no brittle dictionary heuristics)

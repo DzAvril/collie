@@ -964,7 +964,8 @@ function runSuite(label, appSrc) {
 
       // 3g: Mobile tap .show-time collapsing earlier message e10's .msg-acts (-44px) -> synchronous drift <= 1px!
       const msg10 = superThread.querySelector('.msg[data-id="e10"]');
-      msg10.classList.add("show-time");
+      doc.dispatch("click", { target: msg10 });
+      assert.equal(msg10.classList.contains("show-time"), true, label + " [3g]: tapping e10 activates .show-time");
       fireContentResize();
       assert.ok(Math.abs(readPara.getBoundingClientRect().top - wantY) <= 1, label + " [3g]: baseline after e10 show-time");
       // Tap e16 -> removes show-time from e10 (above viewport!) & adds show-time to e16

@@ -96,7 +96,7 @@ for (const [name, src] of [["web/app.css", cssSrc], ["docs/demo/app.css", demoCs
     name + " must never hide #crew during .app.is-side-closing glide (#t21041)",
   );
   // Active #v-collie uses contain: layout style (no strict paint tile discard on iPadOS keyboard resize), while parked keeps contain: strict
-  const vColIdx = src.indexOf("#v-collie {");
+  const vColIdx = src.indexOf("\n#v-collie {");
   assert.ok(vColIdx > 0 && src.slice(vColIdx, vColIdx + 240).includes("contain: layout style;"), name + " active #v-collie must use contain: layout style to prevent WebKit keyboard white flash");
   const vParkedIdx = src.indexOf("#v-collie.is-parked {");
   assert.ok(vParkedIdx > 0 && src.slice(vParkedIdx, vParkedIdx + 120).includes("contain: strict;"), name + " parked #v-collie.is-parked must keep contain: strict");
