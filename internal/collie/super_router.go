@@ -1669,11 +1669,22 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		}
 		start = tailStart
 	}
-	formatErrBlock := func(idx int, first string) string {
+	formatErrBlock := func(idx int, first string, inBox bool) string {
 		// Messages wrap in the terminal: keep following lines of the same block.
 		msg := first
 		for j := idx + 1; j < len(lines) && j <= idx+3; j++ {
-			next := strings.TrimSpace(lines[j])
+			rawNext := lines[j]
+			next := strings.TrimSpace(rawNext)
+			if inBox {
+				if rawNext != strings.TrimLeft(rawNext, " \t") {
+					break
+				}
+				inner, ok := unwrapTUIBoxLine(next)
+				if !ok {
+					break
+				}
+				next = inner
+			}
 			if next == "" || boundary.ignored(j) || isRouterPromptChromeLine(next) ||
 				hasExplicitErrorPrefix(next) || strings.HasPrefix(next, "Error ID") {
 				break
@@ -1689,7 +1700,9 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		if boundary.relayLines[i] {
 			continue
 		}
-		l := strings.TrimSpace(lines[i])
+		raw := lines[i]
+		isIndented := raw != strings.TrimLeft(raw, " \t")
+		l := strings.TrimSpace(raw)
 		if l == "" {
 			continue
 		}
@@ -1698,9 +1711,21 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 			// tool block as "⎿  Not run: ... stopped by a safety classifier.".
 			// Surface those while continuing to ignore ordinary tool stdout.
 			if strings.HasPrefix(l, "⎿") && isClaudeSafetyClassifierToolResult(stripToolOutputPrefix(l)) {
-				return formatErrBlock(i, l)
+				return formatErrBlock(i, l, false)
 			}
 			continue
+		}
+		inBox := false
+		if !isIndented {
+			if inner, ok := unwrapTUIBoxLine(l); ok {
+				if inner == "" {
+					continue
+				}
+				if hasExplicitErrorPrefix(inner) || isCLIAuthVerifyHeaderLine(inner) || isAgentErrLine(inner) {
+					l = inner
+					inBox = true
+				}
+			}
 		}
 		if isCollieRelayOrMetaLine(l) || isToolCallHeaderLine(l) || isDetectorSourceOrGrepLine(l) ||
 			isToolOutputLine(l) || isCodeOrDiffLine(l) || routerThinkingLineRe.MatchString(l) {
@@ -1713,7 +1738,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 					break
 				}
 				if agentWarnHardAPIErrRe.MatchString(next) {
-					return formatErrBlock(i+1, next)
+					return formatErrBlock(i+1, next, false)
 				}
 				i++
 			}
@@ -1722,7 +1747,7 @@ func routerScreenErrorWithBoundary(lines []string, boundary collieInputBoundary)
 		if !isAgentErrLine(l) {
 			continue
 		}
-		return formatErrBlock(i, l)
+		return formatErrBlock(i, l, inBox)
 	}
 	return ""
 }
@@ -2279,7 +2304,7 @@ func classifyRouterTurnError(msg string) routerErrorClass {
 	if isWorkerContentBlockedError(s) {
 		return routerErrPermanent
 	}
-	if routerPermanentErrRe.MatchString(s) {
+	if routerPermanentErrRe.MatchString(s) || isCLIAuthNotSignedIn(s) {
 		return routerErrPermanent
 	}
 	if routerServerBackoffErrRe.MatchString(s) {

@@ -354,7 +354,7 @@ func classifyRouterErrorCode(detail string) string {
 		return "rate"
 	case isWorkerContentBlockedError(detail):
 		return "refusal"
-	case has("unauthorized", "unauthenticated", "invalid api key", "invalid apikey",
+	case isCLIAuthNotSignedIn(detail) || has("unauthorized", "unauthenticated", "invalid api key", "invalid apikey",
 		"api key", "apikey", "credential", "credentials", "not logged in", "not signed in",
 		"please log in", "please login", "log in", "login", "sign in", "auth token",
 		"token expired", "token has expired", "reauth", "authentication", "auth failed",

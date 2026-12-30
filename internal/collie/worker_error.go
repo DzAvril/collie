@@ -881,7 +881,10 @@ var workerToolJSONFieldRe = regexp.MustCompile(`^"[^"]+"\s*:`)
 const workerLineTrimCutset = "⎿⏺●•✦✗✘⚠■>❯› "
 
 func trimWorkerErrorLine(s string) string {
-	return strings.TrimSpace(strings.Trim(strings.TrimSpace(s), workerLineTrimCutset))
+	s = strings.TrimSpace(s)
+	s = strings.TrimLeft(s, workerLineTrimCutset+"\ufe0f\ufe0e")
+	s = strings.TrimRight(s, workerLineTrimCutset)
+	return strings.TrimSpace(s)
 }
 
 // isToolOutputLine reports whether a terminal line carries a box-drawing tree
