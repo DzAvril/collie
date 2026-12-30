@@ -122,7 +122,7 @@ func TestTopicStageFilterContractsAndRuntime(t *testing.T) {
 			".tc-pin-lbl::after {",
 			".tc-sep {",
 			".tc-head-acts {",
-			".app #v-collie.has-notes.notes-left .topic-crumb",
+			".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left .topic-crumb",
 			"#super-thread.is-tf-pending { pointer-events: none; }",
 			"#super-thread.is-tf-pending > :not(.tf-skel) { display: none; }",
 			".tf-skel { margin-top: 0; gap: 38px; }",

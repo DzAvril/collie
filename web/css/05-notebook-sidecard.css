@@ -791,46 +791,52 @@ html.is-idle .np-skel-bar { animation: none; }
   #v-collie.has-notes:not(.is-collie-gliding) .today-pane {
     transform: translateX(var(--notes-shift));
   }
-  /* When a right drawer opens on wide desktop, Notebook shifts to the left slot with 3-gutter equal breathing (A = B = C) */
-  #v-collie.notes-left {
+  /* When a right drawer opens on wide desktop, Notebook shifts to the left slot with 3-gutter equal breathing (A = B = C).
+     Hard visual mutex: left-docked Notebook and its reserved gutter are strictly gated on a collapsed desktop sidebar (never 4 columns). */
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left {
     --notes-left: clamp(
       var(--notes-gutter-min),
       calc((100% - var(--notes-stage-pr, 0px) - var(--notes-w) - var(--col)) / 3),
       var(--notes-gutter-max)
     );
   }
-  #v-collie.notes-left .notepane {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left .notepane {
     left: var(--notes-left, 16px);
     right: auto;
     transform-origin: left top;
   }
-  #v-collie.notes-left .notepane.is-hidden {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left .notepane.is-hidden {
     transform: translate3d(-10px, 0, 0);
   }
-  .app #v-collie.has-notes.notes-left > .viewer.chatbg > :is(#super-thread, #super-working),
-  .app #v-collie.has-notes.notes-left > #today-pane {
+  .app:not(.side-collapsed) #v-collie.notes-left .notepane,
+  .app.is-side-opening #v-collie.notes-left .notepane,
+  .app.is-side-closing #v-collie.notes-left .notepane {
+    display: none !important;
+  }
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .viewer.chatbg > :is(#super-thread, #super-working),
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > #today-pane {
     padding-left: calc(var(--notes-dock-w) + max(var(--notes-gutter-min), (100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
     padding-right: max(var(--notes-gutter-min), calc((100% - var(--notes-dock-w) - var(--notes-chat-col)) / 2));
   }
-  .app #v-collie.has-notes.notes-left > #super-composer {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > #super-composer {
     padding-left: calc(var(--notes-dock-w) + max(16px, (100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
     padding-right: max(16px, calc((100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
   }
-  .app #v-collie.has-notes.notes-left > #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
-  .app #v-collie.has-notes.notes-left .topic-crumb {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left .topic-crumb {
     --tc-s: 0px;
     grid-area: 1 / 2;
     justify-self: center;
     transform: translateX(var(--tc-glide-x, 0px));
     max-width: min(100%, var(--col));
   }
-  .app #v-collie.has-notes.notes-left > .collie-top > .router-pending-bar {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .collie-top > .router-pending-bar {
     transform: translateX(calc(var(--notes-dock-w) / 2));
     max-width: min(var(--thread-max, 720px), calc(100% - var(--notes-dock-w) - 32px));
   }
-  .app #v-collie.has-notes.notes-left > .viewer.chatbg > :is(#super-thread, #super-working),
-  .app #v-collie.has-notes.notes-left > :is(#super-composer, #today-pane) { transform: none; }
-  .app #v-collie.has-notes.notes-left > .viewer.chatbg:has(> #super-thread.is-tf-enter) {
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .viewer.chatbg > :is(#super-thread, #super-working),
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > :is(#super-composer, #today-pane) { transform: none; }
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .viewer.chatbg:has(> #super-thread.is-tf-enter) {
     clip-path: inset(0 0 0 var(--notes-dock-w));
   }
   /* Soft bottom edge transition & breathing space on wide floating card when more rows lie below;
