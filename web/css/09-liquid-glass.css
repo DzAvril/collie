@@ -15,17 +15,17 @@
   --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
   --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
   --glass-bg: color-mix(in oklab, var(--bg) 60%, transparent);
-  --glass-bg-pill: color-mix(in oklab, #eef1f5 66%, transparent);
-  --glass-bg-pill-hover: color-mix(in oklab, #eef1f5 78%, transparent);
+  --glass-bg-pill: color-mix(in oklab, var(--fg) 7.5%, color-mix(in oklab, var(--bg) 68%, transparent));
+  --glass-bg-pill-hover: color-mix(in oklab, var(--fg) 10%, color-mix(in oklab, var(--bg) 78%, transparent));
   --glass-bg-bar: color-mix(in oklab, var(--bg) 76%, transparent);
   --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 84%, transparent);
   --glass-bg-lens: color-mix(in oklab, var(--bg) 72%, transparent);
   --glass-bg-menu: color-mix(in oklab, var(--bg) 74%, transparent);
   --glass-bg-thick: color-mix(in oklab, var(--bg) 86%, transparent);
   --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 52%, transparent);
-  --glass-thumb-bg: rgba(255, 255, 255, .94);
-  --glass-rim: color-mix(in oklab, var(--fg) 11%, transparent);
-  --glass-rim-strong: color-mix(in oklab, var(--fg) 15%, transparent);
+  --glass-thumb-bg: rgba(255, 255, 255, .96);
+  --glass-rim: color-mix(in oklab, var(--fg) 9%, transparent);
+  --glass-rim-strong: color-mix(in oklab, var(--fg) 12.5%, transparent);
   --glass-rim-focus: color-mix(in oklab, var(--fg) 16%, transparent);
   --glass-focus-ring: color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-ink-soft: color-mix(in oklab, var(--fg) 64%, transparent);
@@ -43,12 +43,12 @@
     0 10px 28px -4px color-mix(in oklab, var(--fg) 9%, transparent),
     0 24px 52px -14px color-mix(in oklab, var(--fg) 7.5%, transparent);
   --glass-shadow-pill:
-    inset 0 1px 0 rgba(255, 255, 255, .88),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .48),
-    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent),
-    0 1px 2.5px color-mix(in oklab, var(--fg) 8%, transparent),
-    0 6px 18px -2px color-mix(in oklab, var(--fg) 9%, transparent),
-    0 14px 30px -10px color-mix(in oklab, var(--fg) 6%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, .86),
+    inset 0 0 0 0.5px rgba(255, 255, 255, .42),
+    inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 6%, transparent),
+    0 1px 2px color-mix(in oklab, var(--fg) 6.5%, transparent),
+    0 6px 18px -3px color-mix(in oklab, var(--fg) 7.5%, transparent),
+    0 12px 26px -10px color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-shadow-hover:
     inset 0 1.25px 0 rgba(255, 255, 255, .98),
     inset 0 0 0 0.75px rgba(255, 255, 255, .66),
@@ -350,7 +350,7 @@
     #v-collie .d-head > .topic-crumb:not([hidden]) {
       height: 36px;
       min-height: 36px;
-      padding: 3px 4px;
+      padding: 0 4px;
       box-sizing: border-box;
       border-radius: 999px;
       border: 1px solid var(--glass-rim);
@@ -365,9 +365,18 @@
       border-color: var(--glass-rim-strong);
       box-shadow: var(--glass-shadow-hover);
     }
+    #v-collie .d-head > .topic-crumb .tc-anchors {
+      height: 100%;
+    }
     #v-collie .d-head > .topic-crumb .tc-track {
-      padding-inline-end: 0;
+      height: 100%;
+      padding-inline: 2px;
+      margin-inline: -2px;
       border-radius: 999px;
+    }
+    #v-collie .d-head > .topic-crumb .tc-thumb {
+      top: 3px;
+      bottom: 3px;
     }
     #v-collie .d-head > .topic-crumb .tc-seg-item:not(.is-selected) {
       color: var(--glass-ink-soft);
@@ -376,10 +385,10 @@
     #v-collie .d-head > .topic-crumb .tc-seg-item.is-selected {
       background: var(--glass-thumb-bg);
       box-shadow:
-        inset 0 1px 0 #fff,
-        0 1px 2.5px rgba(15, 23, 42, .08),
-        0 2px 8px -1px rgba(15, 23, 42, .07),
-        0 0 0 0.5px rgba(15, 23, 42, .07);
+        inset 0 1px 0 rgba(255, 255, 255, .98),
+        inset 0 0 0 0.5px color-mix(in oklab, var(--fg) 8%, transparent),
+        0 1px 2px color-mix(in oklab, var(--fg) 9%, transparent),
+        0 2px 4px -1px color-mix(in oklab, var(--fg) 6%, transparent);
       color: var(--fg);
       font-weight: 500;
     }
