@@ -33670,20 +33670,20 @@ html.is-composer-focus #super-thread .tl-spin::after {
   --glass-blur-bar: blur(24px) saturate(192%) brightness(0.99);
   --glass-blur-thick: blur(26px) saturate(180%) brightness(1.00);
   --glass-bg: color-mix(in oklab, var(--bg) 60%, transparent);
-  --glass-bg-pill: color-mix(in oklab, var(--bg) 68%, transparent);
-  --glass-bg-pill-hover: color-mix(in oklab, var(--bg) 79%, transparent);
+  --glass-bg-pill: color-mix(in oklab, #eef1f5 66%, transparent);
+  --glass-bg-pill-hover: color-mix(in oklab, #eef1f5 78%, transparent);
   --glass-bg-bar: color-mix(in oklab, var(--bg) 76%, transparent);
   --glass-bg-bar-hover: color-mix(in oklab, var(--bg) 84%, transparent);
   --glass-bg-lens: color-mix(in oklab, var(--bg) 72%, transparent);
   --glass-bg-menu: color-mix(in oklab, var(--bg) 74%, transparent);
   --glass-bg-thick: color-mix(in oklab, var(--bg) 86%, transparent);
   --glass-bg-thick-sub: color-mix(in oklab, var(--bg-2) 52%, transparent);
-  --glass-thumb-bg: color-mix(in oklab, var(--bg) 92%, transparent);
-  --glass-rim: color-mix(in oklab, var(--fg) 9%, transparent);
-  --glass-rim-strong: color-mix(in oklab, var(--fg) 13%, transparent);
+  --glass-thumb-bg: rgba(255, 255, 255, .94);
+  --glass-rim: color-mix(in oklab, var(--fg) 11%, transparent);
+  --glass-rim-strong: color-mix(in oklab, var(--fg) 15%, transparent);
   --glass-rim-focus: color-mix(in oklab, var(--fg) 16%, transparent);
   --glass-focus-ring: color-mix(in oklab, var(--fg) 5%, transparent);
-  --glass-ink-soft: color-mix(in oklab, var(--fg) 82%, transparent);
+  --glass-ink-soft: color-mix(in oklab, var(--fg) 64%, transparent);
   --glass-ink-sub: color-mix(in oklab, var(--fg) 68%, transparent);
   --glass-row-hover: color-mix(in oklab, var(--fg) 5%, transparent);
   --glass-row-active: color-mix(in oklab, var(--fg) 8.5%, transparent);
@@ -33698,12 +33698,12 @@ html.is-composer-focus #super-thread .tl-spin::after {
     0 10px 28px -4px color-mix(in oklab, var(--fg) 9%, transparent),
     0 24px 52px -14px color-mix(in oklab, var(--fg) 7.5%, transparent);
   --glass-shadow-pill:
-    inset 0 1.25px 0 rgba(255, 255, 255, .94),
-    inset 0 0 0 0.75px rgba(255, 255, 255, .56),
-    inset 0 -1px 0 color-mix(in oklab, var(--fg) 9%, transparent),
-    0 1px 3px color-mix(in oklab, var(--fg) 7.5%, transparent),
-    0 6px 20px -2px color-mix(in oklab, var(--fg) 8.5%, transparent),
-    0 16px 34px -10px color-mix(in oklab, var(--fg) 6%, transparent);
+    inset 0 1px 0 rgba(255, 255, 255, .88),
+    inset 0 0 0 0.75px rgba(255, 255, 255, .48),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent),
+    0 1px 2.5px color-mix(in oklab, var(--fg) 8%, transparent),
+    0 6px 18px -2px color-mix(in oklab, var(--fg) 9%, transparent),
+    0 14px 30px -10px color-mix(in oklab, var(--fg) 6%, transparent);
   --glass-shadow-hover:
     inset 0 1.25px 0 rgba(255, 255, 255, .98),
     inset 0 0 0 0.75px rgba(255, 255, 255, .66),
@@ -34029,14 +34029,17 @@ html.is-composer-focus #super-thread .tl-spin::after {
     }
     #v-collie .d-head > .topic-crumb .tc-thumb,
     #v-collie .d-head > .topic-crumb .tc-seg-item.is-selected {
-      background: var(--glass-sheen-hover), var(--glass-thumb-bg);
+      background: var(--glass-thumb-bg);
       box-shadow:
-        inset 0 1px 0 color-mix(in oklab, #fff 92%, transparent),
-        inset 0 -0.75px 0 color-mix(in oklab, var(--fg) 8%, transparent),
-        inset 0 0 0 0.5px color-mix(in oklab, var(--fg) 8.5%, transparent);
+        inset 0 1px 0 #fff,
+        0 1px 2.5px rgba(15, 23, 42, .08),
+        0 2px 8px -1px rgba(15, 23, 42, .07),
+        0 0 0 0.5px rgba(15, 23, 42, .07);
       color: var(--fg);
+      font-weight: 500;
     }
     :root[data-theme="dark"] #v-collie .d-head > .topic-crumb :is(.tc-thumb, .tc-seg-item.is-selected) {
+      background: var(--glass-sheen-hover), var(--glass-thumb-bg);
       box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, .30),
         inset 0 -0.5px 0 rgba(0, 0, 0, .28),
@@ -34044,6 +34047,7 @@ html.is-composer-focus #super-thread .tl-spin::after {
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) #v-collie .d-head > .topic-crumb :is(.tc-thumb, .tc-seg-item.is-selected) {
+        background: var(--glass-sheen-hover), var(--glass-thumb-bg);
         box-shadow:
           inset 0 1px 0 rgba(255, 255, 255, .30),
           inset 0 -0.5px 0 rgba(0, 0, 0, .28),
