@@ -317,7 +317,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		entryID = pickTarget.ID
 		next.changedLocked()
 		resolvedPickTarget = true
-		text = "[The human picked option \"" + clip(oneLine(pickedLabel), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + pickedLabel
+		text = next.formatSilentPickTriggerTextLocked(pickTarget, pickedLabel, pickedLabel)
 	} else {
 		e := &Entry{Role: "user", Thread: mainThread, Text: body.Text, Re: re}
 		next.appendHumanLocked(e)

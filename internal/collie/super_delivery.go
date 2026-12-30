@@ -279,7 +279,7 @@ func routerTriggerTrack(t *Trigger) routerDeliveryTrack {
 	if t == nil || t.Source != "chat" {
 		return routerTrackBackground
 	}
-	if strings.HasPrefix(t.Text, "[The human picked option \"") {
+	if strings.HasPrefix(t.Text, silentPickTriggerPrefix) || strings.HasPrefix(t.Text, silentDelegateTriggerPrefix) {
 		return routerTrackOptionPick
 	}
 	if t.Channel != "" || cleanSourceLabel(t.SourceLabel) != "" || (t.From != "" && t.From != "you" && t.From != "human") {

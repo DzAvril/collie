@@ -1629,7 +1629,7 @@ func (s *managerSink) EmitHuman(ctx context.Context, ev HumanEvent) error {
 		entryID = pickTarget.ID
 		next.changedLocked()
 		resolvedPickTarget = true
-		promptText = "[The human picked option \"" + clip(oneLine(text), 300) + "\" in reply to your message \"" + clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes) + "\"]\n" + promptText
+		promptText = next.formatSilentPickTriggerTextLocked(pickTarget, text, promptText)
 	} else {
 		e := &Entry{Role: "user", Thread: thread, Text: text, Re: re, Channel: src,
 			SourceLabel: sm.Label, SourceURL: sm.URL, SourceHandoff: sm.Handoff}

@@ -1305,6 +1305,35 @@ func clipQuoteRunes(s string, maxRunes int) string {
 	return clipRunesPreserveLines(strings.TrimSpace(s), maxRunes)
 }
 
+const (
+	silentPickTriggerPrefix     = `[The human picked option "`
+	silentDelegateTriggerPrefix = `[The human delegated this decision ("`
+)
+
+// formatSilentPickTriggerTextLocked formats the Router trigger body for a
+// silent option/delegate pick. Regular option picks preserve the historical
+// "[The human picked option ...]" envelope; delegate-button clicks (default
+// or custom label on a multi-option non-approval card) factually identify
+// delegation without steering the Router toward any specific option.
+func (sp *Super) formatSilentPickTriggerTextLocked(pickTarget *Entry, pickedLabel, tailText string) string {
+	picked := clip(oneLine(pickedLabel), 300)
+	tail := tailText
+	if strings.TrimSpace(tail) == "" {
+		tail = pickedLabel
+	}
+	quoted := ""
+	if pickTarget != nil {
+		quoted = clipQuoteRunes(pickTarget.Text, silentPickTargetClipRunes)
+	}
+	if pickTarget != nil && sp.isDelegateDecisionLabelLocked(pickedLabel) {
+		opts := cleanOptions(pickTarget.Options)
+		if len(opts) >= 2 && !sp.entryHasExternalApprovalLocked(pickTarget) {
+			return silentDelegateTriggerPrefix + picked + `") in reply to your message "` + quoted + `"]` + "\n" + tail
+		}
+	}
+	return silentPickTriggerPrefix + picked + `" in reply to your message "` + quoted + `"]` + "\n" + tail
+}
+
 func userEntryQuotePreview(e *Entry) string {
 	if e == nil {
 		return ""

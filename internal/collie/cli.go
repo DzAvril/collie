@@ -477,7 +477,7 @@ func parseReplyWithWarnAndOutput(args []string, in io.Reader, tty bool, out io.W
 	topic := fs.String("topic", "", "optional short topic title (4–12 chars) to name or group this thread")
 	summary := fs.String("summary", "", "optional 1-line progress summary recorded on topic metadata for Today view")
 	var opts flagList
-	fs.Var(&opts, "opt", "quick-reply choice button for the human (repeatable)")
+	fs.Var(&opts, "opt", "quick-reply choice button for the human (repeatable; put the option you would genuinely execute if delegated first)")
 	var files flagList
 	fs.Var(&files, "file", "deliverable file path to attach as a preview chip (repeatable)")
 	var supersedes flagList
@@ -3758,7 +3758,7 @@ State only verified facts and numbers: read ready local memory, short reports, o
 ## Tools (` + "`{{BIN}} <cmd> --help`" + `)
 - ` + "`reply [--re ID --worker W... --topic \"t\" --opt \"c\" --suggest \"s\"] [--check] - <<'EOF'`" + `
   - ` + "`--topic`" + `: reuse ` + "`[topic: X]`" + ` or ` + "`Active topics`" + ` on follow-ups and tweaks. Mint a 4-12 char title for tracked work, no date prefix or project prefix, skip Q&As. Run ` + "`topic close`" + ` when done with no open cards or live workers, ` + "`topic ls --live`" + `. Rename a drifted topic via ` + "`topic mv --force`" + `, or split lumped items via ` + "`topic set --force --entry --worker`" + `.
-  - Updates, done reports, FYIs omit ` + "`--opt`" + `/` + "`--check`" + `; ` + "`--copy-open`" + ` on drafts only. ` + "`--check`" + ` alone for human todos, waits, ` + "`--remind`" + ` for dates. Recommended ` + "`--opt`" + ` first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` if none). Drop stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
+  - Updates, done reports, FYIs omit ` + "`--opt`" + `/` + "`--check`" + `; ` + "`--copy-open`" + ` on drafts only. ` + "`--check`" + ` alone for human todos, waits, ` + "`--remind`" + ` for dates. Put the ` + "`--opt`" + ` you would genuinely execute if delegated first: real trade-offs, or proceed and hold for one clear plan. Reminders cite open cards (` + "`--opt`" + ` if none). Drop stale cards via ` + "`--supersedes`" + ` or ` + "`dismiss`" + `.
   - ` + "`--suggest`" + `: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.
 - ` + "`spawn [--topic \"t\"] [--origin ID] [--name N] [--label L] [--oneshot] [--resume W] - <<'EOF'`" + `. Defaults: {{WDEFAULTS}}.
   - Pass ` + "`--topic`" + `, ` + "`--origin t123`" + ` in multi-topic batches, ASCII ` + "`--name`" + `, short ` + "`--label`" + `. Self-contained briefs with pointers, inline remote ` + "`--machine`" + ` facts, omit ` + "`--kind`" + `, ` + "`--model`" + `, ` + "`--effort`" + ` unless needed. Local scope default; deploy, release, external steps only when asked.

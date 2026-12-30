@@ -1059,7 +1059,7 @@ func (sp *Super) rebuildChatTriggerTextLocked(e *Entry) string {
 	}
 	if e.Role == "collie" && e.Pick != nil {
 		picked := strings.TrimSpace(e.Pick.Text)
-		return "[The human picked option \"" + clip(oneLine(picked), 300) + "\" in reply to your message \"" + clipQuoteRunes(e.Text, silentPickTargetClipRunes) + "\"]\n" + picked
+		return sp.formatSilentPickTriggerTextLocked(e, picked, picked)
 	}
 	text := e.Text
 	if e.Re != nil && !isExternalStructuredQuote(e.Re) {

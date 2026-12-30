@@ -12,11 +12,11 @@ import (
 )
 
 // routerPromptMaxBytes is the hard total size ceiling (5.5 KiB) for default
-// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.625 KiB) bounds the
+// short-bin rendered ROUTER.md; routerPromptLongMaxBytes (5.6875 KiB) bounds the
 // realistic long-path/long-model configuration with full worker defaults.
 const (
 	routerPromptMaxBytes     = 5632
-	routerPromptLongMaxBytes = 5760
+	routerPromptLongMaxBytes = 5824
 )
 
 // routerPromptMaxSymPerKB enforces clear natural prose over dense telegraph
@@ -157,7 +157,7 @@ func TestRouterPromptBudgetClarityAndMirrorContract(t *testing.T) {
 	}
 
 	// 2. Realistic long binary path + long model name + full defaults + AskPermissions + ReplyChars:
-	//    must ALSO stay strictly <= 5,760 B (5.625 KiB) and < 15 sym/KB.
+	//    must ALSO stay strictly <= 5,824 B (5.6875 KiB) and < 15 sym/KB.
 	sp.bin = "/data00/home/developer/.local/bin/collie"
 	sp.mu.Lock()
 	sp.st.Settings.AskPermissions = true
@@ -291,6 +291,7 @@ func TestRouterPromptBehavioralAnchorsAndProgressiveDisclosure(t *testing.T) {
 		"`--opt`",
 		"`--suggest`",
 		"`--suggest`: on plain results, findings, answers, or discussions, write the human's one core forward ask to you in a few casual words, ready to send via Tab; skip receipts and closed FYIs.",
+		"Put the `--opt` you would genuinely execute if delegated first",
 		"real trade-offs",
 		"proceed and hold for one clear plan",
 		"`--supersedes`",
@@ -402,5 +403,57 @@ func TestSSOTReplyHelpAndBlockedRuntimeHooksContract(t *testing.T) {
 		if !strings.Contains(askHooksText, want) {
 			t.Fatalf("ask-before-tool hooks BLOCKED trigger missing %q:\n%s", want, askHooksText)
 		}
+	}
+}
+
+func TestSilentPickDelegateTriggerTextAndTrack(t *testing.T) {
+	t.Parallel()
+
+	sp, _, _ := newPendingTestEnv(t)
+	card := &Entry{
+		ID:      "e100",
+		Role:    "collie",
+		Text:    "两个缓存淘汰方案可选：LRU 或 LFU。",
+		Options: []string{"启用 LFU + 2GB 上限", "启用 LRU + 2GB 上限"},
+	}
+
+	// Regular option pick preserves exact historical format.
+	gotNormal := sp.formatSilentPickTriggerTextLocked(card, "启用 LRU + 2GB 上限", "启用 LRU + 2GB 上限")
+	wantNormal := `[The human picked option "启用 LRU + 2GB 上限" in reply to your message "两个缓存淘汰方案可选：LRU 或 LFU。"]` + "\n启用 LRU + 2GB 上限"
+	if gotNormal != wantNormal {
+		t.Fatalf("normal pick text mismatch:\ngot:  %q\nwant: %q", gotNormal, wantNormal)
+	}
+
+	// Default ZH delegate label factually marks delegation without steering to option #1.
+	gotDel := sp.formatSilentPickTriggerTextLocked(card, defaultDelegateDecisionLabelZH, defaultDelegateDecisionLabelZH)
+	wantDel := `[The human delegated this decision ("就决定交给你了") in reply to your message "两个缓存淘汰方案可选：LRU 或 LFU。"]` + "\n就决定交给你了"
+	if gotDel != wantDel {
+		t.Fatalf("default delegate text mismatch:\ngot:  %q\nwant: %q", gotDel, wantDel)
+	}
+	if track := routerTriggerTrack(&Trigger{Source: "chat", Text: gotDel}); track != routerTrackOptionPick {
+		t.Fatalf("delegate trigger track = %v, want routerTrackOptionPick", track)
+	}
+
+	// Custom delegate label (e.g. "从第一性原理出发") is also recognized as delegation.
+	sp.mu.Lock()
+	sp.st.Settings.DelegateDecisionLabel = newString("从第一性原理出发")
+	gotCustom := sp.formatSilentPickTriggerTextLocked(card, "从第一性原理出发", "从第一性原理出发")
+	sp.mu.Unlock()
+	wantCustom := `[The human delegated this decision ("从第一性原理出发") in reply to your message "两个缓存淘汰方案可选：LRU 或 LFU。"]` + "\n从第一性原理出发"
+	if gotCustom != wantCustom {
+		t.Fatalf("custom delegate trigger text mismatch:\ngot:  %q\nwant: %q", gotCustom, wantCustom)
+	}
+
+	// External-approval cards never frame a delegate label as delegated.
+	approvalCard := &Entry{
+		ID:             "e101",
+		Role:           "collie",
+		Text:           "确认后发送群回复。",
+		Options:        []string{"确认发送", "取消"},
+		ApprovalAction: "feishu_reply",
+	}
+	gotApp := sp.formatSilentPickTriggerTextLocked(approvalCard, defaultDelegateDecisionLabelZH, defaultDelegateDecisionLabelZH)
+	if !strings.HasPrefix(gotApp, silentPickTriggerPrefix) {
+		t.Fatalf("external-approval card must not use delegate envelope, got: %q", gotApp)
 	}
 }
