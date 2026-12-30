@@ -806,7 +806,7 @@ html.is-idle .np-skel-bar { animation: none; }
     transform-origin: left top;
   }
   .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.notes-left .notepane.is-hidden {
-    transform: translate3d(-10px, 0, 0);
+    transform: translate3d(-14px, 0, 0) scale(0.985);
   }
   .app:not(.side-collapsed) #v-collie.notes-left .notepane,
   .app.is-side-opening #v-collie.notes-left .notepane,
@@ -823,12 +823,19 @@ html.is-idle .np-skel-bar { animation: none; }
     padding-right: max(16px, calc((100% - var(--notes-dock-w) - var(--notes-chat-comp)) / 2));
   }
   .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > #super-composer > .super-jump { left: calc(var(--notes-dock-w) + (100% - var(--notes-dock-w)) / 2); }
+  .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .collie-top > .d-head {
+    position: relative;
+    padding-left: var(--notes-left, 16px);
+  }
   .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left .topic-crumb {
     --tc-s: 0px;
-    grid-area: 1 / 2;
-    justify-self: center;
-    transform: translateX(var(--tc-glide-x, 0px));
-    max-width: min(100%, var(--col));
+    grid-area: 1 / 1 / 2 / -1;
+    position: absolute;
+    left: calc(50% + var(--notes-dock-w) / 2);
+    top: 50%;
+    width: max-content;
+    transform: translate3d(calc(-50% + var(--tc-glide-x, 0px)), -50%, 0);
+    max-width: min(var(--notes-chat-col, var(--col)), max(160px, calc(100% - var(--notes-dock-w) - 32px)));
   }
   .app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left > .collie-top > .router-pending-bar {
     transform: translateX(calc(var(--notes-dock-w) / 2));
@@ -915,12 +922,12 @@ html.is-idle .np-skel-bar { animation: none; }
   to { opacity: 0; transform: translate3d(8px, 0, 0); }
 }
 @keyframes np-slot-exit-left {
-  from { opacity: 1; transform: translate3d(0, 0, 0); }
-  to { opacity: 0; transform: translate3d(-8px, 0, 0); }
+  from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; transform: translate3d(-14px, 0, 0) scale(0.985); }
 }
 @keyframes np-slot-enter-left {
-  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
+  from { opacity: 0; transform: translate3d(-14px, 0, 0) scale(0.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 @keyframes np-slot-enter-right {
   from { opacity: 0; transform: translate3d(10px, 0, 0); }
@@ -975,13 +982,16 @@ html.is-idle .np-skel-bar { animation: none; }
     transition: none;
     animation: np-slot-exit-left 95ms var(--np-ease-close) forwards;
   }
+  #v-collie:not(.no-notes-anim) .notepane.is-slot-exit-left.is-slot-direct {
+    animation: np-slot-exit-left 170ms var(--np-ease) forwards;
+  }
   #v-collie:not(.no-notes-anim) .notepane.is-slot-exit-left.is-hidden .np-body {
     opacity: 1;
     transition: none;
   }
   #v-collie:not(.no-notes-anim) .notepane.is-slot-enter-left:not(.is-hidden) {
     transition: none;
-    animation: np-slot-enter-left 260ms var(--np-ease) both;
+    animation: np-slot-enter-left 240ms var(--np-ease) both;
   }
   #v-collie:not(.no-notes-anim) .notepane.is-slot-enter-left.is-slot-delayed:not(.is-hidden) {
     animation-delay: 85ms;

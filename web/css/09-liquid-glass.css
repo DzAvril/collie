@@ -785,6 +785,7 @@
     isolation: isolate;
   }
   .notepane.is-hidden,
+  .notepane:is(.is-slot-enter-left, .is-slot-exit-left, .is-slot-enter-right, .is-slot-exit-right),
   #v-collie:is(.is-collie-gliding, .is-notes-shifting, .is-today-trans) > .notepane,
   .super-search:where([hidden], [data-closing]) .ss-card,
   dialog.sheet:where(:not([open]), [data-closing]),

@@ -116,7 +116,10 @@ func TestWebNotebookLeftDrawerSwitchContracts(t *testing.T) {
 			"#v-collie.notes-left .notepane {",
 			"left: var(--notes-left, 16px);",
 			"transform-origin: left top;",
-			"translate3d(-10px, 0, 0);",
+			"translate3d(-14px, 0, 0) scale(0.985);",
+			"padding-left: var(--notes-left, 16px);",
+			"left: calc(50% + var(--notes-dock-w) / 2);",
+			".notepane.is-slot-exit-left.is-slot-direct",
 			".app.side-collapsed:not(.is-side-opening):not(.is-side-closing) #v-collie.has-notes.notes-left",
 			"@keyframes np-slot-exit-right",
 			"@keyframes np-slot-exit-left",
@@ -775,7 +778,7 @@ for (const vw of [1920, 1440]) {
 
 // 2b) Req 3: Animated choreographed transitions (Right->Left, Left->Right, rapid reversal, sidebar expand/collapse, reduced motion) leave ZERO dirty classes!
 {
-  const SLOT_CLASSES = ["is-slot-exit-right", "is-slot-exit-left", "is-slot-enter-left", "is-slot-enter-right", "is-slot-delayed"];
+  const SLOT_CLASSES = ["is-slot-exit-right", "is-slot-exit-left", "is-slot-enter-left", "is-slot-enter-right", "is-slot-delayed", "is-slot-direct"];
   const assertCleanMotion = (label) => {
     const np = getEl("notes-pane");
     for (const cls of SLOT_CLASSES) {
@@ -849,6 +852,23 @@ for (const vw of [1920, 1440]) {
   advanceClock(500);
   assertCleanMotion("after animated manual collapse recall");
   assert.equal(N.getDrawerLeftSlot(), "notes");
+
+  // Direct toggle close & open of left-docked Notebook while sidebar stays collapsed + right drawer stays open
+  N.setSidePanePref("none");
+  N.syncNotebookVisibility();
+  assert.equal(N.getNotesOpen(), false, "direct close hides left Notebook");
+  assert.equal(getEl("notes-pane").classList.contains("is-slot-exit-left"), true, "direct close plays smooth left exit animation");
+  assert.equal(getEl("notes-pane").classList.contains("is-slot-direct"), true, "direct close uses 170ms direct exit variant");
+  advanceClock(260);
+  assertCleanMotion("after direct left close");
+
+  N.setSidePanePref("threads");
+  N.syncNotebookVisibility();
+  assert.equal(N.getNotesOpen(), true, "direct open shows left Notebook");
+  assert.equal(getEl("notes-pane").classList.contains("is-slot-enter-left"), true, "direct open plays smooth 240ms left enter animation");
+  assert.equal(getEl("notes-pane").classList.contains("is-slot-delayed"), false, "direct open has no sidebar-collapse delay");
+  advanceClock(340);
+  assertCleanMotion("after direct left open");
 
   // prefers-reduced-motion: reduce -> zero slot animation classes
   N.closeFilePane({ immediate: true });

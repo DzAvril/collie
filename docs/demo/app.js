@@ -58900,7 +58900,7 @@
     }
 
     const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
-    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes && !col?.classList?.contains?.("notes-left"));
+    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes);
     const tcFrom = tcAfter?.width > 0
       ? (tcUseCenter
         ? (tcBefore.left + tcBefore.width / 2) - (tcAfter.left + tcAfter.width / 2)
@@ -60310,7 +60310,7 @@
 
   let _noNotesAnimRAF = 0, _notesClosingTimer = 0, _notesCloseOnEnd = null;
   let _notesSlotTimer = 0, _notesSlotOnEnd = null, _notesSlotPhase = "";
-  const NOTES_SLOT_CLASSES = ["is-slot-exit-right", "is-slot-exit-left", "is-slot-enter-left", "is-slot-enter-right", "is-slot-delayed"];
+  const NOTES_SLOT_CLASSES = ["is-slot-exit-right", "is-slot-exit-left", "is-slot-enter-left", "is-slot-enter-right", "is-slot-delayed", "is-slot-direct"];
   function clearNotesSlotMotion() {
     if (_notesSlotTimer) { clearTimeout(_notesSlotTimer); _notesSlotTimer = 0; }
     if (_notesSlotOnEnd && notesPane) {
@@ -60351,7 +60351,7 @@
       _notesSlotOnEnd = done;
       notesPane.addEventListener?.("animationend", done);
       notesPane.addEventListener?.("animationcancel", done);
-      _notesSlotTimer = setTimeout(done, delayed ? 390 : 300);
+      _notesSlotTimer = setTimeout(done, delayed ? 370 : 280);
     };
     if (kind === "enter-left" || kind === "enter-right") {
       startEnter(kind === "enter-left" ? "left" : "right", !!opts.delayed);
@@ -60359,7 +60359,8 @@
     }
     if (kind === "to-right" && prevPhase === "exit-right") { startEnter("right", false); return; }
     if (kind === "to-left" && prevPhase === "exit-left") { startEnter("left", false); return; }
-    const exitLeft = kind === "to-right" || kind === "hide-left";
+    const isDirectLeftHide = kind === "hide-left-direct";
+    const exitLeft = kind === "to-right" || kind === "hide-left" || isDirectLeftHide;
     const exitCls = exitLeft ? "is-slot-exit-left" : "is-slot-exit-right";
     const exitAnim = exitLeft ? "np-slot-exit-left" : "np-slot-exit-right";
     _notesSlotPhase = exitLeft ? "exit-left" : "exit-right";
@@ -60367,6 +60368,7 @@
       notesPane.style?.setProperty?.("--np-exit-dx", Math.round(opts.exitDx) + "px");
     }
     notesPane.classList.add(exitCls);
+    if (isDirectLeftHide) notesPane.classList.add("is-slot-direct");
     const finishExit = (ev) => {
       if (ev && ev.target !== notesPane) return;
       if (ev && ev.animationName && ev.animationName !== exitAnim) return;
@@ -60377,7 +60379,7 @@
     _notesSlotOnEnd = finishExit;
     notesPane.addEventListener?.("animationend", finishExit);
     notesPane.addEventListener?.("animationcancel", finishExit);
-    _notesSlotTimer = setTimeout(finishExit, 115);
+    _notesSlotTimer = setTimeout(finishExit, isDirectLeftHide ? 210 : 115);
   }
   function clearNotesPendingTimers() {
     clearTimeout(_notesReturnAnimTimer); _notesReturnAnimTimer = 0;
@@ -60498,7 +60500,12 @@
     const reducedMotion = vpReducedMotion();
     const slotSideSwapped = wideNotes && !drawerChanged && !wasHidden && wantOpen && (wasNotesLeft !== notesLeft);
     const leftHidingBySidebar = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !!opts.fromSidebar;
+    const leftHidingDirect = wideNotes && !drawerChanged && wasNotesLeft && !wasHidden && !wantOpen && !opts.fromSidebar && !autoRestoreSide;
     const leftEnteringWithSideCollapse = wideNotes && !drawerChanged && wasHidden && wantOpen && notesLeft && (!!opts.fromSideCollapseRecall || (autoCollapseSide && !opts.fromDrawer));
+    const leftEnteringDirect = wideNotes && !drawerChanged && wasHidden && wantOpen && notesLeft && !leftEnteringWithSideCollapse;
+    const preLeftExitDx = leftHidingDirect
+      ? (col.clientWidth > 0 ? (computeLeftNotesGutter(col.clientWidth, currentColW()) - 16) : computeLeftNotesExitDx(0))
+      : 0;
     if (immediate || reducedMotion || drawerChanged || !wideNotes) clearNotesSlotMotion();
     if (!wantOpen) {
       const ae = document.activeElement;
@@ -60570,10 +60577,16 @@
         playNotesSlotMotion(notesLeft ? "to-left" : "to-right", { exitDx: !notesLeft ? computeLeftNotesExitDx(autoRestoreSide ? (SIDE_RAIL_W - expandedSideW()) : 0) : 0 });
       } else if (leftHidingBySidebar) {
         playNotesSlotMotion("hide-left", { exitDx: computeLeftNotesExitDx(typeof opts.sideExitDx === "number" ? opts.sideExitDx : (SIDE_RAIL_W - expandedSideW())) });
+      } else if (leftHidingDirect) {
+        playNotesSlotMotion("hide-left-direct", { exitDx: preLeftExitDx });
       } else if (leftEnteringWithSideCollapse) {
         notesPane.classList.remove("is-handoff-in");
         notesPane._slideSettleAt = performance.now() + 380;
         playNotesSlotMotion("enter-left", { delayed: true });
+      } else if (leftEnteringDirect) {
+        notesPane.classList.remove("is-handoff-in");
+        notesPane._slideSettleAt = performance.now() + 280;
+        playNotesSlotMotion("enter-left", { delayed: false });
       } else if (wasHidden !== !wantOpen) {
         clearNotesSlotMotion();
       }

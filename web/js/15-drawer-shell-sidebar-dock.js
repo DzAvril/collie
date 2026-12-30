@@ -3797,7 +3797,7 @@
     }
 
     const tcAfter = tcBefore?.width > 0 ? tcEl.getBoundingClientRect() : null;
-    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes && !col?.classList?.contains?.("notes-left"));
+    const tcUseCenter = !!(tcAfter?.width > 0 && hasNotes);
     const tcFrom = tcAfter?.width > 0
       ? (tcUseCenter
         ? (tcBefore.left + tcBefore.width / 2) - (tcAfter.left + tcAfter.width / 2)
