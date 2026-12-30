@@ -1210,7 +1210,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 	switch s {
 	case "", "visible", "recent_unwrapped", "recent", "detection", "transcript":
 		return s, true
-	case "full":
+	case "full", "scrollback":
 		return "recent_unwrapped", true
 	default:
 		return "", false
@@ -1220,7 +1220,7 @@ func normalizeShowScreenSource(raw string) (string, bool) {
 func parseShowScreenQuery(q url.Values) (src string, lines int, errMsg string) {
 	src, ok := normalizeShowScreenSource(q.Get("source"))
 	if !ok {
-		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | full | recent | detection | transcript)"
+		return "", 0, "invalid screen source (supported: visible | recent-unwrapped | full | scrollback | recent | detection | transcript)"
 	}
 	lines = -1
 	if rawLines := strings.TrimSpace(q.Get("lines")); rawLines != "" {

@@ -35,25 +35,26 @@ type Message struct {
 	// ask: the agent's question to the human (Claude's AskUserQuestion, or
 	// the Claude app's end-of-turn box); Options are its answers' labels,
 	// Output the answer once given, Input a recap that came with it.
-	Options    []string      `json:"options,omitempty"`
-	Input      string        `json:"input,omitempty"`
-	Detail     string        `json:"detail,omitempty"`
-	Output     string        `json:"output,omitempty"`
-	Error      bool          `json:"error,omitempty"`
-	Subagent   *SubagentCall `json:"subagent,omitempty"`
-	Phase      string        `json:"phase,omitempty"`       // assistant: "interim" (timeline note) | ""/"final" (default)
-	TurnID     string        `json:"turn_id,omitempty"`     // turn grouping key, advances on each user message
-	StepID     string        `json:"step_id,omitempty"`     // stable disclosure key (tool_call_id / byte-offset)
-	Category   string        `json:"category,omitempty"`    // tool semantic category: read | search | edit | command | subagent | web
-	Status     string        `json:"status,omitempty"`      // running | done | error | interrupted | canceled
-	Summary    string        `json:"summary,omitempty"`     // thought first-line summary / tool single-line target
-	Diff       string        `json:"diff,omitempty"`        // optional unified diff for edit tools
-	DiffStat   *DiffStat     `json:"diff_stat,omitempty"`   // {added, removed}
-	StartedAt  int64         `json:"started_at,omitempty"`  // Unix ms
-	DurationMs int64         `json:"duration_ms,omitempty"` // elapsed ms
-	Truncated  bool          `json:"truncated,omitempty"`   // thought body clipped at maxThought
-	at         int64         // where in the log its line starts
-	background bool          // Claude task-notification response, for worker settlement
+	Options          []string      `json:"options,omitempty"`
+	Input            string        `json:"input,omitempty"`
+	Detail           string        `json:"detail,omitempty"`
+	Output           string        `json:"output,omitempty"`
+	Error            bool          `json:"error,omitempty"`
+	Subagent         *SubagentCall `json:"subagent,omitempty"`
+	Phase            string        `json:"phase,omitempty"`       // assistant: "interim" (timeline note) | ""/"final" (default)
+	TurnID           string        `json:"turn_id,omitempty"`     // turn grouping key, advances on each user message
+	StepID           string        `json:"step_id,omitempty"`     // stable disclosure key (tool_call_id / byte-offset)
+	Category         string        `json:"category,omitempty"`    // tool semantic category: read | search | edit | command | subagent | web
+	Status           string        `json:"status,omitempty"`      // running | done | error | interrupted | canceled
+	Summary          string        `json:"summary,omitempty"`     // thought first-line summary / tool single-line target
+	Diff             string        `json:"diff,omitempty"`        // optional unified diff for edit tools
+	DiffStat         *DiffStat     `json:"diff_stat,omitempty"`   // {added, removed}
+	StartedAt        int64         `json:"started_at,omitempty"`  // Unix ms
+	DurationMs       int64         `json:"duration_ms,omitempty"` // elapsed ms
+	Truncated        bool          `json:"truncated,omitempty"`   // thought body clipped at maxThought
+	at               int64         // where in the log its line starts
+	background       bool          // Claude task-notification response, for worker settlement
+	postReportExempt bool          // parsed tool args prove harmless post-report cleanup (e.g. write_stdin poll/exit)
 }
 
 // transcript incrementally parses an agent's JSONL session log.
@@ -329,7 +330,8 @@ func isPlanToolName(name string) bool {
 // isPostReportExemptToolName reports whether a tool call is harmless wrap-up
 // housekeeping (plan checklist updates or stopping a background task) that
 // does not count as substantive post-report work. Strictly excludes
-// TaskOutput, Bash, and any read/write/edit/network tools.
+// TaskOutput, Bash, write_stdin (without inspected args), and any
+// read/write/edit/network tools.
 func isPostReportExemptToolName(name string) bool {
 	if isPlanToolName(name) {
 		return true
@@ -337,6 +339,87 @@ func isPostReportExemptToolName(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "taskstop", "task_stop":
 		return true
+	}
+	return false
+}
+
+func isExemptWriteStdinArgs(args map[string]any) bool {
+	if args == nil {
+		return false
+	}
+	rawChars, ok := lookupArg(args, "chars")
+	if !ok {
+		return false
+	}
+	chars, ok := rawChars.(string)
+	if !ok {
+		return false
+	}
+	if chars == "" {
+		return true
+	}
+	// Allow only horizontal whitespace around "exit" plus a single optional
+	// trailing CR/LF; forbid leading newlines (e.g. "\nexit\n") because an
+	// initial newline submits whatever is already buffered in the PTY.
+	trimmed := chars
+	if strings.HasSuffix(trimmed, "\r\n") {
+		trimmed = trimmed[:len(trimmed)-2]
+	} else if strings.HasSuffix(trimmed, "\n") || strings.HasSuffix(trimmed, "\r") {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+	if strings.ContainsAny(trimmed, "\r\n") {
+		return false
+	}
+	return strings.Trim(trimmed, " \t") == "exit"
+}
+
+func isExemptWriteStdinRawArgs(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var args map[string]any
+	if json.Unmarshal(raw, &args) != nil {
+		var encoded string
+		if json.Unmarshal(raw, &encoded) != nil || json.Unmarshal([]byte(encoded), &args) != nil {
+			return false
+		}
+	}
+	return isExemptWriteStdinArgs(args)
+}
+
+func isExemptWriteStdinArgsJSON(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return false
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(trimmed), &args) != nil {
+		return false
+	}
+	return isExemptWriteStdinArgs(args)
+}
+
+// isPostReportExemptTool reports whether a parsed tool call is harmless
+// post-report housekeeping. In addition to isPostReportExemptToolName, Codex
+// `write_stdin` is exempt ONLY when its arguments explicitly specify
+// `chars == ""` (empty PTY poll/drain) or `strings.TrimSpace(chars) == "exit"`
+// (PTY shell exit). Arbitrary command input via `write_stdin` is never exempt.
+func isPostReportExemptTool(m *Message) bool {
+	if m == nil || m.Kind != "tool" {
+		return false
+	}
+	if isPostReportExemptToolName(m.Name) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(m.Name), "write_stdin") {
+		if m.postReportExempt {
+			return true
+		}
+		for _, raw := range []string{m.Detail, m.Input} {
+			if isExemptWriteStdinArgsJSON(raw) {
+				return true
+			}
+		}
 	}
 	return false
 }

@@ -351,10 +351,11 @@ func (sp *Super) postReportCloseGrace() time.Duration {
 var (
 	// collieReportCmdRe matches a shell invocation of `collie report` in
 	// command position (start of command, after shell operators, optional env
-	// assignments, `env ...`, `sh -c`, or WSL PowerShell bridge) so commands
-	// like `git grep "collie report"` are not mistaken for a report call.
+	// assignments, `env [-i|-0|-u VAR|-C DIR|-- ...]`, `sh -c`, or WSL
+	// PowerShell bridge) so commands like `git grep "collie report"` are not
+	// mistaken for a report call.
 	collieReportCmdRe = regexp.MustCompile(
-		`(?i)(?:^|[;&|\n]\s*|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']?|\bwsl\.exe\b[^\n]*?\s)(?:(?:env\s+)?(?:["']?[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s"']*)["']?\s+)*)["']?(?:[^\s"'` + "`" + `;&|]*[/\\])?collie(?:\.exe)?["']?(?:\s+--?[a-z0-9-]+(?:=\S+|\s+\S+)?)*\s+report(?:\s|$)`,
+		`(?i)(?:^|[;&|\n]\s*|\b(?:ba|z|da)?sh\s+-[a-z]*c\s+["']?|\bwsl\.exe\b[^\n]*?\s)(?:(?:["']?[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s"']*)["']?\s+)*(?:(?:[^\s"'` + "`" + `;&|]*[/\\])?env\s+(?:(?:-(?:[i0v]*[uC](?:(?:'[^']*'|"[^"]*"|\S+)|\s+(?:'[^']*'|"[^"]*"|\S+))|[i0v]+)?|--(?:ignore-environment|null|(?:unset|chdir)(?:=(?:'[^']*'|"[^"]*"|\S+)|\s+(?:'[^']*'|"[^"]*"|\S+))))\s+)*(?:--\s+)?)?(?:["']?[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s"']*)["']?\s+)*)["']?(?:[^\s"'` + "`" + `;&|]*[/\\])?collie(?:\.exe)?["']?(?:\s+--?[a-z0-9-]+(?:=\S+|\s+\S+)?)*\s+report(?:\s|$)`,
 	)
 	screenPlanToolRe    = regexp.MustCompile(`(?i)^[•●⏺✓✔✗✘✖]\s+(?:update_steps|todowrite|todo_write|update_plan|taskstop|task_stop)\s*[:(]`)
 	screenToolDigitsRe  = regexp.MustCompile(`\d+`)
@@ -730,7 +731,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 				case "user", "ask":
 					return true
 				case "tool":
-					if !isPostReportExemptToolName(m.Name) && !isCollieReportTool(m) {
+					if !isPostReportExemptTool(m) && !isCollieReportTool(m) {
 						return true
 					}
 				}
@@ -746,7 +747,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 					return true
 				}
 			case "tool":
-				if isPostReportExemptToolName(m.Name) {
+				if isPostReportExemptTool(m) {
 					continue
 				}
 				// Any non-plan tool strictly started after reportAt + skew.
@@ -807,7 +808,7 @@ func transcriptHasPostReportWork(msgs []*Message, reportAt, turnAt time.Time) bo
 		case "user", "ask":
 			return true
 		case "tool":
-			if !isPostReportExemptToolName(m.Name) && !isCollieReportTool(m) {
+			if !isPostReportExemptTool(m) && !isCollieReportTool(m) {
 				return true
 			}
 		}
@@ -1222,11 +1223,7 @@ func (sp *Super) shouldSuppressSettledByReportLocked(
 		return false
 	}
 	if !sp.workerReportedSinceLocked(w, turnAt, now) {
-		// Only relax the 90s TTL fallback across a Hub restart when the worker
-		// is actively settling out of `waiting` with a verified clean local
-		// `--done` transcript; never swallow a subsequent turn or empty-turn
-		// alert after Turn 1 already settled and dropped its tracker.
-		if !(w.Status == workerStatusWaiting && localCleanDone(false)) {
+		if !sp.workerPersistedDoneCrossRestartLocked(w, turnAt, hasTranscript, txPostReportWorked, foundNew, turnAct) {
 			return false
 		}
 	}
@@ -2018,7 +2015,7 @@ func selectTurnActivityAfterBaseline(msgs []*Message, tr *transcript, base worke
 			if !afterBase(i, m) {
 				continue
 			}
-			if m.Kind == "ask" || !isPostReportExemptToolName(m.Name) {
+			if m.Kind == "ask" || !isPostReportExemptTool(m) {
 				act.bgNonExemptTools++
 			}
 			if m.StartedAt > act.latestAt {

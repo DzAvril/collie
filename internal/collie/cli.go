@@ -3,6 +3,7 @@ package collie
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -174,56 +175,90 @@ func cliCallWithTimeout(method, path string, body any, timeout time.Duration) ([
 	return out, nil
 }
 
+const cliReconnectWindow = 3500 * time.Millisecond
+
+var errCLIAddrMissing = errors.New("collie server addr missing")
+
+type cliAddrMissingError struct {
+	dir string
+}
+
+func (e cliAddrMissingError) Error() string {
+	return fmt.Sprintf("collie server is not running (no %s/addr)", e.dir)
+}
+
+func (e cliAddrMissingError) Is(target error) bool {
+	return target == errCLIAddrMissing
+}
+
 func cliRequest(client *http.Client, method, path string, body any) (*http.Response, error) {
-	base, tok, err := cliTarget()
-	if err != nil {
-		return nil, err
-	}
-	var rd io.Reader
+	var bodyBytes []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return nil, err
 		}
-		rd = bytes.NewReader(b)
+		bodyBytes = b
 	}
-	req, err := http.NewRequest(method, base+path, rd)
-	if err != nil {
-		return nil, fmt.Errorf("invalid collie server address %q: %w", base, err)
+	buildReq := func(base, tok string) (*http.Request, error) {
+		var rd io.Reader
+		if bodyBytes != nil {
+			rd = bytes.NewReader(bodyBytes)
+		}
+		req, err := http.NewRequest(method, base+path, rd)
+		if err != nil {
+			return nil, fmt.Errorf("invalid collie server address %q: %w", base, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		return req, nil
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := doCLIRequest(client, req)
-	if err != nil {
-		return nil, fmt.Errorf("collie server unreachable: %w", err)
+	resp, targetErr, reqErr := doCLIRequestWithTarget(client, context.Background(), method, cliTarget, buildReq)
+	if targetErr != nil {
+		return nil, targetErr
+	}
+	if reqErr != nil {
+		return nil, fmt.Errorf("collie server unreachable: %w", reqErr)
 	}
 	return resp, nil
+}
+
+func doCLIAttempt(client *http.Client, ctx context.Context, req *http.Request) (resp *http.Response, gotConn, gotResponse bool, err error) {
+	var conn, respByte atomic.Bool
+	trace := &httptrace.ClientTrace{
+		GotConn:              func(httptrace.GotConnInfo) { conn.Store(true) },
+		GotFirstResponseByte: func() { respByte.Store(true) },
+	}
+	resp, err = client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
+	return resp, conn.Load(), respByte.Load(), err
+}
+
+func sleepCLIReconnect(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // A connection failure before the transport acquires a connection is safe
 // for writes. Once it has a connection, even an EOF before response headers
 // can mean the handler already committed the mutation.
 func doCLIRequest(client *http.Client, req *http.Request) (*http.Response, error) {
-	deadline := time.Now().Add(3500 * time.Millisecond)
+	deadline := time.Now().Add(cliReconnectWindow)
 	ctx := req.Context()
 	readOnly := req.Method == http.MethodGet || req.Method == http.MethodHead
 	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 800*time.Millisecond) {
-		var gotConn, gotResponse atomic.Bool
-		trace := &httptrace.ClientTrace{
-			GotConn:              func(httptrace.GotConnInfo) { gotConn.Store(true) },
-			GotFirstResponseByte: func() { gotResponse.Store(true) },
-		}
-		resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(ctx, trace)))
-		if err == nil || resp != nil || gotResponse.Load() || (gotConn.Load() && !readOnly) ||
+		resp, gotConn, gotResponse, err := doCLIAttempt(client, ctx, req)
+		if err == nil || resp != nil || gotResponse || (gotConn && !readOnly) ||
 			!cliReconnectError(err) || delay >= time.Until(deadline) {
 			return resp, err
 		}
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if !sleepCLIReconnect(ctx, delay) {
 			return nil, ctx.Err()
-		case <-timer.C:
 		}
 		if req.Body != nil {
 			if req.GetBody == nil {
@@ -234,6 +269,46 @@ func doCLIRequest(client *http.Client, req *http.Request) (*http.Response, error
 			if err != nil {
 				return nil, err
 			}
+		}
+	}
+}
+
+// doCLIRequestWithTarget shares the 3.5s hot-restart reconnect window across
+// transient missing/rewritten addr files (when token exists) and pre-connect
+// dial errors against a stale port, re-reading the target address on each
+// backoff step while preserving the strict no-replay guard for non-idempotent
+// writes once a connection has been acquired.
+func doCLIRequestWithTarget(
+	client *http.Client,
+	ctx context.Context,
+	method string,
+	resolveTarget func() (base, token string, err error),
+	buildReq func(base, token string) (*http.Request, error),
+) (resp *http.Response, targetErr error, reqErr error) {
+	deadline := time.Now().Add(cliReconnectWindow)
+	readOnly := method == http.MethodGet || method == http.MethodHead
+	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 800*time.Millisecond) {
+		base, tok, err := resolveTarget()
+		if err != nil {
+			if !errors.Is(err, errCLIAddrMissing) || delay >= time.Until(deadline) {
+				return nil, err, nil
+			}
+			if !sleepCLIReconnect(ctx, delay) {
+				return nil, nil, ctx.Err()
+			}
+			continue
+		}
+		req, err := buildReq(base, tok)
+		if err != nil {
+			return nil, err, nil
+		}
+		resp, gotConn, gotResponse, err := doCLIAttempt(client, ctx, req)
+		if err == nil || resp != nil || gotResponse || (gotConn && !readOnly) ||
+			!cliReconnectError(err) || delay >= time.Until(deadline) {
+			return resp, nil, err
+		}
+		if !sleepCLIReconnect(ctx, delay) {
+			return nil, nil, ctx.Err()
 		}
 	}
 }
@@ -300,9 +375,13 @@ func cliTarget() (base, token string, err error) {
 	}
 	addr, err := os.ReadFile(filepath.Join(dir, "addr"))
 	if err != nil {
-		return "", "", fmt.Errorf("collie server is not running (no %s/addr)", dir)
+		return "", "", cliAddrMissingError{dir: dir}
 	}
-	return normalizeBaseURL(string(addr)), strings.TrimSpace(string(tok)), nil
+	base = normalizeBaseURL(string(addr))
+	if base == "" {
+		return "", "", cliAddrMissingError{dir: dir}
+	}
+	return base, strings.TrimSpace(string(tok)), nil
 }
 
 // cliPair prints a one-time code: a QR code for a phone, or the command that
@@ -994,15 +1073,20 @@ func cliSend(args []string) error {
 	return err
 }
 
-func cliQueue(args []string) error {
-	const usage = "usage: collie queue list [--before <id>] | cancel <id>"
-	var result []byte
-	var err error
+func runQueueCLI(args []string, call cliAPICaller, out, errOut io.Writer) error {
+	if out == nil {
+		out = os.Stdout
+	}
+	if errOut == nil {
+		errOut = os.Stderr
+	}
+	const usage = "usage: collie queue list|ls [--before <id>] | cancel <id> [id ...]"
 	switch {
-	case len(args) > 0 && args[0] == "list":
-		fs := newCLIFlagSet("queue list", os.Stdout, os.Stderr, "usage: collie queue list [--before <id>]")
+	case len(args) > 0 && (args[0] == "list" || args[0] == "ls"):
+		fs := newCLIFlagSet("queue list", out, errOut, "usage: collie queue list|ls [--before <id>]")
 		before := fs.String("before", "", "list before this trigger ID (next_before from the previous page)")
-		if err = fs.Parse(args[1:]); err == flag.ErrHelp {
+		reordered := reorderKnownFlagsFirst(args[1:], map[string]bool{"before": true}, map[string]bool{"h": true, "help": true})
+		if err := fs.Parse(reordered); errors.Is(err, flag.ErrHelp) {
 			return nil
 		} else if err != nil {
 			return err
@@ -1014,23 +1098,89 @@ func cliQueue(args []string) error {
 		if *before != "" {
 			path += "&before=" + url.QueryEscape(*before)
 		}
-		result, err = cliCall("GET", path, nil)
-	case len(args) == 2 && args[0] == "cancel":
-		if args[1] == "-h" || args[1] == "--help" {
-			fmt.Fprintln(os.Stdout, "usage: collie queue cancel <id>")
-			return nil
+		result, err := call("GET", path, nil)
+		if err == nil {
+			writeResult(out, errOut, result)
 		}
-		result, err = cliCall("POST", "/api/super/queue/cancel", map[string]string{"id": args[1]})
+		return err
+	case len(args) > 0 && args[0] == "cancel":
+		const cancelUsage = "usage: collie queue cancel <id> [id ...]"
+		fs := newCLIFlagSet("queue cancel", out, errOut, cancelUsage)
+		reordered := reorderKnownFlagsFirst(args[1:], nil, map[string]bool{"h": true, "help": true})
+		if err := fs.Parse(reordered); errors.Is(err, flag.ErrHelp) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		var ids []string
+		seen := make(map[string]bool, fs.NArg())
+		for _, raw := range fs.Args() {
+			id := strings.TrimSpace(raw)
+			if id == "" {
+				return errors.New(cancelUsage)
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return errors.New(cancelUsage)
+		}
+		if len(ids) == 1 {
+			result, err := call("POST", "/api/super/queue/cancel", map[string]string{"id": ids[0]})
+			if err == nil {
+				writeResult(out, errOut, result)
+			}
+			return err
+		}
+		type queueCancelBatchItem struct {
+			ID     string         `json:"id"`
+			OK     bool           `json:"ok"`
+			Result map[string]any `json:"result,omitempty"`
+			Error  string         `json:"error,omitempty"`
+		}
+		results := make([]queueCancelBatchItem, len(ids))
+		var cancelled, failed, errMsgs []string
+		for i, id := range ids {
+			b, callErr := call("POST", "/api/super/queue/cancel", map[string]string{"id": id})
+			item := queueCancelBatchItem{ID: id}
+			if callErr != nil {
+				item.Error = callErr.Error()
+				failed = append(failed, id)
+				errMsgs = append(errMsgs, id+": "+callErr.Error())
+			} else {
+				item.OK = true
+				cancelled = append(cancelled, id)
+				var parsed map[string]any
+				if json.Unmarshal(b, &parsed) == nil {
+					item.Result = parsed
+				}
+			}
+			results[i] = item
+		}
+		summary, _ := json.Marshal(map[string]any{
+			"ok":        len(failed) == 0,
+			"cancelled": cancelled,
+			"failed":    failed,
+			"results":   results,
+		})
+		fmt.Fprintln(out, string(summary))
+		if len(failed) > 0 {
+			return fmt.Errorf("failed to cancel %d of %d queued items (%s)", len(failed), len(ids), strings.Join(errMsgs, "; "))
+		}
+		return nil
 	case len(args) > 0 && (args[0] == "--help" || args[0] == "-h"):
-		fmt.Fprintln(os.Stdout, usage)
+		fmt.Fprintln(out, usage)
 		return nil
 	default:
 		return errors.New(usage)
 	}
-	if err == nil {
-		printResult(result)
-	}
-	return err
+}
+
+func cliQueue(args []string) error {
+	return runQueueCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
 var reportProbePlaceholders = map[string]bool{
@@ -1272,7 +1422,7 @@ func cliAnswer(args []string) error {
 	return err
 }
 
-const showUsageLine = "usage: collie show [--full] [--context N | -C N] [--same-topic] [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|full|recent|detection|transcript] <trigger-id | entry-id | timer-id | approval-token | thread | worker> [id ...]"
+const showUsageLine = "usage: collie show [--full] [--context N | -C N] [--same-topic] [--screen | --with-screen] [--lines N] [--source visible|recent-unwrapped|full|scrollback|recent|detection|transcript] <trigger-id | entry-id | timer-id | approval-token | thread | worker> [id ...]"
 
 type showCLIRequest struct {
 	ID   string
@@ -1315,7 +1465,7 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	screen := fs.Bool("screen", false, "read live terminal screen of a worker (works for both hub and remote node workers)")
 	withScreen := fs.Bool("with-screen", false, "include live terminal tail screen alongside worker summary")
 	lines := fs.Int("lines", 0, "max lines to read with --screen or --with-screen (default: 80 for --screen, 40 for --with-screen)")
-	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | full | recent | detection | transcript)")
+	source := fs.String("source", "", "screen source with --screen or --with-screen (visible | recent-unwrapped | full | scrollback | recent | detection | transcript)")
 	reordered := reorderKnownFlagsFirst(
 		args,
 		map[string]bool{"lines": true, "source": true, "context": true, "C": true},
@@ -1341,7 +1491,7 @@ func parseShowTargetsWithOutputs(args []string, helpOut, errOut io.Writer) ([]sh
 	}
 	normSource, ok := normalizeShowScreenSource(*source)
 	if !ok {
-		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | full | recent | detection | transcript)", *source)
+		return nil, fmt.Errorf("invalid --source %q (supported: visible | recent-unwrapped | full | scrollback | recent | detection | transcript)", *source)
 	}
 	bareSourceFull := !*screen && !*withScreen && *lines == 0 && strings.EqualFold(strings.TrimSpace(*source), "full")
 	wantScreenOnly := !*withScreen && (*screen || *lines > 0 || normSource != "")
@@ -1479,16 +1629,18 @@ func cliShow(args []string) error {
 	return runShowCLI(args, cliCall, os.Stdout, os.Stderr)
 }
 
-const listUsageLine = "usage: collie list [--active | --all] [--limit N]"
+const listUsageLine = "usage: collie list [--active | --all] [--limit N | -n N]"
 
 func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
 	fs := newCLIFlagSet("list", helpOut, errOut, listUsageLine)
 	active := fs.Bool("active", false, "show only active (non-ended, non-stopped, non-hibernating) workers")
 	all := fs.Bool("all", false, "show all workers including ended workers older than 24h")
-	limit := fs.Int("limit", 0, "max items to show per section (workers, threads, timers)")
+	var limit int
+	fs.IntVar(&limit, "limit", 0, "max items to show per section (workers, threads, timers)")
+	fs.IntVar(&limit, "n", 0, "shorthand for --limit")
 	reordered := reorderKnownFlagsFirst(
 		args,
-		map[string]bool{"limit": true},
+		map[string]bool{"limit": true, "n": true},
 		map[string]bool{"active": true, "all": true, "h": true, "help": true},
 	)
 	if err := fs.Parse(reordered); err != nil {
@@ -1502,11 +1654,11 @@ func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
 	}
 	limitSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "limit" {
+		if f.Name == "limit" || f.Name == "n" {
 			limitSet = true
 		}
 	})
-	if limitSet && *limit <= 0 {
+	if limitSet && limit <= 0 {
 		return "", errors.New("--limit must be a positive integer")
 	}
 	q := url.Values{}
@@ -1516,8 +1668,8 @@ func parseListPath(args []string, helpOut, errOut io.Writer) (string, error) {
 	if *all {
 		q.Set("all", "1")
 	}
-	if *limit > 0 {
-		q.Set("limit", strconv.Itoa(*limit))
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
 	}
 	if encoded := q.Encode(); encoded != "" {
 		return "/api/super/list?" + encoded, nil
