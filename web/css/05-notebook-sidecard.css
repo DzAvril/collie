@@ -750,6 +750,11 @@ html.is-idle .np-skel-bar { animation: none; }
     transform: translate3d(calc(-50% + var(--tc-s) + var(--tc-glide-x, 0px)), -50%, 0);
     max-width: min(100%, calc(var(--col) - var(--tc-col-inset)), max(160px, calc(100cqi - 2 * var(--tc-air-l))));
   }
+  @container collie-top (inline-size < 1060px) {
+    #v-collie:not(.has-notes) .topic-crumb {
+      --tc-air-l: 236px;
+    }
+  }
   #v-collie.has-notes:not(.notes-left) .d-head {
     position: relative;
   }
