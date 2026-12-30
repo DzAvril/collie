@@ -199,7 +199,7 @@ func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
 	}
 	if live := strings.TrimSpace(strings.ToLower(q.Get("live"))); live == "1" || live == "true" {
 		res := s.sup.listLiveTopics(r.Context(), limit)
-		writeJSON(w, http.StatusOK, res)
+		writeJSONETag(w, r, res)
 		return
 	}
 	topics, err := s.sup.listTopics(r.Context(), limit)
@@ -208,7 +208,7 @@ func (s *Server) superTopicList(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not list topics"})
 		return
 	}
-	writeJSON(w, http.StatusOK, topicListResult{Topics: topics})
+	writeJSONETag(w, r, topicListResult{Topics: topics})
 }
 
 var (
