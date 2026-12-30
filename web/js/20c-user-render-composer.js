@@ -57,16 +57,18 @@
     return md(t, excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true });
   }
   // Markdown as one plain line, for quotes: no marks, list dashes or breaks.
-  const plainLine = (t) => (t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" ")
-    .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
-    .replace(/<kbd>([^<\n]{1,64})<\/kbd>/gi, "$1")
-    .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
-    .replace(MD_MARK_RE, "$1")
-    .replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[ \t]{2,}/g, " ");
+  function plainLine(t) {
+    return (t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" ")
+      .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
+      .replace(/<kbd>([^<\n]{1,64})<\/kbd>/gi, "$1")
+      .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+      .replace(MD_MARK_RE, "$1")
+      .replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[ \t]{2,}/g, " ");
+  }
   // A user message's attachments: images as thumbnails, other files by name
   // (not server paths).
-  const linkUserFiles = (escaped) => {
+  function linkUserFiles(escaped) {
     const stash = [];
     const keep = (h) => `\u0001${stash.push(h) - 1}\u0001`;
     let out = replaceUserMarkdownLinks(String(escaped || "").replace(/[\u0000\u0001]/g, ""), keep)
@@ -85,7 +87,7 @@
       });
     while (out.includes("\u0001")) out = out.replace(/\u0001(\d+)\u0001/g, (_, n) => stash[+n]);
     return out;
-  };
+  }
   function splitUserAttachmentBlock(raw) {
     let t = String(raw || "");
     let suffix = "";

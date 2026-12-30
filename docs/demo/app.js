@@ -74955,8 +74955,8 @@
       throw new Error(err.message);
     }
   }
-  const sendKeys = (keys) => sendToPane("keys", { keys });
-  const sendText = (text) => sendToPane("text", { text });
+  function sendKeys(keys) { return sendToPane("keys", { keys }); }
+  function sendText(text) { return sendToPane("text", { text }); }
 
   $("#keys").addEventListener("click", (e) => {
     const b = e.target.closest("button");
@@ -75045,7 +75045,7 @@
     applyNoCollapseTextareaHeight(el, maxH);
   }
   // Upload files to target machine; paths travel in the message.
-  const fmtSize = (n) => n < 1024 ? n + " B" : n < 1 << 20 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB";
+  function fmtSize(n) { return n < 1024 ? n + " B" : n < 1 << 20 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
   const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
   const FILE_SVG = '<svg class="fi-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
   const IMG_SVG = '<svg class="fi-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-4.5-4.5L7 20"/></svg>';
@@ -75059,16 +75059,16 @@
     "image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/gif": ".gif",
     "image/webp": ".webp", "image/bmp": ".bmp", "image/svg+xml": ".svg", "image/avif": ".avif",
   };
-  const extOf = (name) => {
+  function extOf(name) {
     const m = String(name || "").match(/\.([a-z0-9]{1,8})$/i);
     return m ? m[1].toLowerCase() : "";
-  };
-  const stemOf = (name) => String(name || "").replace(/\.[^.]+$/, "").toLowerCase();
-  const guessMime = (file) => (file?.type || file?._itemType || "").toLowerCase() || EXT_MIME[extOf(file?.name)] || "";
-  const isImageFile = (file) => guessMime(file).startsWith("image/");
-  const isUnpreviewableImage = (mime) => /^image\/(heic|heif|tiff|x-adobe-dng|vnd\.adobe\.photoshop)$/i.test(mime || "");
-  const isHashCacheName = (name) => /^(?:[0-9a-f]{24,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|wx_camera_\d+)(?:_[a-z0-9]+)?\.[a-z0-9]{1,8}$/i.test(String(name || "").trim());
-  const shortFileName = (name, max = 24) => {
+  }
+  function stemOf(name) { return String(name || "").replace(/\.[^.]+$/, "").toLowerCase(); }
+  function guessMime(file) { return (file?.type || file?._itemType || "").toLowerCase() || EXT_MIME[extOf(file?.name)] || ""; }
+  function isImageFile(file) { return guessMime(file).startsWith("image/"); }
+  function isUnpreviewableImage(mime) { return /^image\/(heic|heif|tiff|x-adobe-dng|vnd\.adobe\.photoshop)$/i.test(mime || ""); }
+  function isHashCacheName(name) { return /^(?:[0-9a-f]{24,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|wx_camera_\d+)(?:_[a-z0-9]+)?\.[a-z0-9]{1,8}$/i.test(String(name || "").trim()); }
+  function shortFileName(name, max = 24) {
     const s = String(name || tx("up.file", "文件"));
     if (s.length <= max) return s;
     const dot = s.lastIndexOf(".");
@@ -75077,15 +75077,15 @@
     const keep = Math.max(8, max - ext.length - 1);
     const head = Math.ceil(keep * 0.65), tail = keep - head;
     return stem.slice(0, head) + "…" + (tail > 0 ? stem.slice(-tail) : "") + ext;
-  };
-  const swapExtForMime = (name, mime) => {
+  }
+  function swapExtForMime(name, mime) {
     const ext = MIME_EXT[(mime || "").toLowerCase()];
     const base = String(name || "").trim();
     if (!ext) return base || tx("up.pastedImgPng", "粘贴的图片.png");
     if (!base || /^image\.[a-z0-9]+$/i.test(base) || isHashCacheName(base)) return tx("up.pastedImg", "粘贴的图片") + ext;
     if (/\.[a-z0-9]{1,8}$/i.test(base)) return base.replace(/\.[a-z0-9]{1,8}$/i, ext);
     return base + ext;
-  };
+  }
   function sniffImageMime(buf) {
     if (!buf || buf.byteLength < 4) return "";
     const b = new Uint8Array(buf, 0, Math.min(buf.byteLength, 32));
@@ -75180,12 +75180,12 @@
     }
     return out;
   }
-  const isSyntheticClipImg = (f) => {
+  function isSyntheticClipImg(f) {
     if (!f || !isImageFile(f)) return false;
     const n = String(f.name || "").trim();
     return !n
       || /^(?:image|picture|clipboard|paste|粘贴的图片)(?:[ _-]?\d+)?\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(n);
-  };
+  }
   var transferEntryMap = typeof WeakMap === "function" ? new WeakMap() : null;
   function getTransferEntry(f) {
     return (f && (transferEntryMap?.get(f) || f._entry)) || null;
@@ -75631,15 +75631,17 @@
     }
     return { msg: tx("up.failed", "上传失败，请稍后重试"), tag: tx("up.failTag", "失败"), retryable: true };
   }
-  const fileErrHint = (files) => files.some((f) => f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
-    ? tx("up.pendingRetry", "有附件没传上去，点重试或移除后再发")
-    : tx("up.pendingRemove", "有附件没传上去，移除后再发");
+  function fileErrHint(files) {
+    return files.some((f) => f.err && f.retryable && (f.blob || f.entry?.isFile || f.rawFile))
+      ? tx("up.pendingRetry", "有附件没传上去，点重试或移除后再发")
+      : tx("up.pendingRemove", "有附件没传上去，移除后再发");
+  }
 
-  const hasDragFiles = (dt) => {
+  function hasDragFiles(dt) {
     const t = dt?.types;
     if (!t) return false;
     return typeof t.includes === "function" ? t.includes("Files") : Array.from(t).includes("Files");
-  };
+  }
   function seedUploadedThumbs(files) {
     for (const f of files || []) {
       if (f?.path && f.isImage && f.blob && !f.thumbFailed && !isUnpreviewableImage(f.mime) && !thumbs.has(f.path)) {
@@ -76781,16 +76783,18 @@
     return md(t, excludePathImages ? { includePathImages: true, excludePathImages } : { includePathImages: true });
   }
   // Markdown as one plain line, for quotes: no marks, list dashes or breaks.
-  const plainLine = (t) => (t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" ")
-    .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
-    .replace(/<kbd>([^<\n]{1,64})<\/kbd>/gi, "$1")
-    .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
-    .replace(MD_MARK_RE, "$1")
-    .replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[ \t]{2,}/g, " ");
+  function plainLine(t) {
+    return (t || "").split("\n").map((l) => l.replace(/^\s*(?:[-*+]|\d+\.|#+|>)\s+/, "").replace(/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i, "").replace(/<\/?(?:details(?:\s+open(?:\s*=\s*(?:"(?:open)?"|'(?:open)?'|open))?)?|summary)>/gi, " ").replace(/(?<!\\)<br[ \t]*(?:\/[ \t]*)?>/gi, " ").replace(/^\[[ xX~*!]\]\s+/, "").trim()).filter(Boolean).join(" ")
+      .replace(/\\([!"#$%&'()*+,\-.\/:;<=>?@\[\\\]^_`{|}~])/g, "$1")
+      .replace(/<kbd>([^<\n]{1,64})<\/kbd>/gi, "$1")
+      .replace(/(?<!!)\[!(?:ok|warn|danger|info):([^\[\]\n]{1,48})\]/gi, (_, lbl) => lbl.trim())
+      .replace(MD_MARK_RE, "$1")
+      .replace(/\*\*|__|~~|`/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[ \t]{2,}/g, " ");
+  }
   // A user message's attachments: images as thumbnails, other files by name
   // (not server paths).
-  const linkUserFiles = (escaped) => {
+  function linkUserFiles(escaped) {
     const stash = [];
     const keep = (h) => `\u0001${stash.push(h) - 1}\u0001`;
     let out = replaceUserMarkdownLinks(String(escaped || "").replace(/[\u0000\u0001]/g, ""), keep)
@@ -76809,7 +76813,7 @@
       });
     while (out.includes("\u0001")) out = out.replace(/\u0001(\d+)\u0001/g, (_, n) => stash[+n]);
     return out;
-  };
+  }
   function splitUserAttachmentBlock(raw) {
     let t = String(raw || "");
     let suffix = "";
@@ -78212,13 +78216,13 @@
   function hasWideRootVHOverlayOpen() {
     return !!(superSearchOpen || pickOpen || dirCtx || $("#lightbox")?.open || document.querySelector("dialog[open]"));
   }
-  const isIPadTouchDevice = () => {
+  function isIPadTouchDevice() {
     const plat = typeof navigator !== "undefined" ? String(navigator.platform || "") : "";
     const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
     const mtp = typeof navigator !== "undefined" ? Number(navigator.maxTouchPoints || 0) : 0;
     if (/iPad|iPhone|iPod/i.test(plat) || /iPad|iPhone|iPod/i.test(ua)) return true;
     return /Mac/i.test(plat) && mtp > 1;
-  };
+  }
   // Resolve real drawable viewport height in narrow mode.
   // Never inflate from screen.height or a stale baseline: when iOS PWA WebKit
   // leaves both innerHeight and visualViewport.height shrunk after keyboard
@@ -78227,7 +78231,7 @@
   function resolveNarrowFullHeight(winH, vvH, zoomed = false) {
     return Math.max(winH > 0 ? winH : 0, (!zoomed && vvH > 0) ? vvH : 0);
   }
-  const isTabletTouchLockEligible = () => isCoarsePrimary() || isIPadTouchDevice();
+  function isTabletTouchLockEligible() { return isCoarsePrimary() || isIPadTouchDevice(); }
   function isKeyboardEditableEl(el) {
     if (!el) return false;
     const tag = String(el.tagName || "").toUpperCase();
@@ -78484,10 +78488,10 @@
       setVHProp($("#rv-body .fv-html-sandbox"), v);
     }
   }
-  const setRootVH = (v, opts = {}) => {
+  function setRootVH(v, opts = {}) {
     if (!opts.consumersOnly) setVHProp(document.documentElement, v);
     syncVHConsumers(v, opts);
-  };
+  }
   function syncRootVHNow(force = false) {
     if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
     if (!lastVH) return;

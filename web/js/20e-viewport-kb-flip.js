@@ -271,13 +271,13 @@
   function hasWideRootVHOverlayOpen() {
     return !!(superSearchOpen || pickOpen || dirCtx || $("#lightbox")?.open || document.querySelector("dialog[open]"));
   }
-  const isIPadTouchDevice = () => {
+  function isIPadTouchDevice() {
     const plat = typeof navigator !== "undefined" ? String(navigator.platform || "") : "";
     const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
     const mtp = typeof navigator !== "undefined" ? Number(navigator.maxTouchPoints || 0) : 0;
     if (/iPad|iPhone|iPod/i.test(plat) || /iPad|iPhone|iPod/i.test(ua)) return true;
     return /Mac/i.test(plat) && mtp > 1;
-  };
+  }
   // Resolve real drawable viewport height in narrow mode.
   // Never inflate from screen.height or a stale baseline: when iOS PWA WebKit
   // leaves both innerHeight and visualViewport.height shrunk after keyboard
@@ -286,7 +286,7 @@
   function resolveNarrowFullHeight(winH, vvH, zoomed = false) {
     return Math.max(winH > 0 ? winH : 0, (!zoomed && vvH > 0) ? vvH : 0);
   }
-  const isTabletTouchLockEligible = () => isCoarsePrimary() || isIPadTouchDevice();
+  function isTabletTouchLockEligible() { return isCoarsePrimary() || isIPadTouchDevice(); }
   function isKeyboardEditableEl(el) {
     if (!el) return false;
     const tag = String(el.tagName || "").toUpperCase();
@@ -543,10 +543,10 @@
       setVHProp($("#rv-body .fv-html-sandbox"), v);
     }
   }
-  const setRootVH = (v, opts = {}) => {
+  function setRootVH(v, opts = {}) {
     if (!opts.consumersOnly) setVHProp(document.documentElement, v);
     syncVHConsumers(v, opts);
-  };
+  }
   function syncRootVHNow(force = false) {
     if (rootVHSyncTimer) { clearTimeout(rootVHSyncTimer); rootVHSyncTimer = 0; }
     if (!lastVH) return;
