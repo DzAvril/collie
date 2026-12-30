@@ -22,7 +22,12 @@ assert.ok((cssSrc.match(/--q-fallback-ring:/g) || []).length >= 3, "light + medi
 assert.ok((cssSrc.match(/--q-fallback-track:/g) || []).length >= 3, "light + media dark + data-theme dark must define --q-fallback-track");
 const fbRule = cssSrc.match(/progress\.q-ring\.is-fallback\s*\{[^}]*\}/);
 assert.ok(fbRule && !/danger|attn/i.test(fbRule[0]), "progress.q-ring.is-fallback must remain neutral gray without danger/attn");
-assert.ok(cssSrc.includes(".q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after"), "red center dot rule must exclude .is-fallback");
+assert.ok(cssSrc.includes(".q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after"), "exhausted badge dot rule must exclude .is-fallback");
+const exDotRule = cssSrc.match(/\.q-ring-box:has\(> progress\.q-ring\.is-exhausted:not\(\.is-fallback\)\)::after\s*\{[^}]*\}/);
+assert.ok(exDotRule && /top:\s*-1px/.test(exDotRule[0]) && /right:\s*-1px/.test(exDotRule[0]), "exhausted dot must sit on the corner rim rather than forming a bullseye in the ring center");
+const sideCssSrc = fs.readFileSync("css/07-header-onboarding-sidebar.css", "utf8");
+const sideExDotRule = sideCssSrc.match(/\.q-ring-box:has\(\.is-exhausted:not\(\.is-fallback\)\)::after\s*\{[^}]*\}/);
+assert.ok(sideExDotRule && /top:\s*-1px/.test(sideExDotRule[0]) && /right:\s*-1px/.test(sideExDotRule[0]), "boot sidebar CSS exhausted dot must match corner rim placement");
 
 function makeClassList() {
   const s = new Set();

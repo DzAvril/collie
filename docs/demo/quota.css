@@ -113,8 +113,8 @@
 
 .sf-quota-btn .q-ring-box,
 .sr-quota-btn .q-ring-box {
-  --ring-size: 18px;
-  --ring-stroke: 2.1px;
+  --ring-size: 16px;
+  --ring-stroke: 1.75px;
 }
 
 .sf-quota-btn:hover .q-ring:not(.is-low):not(.is-exhausted):not(.is-unknown):not(.is-fallback),
@@ -126,8 +126,8 @@
 
 @media (max-width: 760px) {
   .sf-quota-btn .q-ring-box {
-    --ring-size: 20px;
-    --ring-stroke: 2.2px;
+    --ring-size: 18px;
+    --ring-stroke: 1.9px;
   }
 }
 
@@ -136,8 +136,8 @@
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: var(--ring-size, 18px);
-  height: var(--ring-size, 18px);
+  width: var(--ring-size, 16px);
+  height: var(--ring-size, 16px);
   flex: none;
   pointer-events: none;
 }
@@ -145,8 +145,8 @@
 progress.q-ring {
   appearance: none;
   -webkit-appearance: none;
-  --size: var(--ring-size, 18px);
-  --thickness: var(--ring-stroke, 2.1px);
+  --size: var(--ring-size, 16px);
+  --thickness: var(--ring-stroke, 1.75px);
   --fill: var(--q-ring-fill);
   --track: var(--q-ring-track);
   display: block;
@@ -211,16 +211,23 @@ progress.q-ring.is-low {
 }
 progress.q-ring.is-exhausted {
   --fill: var(--q-danger);
-  --track: color-mix(in srgb, var(--q-danger) 42%, transparent);
+  --track: color-mix(in srgb, var(--q-danger) 28%, var(--q-ring-track));
 }
 .q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after {
   content: "";
   position: absolute;
-  width: 4px;
-  height: 4px;
+  top: -1px;
+  right: -1px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--q-danger);
+  box-shadow: 0 0 0 1.5px var(--bg-2);
   pointer-events: none;
+}
+.sf-quota-btn[aria-expanded="true"] .q-ring-box::after,
+.sr-quota-btn[aria-expanded="true"] .q-ring-box::after {
+  box-shadow: 0 0 0 1.5px var(--bg);
 }
 progress.q-ring.is-fallback {
   --fill: var(--q-fallback-ring);
@@ -277,6 +284,10 @@ progress.q-ring.is-unavailable {
   progress.q-ring.is-unavailable {
     border-color: GrayText;
     opacity: 1;
+  }
+  .q-ring-box:has(> progress.q-ring.is-exhausted:not(.is-fallback))::after {
+    background: CanvasText;
+    box-shadow: 0 0 0 1.5px Canvas;
   }
 }
 
