@@ -30,7 +30,7 @@ const vm = require("node:vm");
 const appSrc = fs.readFileSync(process.argv[1], "utf8");
 const demoSrc = fs.readFileSync(path.join(process.cwd(), "..", "docs", "demo", "app.js"), "utf8");
 const nbSrc = fs.readFileSync("js/17a-notebook-threads.js", "utf8");
-const dockSrc = fs.readFileSync("js/15-drawer-shell-sidebar-dock.js", "utf8");
+const dockSrc = fs.readFileSync("js/15a-drawer-layout-metrics.js", "utf8");
 
 function extractFn(src, sig) {
   const start = src.indexOf(sig);

@@ -10,12 +10,12 @@ import (
 func TestInPlaceReceiptAttachments(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join("..", "..")
-	lightboxSrc, err := os.ReadFile(filepath.Join(root, "web", "js", "14-files-lightbox.js"))
+	lightboxSrc, err := os.ReadFile(filepath.Join(root, "web", "js", "14d-rich-ui-state.js"))
 	if err != nil {
-		t.Fatalf("read 14-files-lightbox.js: %v", err)
+		t.Fatalf("read 14d-rich-ui-state.js: %v", err)
 	}
 	if !strings.Contains(string(lightboxSrc), `det.classList?.contains("reply-receipt")`) || !strings.Contains(string(lightboxSrc), `if (det.open) observeThumbs(det)`) {
-		t.Fatal("14-files-lightbox.js toggle handler must hydrate thumbnails when details.reply-receipt opens")
+		t.Fatal("14d-rich-ui-state.js toggle handler must hydrate thumbnails when details.reply-receipt opens")
 	}
 	cssSrc, err := os.ReadFile(filepath.Join(root, "web", "css", "06-rich-rendering-motion.css"))
 	if err != nil {
