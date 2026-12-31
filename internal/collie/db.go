@@ -171,10 +171,11 @@ CREATE TABLE IF NOT EXISTS approval_tokens (
     thread          TEXT NOT NULL DEFAULT '',
     action          TEXT NOT NULL DEFAULT '',
     target          TEXT NOT NULL DEFAULT '',
-    payload_sha256  TEXT NOT NULL DEFAULT '',
-    session_id      TEXT NOT NULL DEFAULT '',
-    pane_id         TEXT NOT NULL DEFAULT '',
-    options_json    TEXT NOT NULL DEFAULT '[]',
+    payload_sha256   TEXT NOT NULL DEFAULT '',
+    session_id       TEXT NOT NULL DEFAULT '',
+    pane_id          TEXT NOT NULL DEFAULT '',
+    explicit_session INTEGER NOT NULL DEFAULT 0,
+    options_json     TEXT NOT NULL DEFAULT '[]',
     approve_opts    TEXT NOT NULL DEFAULT '[]',
     status          TEXT NOT NULL,
     picked_option   TEXT NOT NULL DEFAULT '',
@@ -488,6 +489,15 @@ func migrateDB(db *sql.DB) error {
 	}
 	if !hasApprovalPaneID {
 		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN pane_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	hasApprovalExplicitSession, err := tableHasColumn(db, "approval_tokens", "explicit_session")
+	if err != nil {
+		return err
+	}
+	if !hasApprovalExplicitSession {
+		if _, err := db.Exec(`ALTER TABLE approval_tokens ADD COLUMN explicit_session INTEGER NOT NULL DEFAULT 0`); err != nil {
 			return err
 		}
 	}

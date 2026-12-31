@@ -305,7 +305,7 @@ func (s *Server) superSay(w http.ResponseWriter, r *http.Request) {
 		pickThread := strings.TrimSpace(body.Thread)
 		if pickSess != "" || pickThread != "" {
 			if rec := next.findApprovalByEntryLocked(pickTarget.ID); rec != nil {
-				if err := next.verifyApprovalContextLocked(rec, approvalContext{SessionID: pickSess, Thread: pickThread}, false); err != nil {
+				if err := next.verifyApprovalContextLocked(rec, approvalContext{SessionID: pickSess, Thread: pickThread}, approvalContextCheckPick); err != nil {
 					unlock()
 					writeJSON(w, http.StatusConflict, map[string]any{
 						"code":  approvalErrCode(err),
@@ -666,9 +666,11 @@ func (s *Server) superReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope.action != "" {
-		actx := extractApprovalContext(r, firstNonEmpty(body.ApprovalSession, body.SessionID), callerPane, body.Thread)
+		explicitSess := strings.TrimSpace(firstNonEmpty(body.ApprovalSession, body.SessionID))
+		actx := extractApprovalContext(r, explicitSess, callerPane, body.Thread)
 		scope.sessionID = actx.SessionID
 		scope.paneID = actx.PaneID
+		scope.explicitSession = explicitSess != ""
 	}
 	if s.sup.dreaming() {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "dream session is offline and silent; write findings to dreams/ instead of messaging the human"})

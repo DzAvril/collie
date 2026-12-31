@@ -2,9 +2,11 @@ package collie
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,8 +68,8 @@ func TestApprovalTokenStrictSessionPaneThreadBindingAndReplay(t *testing.T) {
 		"approval_target":         "repo:collie",
 		"approval_payload_sha256": digest,
 	})
-	if pendRec.SessionID != "sess-router-A" || pendRec.PaneID != "p-router-1" {
-		t.Fatalf("pending approval missing canonical session binding: %+v", pendRec)
+	if pendRec.SessionID != "sess-router-A" || pendRec.PaneID != "p-router-1" || pendRec.ExplicitSession {
+		t.Fatalf("pending approval missing implicit canonical session binding: %+v", pendRec)
 	}
 
 	// Cross-session card pick attempt must be rejected (409) without mutating/revoking card.
@@ -105,17 +107,7 @@ func TestApprovalTokenStrictSessionPaneThreadBindingAndReplay(t *testing.T) {
 	hub.sup.approvalLoaded = false
 	hub.sup.mu.Unlock()
 
-	// 1) Strict consume omitting session_id/pane_id -> 403 session_mismatch (fail closed, token remains active).
-	if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
-		"token":          actRec.Token,
-		"action":         "plugin:release:publish",
-		"target":         "repo:collie",
-		"payload_sha256": digest,
-	}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
-		t.Fatalf("missing session_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
-	}
-
-	// 2) Cross-session consume (different session_id) -> 403 session_mismatch.
+	// 1) Wrong session_id on implicit router-bound token -> 403 session_mismatch (token remains active).
 	if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
 		"token":          actRec.Token,
 		"action":         "plugin:release:publish",
@@ -124,6 +116,17 @@ func TestApprovalTokenStrictSessionPaneThreadBindingAndReplay(t *testing.T) {
 		"session_id":     "sess-router-B",
 	}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
 		t.Fatalf("wrong session_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+	}
+
+	// 2) Unknown pane_id on implicit router-bound token -> 403 session_mismatch.
+	if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+		"token":          actRec.Token,
+		"action":         "plugin:release:publish",
+		"target":         "repo:collie",
+		"payload_sha256": digest,
+		"pane_id":        "p-unknown-99",
+	}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+		t.Fatalf("wrong pane_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
 	}
 
 	// 3) Worker pane stealing Router's token via X-Collie-Pane-ID -> 403 session_mismatch.
@@ -184,6 +187,457 @@ func TestApprovalTokenStrictSessionPaneThreadBindingAndReplay(t *testing.T) {
 	hub.sup.mu.Unlock()
 	if err := hub.sup.validateApprovalTokenWithContext(actRot.Token, approvalActionFeishuReply, "oc_123:om_456", "", approvalContext{}); approvalErrCode(err) != "approval_session_mismatch" {
 		t.Fatalf("post-rotation validation expected approval_session_mismatch, got err=%v", err)
+	}
+}
+
+func TestApprovalTokenImplicitRouterBindingV053CompatAndRotation(t *testing.T) {
+	t.Parallel()
+	hub := newTestPeerHub(t, "approval-v053-compat")
+	digest := testSHA256Hex("v0.5.3 plugin outbound payload")
+
+	hub.sup.mu.Lock()
+	hub.sup.recordCanonicalRouterLaunchLocked("p-router-1", "claude", "sess-router-A", time.Now())
+	hub.sup.st.Workers["wk-other"] = &Worker{
+		ID: "w_other", Name: "wk-other", Kind: "codex", Thread: mainThread,
+		PaneID: "p-worker-2", Session: "sess-worker-B", Status: workerStatusWorking,
+	}
+	hub.sup.mu.Unlock()
+
+	t.Run("implicit_router_token_allows_v053_consume_without_session_or_pane", func(t *testing.T) {
+		entryID, pendRec := createReplyApprovalCard(t, hub, map[string]any{
+			"text":                    "Publish plugin message?",
+			"pane":                    "p-router-1",
+			"thread":                  mainThread,
+			"options":                 []string{"Send", "Cancel"},
+			"approval_action":         "plugin:notifier:send",
+			"approval_target":         "room:ops",
+			"approval_payload_sha256": digest,
+		})
+		if pendRec.SessionID != "sess-router-A" || pendRec.PaneID != "p-router-1" || pendRec.ExplicitSession {
+			t.Fatalf("expected implicit router binding (explicit_session=false), got %+v", pendRec)
+		}
+
+		actRec := activateReplyApprovalCard(t, hub, entryID, "Send")
+		if actRec.Status != approvalStatusActive || actRec.ExplicitSession {
+			t.Fatalf("unexpected activated implicit record: %+v", actRec)
+		}
+
+		// Reload from SQLite to confirm explicit_session=0 persists across restarts.
+		hub.sup.mu.Lock()
+		hub.sup.approvalTokens = nil
+		hub.sup.approvalLoaded = false
+		hub.sup.mu.Unlock()
+
+		// Scope checks remain strictly enforced even when session_id/pane_id are omitted.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:wrong",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"action_mismatch"`) {
+			t.Fatalf("wrong action expected 403 action_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:wrong",
+			"payload_sha256": digest,
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"target_mismatch"`) {
+			t.Fatalf("wrong target expected 403 target_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": testSHA256Hex("tampered"),
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"payload_mismatch"`) {
+			t.Fatalf("wrong payload expected 403 payload_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// Mismatched caller-supplied session_id / pane_id are still rejected with 403 session_mismatch.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+			"session_id":     "sess-router-WRONG",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("wrong session_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+		}, map[string]string{headerColliePaneID: "p-worker-2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("wrong worker pane header expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+			"pane_id":        "p-unknown-42",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("wrong pane_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// Pure v0.5.3 request omitting session_id and pane_id succeeds -> 200 OK.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+		}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+			t.Fatalf("v0.5.3 consume without session_id/pane_id expected 200 OK, got %d %s", r.StatusCode, b)
+		}
+
+		// Single-use replay without session_id/pane_id -> 409 already_used.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":          actRec.Token,
+			"action":         "plugin:notifier:send",
+			"target":         "room:ops",
+			"payload_sha256": digest,
+		}); r.StatusCode != http.StatusConflict || !strings.Contains(string(b), `"code":"already_used"`) {
+			t.Fatalf("replay without session_id/pane_id expected 409 already_used, got %d %s", r.StatusCode, b)
+		}
+
+		// Paired machine device token can also consume an implicit router token without session_id/pane_id.
+		const machineToken = "tok-paired-machine-1"
+		machineHash := hashToken(machineToken)
+		hub.srv.auths.mu.Lock()
+		hub.srv.auths.devices[machineHash] = &Device{
+			ID: "dev-machine-1", Name: "paired-worker-host", Kind: "machine", Hash: machineHash,
+		}
+		hub.srv.auths.mu.Unlock()
+		entryMachine, _ := createReplyApprovalCard(t, hub, map[string]any{
+			"text":            "Approve paired machine action?",
+			"options":         []string{"Approve", "Cancel"},
+			"approval_action": "plugin:runner:exec",
+			"approval_target": "job:42",
+		})
+		actMachine := activateReplyApprovalCard(t, hub, entryMachine, "Approve")
+		if r, b := postApprovalConsumeRaw(t, hub.http.URL, machineToken, map[string]any{
+			"token":  actMachine.Token,
+			"action": "plugin:runner:exec",
+			"target": "job:42",
+		}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+			t.Fatalf("paired machine v0.5.3 consume expected 200 OK, got %d %s", r.StatusCode, b)
+		}
+	})
+
+	t.Run("explicit_approval_session_requires_matching_session_on_consume", func(t *testing.T) {
+		cliBody, err := parseReply([]string{
+			"Run sensitive action?",
+			"--opt", "Approve",
+			"--opt", "Cancel",
+			"--approval-action", "plugin:ops:run",
+			"--approval-session", "sess-router-A",
+		}, nil, true)
+		if err != nil {
+			t.Fatalf("parseReply --approval-session failed: %v", err)
+		}
+		if cliBody["approval_session"] != "sess-router-A" {
+			t.Fatalf("parseReply approval_session = %v, want sess-router-A", cliBody["approval_session"])
+		}
+
+		// Explicitly bind to the SAME session as the active canonical router to prove
+		// explicit_session=1 is persisted and enforced separately from implicit binding.
+		entryExp, pendExp := createReplyApprovalCard(t, hub, map[string]any{
+			"text":             "Run strict session-bound op?",
+			"thread":           mainThread,
+			"options":          []string{"Approve", "Cancel"},
+			"approval_action":  "plugin:ops:strict",
+			"approval_session": "sess-router-A",
+		})
+		if !pendExp.ExplicitSession || pendExp.SessionID != "sess-router-A" {
+			t.Fatalf("expected explicit_session=true for --approval-session card, got %+v", pendExp)
+		}
+
+		// Human pick from UI passing thread without session_id must still activate cleanly.
+		if r, b := hub.doOwner("POST", "/api/super/say", map[string]any{
+			"re":     entryExp,
+			"pick":   true,
+			"text":   "Approve",
+			"thread": mainThread,
+		}); r.StatusCode != http.StatusOK {
+			t.Fatalf("UI pick on explicit-session card expected 200, got %d %s", r.StatusCode, b)
+		}
+		actExp, ok := hub.sup.approvalStatusForEntry(entryExp)
+		if !ok || actExp.Status != approvalStatusActive || !actExp.ExplicitSession {
+			t.Fatalf("expected active explicit-session token, got %+v ok=%v", actExp, ok)
+		}
+
+		// Drop in-memory cache to confirm explicit_session=1 survives SQLite reload.
+		hub.sup.mu.Lock()
+		hub.sup.approvalTokens = nil
+		hub.sup.approvalLoaded = false
+		hub.sup.mu.Unlock()
+
+		// Omitting session_id/pane_id MUST fail closed with 403 session_mismatch (token stays active).
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actExp.Token,
+			"action": "plugin:ops:strict",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("explicit-session consume omitting session_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// Non-strict --confirm validation omitting session_id also fails closed for explicit session tokens.
+		if err := hub.sup.validateApprovalTokenWithContext(actExp.Token, "plugin:ops:strict", "", "", approvalContext{}); approvalErrCode(err) != "approval_session_mismatch" {
+			t.Fatalf("explicit-session validate omitting session_id expected approval_session_mismatch, got err=%v", err)
+		}
+
+		// Wrong session_id -> 403 session_mismatch.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":      actExp.Token,
+			"action":     "plugin:ops:strict",
+			"session_id": "sess-wrong",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("explicit-session consume with wrong session_id expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// Matching session_id succeeds -> 200 OK.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":      actExp.Token,
+			"action":     "plugin:ops:strict",
+			"session_id": "sess-router-A",
+		}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+			t.Fatalf("explicit-session consume with matching session_id expected 200 OK, got %d %s", r.StatusCode, b)
+		}
+	})
+
+	t.Run("implicit_router_token_invalidated_after_router_rotation", func(t *testing.T) {
+		entryRot, pendRot := createReplyApprovalCard(t, hub, map[string]any{
+			"text":            "Approve action before router rotation?",
+			"options":         []string{"Approve", "Cancel"},
+			"approval_action": "plugin:notifier:rotate",
+			"approval_target": "room:rotate",
+		})
+		if pendRot.ExplicitSession || pendRot.SessionID != "sess-router-A" {
+			t.Fatalf("expected implicit router binding before rotation, got %+v", pendRot)
+		}
+		actRot := activateReplyApprovalCard(t, hub, entryRot, "Approve")
+
+		// Also create a standalone explicit-session token before rotation to confirm
+		// explicit non-router bindings stay bound to their explicit session ID.
+		entryStandalone, _ := createReplyApprovalCard(t, hub, map[string]any{
+			"text":             "Approve standalone explicit session op?",
+			"options":          []string{"Approve", "Cancel"},
+			"approval_action":  "plugin:ops:standalone",
+			"approval_session": "sess-standalone-9",
+		})
+		actStandalone := activateReplyApprovalCard(t, hub, entryStandalone, "Approve")
+
+		// Rotate canonical router session to S2.
+		hub.sup.mu.Lock()
+		hub.sup.recordCanonicalRouterLaunchLocked("p-router-2", "codex", "sess-router-ROTATED", time.Now())
+		hub.sup.mu.Unlock()
+
+		// 1) Implicit token omitting session_id/pane_id -> 403 session_mismatch after rotation.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actRot.Token,
+			"action": "plugin:notifier:rotate",
+			"target": "room:rotate",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("post-rotation implicit consume (omitted session) expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// 2) Implicit token echoing stale old session_id -> 403 session_mismatch after rotation.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":      actRot.Token,
+			"action":     "plugin:notifier:rotate",
+			"target":     "room:rotate",
+			"session_id": "sess-router-A",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("post-rotation implicit consume (stale session_id) expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// 3) Implicit token with new router pane header -> 403 session_mismatch.
+		if r, b := doOwnerReqWithHeaders(t, hub, "POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actRot.Token,
+			"action": "plugin:notifier:rotate",
+			"target": "room:rotate",
+		}, map[string]string{headerColliePaneID: "p-router-2"}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("post-rotation implicit consume (new pane) expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+
+		// 4) Non-strict --confirm validation also invalidates post-rotation implicit token.
+		if err := hub.sup.validateApprovalTokenWithContext(actRot.Token, "plugin:notifier:rotate", "room:rotate", "", approvalContext{}); approvalErrCode(err) != "approval_session_mismatch" {
+			t.Fatalf("post-rotation implicit validate expected approval_session_mismatch, got err=%v", err)
+		}
+
+		// 5) Standalone explicit-session token still rejects missing session and succeeds with exact session.
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":  actStandalone.Token,
+			"action": "plugin:ops:standalone",
+		}); r.StatusCode != http.StatusForbidden || !strings.Contains(string(b), `"code":"session_mismatch"`) {
+			t.Fatalf("standalone explicit token omitting session expected 403 session_mismatch, got %d %s", r.StatusCode, b)
+		}
+		if r, b := hub.doOwner("POST", "/api/super/approvals/consume", map[string]any{
+			"token":      actStandalone.Token,
+			"action":     "plugin:ops:standalone",
+			"session_id": "sess-standalone-9",
+		}); r.StatusCode != http.StatusOK || !strings.Contains(string(b), `"ok":true`) {
+			t.Fatalf("standalone explicit token with matching session expected 200 OK, got %d %s", r.StatusCode, b)
+		}
+	})
+
+	t.Run("in_memory_fallback_matches_sqlite_semantics", func(t *testing.T) {
+		now := time.Now()
+		sp := &Super{
+			st: &State{routerKV: map[string]string{}},
+		}
+		sp.approvalTokens = map[string]*approvalToken{
+			"apv_mem_implicit": {
+				Token: "apv_mem_implicit", EntryID: "e1", Thread: mainThread,
+				Action: "plugin:mem:send", SessionID: "sess-mem-A", PaneID: "p-mem-1",
+				ExplicitSession: false, Status: approvalStatusActive,
+				CreatedAt: now, ActivatedAt: now, ExpiresAt: now.Add(time.Hour),
+			},
+			"apv_mem_implicit_rot": {
+				Token: "apv_mem_implicit_rot", EntryID: "e2", Thread: mainThread,
+				Action: "plugin:mem:send", SessionID: "sess-mem-A", PaneID: "p-mem-1",
+				ExplicitSession: false, Status: approvalStatusActive,
+				CreatedAt: now, ActivatedAt: now, ExpiresAt: now.Add(time.Hour),
+			},
+			"apv_mem_explicit": {
+				Token: "apv_mem_explicit", EntryID: "e3", Thread: mainThread,
+				Action: "plugin:mem:send", SessionID: "sess-mem-A", PaneID: "p-mem-1",
+				ExplicitSession: true, Status: approvalStatusActive,
+				CreatedAt: now, ActivatedAt: now, ExpiresAt: now.Add(time.Hour),
+			},
+		}
+		sp.approvalLoaded = true
+		sp.recordCanonicalRouterLaunchLocked("p-mem-1", "claude", "sess-mem-A", now)
+
+		if _, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_explicit", "plugin:mem:send", "", "", approvalContext{}); approvalErrCode(err) != "session_mismatch" {
+			t.Fatalf("in-memory explicit omit expected session_mismatch, got %v", err)
+		}
+		if _, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit", "plugin:mem:send", "", "", approvalContext{SessionID: "sess-wrong"}); approvalErrCode(err) != "session_mismatch" {
+			t.Fatalf("in-memory implicit wrong session expected session_mismatch, got %v", err)
+		}
+		if res, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit", "plugin:mem:send", "", "", approvalContext{}); err != nil || res == nil {
+			t.Fatalf("in-memory implicit omit expected success, got res=%+v err=%v", res, err)
+		}
+
+		sp.recordCanonicalRouterLaunchLocked("p-mem-2", "codex", "sess-mem-ROTATED", now.Add(time.Second))
+		if _, err := sp.consumeApprovalTokenStrictWithContext("apv_mem_implicit_rot", "plugin:mem:send", "", "", approvalContext{}); approvalErrCode(err) != "session_mismatch" {
+			t.Fatalf("in-memory post-rotation implicit omit expected session_mismatch, got %v", err)
+		}
+	})
+}
+
+func TestApprovalTokensExplicitSessionMigrationCompat(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "pre_explicit_session.db")
+
+	// Seed a SQLite DB with session_id/pane_id present but predating explicit_session.
+	rawDB, err := sql.Open("sqlite", "file:"+dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	preDDL := `
+	CREATE TABLE approval_tokens (
+		token           TEXT PRIMARY KEY,
+		entry_id        TEXT NOT NULL,
+		thread          TEXT NOT NULL DEFAULT '',
+		action          TEXT NOT NULL DEFAULT '',
+		target          TEXT NOT NULL DEFAULT '',
+		payload_sha256  TEXT NOT NULL DEFAULT '',
+		session_id      TEXT NOT NULL DEFAULT '',
+		pane_id         TEXT NOT NULL DEFAULT '',
+		options_json    TEXT NOT NULL DEFAULT '[]',
+		approve_opts    TEXT NOT NULL DEFAULT '[]',
+		status          TEXT NOT NULL,
+		picked_option   TEXT NOT NULL DEFAULT '',
+		trigger_id      TEXT NOT NULL DEFAULT '',
+		created_at      INTEGER NOT NULL,
+		activated_at    INTEGER NOT NULL DEFAULT 0,
+		expires_at      INTEGER NOT NULL,
+		used_at         INTEGER NOT NULL DEFAULT 0,
+		used_action     TEXT NOT NULL DEFAULT '',
+		used_target     TEXT NOT NULL DEFAULT ''
+	);`
+	if _, err := rawDB.Exec(preDDL); err != nil {
+		rawDB.Close()
+		t.Fatalf("create pre-migration approval_tokens: %v", err)
+	}
+	now := time.Now().Unix()
+	if _, err := rawDB.Exec(`
+		INSERT INTO approval_tokens(
+			token, entry_id, thread, action, target, payload_sha256, session_id, pane_id,
+			options_json, approve_opts, status, picked_option, trigger_id, created_at, activated_at, expires_at
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, "apv_pre_mig_router", "e_pre_1", mainThread, "plugin:bridge:send", "room:1", "",
+		"sess-router-A", "p-router-1", `["Send","Cancel"]`, `["Send"]`, approvalStatusActive, "Send", "t_pre_1",
+		now-60, now-30, now+3600); err != nil {
+		rawDB.Close()
+		t.Fatalf("seed pre-migration token: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close pre-migration sqlite: %v", err)
+	}
+
+	db, err := openDB(dbPath)
+	if err != nil {
+		t.Fatalf("openDB on pre-migration db: %v", err)
+	}
+	defer db.Close()
+
+	hasCol, err := tableHasColumn(db, "approval_tokens", "explicit_session")
+	if err != nil || !hasCol {
+		t.Fatalf("expected explicit_session column after migration: has=%v err=%v", hasCol, err)
+	}
+	if err := migrateDB(db); err != nil {
+		t.Fatalf("second migrateDB must be idempotent: %v", err)
+	}
+
+	sp := &Super{db: db, st: &State{routerKV: map[string]string{}}}
+	sp.recordCanonicalRouterLaunchLocked("p-router-1", "claude", "sess-router-A", time.Unix(now, 0))
+
+	rec := sp.lookupApprovalTokenLocked("apv_pre_mig_router")
+	if rec == nil || rec.SessionID != "sess-router-A" || rec.PaneID != "p-router-1" || rec.ExplicitSession {
+		t.Fatalf("migrated token mismatch: %+v", rec)
+	}
+
+	// Migrated active token defaults to explicit_session=0 so v0.5.3 callers succeed without session_id.
+	res, err := sp.consumeApprovalTokenStrict("apv_pre_mig_router", "plugin:bridge:send", "room:1", "")
+	if err != nil || res == nil || res.Token != "apv_pre_mig_router" {
+		t.Fatalf("consume migrated implicit token failed: res=%+v err=%v", res, err)
+	}
+
+	// Newly persisted explicit_session=1 token survives reload and fails closed when session_id is omitted.
+	expRec := &approvalToken{
+		Token:           "apv_post_mig_explicit",
+		EntryID:         "e_post_1",
+		Thread:          mainThread,
+		Action:          "plugin:bridge:send",
+		Target:          "room:2",
+		SessionID:       "sess-router-A",
+		PaneID:          "p-router-1",
+		ExplicitSession: true,
+		Status:          approvalStatusActive,
+		CreatedAt:       time.Unix(now, 0),
+		ActivatedAt:     time.Unix(now, 0),
+		ExpiresAt:       time.Unix(now+3600, 0),
+	}
+	sp.mu.Lock()
+	if err := sp.persistApprovalTokenLocked(expRec); err != nil {
+		sp.mu.Unlock()
+		t.Fatalf("persist explicit token: %v", err)
+	}
+	sp.approvalTokens = nil
+	sp.approvalLoaded = false
+	sp.mu.Unlock()
+
+	if _, err := sp.consumeApprovalTokenStrict("apv_post_mig_explicit", "plugin:bridge:send", "room:2", ""); approvalErrCode(err) != "session_mismatch" {
+		t.Fatalf("post-migration explicit token omitting session expected session_mismatch, got %v", err)
+	}
+	resExp, err := sp.consumeApprovalTokenStrictWithContext("apv_post_mig_explicit", "plugin:bridge:send", "room:2", "", approvalContext{SessionID: "sess-router-A"})
+	if err != nil || resExp == nil || resExp.Token != "apv_post_mig_explicit" {
+		t.Fatalf("post-migration explicit token with matching session failed: res=%+v err=%v", resExp, err)
 	}
 }
 
