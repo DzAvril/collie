@@ -4,6 +4,54 @@ All notable changes to Collie are documented in this file. Each release includes
 
 ---
 
+## v0.5.4 (2026-12-31)
+
+### Highlights
+
+- **Codebase Modularization, Cold-Boot TDZ Hygiene & Oversize SSE Resync (`internal/collie/*`, `web/*`, `docs/demo/`)**:
+  - Split oversized backend and frontend modules (`super.go`, `super_loop.go`, `super_router.go`, `super_outbox.go`, `super_workers.go`, `super_worker_runtime.go`, `super_watchdog.go`, `super_topics.go`, `super_today.go`, `super_search.go`, `super_delivery.go`, `super_quotes.go`, `super_grounding.go`, `superapi.go`, `superapi_workers.go`, `peer.go`, `peer_migrate.go`, `web/bundle_strip.go`, `01-conversation-composer.css`, `14-files-lightbox.js`, `15-drawer-shell.js`, `20-input-menus-boot.js`, and `share-card.js`) into cohesive `<800`-line files with 0-byte-diff frontend bundle equivalence, and hoisted pure web helpers backed by static TDZ guards (`web/tdz_static_guard_test.go`) to keep cold boot and first-screen rendering fast and reliable.
+  - Added a single-frame ceiling (default `512 KiB`) on `/api/events` and `/api/super/events` that smoothly downgrades oversized SSE frames to compact `event: resync` control signals while resetting delta baselines; shared SSE leader/follower tabs handle `resync` (and oversized BroadcastChannel fan-out) via single-flight `ETag`-aware REST snapshot resync with bounded backoff and hidden-tab deferral, avoiding `EventSource` reconnect loops.
+- **Per-Topic File Drawer Tabs, Floating Frosted iPad Notebook & Liquid-Glass Polish (`web/{index.html,i18n.js,css/*,js/*}`, `docs/demo/`)**:
+  - Remembered open file drawer tabs per topic (`#fv-tabs`, up to 8 tabs per topic across 24 recent topics), preserving open/closed state, active tab, scroll offsets, and CSV view/page state when switching topics.
+  - Elevated the iPad and overlay Notebook drawer into a subtly floating frosted-glass sheet (`09-liquid-glass.css`).
+  - Eliminated the dark Liquid Glass header pill GPU tile seam (`09-liquid-glass.css`), and replaced the closed `#super-composer` pointer-events allowlist with a zero-specificity exclusion rule so visible plugin-mounted composer bars stay clickable in Liquid Glass mode while keeping empty margins click-through.
+- **Same-Batch Quote Folding, Skipped-Image Notice & Codex Queued-Question Handling (`internal/collie/{super_delivery.go,acp_bridge.go,pi_rpc_bridge.go,superapi_workers.go}`)**:
+  - Folded byte-for-byte identical leading quotes (structured external quotes, standard reply headers, and inbound quoted parent blocks) within a single merged delivery batch from the same source and conversation without mutating stored triggers.
+  - Appended a clear inline text notice on ACP and Pi RPC bridges whenever attached prompt images are skipped due to format, count, or size limits.
+  - Recognized bulleted Codex queued-question drawers and wrapped `shift+←` multiline hints so actively working Codex panes with collapsed async question drawers remain classified as `working` instead of `blocked`, and surfaced a clearer `409 dialog_mismatch` message when answering a collapsed drawer.
+- **Session-Bound Approvals with `v0.5.3` Compatibility & Anti-Replay (`internal/collie/{approval.go,chat_approval.go,db.go,server.go,superapi_chat.go,superapi_workers.go,cli.go}`)**:
+  - Persisted `session_id`, `pane_id`, and `explicit_session` on `approval_tokens` (with idempotent SQLite `ALTER TABLE` migration), propagated `X-Collie-Session-ID` / `X-Collie-Pane-ID` from CLI, stamped deterministic `dialog_id` + `session_id` + `pane_id` on ask-before-tool prompts, and enforced atomic single-use replay guards on `/api/super/answer` and `/api/panes/{id}/keys|text`.
+  - Preserved full backward compatibility for `v0.5.3` callers (local plugin daemons, scripts, and paired machines): tokens implicitly bound to the active canonical router allow omitting `session_id`/`pane_id` on consume while still enforcing action/target/payload/single-use/expiry checks, rejecting mismatched session/pane/thread fields, and invalidating across router rotation; tokens explicitly pinned via `--approval-session` / `approval_session` / `session_id` fail closed (`403`) on missing or mismatched context.
+- **Engine Failure Observability, Auditable Cold-Switch & Verified Hub Backup/Restore (`internal/collie/{engine_failover.go,router_fallback.go,backup.go,cli_backup.go,peer_migrate.go}`)**:
+  - Unified 5 provider failure classes (`rate_limit`, `overloaded`, `quota`, `refusal`, `stream_cut`) across worker display, worker-to-router trigger metadata, `RouterErrorView`, Today summaries, and onboarding UI, backed by explicit `Settings.RouterFallbackOn` policy, auditable `router.fallback_reason` metadata, anti-loop cooldowns, and builtin-vs-custom/plugin trust-boundary guards.
+  - Added manifest + SHA-256 verified Hub backup and atomic restore (`collie backup`, `collie restore`), cross-machine `--adopt` (`hub_binding` handoff), and `collie peer migrate --dry-run` previews.
+
+### Client / API Changes
+
+- **Oversize SSE Snapshot Resync (`GET /api/events`, `GET /api/super/events`) — additive, backward compatible**:
+  - Single SSE frames exceeding the default `512 KiB` ceiling are downgraded to `event: resync` with JSON payload `{event, reason, bytes, limit, etag?}` while resetting server-side delta baselines; clients should trigger a single-flight REST snapshot fetch (with `ETag` / `If-None-Match`) instead of reconnecting `EventSource`.
+- **Engine Failure Classification & Fallback Policy (`GET /api/super`, `GET/PUT /api/super/settings`, `RouterErrorView`, `Worker`) — additive, backward compatible**:
+  - `Settings` adds optional `router_fallback_on: []string` (accepted classes: `"rate_limit"`, `"overloaded"`, `"quota"`, `"refusal"`, `"stream_cut"`).
+  - `RouterErrorView` adds optional `failure_class: string` and extends `code` with `"overloaded"` and `"stream_cut"`; `RouterView` adds optional `fallback_reason: string`; `Worker` adds optional `error_kind: string`.
+- **Session-Bound Approvals & Interactive Dialog Anti-Replay (`POST /api/super/reply`, `POST /api/super/say`, `POST /api/super/approval/consume`, `POST /api/super/answer`, `POST /api/panes/{id}/keys|text`, CLI) — additive, backward compatible**:
+  - `POST /api/super/reply` accepts optional `approval_session` / `session_id` (CLI: `collie reply --approval-session <id>`) to explicitly pin an approval token to a session; `POST /api/super/say` accepts optional `session_id` and `thread` for card confirmation picks.
+  - `POST /api/super/approval/consume` and `collie approval consume` accept optional `session_id`, `pane_id`, and `thread` (plus `X-Collie-Session-ID` / `X-Collie-Pane-ID` headers) and return optional `session_id` / `pane_id`. Implicit active-router tokens remain backward compatible with `v0.5.3` callers that omit session/pane fields, while explicitly pinned tokens fail closed with `403` (`approval_session_mismatch` / `session_mismatch`) and replayed tokens return `409` (`approval_replayed`).
+  - `POST /api/super/answer` (CLI: `collie answer --session --pane --dialog`) and `POST /api/panes/{id}/keys|text` accept optional `session_id`, `pane_id`, and `dialog_id`; `/api/super/answer` includes `session_id` and `dialog_id` in its response and returns a clearer `409 dialog_mismatch` hint when a Codex queued-question drawer is collapsed.
+- **Hub Backup, Restore & Peer Migrate Dry-Run (`collie backup`, `collie restore`, `POST /api/super/peers/migrate`, `collie peer migrate`) — additive, backward compatible**:
+  - Adds `collie backup [--out PATH] [--include-secrets] [--dir DIR] [--json]` and `collie restore <archive> [--dry-run] [--force] [--adopt] [--socket PATH] [--dir DIR] [--json]`.
+  - `POST /api/super/peers/migrate` and `collie peer migrate` accept optional `dry_run: bool` (`--dry-run`), returning preview fields `dry_run`, `would_push`, `would_queue_outbox` and per-peer statuses `"would_push"` / `"would_queue_outbox"` without sending network requests.
+- **Breaking changes**: None.
+
+### 中文更新说明
+
+- **整体模块化重构、冷启动性能护航与超大 SSE 平滑降级**：将后端与前端核心大文件机械拆分为 `<800` 行的内聚模块（前端打包零字节差异），并提升纯函数配合静态 TDZ 护栏保障首屏与冷启动稳定；单帧 SSE 超限时自动降级为紧凑 `event: resync` 信号并由共享 SSE 走单飞 ETag REST 快照同步，杜绝重连风暴。
+- **侧边文档抽屉按话题记页签、iPad 磨砂微浮起小本本与暗色液态玻璃修复**：文件抽屉新增按话题记忆页签（保留打开态、激活项、滚动位置及 CSV 页码）；iPad/浮层小本本升级为磨砂微浮起质感；消除暗色液态玻璃顶栏胶囊 GPU 拼接暗缝，并修复液态玻璃模式下输入框内第三方插件条无法点击的问题。
+- **同批同源引文折叠、图片超限提示与 Codex 折叠提问识别**：合并投递同批同源的重复引用内容以减少上下文冗余；ACP 与 Pi RPC 桥接在附图超限或格式跳过时补充明确文本提示；识别带项目符号与换行的 Codex 折叠待答提问抽屉，避免将运行中的任务误判为阻塞。
+- **审批令牌会话绑定（兼容 `v0.5.3`）与交互防重放**：为审批令牌补充会话/窗格绑定与交互确认防重放，同时区分显式绑定与隐式默认绑定——既有 `v0.5.3` 本地插件、脚本与配对设备在不传会话字段时仍可平滑消费隐式绑定令牌，显式绑定则严格校验并随路由切换自动失效。
+- **引擎异常分级可观测、可审计冷切换与 Hub 校验备份迁移**：统一 5 类引擎故障分级（限流、过载、配额、拒答、断流），新增显式冷切换策略与防抖/信任边界护栏；新增 `collie backup` / `collie restore`（含校验清单、原子恢复与跨机 `--adopt`）及 `collie peer migrate --dry-run` 迁移预演。
+
+---
+
 ## v0.5.3 (2026-12-31)
 
 ### Highlights
