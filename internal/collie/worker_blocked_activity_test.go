@@ -222,8 +222,11 @@ func TestCodexQueuedQuestions(t *testing.T) {
 	t.Parallel()
 	const working = "• Working (5s • esc to interrupt)\n"
 	const header = "Queued follow-up inputs\n"
+	const bulletHeader = "• Queued follow-up inputs\n"
 	const question = "  ? 1 question · shift+← to answer"
+	const multilineQuestion = "  ? 1 question\n  shift+← to answer"
 	const queued = header + question
+	const bulletQueued = bulletHeader + multilineQuestion
 	const messages = "  ↳ Check whether the build is working\n    on a clean checkout\n" +
 		"  ↳ Explain the message\n    • Working...\n" +
 		"  ↳ Document how to use\n    esc to interrupt\n"
@@ -236,6 +239,11 @@ func TestCodexQueuedQuestions(t *testing.T) {
 		asking                     bool
 	}{
 		{"collapsed", "codex", working + queued, "working", false},
+		{"bullet collapsed multiline", "codex", working + bulletQueued, "working", false},
+		{"bullet indented no-space", "codex", working + "  •Queued follow-up inputs\n  ? 1 question\r\n  shift+← to answer", "working", false},
+		{"bullet wrapped inputs multiline", "codex", working + bulletHeader + "  ↳ Check whether the build is working\n    on a clean checkout\n  ↳ Explain the message\n    • Working...\n" + multilineQuestion + "\n" + composer, "working", false},
+		{"bullet multiple inline", "codex", working + "• Queued follow-up inputs · ? 2 questions", "working", false},
+		{"bullet no active run", "codex", bulletQueued, "blocked", false},
 		{"multiple", "codex", working + "Queued follow-up inputs · ? 2 questions", "working", false},
 		{"normalized kind", " Codex ", working + queued, "working", false},
 		{"wrapped inputs", "codex", working + fullQueue, "working", false},
@@ -273,6 +281,22 @@ func TestCodexQueuedQuestions(t *testing.T) {
 			}
 		})
 	}
+	t.Run("answer on collapsed queued question hints shift+←", func(t *testing.T) {
+		const pane = "w1:p1"
+		srv, sp, _, _ := newBlockedActivityTestEnv(t, []blockedActivityMockPane{{
+			name: "worker", paneID: pane, kind: "codex", status: "blocked", screen: working + bulletQueued,
+		}}, time.Now())
+		sp.mu.Lock()
+		sp.st.Workers["worker"] = &Worker{Name: "worker", PaneID: pane}
+		sp.mu.Unlock()
+		body := bytes.NewBufferString(`{"worker":"worker","choice":"1"}`)
+		req := httptest.NewRequest(http.MethodPost, "/api/super/answer", body)
+		rec := httptest.NewRecorder()
+		srv.superAnswer(rec, req)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"code":"dialog_mismatch"`) || !strings.Contains(rec.Body.String(), "shift+←") {
+			t.Fatalf("unexpected answer response: %d %s", rec.Code, rec.Body)
+		}
+	})
 }
 
 func TestWorkerBlockedActivityBaselineBypassEscalation(t *testing.T) {

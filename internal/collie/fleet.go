@@ -438,9 +438,10 @@ type askCheck struct {
 }
 
 // The count can be inline or follow indented, wrapped messages in the queue.
-var codexQueuedQuestionRe = regexp.MustCompile(`(?m)^[ \t]*Queued follow-up inputs` +
-	`(?:[ \t·•]+|\r?\n(?:[ \t]+.*\n)*[ \t·•]*)` +
-	`\?[ \t]+[1-9]\d*[ \t]+questions?\b`)
+var codexQueuedQuestionRe = regexp.MustCompile(`(?m)^[ \t]*(?:•[ \t]*)?Queued follow-up inputs` +
+	`(?:[ \t·•]+|\r?\n(?:[ \t]+.*\r?\n)*[ \t·•]*)` +
+	`\?[ \t]+[1-9]\d*[ \t]+questions?\b` +
+	`(?:(?:[ \t·•]+|\r?\n[ \t·•]*)shift\+←[ \t]+to[ \t]+answer\b)?`)
 
 // Only look for progress above the queue. Queued text and the composer
 // can quote a working line or an interrupt hint.

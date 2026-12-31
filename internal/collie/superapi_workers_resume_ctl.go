@@ -480,7 +480,11 @@ func (s *Server) superAnswer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !screenAsks(rr.Text) {
-			writeJSON(w, 409, map[string]any{"code": "dialog_mismatch", "error": body.Worker + " isn't showing a dialog now"})
+			msg := body.Worker + " isn't showing a dialog now"
+			if hasActiveCodexQuestion(rr.Text) {
+				msg = body.Worker + " has a collapsed queued question without expanded options (press shift+← in the pane to expand it before answering)"
+			}
+			writeJSON(w, 409, map[string]any{"code": "dialog_mismatch", "error": msg})
 			return
 		}
 		a := parseApproval(rr.Text)
