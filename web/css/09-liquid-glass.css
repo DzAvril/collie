@@ -669,9 +669,10 @@
     background: transparent;
     pointer-events: none;
   }
-  #v-collie #super-composer > :is(.cbox, .pending-wrap, .super-jump),
-  #v-collie #super-composer .cite-suggest,
-  #v-collie #super-composer :is(.sel-quote-bar, .chat-undo-bar).is-open {
+  /* Zero-specificity opt-in so visible plugin-mounted direct children receive clicks while
+     empty gaps pass through and built-in/plugin pointer-events: none rules still win. */
+  :where(#v-collie #super-composer) > :not(:where(.sel-quote-bar:not(.is-open), .chat-undo-bar:not(.is-open), .cite-suggest-wrap, .file-picker-input, [hidden])),
+  #v-collie #super-composer .cite-suggest:not([hidden]) {
     pointer-events: auto;
   }
   #v-collie #super-composer .cbox {
